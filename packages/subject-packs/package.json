@@ -1,0 +1,16 @@
+{
+  "name": "@vesper/subject-packs",
+  "version": "0.0.0",
+  "private": true,
+  "description": "科目包：考纲、知识点、分值框架、题型",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {}
+}

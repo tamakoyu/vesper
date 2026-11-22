@@ -1,0 +1,21 @@
+{
+  "name": "@vesper/server",
+  "version": "0.0.0",
+  "private": true,
+  "description": "本地服务：HTTP / WebSocket、后台任务、iPad 配对",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@vesper/agent": "workspace:*",
+    "@vesper/core": "workspace:*",
+    "@vesper/db": "workspace:*",
+    "@vesper/models": "workspace:*"
+  }
+}

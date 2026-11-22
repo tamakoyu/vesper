@@ -1,0 +1,19 @@
+{
+  "name": "@vesper/tools",
+  "version": "0.0.0",
+  "private": true,
+  "description": "迁移与校验脚本",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@vesper/core": "workspace:*",
+    "@vesper/db": "workspace:*"
+  }
+}
