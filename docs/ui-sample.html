@@ -132,7 +132,6 @@ button, input, textarea { font: inherit; color: inherit; }
 .brand i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); }
 /* 上半：功能。组之间只留一点空，不加标题 */
 .nmenu { display: grid; gap: 1px; flex: none; }
-.nmenu .sp { height: 8px; }
 .ni { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 10px; border: 0; border-radius: 7px; background: none; color: var(--ink2); font-size: 13.5px; text-align: left; cursor: pointer;
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
 .ni:hover { color: var(--ink); background: var(--hover); }
@@ -360,6 +359,15 @@ details.over[open] summary::before { transform: rotate(90deg); }
 @keyframes pop { from { opacity: 0; transform: translateY(2px); } }
 
 /* 其他页面占位 */
+.spec { max-width: 880px; margin: 0 auto; padding: 32px 40px 64px; }
+.spec .h2 { margin-bottom: 14px; }
+.spec .tabs { margin: 0 0 8px; }
+.spec ol { list-style: none; margin: 0; padding: 0; counter-reset: s; }
+.spec li { display: grid; grid-template-columns: 32px 1fr auto; align-items: baseline; gap: 2px 8px; padding: 14px 0; border-bottom: 1px solid var(--rule); counter-increment: s; }
+.spec li::before { content: counter(s, decimal-leading-zero); font: 12px var(--num); color: var(--ink3); }
+.spec li b { font-weight: 500; font-size: 14px; }
+.spec li span { grid-column: 2; font-size: 12.5px; color: var(--ink2); }
+.spec li em { grid-column: 3; grid-row: 1; font-style: normal; font-size: 12px; color: var(--ink3); }
 .stub { max-width: 560px; margin: 18vh auto 0; padding: 0 24px; }
 .stub h2 { font-size: 22px; font-weight: 500; margin: 0 0 6px; }
 .stub p { color: var(--ink2); margin: 0; }
@@ -395,7 +403,7 @@ details.over[open] summary::before { transform: rotate(90deg); }
 @media (max-width: 760px) {
   .app { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
   .nav { flex-direction: row; align-items: center; gap: 2px; border-right: 0; border-bottom: 1px solid var(--rule); padding: 8px 12px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-  .nav .brand, .nav .nsess, .nav .nmenu .sp, .nav .nb .st { display: none; }
+  .nav .brand, .nav .nsess, .nav .nb .st { display: none; }
   .nmenu, .nb { display: contents; }
   .ni { width: auto; flex: none; }
   .today { padding: 24px 16px 48px; }
@@ -440,14 +448,9 @@ details.over[open] summary::before { transform: rotate(90deg); }
     <div class="brand"><i aria-hidden="true"></i><b>夕星</b><span>Vesper</span></div>
     <div class="nmenu">
       <button class="ni" type="button" data-page="today" aria-current="page">今日</button>
-      <div class="sp" aria-hidden="true"></div>
       <button class="ni" type="button" data-page="stub" data-name="题库">题库</button>
       <button class="ni" type="button" data-page="stub" data-name="错题本">错题本<span class="c n sig"><span class="dot"></span>6</span></button>
-      <div class="sp" aria-hidden="true"></div>
-      <button class="ni" type="button" data-page="stub" data-name="数学专项">数学专项</button>
-      <button class="ni" type="button" data-page="stub" data-name="408 专项">408 专项</button>
-      <button class="ni" type="button" data-page="stub" data-name="英语专项">英语专项</button>
-      <div class="sp" aria-hidden="true"></div>
+      <button class="ni" type="button" data-page="special">专项</button>
       <button class="ni" type="button" data-page="stub" data-name="拾星">拾星</button>
       <button class="ni" type="button" data-page="stub" data-name="笔记">笔记</button>
     </div>
@@ -674,6 +677,33 @@ details.over[open] summary::before { transform: rotate(90deg); }
       </div>
     </section>
 
+    <section class="page" id="p-special" aria-label="专项">
+      <div class="spec">
+        <div class="h2"><h2>专项</h2><span class="side">按你选的科目显示</span></div>
+        <div class="tabs" role="tablist" aria-label="科目">
+          <button role="tab" type="button" aria-selected="true" data-spec="math">数学一</button>
+          <button role="tab" type="button" aria-selected="false" data-spec="cs">408</button>
+          <button role="tab" type="button" aria-selected="false" data-spec="eng">英语一</button>
+        </div>
+        <ol data-spec-pane="math">
+          <li><b>按章节 / 考点刷真题</b><span>高数 / 线代 / 概率 → 章 → 考点，标出做过、做错和掌握度</span><em>M5</em></li>
+          <li><b>按题型刷（母题）</b><span>真题和习题归到常考题型，每类配一张方法卡片</span><em>M5</em></li>
+          <li><b>计算专项</b><span>极限、积分、行列式等计时小题，记速度和准确率</span><em>M5</em></li>
+          <li><b>公式定理速查</b><span>按章列出，点开看推导和相关真题，可以自测</span><em>M5</em></li>
+        </ol>
+        <ol data-spec-pane="cs" hidden>
+          <li><b>四门课 × 考点刷题</b><span>数据结构、组成原理、操作系统、计算机网络；选择题和综合题分开</span><em>M5</em></li>
+          <li><b>概念辨析卡</b><span>易混概念对照，加快速选择题自测</span><em>M5</em></li>
+        </ol>
+        <ol data-spec-pane="eng" hidden>
+          <li><b>真题按题型刷</b><span>完形、阅读 Text 1–4、新题型、翻译、小作文、大作文</span><em>M4</em></li>
+          <li><b>复盘</b><span>逐句看错在哪，生词一键加进生词本</span><em>M4</em></li>
+          <li><b>AI 强化题</b><span>照着真题的出题点让 AI 再出几道</span><em>M4</em></li>
+          <li><b>生词本</b><span>推送到墨墨背</span><em>M4</em></li>
+        </ol>
+      </div>
+    </section>
+
     <section class="page" id="p-stub"><div class="stub"><h2 id="stubName">题库</h2><p>这一页不在 M0 样板里，M4 开始做。</p></div></section>
   </main>
 </div>
@@ -747,6 +777,10 @@ details.over[open] summary::before { transform: rotate(90deg); }
     $$('.si').forEach((y) => y.removeAttribute('data-open-session'));
     x.setAttribute('data-open-session', '');
     go('session');
+  }));
+  $$('[data-spec]').forEach((t) => t.addEventListener('click', () => {
+    $$('[data-spec]').forEach((x) => x.setAttribute('aria-selected', String(x === t)));
+    $$('[data-spec-pane]').forEach((p) => p.hidden = p.dataset.specPane !== t.dataset.spec);
   }));
   $$('[data-open="session"]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); go('session'); }));
   $$('[data-page-link]').forEach((b) => b.addEventListener('click', () => go('stub', b.dataset.pageLink)));
