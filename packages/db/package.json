@@ -1,0 +1,18 @@
+{
+  "name": "@vesper/db",
+  "version": "0.0.0",
+  "private": true,
+  "description": "SQLite 表结构、迁移、仓储",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@vesper/core": "workspace:*"
+  }
+}

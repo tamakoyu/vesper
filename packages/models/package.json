@@ -1,0 +1,16 @@
+{
+  "name": "@vesper/models",
+  "version": "0.0.0",
+  "private": true,
+  "description": "模型层：ChatGPT 登录、API Key、模型槽位、假模型",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {}
+}

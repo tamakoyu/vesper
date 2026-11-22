@@ -8,5 +8,17 @@
   "engines": {
     "node": ">=22"
   },
-  "scripts": {}
+  "scripts": {
+    "dev": "pnpm --filter @vesper/web dev",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "lint": "biome check .",
+    "format": "biome format --write ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.8",
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
+  }
 }

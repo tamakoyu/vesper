@@ -1,0 +1,16 @@
+{
+  "name": "@vesper/core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "领域逻辑：计分、FSRS、考纲、难度、题库、错题（纯 TS，无 IO）",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {}
+}
