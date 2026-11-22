@@ -1,4 +1,4 @@
-# 表结构（M0 草案，待评审）
+# 表结构（M0 定稿）
 
 > 2026-11-22。代码在 [packages/db/src/schema.ts](../packages/db/src/schema.ts)，建表 SQL 是 drizzle-kit 生成的 [migrations/0000_init.sql](../packages/db/migrations/0000_init.sql)，笔记全文检索在 [0001_notes_fts.sql](../packages/db/migrations/0001_notes_fts.sql)。已经在内存 SQLite 里建过一遍，34 张表 + 1 张 FTS5 虚拟表都能建出来，中文全文检索也试过了。
 

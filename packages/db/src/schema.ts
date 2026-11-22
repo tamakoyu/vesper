@@ -1,5 +1,5 @@
 /**
- * 夕星的 SQLite 表结构（M0 草案，待评审）。说明和迁移对照见 docs/schema.md。
+ * 夕星的 SQLite 表结构（M0 定稿）。说明和迁移对照见 docs/schema.md。
  *
  * 约定
  * - 主键用 TEXT。从 LearnHarness 迁移过来的行沿用原 id，新建的行用 UUIDv7（按时间有序）。
