@@ -1,0 +1,12 @@
+{
+  "name": "vesper",
+  "private": true,
+  "version": "0.0.0",
+  "description": "夕星：考研学习应用",
+  "license": "MIT",
+  "packageManager": "pnpm@11.22.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {}
+}

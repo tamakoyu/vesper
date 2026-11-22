@@ -1,0 +1,16 @@
+node_modules/
+dist/
+out/
+release/
+coverage/
+.turbo/
+.vite/
+*.log
+.DS_Store
+Thumbs.db
+.env
+.env.*
+!.env.example
+# 本地数据和题库包，永远不进仓库
+data/
+*.vesperpack
