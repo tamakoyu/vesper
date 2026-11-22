@@ -123,32 +123,38 @@ button, input, textarea { font: inherit; color: inherit; }
 [data-theme="yehang"] .proto .accent-pick { display: inline-flex; }
 
 /* ───────────────────────── 外壳 ───────────────────────── */
-.app { flex: 1; min-height: 0; display: grid; grid-template-columns: 184px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
-.nav { border-right: 1px solid var(--rule); padding: 20px 12px 12px; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.brand { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; margin-bottom: 14px; }
+.app { flex: 1; min-height: 0; display: grid; grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.nav { border-right: 1px solid var(--rule); padding: 16px 10px 10px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.brand { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; margin-bottom: 10px; flex: none; }
 .brand b { font-size: 16px; font-weight: 500; letter-spacing: .04em; }
 .brand span { font: 12px var(--num); color: var(--ink3); margin-left: auto; }
 .brand i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); }
-.ng { display: grid; gap: 1px; }
-.ng + .ng { margin-top: 18px; }
-.gl { font-size: 12px; color: var(--ink3); padding: 0 10px 4px; }
-.ni { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: 7px; background: none; color: var(--ink2); font-size: 13.5px; text-align: left; cursor: pointer;
+/* 上半：功能。组之间只留一点空，不加标题 */
+.nmenu { display: grid; gap: 1px; flex: none; }
+.nmenu .sp { height: 8px; }
+.ni { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 10px; border: 0; border-radius: 7px; background: none; color: var(--ink2); font-size: 13.5px; text-align: left; cursor: pointer;
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
 .ni:hover { color: var(--ink); background: var(--hover); }
 .ni:active { background: var(--press); }
 .ni[aria-current="page"] { color: var(--ink); background: var(--sel); font-weight: 500; }
 .ni .c { margin-left: auto; font: 12px var(--num); font-variant-numeric: tabular-nums; color: var(--ink3); font-weight: 400; }
 .ni .c.sig { color: var(--signal); display: inline-flex; align-items: center; gap: 5px; }
-.nb { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--rule); display: grid; gap: 1px; }
-.nb .st { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; font-size: 12px; color: var(--ink3); }
+/* 下半：会话列表，占满剩下的高度，自己滚 */
+.nsess { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--rule); }
+.nsess-h { display: flex; align-items: center; gap: 6px; padding: 0 0 8px 10px; flex: none; }
+.nsess-h span { font-size: 12px; color: var(--ink3); margin-right: auto; }
+.nsess .search { width: 100%; height: 30px; margin: 0 0 6px; flex: none; }
+.nsess .scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 -6px; padding: 0 6px 8px; scrollbar-width: thin; }
+.nsess .grp { font-size: 12px; color: var(--ink3); padding: 10px 10px 2px; }
+.nb { flex: none; padding-top: 8px; border-top: 1px solid var(--rule); display: grid; gap: 1px; }
+.nb .st { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 10px; font-size: 12px; color: var(--ink3); }
 .nb .st i { width: 6px; height: 6px; border-radius: 50%; border: 1px solid currentColor; }
-.ng:has(+ .nb) { margin-bottom: 24px; }
 .main { overflow: hidden; position: relative; min-height: 0; }
 .page { height: 100%; overflow: auto; overscroll-behavior: contain; display: none; }
 .page.on { display: block; }
 
 /* ───────────────────────── 今日 ───────────────────────── */
-.today { max-width: 1120px; margin: 0 auto; padding: 36px 40px 64px; }
+.today { max-width: 880px; margin: 0 auto; padding: 36px 40px 64px; }
 .hero { display: grid; grid-template-columns: auto 1fr; gap: 0 28px; align-items: end; padding-bottom: 26px; border-bottom: 1px solid var(--rule); }
 .hero .days { font: 200 64px/0.9 var(--num); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
 .hero .t1 { font-size: 17px; font-weight: 500; }
@@ -164,7 +170,13 @@ button, input, textarea { font: inherit; color: inherit; }
 .stages .now { position: absolute; top: -7px; width: 1px; height: 13px; background: var(--ink); }
 .stages .now span { position: absolute; left: 6px; top: -16px; font-size: 12px; color: var(--ink); white-space: nowrap; }
 
-.cols { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 0 64px; margin-top: 36px; align-items: start; }
+/* 今天的状态：一行三格，和任务上下排，不再左右分栏 */
+.strip { display: grid; grid-template-columns: 1.25fr 1fr 1fr; border-bottom: 1px solid var(--rule); }
+.cell { padding: 20px 0 22px; min-width: 0; display: flex; flex-direction: column; }
+.cell + .cell { padding-left: 24px; margin-left: 24px; border-left: 1px solid var(--rule); }
+.cell .k { display: flex; justify-content: space-between; align-items: center; min-height: 28px; margin-bottom: 8px; }
+.cell .k .btn { margin-right: -8px; }
+.tasks { margin-top: 32px; }
 .h2 { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 6px; }
 .h2 h2 { font-size: 17px; font-weight: 500; margin: 0; }
 .h2 .side { font-size: 12px; color: var(--ink3); }
@@ -201,39 +213,34 @@ details.over summary::before { content: "›"; display: inline-block; transition
 details.over[open] summary::before { transform: rotate(90deg); }
 .src { margin-top: 16px; font-size: 12px; color: var(--ink3); font-family: var(--mono); }
 
-.aside { position: sticky; top: 24px; }
-.aside > section { padding: 0 0 26px; }
-.aside > section + section { border-top: 1px solid var(--rule); padding-top: 20px; }
 .k { font-size: 12px; color: var(--ink2); }
 .score { display: flex; align-items: baseline; gap: 6px; margin-top: 4px; }
-.score b { font: 200 44px/1 var(--num); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.score b { font: 200 34px/1 var(--num); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .score small { font: 300 14px var(--num); color: var(--ink3); }
 .proj { font-size: 12.5px; color: var(--ink2); }
 .proj em { font: 300 17px var(--num); font-style: normal; color: var(--ink); margin: 0 3px; font-variant-numeric: tabular-nums; }
-.list .row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 10px; padding: 9px 0; }
+.list .row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 10px; padding: 6px 0; }
 .list .row + .row { border-top: 1px solid var(--rule); }
 .list .row .a { font-size: 13.5px; }
+.list .row .a .n { font: 300 17px var(--num); margin-right: 4px; }
 .list .row .b { grid-column: 1; font-size: 12px; color: var(--ink3); }
 .list .row .btn { grid-row: 1 / span 2; grid-column: 2; }
 .list .row .v { font: 300 14px var(--num); font-variant-numeric: tabular-nums; }
 .cont { display: grid; gap: 8px; }
 .cont .meta { font-size: 12px; color: var(--ink3); }
 .cont .pri { width: 100%; justify-content: space-between; height: 40px; }
+.cont .pri span:first-child { overflow: hidden; text-overflow: ellipsis; }
 
 /* ───────────────────────── 学习会话 ───────────────────────── */
-.sess { display: grid; grid-template-columns: 236px minmax(0, 1fr) 300px; height: 100%; }
-.slist { border-right: 1px solid var(--rule); display: flex; flex-direction: column; min-height: 0; }
-.slist .top { display: flex; gap: 8px; padding: 14px 12px 10px; }
-.search { flex: 1; min-width: 0; height: 34px; border: 1px solid var(--rule2); border-radius: 8px; background: transparent; padding: 0 10px; font-size: 13px; transition: border-color var(--t-fast) var(--ease); }
+.sess { display: grid; grid-template-columns: minmax(0, 1fr) 300px; height: 100%; }
+.search { width: 100%; min-width: 0; height: 34px; border: 1px solid var(--rule2); border-radius: 8px; background: transparent; padding: 0 10px; font-size: 13px; transition: border-color var(--t-fast) var(--ease); }
 .search::placeholder { color: var(--ink3); }
 .search:hover { border-color: var(--rule3); }
 .search:focus-visible { outline: none; border-color: var(--ink2); }
-.slist .scroll { overflow: auto; padding: 0 8px 16px; }
-.slist .grp { font-size: 12px; color: var(--ink3); padding: 14px 8px 4px; }
-.si { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 8px; border-radius: 7px; cursor: pointer; transition: background var(--t-fast) var(--ease); }
+.si { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 6px 10px; border-radius: 7px; cursor: pointer; transition: background var(--t-fast) var(--ease); }
 .si:hover { background: var(--hover); }
 .si[aria-current="true"] { background: var(--sel); }
-.si .a { font-size: 13.5px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.si .a { font-size: 13px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .si .b { font-size: 12px; color: var(--ink3); display: flex; gap: 6px; align-items: center; }
 .si .b .sig { display: inline-flex; gap: 5px; align-items: center; }
 .si.ro .a { color: var(--ink2); }
@@ -371,7 +378,7 @@ details.over[open] summary::before { transform: rotate(90deg); }
 /* ───────────────────────── 窄窗口 ───────────────────────── */
 .only-narrow { display: none; }
 @media (max-width: 1180px) {
-  .sess { grid-template-columns: 220px minmax(0, 1fr); }
+  .sess { grid-template-columns: minmax(0, 1fr); }
   .rside { position: absolute; right: 0; top: 0; bottom: 0; width: 300px; background: var(--surface); box-shadow: var(--pop-shadow); transform: translateX(100%); visibility: hidden;
     transition: transform var(--t-out) var(--ease), visibility 0s linear var(--t-out); z-index: 5; }
   .rside.open { transform: none; visibility: visible; transition: transform var(--t-in) var(--ease); }
@@ -379,18 +386,21 @@ details.over[open] summary::before { transform: rotate(90deg); }
   .only-narrow { display: inline-flex; }
 }
 @media (max-width: 980px) {
-  .cols { grid-template-columns: 1fr; }
-  .aside { position: static; margin-top: 36px; border-top: 1px solid var(--rule); padding-top: 24px; }
-  .sess { grid-template-columns: minmax(0, 1fr); }
-  .slist { display: none; }
+  .app { grid-template-columns: 208px minmax(0, 1fr); }
+  .strip { grid-template-columns: 1fr 1fr; }
+  .cell:first-child { grid-column: 1 / -1; border-bottom: 1px solid var(--rule); }
+  .cell:nth-child(2) { padding-left: 0; margin-left: 0; border-left: 0; }
 }
 @media (max-width: 760px) {
   .app { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
   .nav { flex-direction: row; align-items: center; gap: 2px; border-right: 0; border-bottom: 1px solid var(--rule); padding: 8px 12px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-  .nav .brand, .nav .gl, .nav .nb .st { display: none; }
-  .ng, .nb { display: contents; }
+  .nav .brand, .nav .nsess, .nav .nmenu .sp, .nav .nb .st { display: none; }
+  .nmenu, .nb { display: contents; }
   .ni { width: auto; flex: none; }
   .today { padding: 24px 16px 48px; }
+  .strip { grid-template-columns: 1fr; }
+  .cell + .cell { padding-left: 0; margin-left: 0; border-left: 0; border-top: 1px solid var(--rule); }
+  .cell:first-child { border-bottom: 0; }
   .hero .days { font-size: 48px; }
   .chead, .msgs, .composer { padding-left: 16px; padding-right: 16px; }
 }
@@ -427,26 +437,36 @@ details.over[open] summary::before { transform: rotate(90deg); }
 <div class="app">
   <nav class="nav" aria-label="主导航">
     <div class="brand"><i aria-hidden="true"></i><b>夕星</b><span>Vesper</span></div>
-    <div class="ng">
+    <div class="nmenu">
       <button class="ni" type="button" data-page="today" aria-current="page">今日</button>
-      <button class="ni" type="button" data-page="session">学习会话<span class="c n">2</span></button>
-    </div>
-    <div class="ng" role="group" aria-labelledby="gl-drill">
-      <div class="gl" id="gl-drill">刷题</div>
+      <div class="sp" aria-hidden="true"></div>
       <button class="ni" type="button" data-page="stub" data-name="题库">题库</button>
       <button class="ni" type="button" data-page="stub" data-name="错题本">错题本<span class="c n sig"><span class="dot"></span>6</span></button>
-    </div>
-    <div class="ng" role="group" aria-labelledby="gl-spec">
-      <div class="gl" id="gl-spec">专项</div>
-      <button class="ni" type="button" data-page="stub" data-name="数学专项">数学</button>
-      <button class="ni" type="button" data-page="stub" data-name="408 专项">408</button>
-      <button class="ni" type="button" data-page="stub" data-name="英语专项">英语</button>
-    </div>
-    <div class="ng" role="group" aria-labelledby="gl-rec">
-      <div class="gl" id="gl-rec">记录</div>
+      <div class="sp" aria-hidden="true"></div>
+      <button class="ni" type="button" data-page="stub" data-name="数学专项">数学专项</button>
+      <button class="ni" type="button" data-page="stub" data-name="408 专项">408 专项</button>
+      <button class="ni" type="button" data-page="stub" data-name="英语专项">英语专项</button>
+      <div class="sp" aria-hidden="true"></div>
       <button class="ni" type="button" data-page="stub" data-name="拾星">拾星</button>
       <button class="ni" type="button" data-page="stub" data-name="笔记">笔记</button>
     </div>
+    <section class="nsess" aria-label="学习会话">
+      <div class="nsess-h"><span>学习会话</span><button class="btn txt sm" type="button">新会话</button></div>
+      <input class="search" placeholder="搜索会话" aria-label="搜索会话">
+      <div class="scroll">
+        <div class="grp">今天</div>
+        <button class="si" data-open-session aria-current="true" type="button"><span class="a">二重积分：极坐标与对称性</span><span class="b"><span class="sig"><span class="dot"></span>练习</span>· 40 分钟前</span></button>
+        <button class="si" type="button"><span class="a">讲题 · 408 模拟卷</span><span class="b">讲题 · 还没结算</span></button>
+        <div class="grp">本周</div>
+        <button class="si" type="button"><span class="a">页面置换算法</span><span class="b">已结算 · 周五</span></button>
+        <button class="si" type="button"><span class="a">长难句 · 定语从句</span><span class="b">已结算 · 周四</span></button>
+        <button class="si" type="button"><span class="a">中值定理的证明思路</span><span class="b">已结算 · 周二</span></button>
+        <div class="grp">LearnHarness 存档 · 只读</div>
+        <button class="si ro" type="button"><span class="a">【学习】比较判别法</span><span class="b">10 月 30 日</span></button>
+        <button class="si ro" type="button"><span class="a">TCP 三次握手</span><span class="b">10 月 28 日</span></button>
+        <button class="si ro" type="button"><span class="a">还有 35 个会话</span><span class="b">能看、能搜、能整理到笔记</span></button>
+      </div>
+    </section>
     <div class="nb">
       <div class="st"><i aria-hidden="true"></i>iPad 未连接</div>
       <button class="ni" type="button" data-page="settings">设置</button>
@@ -473,8 +493,29 @@ details.over[open] summary::before { transform: rotate(90deg); }
           </div>
         </header>
 
-        <div class="cols">
-          <div>
+        <div class="strip">
+          <section class="cell" aria-label="继续">
+            <div class="k">继续</div>
+            <div class="cont">
+              <button class="btn pri" type="button" data-open="session"><span>二重积分：极坐标与对称性</span><span aria-hidden="true">→</span></button>
+              <div class="meta">练习阶段 · 40 分钟前</div>
+            </div>
+          </section>
+          <section class="cell" aria-label="到期">
+            <div class="k">到期</div>
+            <div class="list">
+              <div class="row"><span class="a"><span class="sig n">6</span>道错题</span><button class="btn sec sm" type="button">开始重做</button></div>
+              <div class="row"><span class="a"><span class="sig n">4</span>个考点该复习</span><button class="btn txt sm" type="button">查看</button></div>
+            </div>
+          </section>
+          <section class="cell" aria-label="拾星">
+            <div class="k">拾星 · 现在去考<button class="btn txt sm" type="button" data-page-link="拾星">打开 →</button></div>
+            <div class="score"><b>162.4</b><small>/ 500</small></div>
+            <div class="proj">考试那天约<em>318</em>（276–352）</div>
+          </section>
+        </div>
+
+        <div class="tasks">
             <div class="h2"><h2>今日任务</h2><span class="prog"><b class="n" id="doneN">3</b><small class="n" id="allN">/ 11</small></span></div>
             <div class="meter" aria-hidden="true"><i id="doneBar" style="width:27%"></i></div>
 
@@ -514,33 +555,6 @@ details.over[open] summary::before { transform: rotate(90deg); }
               <label class="task"><input type="checkbox" class="chk"><div class="tt">计网：TCP 拥塞控制<span class="tag n">11/21</span></div><span></span><div class="td"></div></label>
             </details>
             <div class="src">来自 计划/2026-W47.md</div>
-          </div>
-
-          <aside class="aside" aria-label="今天的状态">
-            <section>
-              <div class="cont">
-                <button class="btn pri" type="button" data-open="session"><span>二重积分：极坐标与对称性</span><span aria-hidden="true">→</span></button>
-                <div class="meta">学习会话 · 练习阶段 · 40 分钟前</div>
-              </div>
-            </section>
-
-            <section>
-              <div class="h2"><h2>到期</h2></div>
-              <div class="list">
-                <div class="row"><span class="a">错题</span><span class="b"><span class="sig n">6</span> 道今天到期，共 83 道</span><button class="btn sec sm" type="button">开始重做</button></div>
-                <div class="row"><span class="a">考点</span><span class="b"><span class="sig n">4</span> 个记忆掉到 85% 以下</span><button class="btn txt sm" type="button">看是哪些</button></div>
-              </div>
-            </section>
-
-            <section>
-              <div class="h2"><h2>拾星</h2><button class="btn txt sm" type="button" data-page-link="拾星">打开 →</button></div>
-              <div class="k">现在去考，预计</div>
-              <div class="score"><b>162.4</b><small>/ 500</small></div>
-              <div class="meter" aria-hidden="true"><span class="band" style="left:55%;width:15%"></span><i style="width:32.5%"></i><b style="left:63.6%"></b></div>
-              <div class="proj">考试那天约<em>318</em>可能在 276–352</div>
-            </section>
-
-          </aside>
         </div>
       </div>
     </section>
@@ -548,23 +562,6 @@ details.over[open] summary::before { transform: rotate(90deg); }
     <!-- ═══════════════ 学习会话 ═══════════════ -->
     <section class="page" id="p-session" aria-label="学习会话">
       <div class="sess">
-        <div class="slist">
-          <div class="top"><input class="search" placeholder="搜索会话" aria-label="搜索会话"><button class="btn sec" type="button">新会话</button></div>
-          <div class="scroll">
-            <div class="grp">今天</div>
-            <button class="si" aria-current="true" type="button"><span class="a">二重积分：极坐标与对称性</span><span class="b"><span class="sig"><span class="dot"></span>练习</span>· 40 分钟前</span></button>
-            <button class="si" type="button"><span class="a">讲题 · 408 模拟卷</span><span class="b">讲题 · 还没结算</span></button>
-            <div class="grp">本周</div>
-            <button class="si" type="button"><span class="a">页面置换算法</span><span class="b">已结算 · 周五</span></button>
-            <button class="si" type="button"><span class="a">长难句 · 定语从句</span><span class="b">已结算 · 周四</span></button>
-            <button class="si" type="button"><span class="a">中值定理的证明思路</span><span class="b">已结算 · 周二</span></button>
-            <div class="grp">LearnHarness 存档 · 只读</div>
-            <button class="si ro" type="button"><span class="a">【学习】比较判别法</span><span class="b">10 月 30 日</span></button>
-            <button class="si ro" type="button"><span class="a">TCP 三次握手</span><span class="b">10 月 28 日</span></button>
-            <button class="si ro" type="button"><span class="a">还有 35 个会话</span><span class="b">能看、能搜、能整理到笔记</span></button>
-          </div>
-        </div>
-
         <div class="conv">
           <div class="chead">
             <div class="r1">
@@ -738,16 +735,24 @@ details.over[open] summary::before { transform: rotate(90deg); }
       else a.removeAttribute('aria-current');
     });
     if (page === 'stub') $('#stubName').textContent = name;
+    // 会话列表里的高亮只在会话页出现
+    $$('.si').forEach((x) => x.toggleAttribute('aria-current', page === 'session' && x.hasAttribute('data-open-session')));
+    $$('.si[aria-current]').forEach((x) => x.setAttribute('aria-current', 'true'));
     if (page === 'session') requestAnimationFrame(drawPlan);
     store.set('vesper-sample-page', page === 'stub' ? 'today' : page);
   }
   $$('.nav .ni').forEach((a) => a.addEventListener('click', () => go(a.dataset.page, a.dataset.name)));
+  $$('.si').forEach((x) => x.addEventListener('click', () => {
+    $$('.si').forEach((y) => y.removeAttribute('data-open-session'));
+    x.setAttribute('data-open-session', '');
+    go('session');
+  }));
   $$('[data-open="session"]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); go('session'); }));
   $$('[data-page-link]').forEach((b) => b.addEventListener('click', () => go('stub', b.dataset.pageLink)));
 
   /* ── 今日任务勾选 ── */
   function recount() {
-    const all = $$('#p-today .cols > div:first-child > .tsec .chk');
+    const all = $$('#p-today .tasks .tsec .chk');
     const done = all.filter((c) => c.checked).length;
     $('#doneN').textContent = done; $('#allN').textContent = '/ ' + all.length;
     $('#doneBar').style.width = (done / all.length * 100) + '%';
