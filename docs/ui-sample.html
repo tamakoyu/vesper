@@ -78,6 +78,8 @@
 /* ───────────────────────── 基础 ───────────────────────── */
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
+/* 整页不滚动：控制条 + 应用占满窗口，只有内容区自己滚，左侧导航始终不动 */
+body { display: flex; flex-direction: column; overflow: hidden; }
 body { background: var(--bg); color: var(--ink); font: 14px/1.6 var(--sans); -webkit-font-smoothing: antialiased;
   transition: background var(--t-in) var(--ease), color var(--t-in) var(--ease); }
 button, input, textarea { font: inherit; color: inherit; }
@@ -121,23 +123,28 @@ button, input, textarea { font: inherit; color: inherit; }
 [data-theme="yehang"] .proto .accent-pick { display: inline-flex; }
 
 /* ───────────────────────── 外壳 ───────────────────────── */
-.app { display: grid; grid-template-columns: 176px 1fr; height: calc(100vh - 41px); min-height: 560px; }
-.nav { border-right: 1px solid var(--rule); padding: 18px 10px 14px; display: flex; flex-direction: column; gap: 2px; overflow: auto; }
-.brand { display: flex; align-items: baseline; gap: 8px; padding: 0 10px 18px; }
-.brand b { font-size: 17px; font-weight: 500; letter-spacing: .02em; }
-.brand span { font: 12px var(--num); color: var(--ink3); }
-.brand i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); align-self: center; }
-.nav a { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 10px; border-radius: 7px; color: var(--ink2); text-decoration: none; font-size: 13.5px; cursor: pointer; position: relative;
+.app { flex: 1; min-height: 0; display: grid; grid-template-columns: 184px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.nav { border-right: 1px solid var(--rule); padding: 20px 12px 12px; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.brand { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; margin-bottom: 14px; }
+.brand b { font-size: 16px; font-weight: 500; letter-spacing: .04em; }
+.brand span { font: 12px var(--num); color: var(--ink3); margin-left: auto; }
+.brand i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); }
+.ng { display: grid; gap: 1px; }
+.ng + .ng { margin-top: 18px; }
+.gl { font-size: 12px; color: var(--ink3); padding: 0 10px 4px; }
+.ni { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: 7px; background: none; color: var(--ink2); font-size: 13.5px; text-align: left; cursor: pointer;
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
-.nav a:hover { color: var(--ink); background: var(--hover); }
-.nav a[aria-current="page"] { color: var(--ink); background: var(--sel); }
-.nav a[aria-current="page"]::before { content: ""; position: absolute; left: -10px; top: 8px; bottom: 8px; width: 1.5px; background: var(--ink); }
-.nav a .c { font: 12px var(--num); font-variant-numeric: tabular-nums; color: var(--ink3); }
-.nav a .c.sig { color: var(--signal); }
-.nav .gap { height: 1px; background: var(--rule); margin: 9px 10px; }
-.nav .foot { margin-top: auto; padding: 12px 10px 0; font-size: 12px; color: var(--ink3); line-height: 1.7; }
-.main { overflow: hidden; position: relative; }
-.page { height: 100%; overflow: auto; display: none; }
+.ni:hover { color: var(--ink); background: var(--hover); }
+.ni:active { background: var(--press); }
+.ni[aria-current="page"] { color: var(--ink); background: var(--sel); font-weight: 500; }
+.ni .c { margin-left: auto; font: 12px var(--num); font-variant-numeric: tabular-nums; color: var(--ink3); font-weight: 400; }
+.ni .c.sig { color: var(--signal); display: inline-flex; align-items: center; gap: 5px; }
+.nb { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--rule); display: grid; gap: 1px; }
+.nb .st { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; font-size: 12px; color: var(--ink3); }
+.nb .st i { width: 6px; height: 6px; border-radius: 50%; border: 1px solid currentColor; }
+.ng:has(+ .nb) { margin-bottom: 24px; }
+.main { overflow: hidden; position: relative; min-height: 0; }
+.page { height: 100%; overflow: auto; overscroll-behavior: contain; display: none; }
 .page.on { display: block; }
 
 /* ───────────────────────── 今日 ───────────────────────── */
@@ -378,19 +385,14 @@ details.over[open] summary::before { transform: rotate(90deg); }
   .slist { display: none; }
 }
 @media (max-width: 760px) {
-  .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: auto; min-height: calc(100vh - 41px); }
-  .nav { flex-direction: row; border-right: 0; border-bottom: 1px solid var(--rule); padding: 8px 10px; overflow-x: auto; }
-  .nav .brand, .nav .gap, .nav .foot { display: none; }
-  .nav a { flex: none; }
-  .nav a .c { margin-left: 6px; }
-  .nav a[aria-current="page"]::before { left: 10px; right: 10px; top: auto; bottom: -9px; width: auto; height: 1.5px; }
-  .main { min-height: 70vh; }
-  .page { height: auto; }
+  .app { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .nav { flex-direction: row; align-items: center; gap: 2px; border-right: 0; border-bottom: 1px solid var(--rule); padding: 8px 12px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .nav .brand, .nav .gl, .nav .nb .st { display: none; }
+  .ng, .nb { display: contents; }
+  .ni { width: auto; flex: none; }
   .today { padding: 24px 16px 48px; }
   .hero .days { font-size: 48px; }
-  .stages div { font-size: 12px; }
   .chead, .msgs, .composer { padding-left: 16px; padding-right: 16px; }
-  .sess { height: calc(100vh - 41px - 50px); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
@@ -425,20 +427,30 @@ details.over[open] summary::before { transform: rotate(90deg); }
 <div class="app">
   <nav class="nav" aria-label="主导航">
     <div class="brand"><i aria-hidden="true"></i><b>夕星</b><span>Vesper</span></div>
-    <a data-page="today" aria-current="page">今日</a>
-    <a data-page="session">学习会话 <span class="c n">2</span></a>
-    <div class="gap"></div>
-    <a data-page="stub" data-name="题库">题库</a>
-    <a data-page="stub" data-name="错题本">错题本 <span class="c n sig">6</span></a>
-    <div class="gap"></div>
-    <a data-page="stub" data-name="数学专项">数学专项</a>
-    <a data-page="stub" data-name="408 专项">408 专项</a>
-    <a data-page="stub" data-name="英语专项">英语专项</a>
-    <div class="gap"></div>
-    <a data-page="stub" data-name="拾星">拾星</a>
-    <a data-page="stub" data-name="笔记">笔记</a>
-    <a data-page="settings">设置</a>
-    <div class="foot">数据都在这台电脑上<br>iPad 未连接</div>
+    <div class="ng">
+      <button class="ni" type="button" data-page="today" aria-current="page">今日</button>
+      <button class="ni" type="button" data-page="session">学习会话<span class="c n">2</span></button>
+    </div>
+    <div class="ng" role="group" aria-labelledby="gl-drill">
+      <div class="gl" id="gl-drill">刷题</div>
+      <button class="ni" type="button" data-page="stub" data-name="题库">题库</button>
+      <button class="ni" type="button" data-page="stub" data-name="错题本">错题本<span class="c n sig"><span class="dot"></span>6</span></button>
+    </div>
+    <div class="ng" role="group" aria-labelledby="gl-spec">
+      <div class="gl" id="gl-spec">专项</div>
+      <button class="ni" type="button" data-page="stub" data-name="数学专项">数学</button>
+      <button class="ni" type="button" data-page="stub" data-name="408 专项">408</button>
+      <button class="ni" type="button" data-page="stub" data-name="英语专项">英语</button>
+    </div>
+    <div class="ng" role="group" aria-labelledby="gl-rec">
+      <div class="gl" id="gl-rec">记录</div>
+      <button class="ni" type="button" data-page="stub" data-name="拾星">拾星</button>
+      <button class="ni" type="button" data-page="stub" data-name="笔记">笔记</button>
+    </div>
+    <div class="nb">
+      <div class="st"><i aria-hidden="true"></i>iPad 未连接</div>
+      <button class="ni" type="button" data-page="settings">设置</button>
+    </div>
   </nav>
 
   <main class="main">
@@ -721,14 +733,15 @@ details.over[open] summary::before { transform: rotate(90deg); }
   /* ── 导航 ── */
   function go(page, name) {
     $$('.page').forEach((p) => p.classList.toggle('on', p.id === 'p-' + page));
-    $$('.nav a').forEach((a) => a.toggleAttribute('aria-current', a.dataset.page === page && (page !== 'stub' || a.dataset.name === name)));
-    $$('.nav a[aria-current]').forEach((a) => a.setAttribute('aria-current', 'page'));
+    $$('.nav .ni').forEach((a) => {
+      if (a.dataset.page === page && (page !== 'stub' || a.dataset.name === name)) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    });
     if (page === 'stub') $('#stubName').textContent = name;
     if (page === 'session') requestAnimationFrame(drawPlan);
     store.set('vesper-sample-page', page === 'stub' ? 'today' : page);
   }
-  $$('.nav a').forEach((a) => { a.tabIndex = 0; a.addEventListener('click', () => go(a.dataset.page, a.dataset.name));
-    a.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(a.dataset.page, a.dataset.name); } }); });
+  $$('.nav .ni').forEach((a) => a.addEventListener('click', () => go(a.dataset.page, a.dataset.name)));
   $$('[data-open="session"]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); go('session'); }));
   $$('[data-page-link]').forEach((b) => b.addEventListener('click', () => go('stub', b.dataset.pageLink)));
 
