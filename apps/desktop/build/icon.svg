@@ -1,0 +1,20 @@
+<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg" role="img">
+  <title>夕星</title>
+  <!-- 夕星图标「天际」：上半陶土橙的暮色，下半炭黑的地，象牙白的星。样板见 docs/icon-sample.html -->
+  <!-- macOS 15 及以前的图标自带圆角和投影：内容区 824（四周各留 100 给投影），圆角 185 -->
+  <defs>
+    <clipPath id="c"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    <filter id="s" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity=".28"/></filter>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".25"/></linearGradient>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9E4727"/><stop offset="1" stop-color="#D9774F"/></linearGradient>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2A2927"/><stop offset="1" stop-color="#1A1918"/></linearGradient>
+    <radialGradient id="star" cx=".38" cy=".34" r=".7"><stop offset="0" stop-color="#FFFDF7"/><stop offset="1" stop-color="#EDE6D4"/></radialGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#000" filter="url(#s)" opacity=".9"/>
+  <g clip-path="url(#c)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#sky)"/>
+    <path d="M100 640 Q 512 560 924 640 L924 924 L100 924 Z" fill="url(#ground)"/>
+    <circle cx="400" cy="380" r="70" fill="url(#star)"/>
+  </g>
+  <rect x="101" y="101" width="822" height="822" rx="184" fill="none" stroke="url(#rim)" stroke-width="2"/>
+</svg>

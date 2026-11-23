@@ -80,6 +80,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     slots: await settings.get<SlotConfig>("models.slots", {}),
     providers: await models.listProviders(),
     presets: COMPATIBLE_PRESETS,
+    secretsError: await models.secretsError(),
   }));
 
   app.put("/api/models/slots", async (req, reply) => {

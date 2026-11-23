@@ -15,6 +15,13 @@
       "when": 1795356811646,
       "tag": "0001_notes_fts",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1795402267468,
+      "tag": "0002_m2_import_fields",
+      "breakpoints": true
     }
   ]
 }

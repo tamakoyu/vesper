@@ -12,7 +12,7 @@ Thumbs.db
 .env.*
 !.env.example
 # 本地数据和题库包，永远不进仓库
-data/
+/data/
 *.vesperpack
 
 # 桌面版构建产物

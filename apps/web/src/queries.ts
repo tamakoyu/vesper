@@ -25,6 +25,8 @@ export interface ModelsInfo {
   slotDefs: typeof SLOTS;
   slots: SlotConfig;
   providers: ProviderInfo[];
+  /** 保存的登录读不出来的原因（系统钥匙串不让读等） */
+  secretsError?: string | null;
   presets: readonly { name: string; baseUrl: string }[];
 }
 

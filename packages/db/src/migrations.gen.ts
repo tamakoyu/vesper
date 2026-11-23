@@ -75,5 +75,17 @@ export const MIGRATIONS: readonly { tag: string; statements: readonly string[] }
     "statements": [
       "-- 笔记全文检索。Drizzle 不支持虚拟表，这里手写。\n-- trigram 分词器能直接搜中文子串（不需要分词），代价是索引大一些、查询至少 3 个字符。\nCREATE VIRTUAL TABLE `notes_fts` USING fts5(\n  `path` UNINDEXED,\n  `title`,\n  `body`,\n  tokenize = 'trigram'\n);"
     ]
+  },
+  {
+    "tag": "0002_m2_import_fields",
+    "statements": [
+      "ALTER TABLE `answer_events` ADD `source_label` text;",
+      "ALTER TABLE `answer_events` ADD `point_ids` text;",
+      "ALTER TABLE `mistakes` ADD `topic` text;",
+      "ALTER TABLE `mistakes` ADD `source` text;",
+      "ALTER TABLE `practice_sets` ADD `result` text;",
+      "ALTER TABLE `questions` ADD `points_empty` integer DEFAULT false NOT NULL;",
+      "ALTER TABLE `settlements` ADD `version` integer DEFAULT 2 NOT NULL;"
+    ]
   }
 ];

@@ -141,6 +141,11 @@ function ModelsSection() {
           先登录 ChatGPT 或填一个 API Key，再给每个槽位选模型。密钥存在系统钥匙串里，不进数据库。
         </p>
       </div>
+      {data.secretsError && (
+        <p className="err" role="alert">
+          读不出已保存的登录：{data.secretsError}
+        </p>
+      )}
 
       <h3 className="sub-h">槽位</h3>
       <div className="list">

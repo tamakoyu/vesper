@@ -73,6 +73,12 @@ export function Shell() {
           <b>夕星</b>
           <span>Vesper</span>
         </div>
+        {/* 新会话放在最顶上（和 Claude、Codex 一样）：最常用的动作，不用先找会话列表 */}
+        <button className="new-sess" type="button" onClick={newSession}>
+          <span className="plus" aria-hidden="true" />
+          新会话
+          <kbd>{mac ? "⌘N" : "Ctrl N"}</kbd>
+        </button>
         <div className="nmenu">
           {MENU.map((m) => (
             <Link
@@ -89,11 +95,6 @@ export function Shell() {
           <div className="nsess-h">
             <span>学习会话</span>
           </div>
-          <button className="new-sess" type="button" onClick={newSession}>
-            <span className="plus" aria-hidden="true" />
-            新会话
-            <kbd>{mac ? "⌘N" : "Ctrl N"}</kbd>
-          </button>
           <input
             className="input search"
             placeholder="搜索会话"

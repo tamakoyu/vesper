@@ -37,6 +37,19 @@ describe("SecretCredentialStore", () => {
 });
 
 describe("ModelService", () => {
+  it("保存的登录读不出来（钥匙串不让读）：照样列出提供商，原因单独报出来", async () => {
+    const secrets = new MemorySecretStore();
+    secrets.get = async () => {
+      throw new Error("钥匙串不让读");
+    };
+    const svc = new ModelService({ secrets });
+    const list = await svc.listProviders();
+    expect(list.length).toBeGreaterThan(0);
+    expect(list.some((p) => p.id !== FAUX_PROVIDER && p.configured)).toBe(false);
+    expect(await svc.secretsError()).toBe("钥匙串不让读");
+    expect(await new ModelService({ secrets: new MemorySecretStore() }).secretsError()).toBeNull();
+  });
+
   it("列出内置提供商；填了 Key 之后显示已配置", async () => {
     const svc = new ModelService({ secrets: new MemorySecretStore() });
     const before = await svc.listProviders();

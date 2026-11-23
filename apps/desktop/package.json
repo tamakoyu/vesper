@@ -11,7 +11,8 @@
     "build": "pnpm --filter @vesper/web build && node build.mjs",
     "start": "pnpm build && electron .",
     "dist:mac": "pnpm build && electron-builder --mac --publish never",
-    "dist:win": "pnpm build && electron-builder --win --publish never"
+    "dist:win": "pnpm build && electron-builder --win --publish never",
+    "icon": "electron scripts/render-icon.mjs"
   },
   "dependencies": {},
   "devDependencies": {
