@@ -306,7 +306,15 @@ describe("提示词", () => {
         id: "p",
         title: "二重积分",
         nodes: [
-          { id: "n1", label: "极坐标", detail: null, status: "done", pointIds: [], after: [] },
+          {
+            id: "n1",
+            label: "极坐标",
+            detail: null,
+            status: "done",
+            pointIds: [],
+            after: [],
+            messageId: null,
+          },
         ],
       },
     });

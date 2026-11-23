@@ -2,6 +2,7 @@ import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-route
 import type { SessionSummary } from "@vesper/server";
 import { applyAppearance } from "@vesper/ui";
 import { useEffect, useMemo, useState } from "react";
+import { Toasts } from "./motion.tsx";
 import { useAppearance, useSessions } from "./queries.ts";
 
 const MENU = [
@@ -142,6 +143,7 @@ export function Shell() {
       <main className="main">
         <Outlet />
       </main>
+      <Toasts />
     </div>
   );
 }

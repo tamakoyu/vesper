@@ -1,0 +1,271 @@
+/**
+ * 会话页的数据整理（纯函数，方便测试）：
+ * - 读出来的会话（GET /api/sessions/:id）→ 按顺序排好的时间线：用户气泡、AI 回复、工具调用、阶段切换、控件
+ * - 流式推来的事件（session.event / chat.event）→ 同样的时间线，接在后面
+ *
+ * 只从 @vesper/agent 引类型：它的运行时代码要连数据库，不能打进前端。
+ */
+import type {
+  Phase,
+  PlanView,
+  SessionEvent,
+  SessionMessageView,
+  SessionView,
+  WidgetView,
+} from "@vesper/agent";
+import type { AnswerResult } from "@vesper/core";
+
+export type { Phase, PlanView, SessionEvent, SessionView, WidgetView };
+
+export const PHASE_NAMES: Record<Phase, string> = {
+  diagnose: "测底",
+  plan: "计划",
+  teach: "讲解",
+  practice: "练习",
+  review: "讲题",
+  settle: "结算",
+};
+/** 阶段条上的主线（讲题是岔出去的，单独放在右边） */
+export const MAIN_PHASES: Phase[] = ["diagnose", "plan", "teach", "practice", "settle"];
+
+/** 这些工具的效果界面上直接看得到（阶段分隔线、控件本身、控件里的判分），不再单独列一行 */
+const QUIET_TOOLS = new Set(["set_phase", "ask_question", "ask_confirm", "grade_answer"]);
+
+export type Item =
+  | { k: "user"; key: string; mid: string; text: string }
+  | { k: "ai"; key: string; mid: string; text: string; phase: Phase | null }
+  | {
+      k: "tool";
+      key: string;
+      mid: string;
+      id: string;
+      name: string;
+      summary: string;
+      status: "running" | "done" | "error";
+      input?: unknown;
+      output?: string;
+    }
+  | { k: "phase"; key: string; mid: string; phase: Phase; reason: string }
+  | { k: "widget"; key: string; mid: string; widgetId: string };
+
+const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v));
+
+/** 会话里最后一条消息的序号；没有消息是 -1 */
+export const lastSeq = (view: SessionView | undefined) =>
+  view?.messages.reduce((a, m) => Math.max(a, m.seq), -1) ?? -1;
+
+/**
+ * 读出来的会话 → 时间线。`maxSeq` 以后的消息不要（这一回合还在流式输出时，那部分用流式事件显示，避免重复）。
+ * 控件挂在出它的那条助手消息后面。作答（answer）不显示成气泡，结果在控件里看。
+ */
+export function buildTimeline(view: SessionView, maxSeq = Number.POSITIVE_INFINITY): Item[] {
+  const results = new Map<string, { output: string; isError: boolean }>();
+  for (const m of view.messages)
+    if (m.role === "tool")
+      for (const p of m.parts)
+        if (p.type === "tool_result")
+          results.set(p.id, { output: str(p.output), isError: !!p.isError });
+  const byMsg = new Map<string, WidgetView[]>();
+  for (const w of [...view.widgets].sort((a, b) => (a.id < b.id ? -1 : 1)))
+    byMsg.set(w.messageId, [...(byMsg.get(w.messageId) ?? []), w]);
+
+  const out: Item[] = [];
+  for (const m of view.messages) {
+    if (m.seq > maxSeq) continue;
+    if (m.role === "user") {
+      const text = m.parts
+        .flatMap((p) => (p.type === "text" ? [p.text] : []))
+        .join("\n\n")
+        .trim();
+      if (text) out.push({ k: "user", key: m.id, mid: m.id, text });
+    } else if (m.role === "assistant") out.push(...assistantItems(m, results));
+    for (const w of byMsg.get(m.id) ?? [])
+      out.push({ k: "widget", key: `w:${w.id}`, mid: m.id, widgetId: w.id });
+  }
+  return out;
+}
+
+function assistantItems(
+  m: SessionMessageView,
+  results: Map<string, { output: string; isError: boolean }>,
+): Item[] {
+  const out: Item[] = [];
+  m.parts.forEach((p, i) => {
+    if (p.type === "text" && p.text.trim())
+      out.push({ k: "ai", key: `${m.id}:${i}`, mid: m.id, text: p.text, phase: m.phase });
+    else if (p.type === "tool_call") {
+      const input = (p.input ?? {}) as Record<string, unknown>;
+      if (p.name === "set_phase") {
+        const r = results.get(p.id);
+        if (r?.isError) return;
+        out.push({
+          k: "phase",
+          key: `${m.id}:${i}`,
+          mid: m.id,
+          phase: input.phase as Phase,
+          reason: str(input.reason),
+        });
+        return;
+      }
+      if (QUIET_TOOLS.has(p.name)) return;
+      const r = results.get(p.id);
+      out.push({
+        k: "tool",
+        key: `${m.id}:${i}`,
+        mid: m.id,
+        id: p.id,
+        name: p.name,
+        summary: p.summary || p.name,
+        status: r ? (r.isError ? "error" : "done") : "done",
+        input: p.input,
+        ...(r ? { output: r.output } : {}),
+      });
+    }
+  });
+  return out;
+}
+
+/* ───────── 流式的这一回合 ───────── */
+
+export interface Live {
+  requestId: string;
+  /** 新会话在服务端建好之前是 undefined */
+  sessionId: string | undefined;
+  /** 这一回合开始时已有的最后一条消息：读出来的会话只显示到这里，后面的用流式事件显示 */
+  baseSeq: number;
+  /** 学生这次发的话（控件作答时没有，作答显示在控件里） */
+  user?: string;
+  items: Item[];
+  /** 这一回合里推来的控件（新出的，或者刚作答 / 判过分的），比读出来的新 */
+  widgets: Record<string, WidgetView>;
+  phase?: Phase;
+  plan?: PlanView;
+  /** 模型在想（还没开始出字） */
+  thinking: boolean;
+  error?: string;
+  done: boolean;
+}
+
+export function startLive(
+  requestId: string,
+  sessionId: string | undefined,
+  baseSeq: number,
+  user?: string,
+): Live {
+  return {
+    requestId,
+    sessionId,
+    baseSeq,
+    ...(user ? { user } : {}),
+    items: [],
+    widgets: {},
+    thinking: false,
+    done: false,
+  };
+}
+
+let seq = 0;
+const key = (p: string) => `live:${p}:${++seq}`;
+
+/** 一个流式事件 → 新的 live。`phase` 是这一回合之前的阶段（AI 回复上标「夕星 · 讲解」用）。 */
+export function applyEvent(live: Live, ev: SessionEvent, phase: Phase | null): Live {
+  const cur = live.phase ?? phase;
+  switch (ev.type) {
+    case "text": {
+      const items = [...live.items];
+      const last = items[items.length - 1];
+      if (last?.k === "ai") items[items.length - 1] = { ...last, text: last.text + ev.delta };
+      else items.push({ k: "ai", key: key("ai"), mid: "", text: ev.delta, phase: cur });
+      return { ...live, items, thinking: false };
+    }
+    case "thinking":
+      return live.thinking ? live : { ...live, thinking: true };
+    case "tool": {
+      if (QUIET_TOOLS.has(ev.name)) return live;
+      const at = live.items.findIndex((x) => x.k === "tool" && x.id === ev.id);
+      if (at >= 0) {
+        const items = [...live.items];
+        items[at] = { ...(items[at] as Extract<Item, { k: "tool" }>), status: ev.status };
+        return { ...live, items };
+      }
+      return {
+        ...live,
+        thinking: false,
+        items: [
+          ...live.items,
+          {
+            k: "tool",
+            key: key("tool"),
+            mid: "",
+            id: ev.id,
+            name: ev.name,
+            summary: ev.summary,
+            status: ev.status,
+          },
+        ],
+      };
+    }
+    case "widget": {
+      const widgets = { ...live.widgets, [ev.widget.id]: ev.widget };
+      // 新出的控件（还没人答过）接在时间线后面；已有控件的更新（作答、判分）只改它的状态
+      const fresh =
+        ev.widget.status === "open" &&
+        !ev.widget.state &&
+        !live.items.some((x) => x.k === "widget" && x.widgetId === ev.widget.id);
+      return {
+        ...live,
+        widgets,
+        items: fresh
+          ? [
+              ...live.items,
+              { k: "widget", key: key("w"), mid: ev.widget.messageId, widgetId: ev.widget.id },
+            ]
+          : live.items,
+      };
+    }
+    case "phase":
+      return {
+        ...live,
+        phase: ev.phase,
+        items: [
+          ...live.items,
+          { k: "phase", key: key("phase"), mid: "", phase: ev.phase, reason: ev.reason },
+        ],
+      };
+    case "plan":
+      return { ...live, plan: ev.plan };
+    case "done":
+      return { ...live, done: true, thinking: false };
+    case "error":
+      return { ...live, error: ev.message, thinking: false };
+    default:
+      return live;
+  }
+}
+
+/** 走过的阶段：阶段条上标成「已过」 */
+export function visitedPhases(items: Item[]): Set<Phase> {
+  return new Set(items.flatMap((x) => (x.k === "phase" ? [x.phase] : [])));
+}
+
+/* ───────── 判分的文字 ───────── */
+
+export const RESULT_TEXT: Record<
+  AnswerResult,
+  { mark: string; name: string; tone: "ok" | "half" | "bad" }
+> = {
+  correct: { mark: "✓", name: "对", tone: "ok" },
+  hinted: { mark: "✓", name: "提示后做对", tone: "half" },
+  partial: { mark: "½", name: "部分对", tone: "half" },
+  careless: { mark: "✗", name: "粗心错", tone: "bad" },
+  wrong: { mark: "✗", name: "错", tone: "bad" },
+};
+/** 纠正时给的三个选项（docs/motion.md「纠正」） */
+export const CORRECT_TO: AnswerResult[] = ["correct", "partial", "wrong"];
+
+/** 「4 / 10」这类得分；没有分数时返回空字符串 */
+export function scoreText(score?: number | null, max?: number | null) {
+  if (score == null) return "";
+  const n = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
+  return max != null ? `${n(score)} / ${n(max)}` : n(score);
+}

@@ -63,6 +63,8 @@ export interface PlanView {
     status: "todo" | "doing" | "done" | "weak";
     pointIds: string[];
     after: string[];
+    /** 最近一次改这个节点状态的助手消息（点节点跳到会话里对应的位置） */
+    messageId: string | null;
   }[];
 }
 

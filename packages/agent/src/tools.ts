@@ -712,6 +712,7 @@ export async function loadPlan(database: Database, sessionId: string): Promise<P
       status: n.status,
       pointIds: n.pointIds ?? [],
       after: edges.filter((e) => e.toId === n.id).map((e) => strip(e.fromId)),
+      messageId: n.messageId,
     })),
   };
 }

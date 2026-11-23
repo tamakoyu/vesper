@@ -52,11 +52,17 @@ export interface RunOptions {
   signal?: AbortSignal;
 }
 
+type ViewPart = Exclude<MessagePart, { type: "provider_message" | "tool_call" }>;
+
 export interface SessionMessageView {
   id: string;
   seq: number;
   role: "user" | "assistant" | "tool" | "system";
-  parts: Exclude<MessagePart, { type: "provider_message" }>[];
+  /** 工具调用多带一行给界面看的说明（和流式推的 tool 事件里的 summary 一样） */
+  parts: (
+    | ViewPart
+    | { type: "tool_call"; id: string; name: string; input: unknown; summary: string }
+  )[];
   phase: Phase | null;
   createdAt: number;
 }
@@ -173,8 +179,22 @@ export class SessionEngine {
         id: r.id,
         seq: r.seq,
         role: r.role,
-        parts: r.parts.filter(
-          (p): p is SessionMessageView["parts"][number] => p.type !== "provider_message",
+        parts: r.parts.flatMap((p): SessionMessageView["parts"] =>
+          p.type === "provider_message"
+            ? []
+            : p.type === "tool_call"
+              ? [
+                  {
+                    ...p,
+                    summary: this.summary({
+                      type: "toolCall",
+                      id: p.id,
+                      name: p.name,
+                      arguments: (p.input ?? {}) as ToolCall["arguments"],
+                    }),
+                  },
+                ]
+              : [p],
         ),
         phase: r.phase,
         createdAt: r.createdAt.getTime(),
