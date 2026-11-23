@@ -37,9 +37,17 @@ export class SafeSecretFile {
     return this.serial(async () => {
       const enc = this.read()[key];
       if (!enc) return undefined;
-      const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(
-        Buffer.from(enc, "base64"),
-      );
+      let decrypted: { result: string; shouldReEncrypt: boolean };
+      try {
+        decrypted = await safeStorage.decryptStringAsync(Buffer.from(enc, "base64"));
+      } catch (err) {
+        // 常见原因：夕星重新打包后签名变了，钥匙串里的「夕星 Safe Storage」还只认旧版本
+        throw new Error(
+          `系统钥匙串没有允许夕星读取保存的登录（${(err as Error).message}）。重新打开夕星，在钥匙串弹窗里输入开机密码并点「始终允许」`,
+          { cause: err },
+        );
+      }
+      const { result, shouldReEncrypt } = decrypted;
       // 系统换了密钥时按新密钥重新加密存一遍
       if (shouldReEncrypt) {
         const data = this.read();

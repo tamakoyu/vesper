@@ -110,8 +110,20 @@ export class ModelService {
     this.models = models;
   }
 
+  /** 保存的登录读不出来时（比如系统钥匙串不让读）返回原因，读得出来返回 null。 */
+  async secretsError(): Promise<string | null> {
+    try {
+      await this.credentials.list();
+      return null;
+    } catch (err) {
+      return (err as Error).message;
+    }
+  }
+
   async listProviders(): Promise<ProviderInfo[]> {
-    const stored = new Map((await this.credentials.list()).map((c) => [c.providerId, c.type]));
+    // 读不出保存的登录时照样列出提供商（都当作没登录），原因由 secretsError() 单独报给界面
+    const list = await this.credentials.list().catch(() => []);
+    const stored = new Map(list.map((c) => [c.providerId, c.type]));
     return this.models.getProviders().map((p) => {
       const methods: ProviderInfo["methods"] = [];
       if (p.auth?.oauth && p.id === "openai") methods.push("chatgpt");
