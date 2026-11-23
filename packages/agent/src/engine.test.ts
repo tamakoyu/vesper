@@ -2,7 +2,8 @@
  * 会话引擎的端到端测试：用 pi-ai 的假模型按剧本回复（不联网、不花钱），走一遍
  * 测底出题 → 答错自动记录 → 补错因讲解 → 画计划图 → 自编填空题 → 模型判分 → 学生纠正。
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   fauxAssistantMessage,
@@ -22,9 +23,10 @@ import {
 import { MemorySecretStore, ModelService } from "@vesper/models";
 import { afterEach, describe, expect, it } from "vitest";
 import { SessionEngine } from "./engine.ts";
+import { saveImage } from "./files.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import { PROMPTS } from "./prompts.gen.ts";
-import type { SessionEvent } from "./types.ts";
+import type { SessionEvent, WidgetView } from "./types.ts";
 
 let d: Database;
 let open = false;
@@ -33,7 +35,7 @@ afterEach(() => {
   open = false;
 });
 
-async function setup() {
+async function setup(filesDir?: string) {
   d = openDatabase(":memory:");
   open = true;
   migrate(d.sqlite);
@@ -65,7 +67,13 @@ async function setup() {
     })
     .run();
   let t = Date.parse("2026-11-23T02:00:00Z");
-  const engine = new SessionEngine({ database: d, models, settings, now: () => (t += 1000) });
+  const engine = new SessionEngine({
+    database: d,
+    models,
+    settings,
+    now: () => (t += 1000),
+    ...(filesDir ? { filesDir } : {}),
+  });
   return { engine, models };
 }
 
@@ -375,6 +383,208 @@ describe("学习会话引擎（假模型）", () => {
     expect(main4?.branches[0]?.mergedAt).toBeNull();
     await expect(engine.unmergeBranch(messageId)).rejects.toThrow("不是并入的支线结论");
     await expect(engine.mergeBranch(mainId)).rejects.toThrow("这不是支线");
+  });
+  it("讲题：发卷子照片 → 模型看图判卷出批改表 → 逐题记分 → 讲这道 → 纠正一行 → 解答题拍照作答", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vesper-review-"));
+    try {
+      const { engine, models } = await setup(dir);
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "base64",
+      );
+      const photo = saveImage(dir, png, "image/png");
+
+      // 图片引用不对：直接报错，不调用模型
+      expect(
+        await drain(
+          engine.send({
+            text: "批一下",
+            images: [{ path: "uploads/nope.png", mime: "image/png" }],
+          }),
+        ),
+      ).toEqual([{ type: "error", message: "图片找不到了，重新选一次" }]);
+
+      // ① 发照片（不打字也行）：模型收到的用户消息里带着图片
+      models.scriptFaux([
+        (context) => {
+          const user = context.messages.find((m) => m.role === "user");
+          expect(Array.isArray(user?.content)).toBe(true);
+          const img = (
+            (user?.content ?? []) as { type: string; data?: string; mimeType?: string }[]
+          ).find((c) => c.type === "image");
+          expect(img).toMatchObject({ mimeType: "image/png", data: png.toString("base64") });
+          return fauxAssistantMessage(
+            [
+              fauxToolCall("set_phase", { phase: "review", reason: "收到卷子照片" }),
+              fauxToolCall("log_paper", {
+                title: "模拟卷 · 选择填空",
+                subject: "数学",
+                rows: [
+                  {
+                    no: "1",
+                    type: "单选",
+                    stem: "等价无穷小",
+                    point: "等价无穷小",
+                    answer: "C",
+                    correct: "C",
+                    result: "correct",
+                    maxScore: 5,
+                    score: 5,
+                    difficulty: 2,
+                  },
+                  {
+                    no: "2",
+                    type: "单选",
+                    stem: "间断点",
+                    point: "间断点类型",
+                    answer: "A",
+                    correct: "B",
+                    result: "wrong",
+                    maxScore: 5,
+                    score: 0,
+                    note: "跳跃间断点当成了可去",
+                    errorType: "概念不清",
+                    diagnosis: "没比较左右极限",
+                    difficulty: 2,
+                  },
+                  {
+                    no: "12",
+                    type: "填空",
+                    stem: "微分方程通解",
+                    point: "一阶线性微分方程",
+                    answer: "y=e^x",
+                    correct: "y=Ce^x",
+                    result: "partial",
+                    maxScore: 5,
+                    score: 2.5,
+                    note: "少了常数",
+                    difficulty: 3,
+                  },
+                ],
+              }),
+            ],
+            { stopReason: "toolUse" },
+          );
+        },
+        (context) => {
+          const last = context.messages.at(-1);
+          expect(JSON.stringify(last)).toContain("批改表已给学生");
+          return fauxAssistantMessage([
+            fauxText("判完了，错了第 2 题，第 12 题少了常数。从第 2 题讲起？"),
+          ]);
+        },
+      ]);
+      const ev1 = await drain(engine.send({ text: "", images: [photo] }));
+      expect(ev1.at(-1)?.type).toBe("done");
+      const sid = (ev1[0] as { sessionId: string }).sessionId;
+      const grading = (ev1.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
+      expect(grading.kind).toBe("grading");
+      expect(grading.payload.rows?.map((r) => r.no)).toEqual(["1", "2", "12"]);
+      expect(grading.state?.rows?.map((r) => r.result)).toEqual(["correct", "wrong", "partial"]);
+      const view = await engine.getSession(sid);
+      expect(view?.title).toBe("讲题 · 1 张照片");
+      expect(view?.phase).toBe("review");
+      expect(view?.messages[0]?.parts).toEqual([
+        { type: "image", path: photo.path, mime: "image/png" },
+      ]);
+      // 逐题记了作答；错的那道带着错因进了错题本
+      expect(one("SELECT count(*) AS n FROM answer_events WHERE session_id = ?", sid).n).toBe(3);
+      const q2 = grading.payload.rows?.[1]?.questionId as string;
+      expect(
+        one("SELECT error_type, diagnosis, archived FROM mistakes WHERE question_id = ?", q2),
+      ).toEqual({
+        error_type: "概念不清",
+        diagnosis: "没比较左右极限",
+        archived: 0,
+      });
+      expect(one("SELECT number, paper FROM questions WHERE id = ?", q2)).toEqual({
+        number: "2",
+        paper: "模拟卷 · 选择填空",
+      });
+
+      // ② 点「讲这道」：这一行标成讲过，模型收到只讲这一道的请求；批改表不算「没作答的控件」
+      models.scriptFaux([
+        (context) => {
+          const last = context.messages.at(-1);
+          expect(JSON.stringify(last)).toContain("【讲题】请讲批改表里的第 2 题");
+          expect(getCurrentSystemPrompt(context.messages)).not.toContain("控件学生没作答");
+          return fauxAssistantMessage([fauxText("第 2 题：先看左右极限……")]);
+        },
+      ]);
+      const ev2 = await drain(engine.answer(grading.id, { choice: ["2"] }));
+      expect(ev2.at(-1)?.type).toBe("done");
+      const after = (ev2.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
+      expect(after.state?.rows?.map((r) => !!r.explained)).toEqual([false, true, false]);
+      expect(after.status).toBe("open");
+
+      // ③ 纠正第 2 题为对：作答事件改了，错题归档；没这道题报错
+      const fixed = await engine.correct(grading.id, "correct", "2");
+      expect(fixed.state?.rows?.[1]).toMatchObject({
+        result: "correct",
+        corrected: true,
+        score: 5,
+        explained: true,
+      });
+      // 第 12 题：部分对 → 对 → 改回部分对，得分回到 AI 原来给的 2.5，不再算「已纠正」
+      await engine.correct(grading.id, "correct", "12");
+      const back = await engine.correct(grading.id, "partial", "12");
+      expect(back.state?.rows?.[2]).toMatchObject({
+        result: "partial",
+        score: 2.5,
+        corrected: false,
+      });
+      expect(one("SELECT archived FROM mistakes WHERE question_id = ?", q2).archived).toBe(1);
+      const evId = after.state?.rows?.[1]?.eventId as string;
+      expect(one("SELECT result FROM answer_events WHERE id = ?", evId).result).toBe("correct");
+      await expect(engine.correct(grading.id, "wrong", "99")).rejects.toThrow("没有第 99 题");
+
+      // ④ 解答题拍照作答：不打字只交照片，模型看图后判分，作答记录带上照片路径
+      models.scriptFaux([
+        fauxAssistantMessage(
+          [
+            fauxToolCall("ask_question", {
+              type: "解答",
+              subject: "数学",
+              stem: "求通解",
+              answer: "y=Ce^x",
+              difficulty: 3,
+            }),
+          ],
+          { stopReason: "toolUse" },
+        ),
+      ]);
+      const ev3 = await drain(engine.send({ sessionId: sid, text: "再来一道" }));
+      const essay = (ev3.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
+      models.scriptFaux([
+        (context) => {
+          const last = context.messages.at(-1);
+          expect(JSON.stringify(last)).toContain("附了 1 张手写 / 照片");
+          expect(JSON.stringify(last)).toContain('"type":"image"');
+          return fauxAssistantMessage(
+            [
+              fauxToolCall("grade_answer", {
+                widgetId: essay.id,
+                result: "correct",
+                feedback: "对",
+              }),
+            ],
+            { stopReason: "toolUse" },
+          );
+        },
+        fauxAssistantMessage([fauxText("对。")]),
+      ]);
+      const ev4 = await drain(engine.answer(essay.id, { images: [photo] }));
+      expect(ev4.at(-1)?.type).toBe("done");
+      const graded = (ev4.filter((e) => e.type === "widget").at(-1) as { widget: WidgetView })
+        .widget;
+      expect(graded.state).toMatchObject({ result: "correct", images: [photo] });
+      expect(
+        one("SELECT photo_path FROM answer_events WHERE id = ?", graded.eventId as string)
+          .photo_path,
+      ).toBe(photo.path);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

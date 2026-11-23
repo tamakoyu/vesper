@@ -1,8 +1,8 @@
-import { existsSync } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { join } from "node:path";
 import fastifyStatic from "@fastify/static";
 import fastifyWebsocket from "@fastify/websocket";
-import { SessionEngine } from "@vesper/agent";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, resolveFile, SessionEngine, saveImage } from "@vesper/agent";
 import { ANSWER_RESULTS, type AnswerResult, normalizeAppearance } from "@vesper/core";
 import { type Database, SettingsRepo } from "@vesper/db";
 import {
@@ -29,6 +29,8 @@ export interface AppOptions {
   openExternal?: (url: string) => void;
   /** 开发模式：带上不联网的假模型 */
   dev?: boolean;
+  /** 数据目录下的 files/：学生发来的图片存这里（不传就不能发图片） */
+  filesDir?: string;
   logger?: boolean;
 }
 
@@ -48,7 +50,12 @@ export async function createApp(opts: AppOptions): Promise<App> {
     withFaux: opts.dev ?? false,
   });
   const chat = new ChatService(opts.database);
-  const engine = new SessionEngine({ database: opts.database, models, settings });
+  const engine = new SessionEngine({
+    database: opts.database,
+    models,
+    settings,
+    ...(opts.filesDir ? { filesDir: opts.filesDir } : {}),
+  });
   const hub = new Hub();
 
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 2 * 1024 * 1024 });
@@ -242,18 +249,53 @@ export async function createApp(opts: AppOptions): Promise<App> {
     return view ?? reply.code(404).send({ error: "会话不存在" });
   });
   // 纠正判分：AI 判错了，学生改成自己认为对的结果（作答记录和错题本跟着改，拾星重算）
-  app.post<{ Params: { id: string }; Body: { result?: string } }>(
+  app.post<{ Params: { id: string }; Body: { result?: string; row?: string } }>(
     "/api/widgets/:id/correct",
     async (req, reply) => {
       const result = req.body?.result as AnswerResult;
       if (!ANSWER_RESULTS.includes(result)) return reply.code(400).send({ error: "结果不对" });
       try {
-        return await engine.correct(req.params.id, result);
+        return await engine.correct(
+          req.params.id,
+          result,
+          typeof req.body?.row === "string" ? req.body.row : undefined,
+        );
       } catch (err) {
         return reply.code(400).send({ error: (err as Error).message });
       }
     },
   );
+  // 图片：上传原始字节（Content-Type 是图片类型），返回存放路径；会话里发消息、作答时带上这个路径
+  app.addContentTypeParser(
+    /^image\//,
+    { parseAs: "buffer", bodyLimit: MAX_IMAGE_BYTES },
+    (_req, body, done) => done(null, body),
+  );
+  app.post("/api/files", { bodyLimit: MAX_IMAGE_BYTES }, async (req, reply) => {
+    if (!opts.filesDir) return reply.code(400).send({ error: "没有配置文件目录" });
+    const mime =
+      String(req.headers["content-type"] ?? "")
+        .split(";")[0]
+        ?.trim() ?? "";
+    if (!Buffer.isBuffer(req.body)) return reply.code(400).send({ error: "不是图片" });
+    try {
+      return saveImage(opts.filesDir, req.body, mime);
+    } catch (err) {
+      return reply.code(400).send({ error: (err as Error).message });
+    }
+  });
+  app.get<{ Params: { "*": string } }>("/api/files/*", async (req, reply) => {
+    const rel = req.params["*"];
+    const full = opts.filesDir ? resolveFile(opts.filesDir, rel) : null;
+    const ext = rel.split(".").pop() ?? "";
+    const mime = Object.entries(IMAGE_TYPES).find(([, e]) => e === ext)?.[0];
+    if (!full || !mime || !existsSync(full)) return reply.code(404).send({ error: "找不到" });
+    return reply
+      .header("content-type", mime)
+      .header("cache-control", "private, max-age=31536000, immutable")
+      .send(createReadStream(full));
+  });
+
   // 划词追问：把支线的结论并入主线（插一条引用消息，不触发回复）；撤销时删掉那条
   app.post<{ Params: { id: string } }>("/api/sessions/:id/merge", async (req, reply) => {
     try {
@@ -302,8 +344,9 @@ export async function createApp(opts: AppOptions): Promise<App> {
           ? engine.send(
               {
                 sessionId: msg.sessionId,
-                text: msg.text,
+                text: msg.text ?? "",
                 ...(msg.branch && !msg.sessionId ? { branch: msg.branch } : {}),
+                ...(msg.images ? { images: msg.images } : {}),
               },
               { signal: abort.signal },
             )
@@ -312,6 +355,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
               {
                 ...(msg.choice ? { choice: msg.choice } : {}),
                 ...(msg.text ? { text: msg.text } : {}),
+                ...(msg.images ? { images: msg.images } : {}),
               },
               { signal: abort.signal },
             );

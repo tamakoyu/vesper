@@ -2,6 +2,7 @@ import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-route
 import type { SessionSummary } from "@vesper/server";
 import { applyAppearance } from "@vesper/ui";
 import { useEffect, useMemo, useState } from "react";
+import { Lightbox } from "./lightbox.tsx";
 import { Toasts } from "./motion.tsx";
 import { useAppearance, useSessions } from "./queries.ts";
 
@@ -144,6 +145,7 @@ export function Shell() {
         <Outlet />
       </main>
       <Toasts />
+      <Lightbox />
     </div>
   );
 }

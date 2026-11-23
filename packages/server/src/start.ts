@@ -18,7 +18,7 @@ export async function startServer(opts: StartOptions) {
   mkdirSync(join(opts.dataDir, "files"), { recursive: true });
   const database = openDatabase(join(opts.dataDir, "vesper.db"));
   const applied = migrate(database.sqlite);
-  const { fastify } = await createApp({ ...opts, database });
+  const { fastify } = await createApp({ ...opts, database, filesDir: join(opts.dataDir, "files") });
   await fastify.listen({ port: opts.port ?? 0, host: opts.host ?? "127.0.0.1" });
   const addr = fastify.server.address();
   const port = typeof addr === "object" && addr ? addr.port : (opts.port ?? 0);

@@ -39,6 +39,8 @@ export async function createWidget(
     kind: WidgetKind;
     questionId: string | null;
     payload: WidgetPayload;
+    /** 建的时候就有的状态（批改表：每一行已经判好、记好） */
+    state?: WidgetState | null;
   },
   now = Date.now(),
 ): Promise<WidgetView> {
@@ -52,7 +54,7 @@ export async function createWidget(
       kind: w.kind,
       questionId: w.questionId,
       payload: w.payload,
-      state: null,
+      state: w.state ?? null,
       status: "open",
       eventId: null,
       createdAt: new Date(now),
@@ -65,7 +67,7 @@ export async function createWidget(
     messageId: w.messageId,
     questionId: w.questionId,
     payload: w.payload,
-    state: null,
+    state: w.state ?? null,
     status: "open",
     eventId: null,
   };
@@ -128,9 +130,9 @@ async function questionInfo(database: Database, questionId: string) {
 }
 
 /** 记一条作答；答错或粗心错同时进错题本。返回作答事件 id。 */
-async function record(
+export async function record(
   database: Database,
-  w: WidgetView,
+  w: { questionId: string | null; messageId: string },
   sessionId: string,
   r: {
     result: AnswerResult;
@@ -141,6 +143,9 @@ async function record(
     maxScore?: number | null;
     feedback?: string;
     difficulty: number | null;
+    photoPath?: string | null;
+    /** 进错题本时一起写上的错因（批改表） */
+    mistake?: { errorType?: string | null; diagnosis?: string | null; topic?: string | null };
   },
 ) {
   const questionId = w.questionId as string;
@@ -157,6 +162,7 @@ async function record(
     sessionId,
     messageId: w.messageId,
     difficulty: r.difficulty,
+    photoPath: r.photoPath ?? null,
     sourceLabel: "学习会话",
   });
   if (r.result === "wrong" || r.result === "careless")
@@ -166,14 +172,19 @@ async function record(
       learnerAnswer: r.choice ?? r.text ?? null,
       source: "学习会话",
       at: r.at,
+      ...(r.mistake?.errorType ? { errorType: r.mistake.errorType } : {}),
+      ...(r.mistake?.diagnosis ? { diagnosis: r.mistake.diagnosis } : {}),
+      ...(r.mistake?.topic ? { topic: r.mistake.topic } : {}),
     });
   return eventId;
 }
 
 export interface WidgetAnswer {
-  /** 选择 / 多选选的选项，确认问题选的那一项 */
+  /** 选择 / 多选选的选项，确认问题选的那一项；批改表「讲这道」是题号 */
   choice?: string[];
   text?: string;
+  /** 解答题手写 / 拍照的图片（已经上传、检查过） */
+  images?: { path: string; mime: string }[];
 }
 
 /**
@@ -196,6 +207,21 @@ export async function answerWidget(
       .where(eq(widgets.id, widgetId))
       .get()
   )?.s as string;
+
+  if (w.kind === "grading") {
+    const no = answer.choice?.[0] ?? "";
+    const rows = w.payload.rows ?? [];
+    const i = rows.findIndex((r) => r.no === no);
+    const row = rows[i];
+    const st = w.state?.rows?.[i];
+    if (!row || !st) throw new Error(`批改表里没有第 ${no} 题`);
+    const next = (w.state?.rows ?? []).map((r, k) => (k === i ? { ...r, explained: true } : r));
+    const widget = await saveState(database, w, { ...w.state, rows: next });
+    return {
+      widget,
+      note: `【讲题】请讲批改表里的第 ${row.no} 题（考点：${row.point}；学生答：${row.answer || "空"}；正确答案：${row.correct}；判为：${RESULT_NAME[st.result]}${row.note ? `；${row.note}` : ""}）。只讲这一道。`,
+    };
+  }
 
   if (w.kind === "confirm") {
     const pick = answer.choice?.[0] ?? answer.text ?? "";
@@ -237,9 +263,10 @@ export async function answerWidget(
     };
   }
 
-  // 填空 / 解答
+  // 填空 / 解答（解答题可以只交手写 / 照片）
   const text = (answer.text ?? "").trim();
-  if (!text) throw new Error("还没写答案");
+  const images = w.kind === "essay" ? (answer.images ?? []) : [];
+  if (!text && !images.length) throw new Error("还没写答案");
   if (w.kind === "blank" && q.answer && normBlank(text) === normBlank(q.answer)) {
     const eventId = await record(database, w, session, {
       result: "correct",
@@ -258,12 +285,15 @@ export async function answerWidget(
   const widget = await saveState(
     database,
     w,
-    { text, pending: true },
+    { text, ...(images.length ? { images } : {}), pending: true },
     { status: "answered", at: now },
   );
+  const pics = images.length
+    ? `\n\n（附了 ${images.length} 张手写 / 照片，在这条消息的图片里，先看图认出过程再判）`
+    : "";
   return {
     widget,
-    note: `【作答】${w.kind === "blank" ? "填空题" : "解答题"}（控件 ${w.id}）：\n${text}\n\n请先调用 grade_answer 判分，再讲评。`,
+    note: `【作答】${w.kind === "blank" ? "填空题" : "解答题"}（控件 ${w.id}）：\n${text || "（没打字）"}${pics}\n\n请先调用 grade_answer 判分，再讲评。`,
   };
 }
 
@@ -289,6 +319,7 @@ export async function gradeWidget(
     result: g.result,
     at: now,
     text: w.state.text ?? "",
+    photoPath: w.state.images?.[0]?.path ?? null,
     score: g.score ?? null,
     maxScore: g.maxScore ?? null,
     feedback: g.feedback,
@@ -309,37 +340,35 @@ export async function gradeWidget(
   );
 }
 
-/**
- * 学生纠正判分：改作答事件的结果；改成错的进错题本，改成对的把这道题从错题本里归档。
- * 返回更新后的控件和交给模型的一句话。拾星由作答事件重算，不用另外处理。
- */
-export async function correctWidget(
+const RESULT_NAME: Record<AnswerResult, string> = {
+  correct: "对",
+  hinted: "提示后做对",
+  partial: "部分对",
+  careless: "粗心错",
+  wrong: "错",
+};
+
+/** 改一条作答事件的结果：改成错的进错题本，改成对的把这道题从错题本里归档。拾星由作答事件重算。 */
+async function correctEvent(
   database: Database,
-  widgetId: string,
-  result: AnswerResult,
-  now = Date.now(),
+  e: { eventId: string; questionId: string; result: AnswerResult },
+  now: number,
 ) {
-  const w = await getWidget(database, widgetId);
-  if (!w) throw new Error("找不到这个控件");
-  if (!w.eventId || !w.state?.result) throw new Error("这道题还没判，不用纠正");
-  const before = w.state.result;
-  if (before === result) return { widget: w, note: null };
   await database.db
     .update(answerEvents)
-    .set({ result })
-    .where(eq(answerEvents.id, w.eventId))
+    .set({ result: e.result })
+    .where(eq(answerEvents.id, e.eventId))
     .run();
-  const qid = w.questionId as string;
-  const bad = result === "wrong" || result === "careless";
+  const bad = e.result === "wrong" || e.result === "careless";
   const existing = await database.db
     .select()
     .from(mistakes)
-    .where(eq(mistakes.questionId, qid))
+    .where(eq(mistakes.questionId, e.questionId))
     .get();
   if (bad && !existing)
     await new MistakesRepo(database.db).log({
-      questionId: qid,
-      eventId: w.eventId,
+      questionId: e.questionId,
+      eventId: e.eventId,
       source: "学习会话",
       at: now,
     });
@@ -349,22 +378,67 @@ export async function correctWidget(
       .set({ archived: false })
       .where(eq(mistakes.id, existing.id))
       .run();
-  else if (!bad && existing && existing.firstEventId === w.eventId)
+  else if (!bad && existing && existing.firstEventId === e.eventId)
     await database.db
       .update(mistakes)
       .set({ archived: true })
       .where(eq(mistakes.id, existing.id))
       .run();
+}
+
+/**
+ * 学生纠正判分。批改表要带 `row`（题号）。
+ * 返回更新后的控件和交给模型的一句话（没改动时是 null）。
+ */
+export async function correctWidget(
+  database: Database,
+  widgetId: string,
+  result: AnswerResult,
+  now = Date.now(),
+  row?: string,
+) {
+  const w = await getWidget(database, widgetId);
+  if (!w) throw new Error("找不到这个控件");
+  if (w.kind === "grading") {
+    const rows = w.payload.rows ?? [];
+    const i = rows.findIndex((r) => r.no === row);
+    const r = rows[i];
+    const st = w.state?.rows?.[i];
+    if (!r || !st) throw new Error(`批改表里没有第 ${row ?? ""} 题`);
+    if (st.result === result) return { widget: w, note: null };
+    await correctEvent(database, { eventId: st.eventId, questionId: r.questionId, result }, now);
+    const ai = st.ai ?? { result: st.result, score: st.score };
+    // 得分跟着结果走：对 = 满分，错 = 0，部分对用 AI 原来给的分（AI 原来没判部分对就不知道几分）
+    const score =
+      result === ai.result
+        ? ai.score
+        : result === "correct"
+          ? r.maxScore
+          : result === "wrong" || result === "careless"
+            ? r.maxScore == null
+              ? null
+              : 0
+            : null;
+    const next = (w.state?.rows ?? []).map((x, k) =>
+      k === i ? { ...x, result, score, ai, corrected: result !== ai.result } : x,
+    );
+    const widget = await saveState(database, w, { ...w.state, rows: next });
+    return {
+      widget,
+      note: `【纠正】学生把批改表第 ${r.no} 题的判分从「${RESULT_NAME[st.result]}」改成了「${RESULT_NAME[result]}」，以学生为准。`,
+    };
+  }
+  if (!w.eventId || !w.state?.result) throw new Error("这道题还没判，不用纠正");
+  const before = w.state.result;
+  if (before === result) return { widget: w, note: null };
+  await correctEvent(
+    database,
+    { eventId: w.eventId, questionId: w.questionId as string, result },
+    now,
+  );
   const widget = await saveState(database, w, { ...w.state, result, corrected: true });
-  const NAME: Record<AnswerResult, string> = {
-    correct: "对",
-    hinted: "提示后做对",
-    partial: "部分对",
-    careless: "粗心错",
-    wrong: "错",
-  };
   return {
     widget,
-    note: `【纠正】学生把这道题的判分从「${NAME[before]}」改成了「${NAME[result]}」，以学生为准。`,
+    note: `【纠正】学生把这道题的判分从「${RESULT_NAME[before]}」改成了「${RESULT_NAME[result]}」，以学生为准。`,
   };
 }

@@ -17,8 +17,16 @@ import {
   sessions,
 } from "@vesper/db";
 import { and, asc, eq } from "drizzle-orm";
-import { PHASE_NAMES, type Phase, type PlanView, type ToolDef, type WidgetKind } from "./types.ts";
-import { createWidget, gradeWidget } from "./widgets.ts";
+import {
+  type GradingRow,
+  type GradingRowState,
+  PHASE_NAMES,
+  type Phase,
+  type PlanView,
+  type ToolDef,
+  type WidgetKind,
+} from "./types.ts";
+import { createWidget, gradeWidget, record } from "./widgets.ts";
 
 const PHASE_IDS = Object.keys(PHASE_NAMES) as Phase[];
 const ERROR_TYPES = ["概念不清", "方法选择", "计算失误", "审题错误", "知识盲区", "其他"] as const;
@@ -365,6 +373,228 @@ export function buildTools(): ToolDef[] {
         );
         ctx.emit({ type: "widget", widget });
         return { output: `已问学生（控件 ${widget.id}），等回答。`, terminal: true };
+      },
+    },
+
+    /* ── 讲题：判卷 ── */
+    {
+      name: "log_paper",
+      description:
+        "讲题阶段判完学生发来的卷子 / 练习照片后调用：每道题一行，服务端逐题记作答、错题带错因进错题本，并给学生一张批改表（每行能纠正、能点「讲这道」）。不结束这一回合：调用后接着简短说结果，问从哪道讲起。",
+      parameters: {
+        type: "object",
+        properties: {
+          title: {
+            type: "string",
+            description: "批改表标题，比如「2024 数学一 · 选择填空」「模拟卷第一部分」",
+          },
+          subject: { type: "string", enum: SUBJECTS },
+          paper: {
+            type: "string",
+            description: "认出是哪套真题就写，比如「2024 数学一」；认不出不填",
+          },
+          rows: {
+            type: "array",
+            description: "卷面上的每道题，按题号顺序",
+            items: {
+              type: "object",
+              properties: {
+                no: { type: "string", description: "卷面题号" },
+                type: { type: "string", enum: ["单选", "多选", "填空", "解答"] },
+                stem: {
+                  type: "string",
+                  description: "题目原文（看不全就写看得见的部分），公式用 LaTeX",
+                },
+                point: { type: "string", description: "考点，写具体" },
+                answer: {
+                  type: "string",
+                  description: "学生写的答案（照片里认出来的）；空着没做写空字符串",
+                },
+                correct: { type: "string", description: "你自己独立解出的正确答案" },
+                result: {
+                  type: "string",
+                  enum: ANSWER_RESULTS,
+                  description:
+                    "correct 对 / partial 部分对 / careless 粗心错 / wrong 错（这里不用 hinted）",
+                },
+                score: { type: "number", description: "这道题得的分（卷面分值已知时）" },
+                maxScore: { type: "number", description: "这道题的卷面分值" },
+                note: {
+                  type: "string",
+                  description: "一句话：错在哪，或者为什么给这个分；全对可以不写",
+                },
+                errorType: { type: "string", enum: ERROR_TYPES, description: "错了才写" },
+                diagnosis: { type: "string", description: "错了才写：第一处出错的步骤" },
+                difficulty: { type: "number", description: "难度档 1–5" },
+                questionId: { type: "string", description: "在题库里找到了原题就写它的 id" },
+                pointIds: { type: "array", items: { type: "string" } },
+              },
+              required: [
+                "no",
+                "type",
+                "stem",
+                "point",
+                "answer",
+                "correct",
+                "result",
+                "difficulty",
+              ],
+            },
+          },
+        },
+        required: ["title", "subject", "rows"],
+      },
+      summary: (a: { title: string; rows: unknown[] }) =>
+        `判完卷 · ${str(a.title)} · ${a.rows?.length ?? 0} 道题`,
+      run: async (
+        ctx,
+        a: {
+          title: string;
+          subject: string;
+          paper?: string;
+          rows: {
+            no: string;
+            type: string;
+            stem: string;
+            point: string;
+            answer: string;
+            correct: string;
+            result: AnswerResult;
+            score?: number;
+            maxScore?: number;
+            note?: string;
+            errorType?: string;
+            diagnosis?: string;
+            difficulty: number;
+            questionId?: string;
+            pointIds?: string[];
+          }[];
+        },
+      ) => {
+        const rows = (a.rows ?? []).filter((r) => r && str(r.no));
+        if (!rows.length) return { output: "至少一道题", isError: true };
+        if (rows.length > 80) return { output: "一次最多 80 道题，分几次判", isError: true };
+        const bad = rows.find((r) => !ANSWER_RESULTS.includes(r.result));
+        if (bad)
+          return {
+            output: `第 ${bad.no} 题的结果只能是 ${ANSWER_RESULTS.join(" / ")}`,
+            isError: true,
+          };
+        const nos = rows.map((r) => str(r.no));
+        if (new Set(nos).size !== nos.length) return { output: "题号有重复", isError: true };
+        const subject = str(a.subject) || "其他";
+        const paper = str(a.paper) || null;
+        const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+        const out: { row: GradingRow; state: GradingRowState }[] = [];
+        for (const r of rows) {
+          const at = ctx.now();
+          let qid = str(r.questionId);
+          if (qid) {
+            const hit = await ctx.database.db
+              .select({ id: questions.id })
+              .from(questions)
+              .where(eq(questions.id, qid))
+              .get();
+            if (!hit) qid = "";
+          }
+          if (!qid) {
+            qid = newId(at);
+            await ctx.database.db
+              .insert(questions)
+              .values({
+                id: qid,
+                subject,
+                source: "会话",
+                paper: paper ?? str(a.title),
+                number: str(r.no),
+                type: str(r.type) || "解答",
+                stem: str(r.stem) || `第 ${str(r.no)} 题`,
+                answer: str(r.correct) || null,
+                answerSource: "AI",
+                score: num(r.maxScore),
+                topics: r.point ? [str(r.point)] : [],
+                sessionId: ctx.sessionId,
+                createdAt: new Date(at),
+              })
+              .run();
+            await ctx.database.db
+              .insert(questionDifficulty)
+              .values({
+                questionId: qid,
+                level: clampD(r.difficulty),
+                standard: 2,
+                by: "ai",
+                at: new Date(at),
+              })
+              .run();
+            for (const p of validPointIds(r.pointIds, subject))
+              await ctx.database.db
+                .insert(questionPoints)
+                .values({
+                  questionId: qid,
+                  pointId: p,
+                  relation: "tested",
+                  at: new Date(at),
+                  by: "ai",
+                })
+                .onConflictDoNothing()
+                .run();
+          }
+          const eventId = await record(
+            ctx.database,
+            { questionId: qid, messageId: ctx.messageId },
+            ctx.sessionId,
+            {
+              result: r.result,
+              at,
+              text: str(r.answer),
+              score: num(r.score),
+              maxScore: num(r.maxScore),
+              feedback: str(r.note),
+              difficulty: clampD(r.difficulty),
+              mistake: {
+                errorType: str(r.errorType) || null,
+                diagnosis: str(r.diagnosis) || null,
+                topic: str(r.point) || null,
+              },
+            },
+          );
+          out.push({
+            row: {
+              no: str(r.no),
+              point: str(r.point),
+              answer: str(r.answer),
+              correct: str(r.correct),
+              note: str(r.note),
+              maxScore: num(r.maxScore),
+              questionId: qid,
+            },
+            state: { result: r.result, score: num(r.score), eventId },
+          });
+        }
+        const widget = await createWidget(
+          ctx.database,
+          {
+            sessionId: ctx.sessionId,
+            messageId: ctx.messageId,
+            kind: "grading",
+            questionId: null,
+            payload: {
+              stem: str(a.title) || "批改表",
+              source: paper ?? "学生的卷子",
+              rows: out.map((x) => x.row),
+            },
+            state: { rows: out.map((x) => x.state) },
+          },
+          ctx.now(),
+        );
+        ctx.emit({ type: "widget", widget });
+        const count = (f: (r: AnswerResult) => boolean) => rows.filter((r) => f(r.result)).length;
+        const wrong = rows.filter((r) => r.result !== "correct").map((r) => r.no);
+        return {
+          output: `批改表已给学生（控件 ${widget.id}）：对 ${count((x) => x === "correct")} 道，部分对 ${count((x) => x === "partial" || x === "hinted")} 道，错 ${count((x) => x === "wrong" || x === "careless")} 道；已逐题记作答，错题已进错题本。没全对的：${wrong.join("、") || "无"}。接下来简短说结果，提醒判得不对可以直接在表里纠正，问从哪道讲起（学生点「讲这道」会发来「【讲题】」消息）。`,
+        };
       },
     },
 

@@ -15,6 +15,7 @@ import { queryClient } from "./queries.ts";
 import {
   applyEvent,
   buildTimeline,
+  type ImageRef,
   type Item,
   type Live,
   lastSeq,
@@ -133,14 +134,21 @@ export function useConversation(
   }, [view, ownLive]);
 
   /* ───────── 动作 ───────── */
-  /** 发一句话。新支线（id 为空）时带上 branch，服务端建好后 onCreated 交回支线 id。返回是否发出去了 */
-  function send(text: string, branch?: BranchStart): boolean {
-    const t = text.trim();
+  /** 这一回合还在进行（不能再发） */
+  function isBusy() {
     const cur = liveRef.current;
-    const curBusy = !!cur && !cur.done && !cur.error && (cur.sessionId === id || !cur.sessionId);
-    if (!t || curBusy || readOnly) return false;
+    return !!cur && !cur.done && !cur.error && (cur.sessionId === id || !cur.sessionId);
+  }
+
+  /**
+   * 发一句话（可以带已经上传的图片）。新支线（id 为空）时带上 branch，服务端建好后 onCreated 交回支线 id。
+   * 返回是否发出去了。
+   */
+  function send(text: string, branch?: BranchStart, images: ImageRef[] = []): boolean {
+    const t = text.trim();
+    if ((!t && !images.length) || isBusy() || readOnly) return false;
     const requestId = `${id ?? "new"}:${Date.now()}`;
-    const l = startLive(requestId, id, lastSeq(viewRef.current), t);
+    const l = startLive(requestId, id, lastSeq(viewRef.current), t, images);
     liveRef.current = l;
     setLive(l);
     optsRef.current.onActivity?.();
@@ -150,6 +158,7 @@ export function useConversation(
       ...(id ? { sessionId: id } : {}),
       text: t,
       ...(!id && branch ? { branch } : {}),
+      ...(images.length ? { images } : {}),
     });
     return true;
   }
@@ -177,12 +186,15 @@ export function useConversation(
   );
 
   const correct = useCallback<WidgetActions["correct"]>(
-    async (w, to) => {
-      const from = w.state?.result;
+    async (w, to, row) => {
+      const from =
+        row === undefined
+          ? w.state?.result
+          : w.state?.rows?.[(w.payload.rows ?? []).findIndex((r) => r.no === row)]?.result;
       const apply = async (r: AnswerResult) => {
         const next = await api<WidgetView>(`/api/widgets/${w.id}/correct`, {
           method: "POST",
-          body: { result: r },
+          body: { result: r, ...(row !== undefined ? { row } : {}) },
         });
         patchWidget(id, next);
         setLive((l) =>
@@ -192,13 +204,16 @@ export function useConversation(
       };
       try {
         await apply(to);
-        toast(`已纠正为「${RESULT_TEXT[to].name}」· 拾星已重算`, {
-          ...(from
-            ? {
-                undo: () => apply(from).catch((e: Error) => toast(`没撤销成功：${e.message}`)),
-              }
-            : {}),
-        });
+        toast(
+          `${row !== undefined ? `第 ${row} 题` : ""}已纠正为「${RESULT_TEXT[to].name}」· 拾星已重算`,
+          {
+            ...(from
+              ? {
+                  undo: () => apply(from).catch((e: Error) => toast(`没撤销成功：${e.message}`)),
+                }
+              : {}),
+          },
+        );
       } catch (e) {
         toast(`没纠正成功：${(e as Error).message}`);
       }
@@ -226,6 +241,7 @@ export function useConversation(
     items,
     widgets,
     send,
+    isBusy,
     stop,
     act,
   };

@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { migrate, openDatabase } from "@vesper/db";
 import { FAUX_PROVIDER, MemorySecretStore } from "@vesper/models";
@@ -9,10 +12,16 @@ import type { ServerMessage } from "./hub.ts";
 const TOKEN = "t0ken";
 let app: App | undefined;
 
-async function make() {
+async function make(filesDir?: string) {
   const database = openDatabase(":memory:");
   migrate(database.sqlite);
-  app = await createApp({ database, secrets: new MemorySecretStore(), token: TOKEN, dev: true });
+  app = await createApp({
+    database,
+    secrets: new MemorySecretStore(),
+    token: TOKEN,
+    dev: true,
+    ...(filesDir ? { filesDir } : {}),
+  });
   return app.fastify;
 }
 
@@ -305,6 +314,50 @@ function collect(
     ws.on("message", onMsg);
   });
 }
+
+describe("图片", () => {
+  it("上传原始字节，按路径读回；格式不对、越出目录的都拒绝", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vesper-files-"));
+    try {
+      const f = await make(dir);
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "base64",
+      );
+      const up = await f.inject({
+        method: "POST",
+        url: "/api/files",
+        headers: { ...h, "content-type": "image/png" },
+        payload: png,
+      });
+      expect(up.statusCode).toBe(200);
+      const ref = up.json() as { path: string; mime: string };
+      expect(ref.mime).toBe("image/png");
+      expect(ref.path).toMatch(/^uploads\/.+\.png$/);
+      // <img> 带不了请求头，令牌放在地址里
+      const got = await f.inject({
+        url: `/api/files/${ref.path}?token=${TOKEN}`,
+        headers: { host: "127.0.0.1" },
+      });
+      expect(got.statusCode).toBe(200);
+      expect(got.headers["content-type"]).toBe("image/png");
+      expect(got.rawPayload.equals(png)).toBe(true);
+
+      const bad = await f.inject({
+        method: "POST",
+        url: "/api/files",
+        headers: { ...h, "content-type": "image/tiff" },
+        payload: png,
+      });
+      expect(bad.statusCode).toBe(400);
+      expect(bad.json().error).toContain("只支持");
+      const out = await f.inject({ url: "/api/files/..%2F..%2Fetc%2Fpasswd.png", headers: h });
+      expect(out.statusCode).toBe(404);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("sessionTitle", () => {
   it("短的原样保留，长的截断加省略号", () => {

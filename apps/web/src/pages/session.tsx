@@ -6,12 +6,13 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useConversation } from "../conversation.ts";
-import { prefersReduced, Tabs } from "../motion.tsx";
+import { type ImageRef, uploadImage } from "../images.ts";
+import { prefersReduced, Tabs, toast } from "../motion.tsx";
 import { useModels, useSessions } from "../queries.ts";
 import { MAIN_PHASES, PHASE_NAMES, visitedPhases } from "../session-model.ts";
 import { AskPopup, BranchPane, type BranchTarget } from "./branches.tsx";
 import { PlanGraph } from "./plan-graph.tsx";
-import { Composer, Thread, useStickToBottom } from "./timeline.tsx";
+import { type Attachments, Composer, Thread, useStickToBottom } from "./timeline.tsx";
 
 type SideTab = "plan" | "branch";
 
@@ -20,6 +21,8 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const { data: sessions = [] } = useSessions();
   const { data: models } = useModels();
   const [draft, setDraft] = useState("");
+  const [pics, setPics] = useState<{ file: File; url: string }[]>([]);
+  const [uploading, setUploading] = useState(false);
   const [sideOpen, setSideOpen] = useState(false);
   const [sideTab, setSideTab] = useState<SideTab>("plan");
   const [branch, setBranch] = useState<BranchTarget>({ kind: "list" });
@@ -56,9 +59,42 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     scroll.stick.current = true;
   }, [id, scroll.stick]);
 
-  function send() {
-    if (conv.send(draft)) setDraft("");
+  async function send() {
+    if (uploading || conv.isBusy()) return;
+    if (!draft.trim() && !pics.length) return;
+    let images: ImageRef[] = [];
+    if (pics.length) {
+      setUploading(true);
+      try {
+        images = await Promise.all(pics.map((p) => uploadImage(p.file)));
+      } catch (e) {
+        toast(`照片没传上去：${(e as Error).message}`);
+        return;
+      } finally {
+        setUploading(false);
+      }
+    }
+    if (conv.send(draft, undefined, images)) {
+      setDraft("");
+      for (const p of pics) URL.revokeObjectURL(p.url);
+      setPics([]);
+    }
   }
+  const attach: Attachments = {
+    pics,
+    uploading,
+    add: (files) =>
+      setPics((p) => [
+        ...p,
+        ...files
+          .slice(0, Math.max(0, 12 - p.length))
+          .map((file) => ({ file, url: URL.createObjectURL(file) })),
+      ]),
+    remove: (url) => {
+      URL.revokeObjectURL(url);
+      setPics((p) => p.filter((x) => x.url !== url));
+    },
+  };
 
   // 窄窗口的右栏抽屉：打开时焦点移进去，关上时回到打开它的按钮
   function openSide(tab?: SideTab) {
@@ -194,7 +230,8 @@ export function SessionPage({ id }: { id?: string | undefined }) {
               setDraft={setDraft}
               onSend={send}
               label="消息"
-              placeholder="问点什么"
+              placeholder="问点什么，或者发卷子照片进入讲题"
+              attach={attach}
               note={
                 <>
                   <span>回车发送，Shift + 回车换行</span>

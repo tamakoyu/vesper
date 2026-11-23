@@ -6,6 +6,14 @@ export {
   type SessionView,
   sessionTitle,
 } from "./engine.ts";
+export {
+  checkImages,
+  IMAGE_TYPES,
+  type ImageRef,
+  MAX_IMAGE_BYTES,
+  resolveFile,
+  saveImage,
+} from "./files.ts";
 export { buildSystemPrompt, RULES } from "./prompt.ts";
 export { PROMPTS } from "./prompts.gen.ts";
 export { buildTools, loadPlan } from "./tools.ts";

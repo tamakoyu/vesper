@@ -13,7 +13,34 @@ export const PHASE_NAMES: Record<Phase, string> = {
   settle: "结算",
 };
 
-export type WidgetKind = "choice" | "multi" | "blank" | "essay" | "confirm";
+export type WidgetKind = "choice" | "multi" | "blank" | "essay" | "confirm" | "grading";
+
+/** 批改表的一行（讲题阶段判完卷） */
+export interface GradingRow {
+  /** 卷面题号 */
+  no: string;
+  /** 考点，学生看得懂的说法 */
+  point: string;
+  /** 学生写的答案（照片里认出来的） */
+  answer: string;
+  /** 正确答案 */
+  correct: string;
+  /** 一句话：错在哪 / 为什么给这个分 */
+  note: string;
+  maxScore: number | null;
+  questionId: string;
+}
+
+export interface GradingRowState {
+  result: AnswerResult;
+  score: number | null;
+  eventId: string;
+  /** 「讲这道」点过了 */
+  explained?: boolean;
+  corrected?: boolean;
+  /** AI 原来的判分（第一次纠正时记下，改回去时恢复原来的得分） */
+  ai?: { result: AnswerResult; score: number | null };
+}
 
 /** 界面渲染控件需要的东西。不含标准答案（答案只在服务端判分时用）。 */
 export interface WidgetPayload {
@@ -23,6 +50,8 @@ export interface WidgetPayload {
   /** 「真题 · 2024 数学一 第 3 题」「AI 出题」这类来源说明 */
   source?: string;
   difficulty?: number;
+  /** 批改表：每道题一行 */
+  rows?: GradingRow[];
 }
 
 export interface WidgetState {
@@ -40,6 +69,10 @@ export interface WidgetState {
   pending?: boolean;
   /** 学生纠正过判分 */
   corrected?: boolean;
+  /** 解答题手写 / 拍照作答的图片 */
+  images?: { path: string; mime: string }[];
+  /** 批改表每一行的结果（和 payload.rows 一一对应） */
+  rows?: GradingRowState[];
 }
 
 export interface WidgetView {

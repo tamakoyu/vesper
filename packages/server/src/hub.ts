@@ -20,6 +20,8 @@ export type ClientMessage =
       text: string;
       /** 划词追问：开一条支线（新会话），主线 id、选中的那段、出自哪条回复 */
       branch?: { parentId: string; quote: string; fromMessageId?: string };
+      /** 卷子照片等图片：先 POST /api/files 上传，这里放返回的路径 */
+      images?: { path: string; mime: string }[];
     }
   | { type: "chat.stop"; requestId: string }
   /** 在控件里作答（选择题选项 / 确认问题选的那一项放 choice，填空和解答放 text） */
@@ -29,6 +31,8 @@ export type ClientMessage =
       widgetId: string;
       choice?: string[];
       text?: string;
+      /** 解答题手写 / 拍照的图片（先上传） */
+      images?: { path: string; mime: string }[];
     };
 
 export type LoginEvent =

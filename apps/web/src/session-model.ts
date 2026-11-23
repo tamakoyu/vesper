@@ -27,13 +27,18 @@ export const PHASE_NAMES: Record<Phase, string> = {
   settle: "结算",
 };
 /** 阶段条上的主线（讲题是岔出去的，单独放在右边） */
+export interface ImageRef {
+  path: string;
+  mime: string;
+}
+
 export const MAIN_PHASES: Phase[] = ["diagnose", "plan", "teach", "practice", "settle"];
 
 /** 这些工具的效果界面上直接看得到（阶段分隔线、控件本身、控件里的判分），不再单独列一行 */
 const QUIET_TOOLS = new Set(["set_phase", "ask_question", "ask_confirm", "grade_answer"]);
 
 export type Item =
-  | { k: "user"; key: string; mid: string; text: string }
+  | { k: "user"; key: string; mid: string; text: string; images: ImageRef[] }
   | { k: "ai"; key: string; mid: string; text: string; phase: Phase | null }
   | {
       k: "tool";
@@ -80,7 +85,10 @@ export function buildTimeline(view: SessionView, maxSeq = Number.POSITIVE_INFINI
         .flatMap((p) => (p.type === "text" ? [p.text] : []))
         .join("\n\n")
         .trim();
-      if (text) out.push({ k: "user", key: m.id, mid: m.id, text });
+      const images = m.parts.flatMap((p) =>
+        p.type === "image" ? [{ path: p.path, mime: p.mime }] : [],
+      );
+      if (text || images.length) out.push({ k: "user", key: m.id, mid: m.id, text, images });
       for (const p of m.parts)
         if (p.type === "quote")
           out.push({
@@ -148,6 +156,8 @@ export interface Live {
   baseSeq: number;
   /** 学生这次发的话（控件作答时没有，作答显示在控件里） */
   user?: string;
+  /** 这次一起发的图片 */
+  images?: ImageRef[];
   items: Item[];
   /** 这一回合里推来的控件（新出的，或者刚作答 / 判过分的），比读出来的新 */
   widgets: Record<string, WidgetView>;
@@ -164,12 +174,14 @@ export function startLive(
   sessionId: string | undefined,
   baseSeq: number,
   user?: string,
+  images?: ImageRef[],
 ): Live {
   return {
     requestId,
     sessionId,
     baseSeq,
     ...(user ? { user } : {}),
+    ...(images?.length ? { images } : {}),
     items: [],
     widgets: {},
     thinking: false,

@@ -17,6 +17,7 @@ import {
 } from "@vesper/db";
 import type { ModelService, SlotConfig } from "@vesper/models";
 import { and, asc, eq, max } from "drizzle-orm";
+import { checkImages, type ImageRef, readImageBase64 } from "./files.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import { buildTools, loadPlan } from "./tools.ts";
 import type {
@@ -46,6 +47,8 @@ export interface EngineDeps {
   now?: () => number;
   /** 一回合里最多调几轮模型（防止工具调用停不下来），默认 12 */
   maxSteps?: number;
+  /** 数据目录下的 files/：学生发来的图片存在这里（没有就不能发图片） */
+  filesDir?: string;
 }
 
 export interface RunOptions {
@@ -138,12 +141,20 @@ export class SessionEngine {
       subject?: string;
       /** 开一条支线追问（新会话时）：主线 id、选中的那段、出自哪条回复 */
       branch?: { parentId: string; quote: string; fromMessageId?: string | undefined };
+      /** 卷子照片等图片（已经用 POST /api/files 上传） */
+      images?: unknown;
     },
     opts: RunOptions = {},
   ): AsyncGenerator<SessionEvent> {
     const text = input.text.trim();
-    if (!text) return yield { type: "error", message: "消息是空的" };
-    const ready = await this.checkModel();
+    let images: ImageRef[];
+    try {
+      images = checkImages(this.deps.filesDir, input.images);
+    } catch (err) {
+      return yield { type: "error", message: (err as Error).message };
+    }
+    if (!text && !images.length) return yield { type: "error", message: "消息是空的" };
+    const ready = await this.checkModel(images.length > 0);
     if (ready) return yield ready;
     let sessionId = input.sessionId;
     if (sessionId) {
@@ -167,7 +178,7 @@ export class SessionEngine {
         .insert(sessions)
         .values({
           id: sessionId,
-          title: sessionTitle(text),
+          title: sessionTitle(text || `讲题 · ${images.length} 张照片`),
           subject: subject === "其他" ? null : subject,
           createdAt: at,
           updatedAt: at,
@@ -182,7 +193,10 @@ export class SessionEngine {
         .run();
       yield { type: "session", sessionId };
     }
-    await this.append(sessionId, "user", [{ type: "text", text }]);
+    await this.append(sessionId, "user", [
+      ...(text ? [{ type: "text" as const, text }] : []),
+      ...images.map((i) => ({ type: "image" as const, path: i.path, mime: i.mime })),
+    ]);
     yield* this.run(sessionId, opts);
   }
 
@@ -192,23 +206,43 @@ export class SessionEngine {
     answer: WidgetAnswer,
     opts: RunOptions = {},
   ): AsyncGenerator<SessionEvent> {
-    const ready = await this.checkModel();
+    let images: ImageRef[];
+    try {
+      images = checkImages(this.deps.filesDir, answer.images);
+    } catch (err) {
+      return yield { type: "error", message: (err as Error).message };
+    }
+    const ready = await this.checkModel(images.length > 0);
     if (ready) return yield ready;
     let res: Awaited<ReturnType<typeof answerWidget>>;
     try {
-      res = await answerWidget(this.deps.database, widgetId, answer, this.now());
+      res = await answerWidget(
+        this.deps.database,
+        widgetId,
+        { ...answer, ...(images.length ? { images } : { images: [] }) },
+        this.now(),
+      );
     } catch (err) {
       return yield { type: "error", message: (err as Error).message };
     }
     yield { type: "widget", widget: res.widget };
     const sessionId = await this.sessionOfWidget(widgetId);
-    await this.append(sessionId, "user", [{ type: "answer", widgetId, text: res.note }]);
+    await this.append(sessionId, "user", [
+      { type: "answer", widgetId, text: res.note },
+      ...images.map((i) => ({ type: "image" as const, path: i.path, mime: i.mime })),
+    ]);
     yield* this.run(sessionId, opts);
   }
 
   /** 学生纠正判分：改作答记录和错题本，留一句话给模型下一回合看到。不马上调用模型。 */
-  async correct(widgetId: string, result: AnswerResult): Promise<WidgetView> {
-    const { widget, note } = await correctWidget(this.deps.database, widgetId, result, this.now());
+  async correct(widgetId: string, result: AnswerResult, row?: string): Promise<WidgetView> {
+    const { widget, note } = await correctWidget(
+      this.deps.database,
+      widgetId,
+      result,
+      this.now(),
+      row,
+    );
     if (note)
       await this.append(await this.sessionOfWidget(widgetId), "user", [
         { type: "answer", widgetId, text: note },
@@ -342,12 +376,18 @@ export class SessionEngine {
 
   /* ───────── 内部 ───────── */
 
-  private async checkModel(): Promise<SessionEvent | null> {
+  private async checkModel(withImages = false): Promise<SessionEvent | null> {
     const ref = (await this.deps.settings.get<SlotConfig>("models.slots", {})).main;
-    if (!ref || !this.deps.models.getModel(ref))
+    const model = ref ? this.deps.models.getModel(ref) : undefined;
+    if (!model)
       return {
         type: "error",
         message: "还没选主模型。去「设置 → 模型」登录或填 API Key，再选一个主模型。",
+      };
+    if (withImages && !model.input.includes("image"))
+      return {
+        type: "error",
+        message: `主模型 ${model.name} 不能看图。去「设置 → 模型」换一个能看图的主模型再发照片。`,
       };
     return null;
   }
@@ -501,7 +541,9 @@ export class SessionEngine {
   private async systemPrompt(sessionId: string) {
     const s = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
     const open = this.deps.database.sqlite
-      .prepare("SELECT count(*) AS n FROM widgets WHERE session_id = ? AND status = 'open'")
+      .prepare(
+        "SELECT count(*) AS n FROM widgets WHERE session_id = ? AND status = 'open' AND kind != 'grading'",
+      )
       .get(sessionId) as { n: number };
     const overrides = await this.deps.settings.get<Record<string, string>>("prompts.overrides", {});
     return buildSystemPrompt(
@@ -567,7 +609,19 @@ export class SessionEngine {
       const t = r.createdAt.getTime();
       if (r.role === "user") {
         const text = plainText(r.parts);
-        if (text) out.push({ role: "user", content: text, timestamp: t });
+        const pics = r.parts.flatMap((p) => (p.type === "image" ? [p] : []));
+        if (!pics.length) {
+          if (text) out.push({ role: "user", content: text, timestamp: t });
+          continue;
+        }
+        const content: Exclude<Extract<Message, { role: "user" }>["content"], string> = [];
+        if (text) content.push({ type: "text", text });
+        for (const p of pics) {
+          const data = readImageBase64(this.deps.filesDir, p.path);
+          if (data) content.push({ type: "image", data, mimeType: p.mime });
+          else content.push({ type: "text", text: "（这里原来有一张图片，文件已经找不到了）" });
+        }
+        out.push({ role: "user", content, timestamp: t });
       } else if (r.role === "assistant") {
         const raw = r.parts.find((p) => p.type === "provider_message");
         lastAssistantHadRaw = !!raw;

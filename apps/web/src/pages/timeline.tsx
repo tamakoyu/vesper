@@ -4,6 +4,8 @@
 import { Link } from "@tanstack/react-router";
 import { type RefObject, useLayoutEffect, useRef } from "react";
 import type { Conversation } from "../conversation.ts";
+import { imagesFrom } from "../images.ts";
+import { Thumbs } from "../lightbox.tsx";
 import { InlineRich, RichText } from "../rich-text.tsx";
 import { type BranchSummary, type Item, PHASE_NAMES, type WidgetView } from "../session-model.ts";
 import { Widget, type WidgetActions } from "./widgets.tsx";
@@ -53,9 +55,12 @@ export function Thread({ conv, extras = {} }: { conv: Conversation; extras?: Thr
   return (
     <>
       {conv.history.map((it) => body(it, false))}
-      {live?.user && (
+      {(live?.user || live?.images?.length) && (
         <div className="m me">
-          <div>{live.user}</div>
+          <div className="bub">
+            <Thumbs images={live.images ?? []} />
+            {live.user}
+          </div>
         </div>
       )}
       {live?.items.map((it, i, all) => body(it, busy && i === all.length - 1))}
@@ -99,7 +104,10 @@ function ItemBody({
     case "user":
       return (
         <div className="m me" data-mid={it.mid}>
-          <div>{it.text}</div>
+          <div className="bub">
+            <Thumbs images={it.images} />
+            {it.text}
+          </div>
         </div>
       );
     case "ai": {
@@ -215,6 +223,14 @@ function ToolLine({ it }: { it: Extract<Item, { k: "tool" }> }) {
 }
 
 /** 输入框：回车发送，Shift + 回车换行；输入法选词时的回车不算 */
+export interface Attachments {
+  pics: { file: File; url: string }[];
+  add: (files: File[]) => void;
+  remove: (url: string) => void;
+  /** 正在上传 */
+  uploading: boolean;
+}
+
 export function Composer({
   conv,
   draft,
@@ -224,6 +240,7 @@ export function Composer({
   label,
   autoFocus,
   note,
+  attach,
 }: {
   conv: Conversation;
   draft: string;
@@ -233,10 +250,45 @@ export function Composer({
   label: string;
   autoFocus?: boolean;
   note?: React.ReactNode;
+  /** 可以带图片（主线：发卷子照片进入讲题） */
+  attach?: Attachments;
 }) {
+  const pick = useRef<HTMLInputElement>(null);
+  const canSend = !!draft.trim() || !!attach?.pics.length;
   return (
     <>
-      <div className="box">
+      {attach && attach.pics.length > 0 && (
+        <div className="shot pick-shot tray">
+          {attach.pics.map((p, i) => (
+            <span key={p.url}>
+              <img src={p.url} alt="" />
+              <button
+                type="button"
+                className="x"
+                aria-label={`去掉第 ${i + 1} 张`}
+                onClick={() => attach.remove(p.url)}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: 拖图片进来；输入框和按钮各自可以用键盘 */}
+      <div
+        className="box"
+        onDragOver={attach ? (e) => e.preventDefault() : undefined}
+        onDrop={
+          attach
+            ? (e) => {
+                const files = imagesFrom(e.dataTransfer);
+                if (!files.length) return;
+                e.preventDefault();
+                attach.add(files);
+              }
+            : undefined
+        }
+      >
         <textarea
           rows={1}
           placeholder={placeholder}
@@ -245,6 +297,16 @@ export function Composer({
           // biome-ignore lint/a11y/noAutofocus: 点了「追问」就是要打字
           autoFocus={autoFocus}
           onChange={(e) => setDraft(e.target.value)}
+          onPaste={
+            attach
+              ? (e) => {
+                  const files = imagesFrom(e.clipboardData);
+                  if (!files.length) return;
+                  e.preventDefault();
+                  attach.add(files);
+                }
+              : undefined
+          }
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
@@ -252,13 +314,37 @@ export function Composer({
             }
           }}
         />
+        {attach && (
+          <>
+            <button className="btn txt sm" type="button" onClick={() => pick.current?.click()}>
+              照片
+            </button>
+            <input
+              ref={pick}
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+              onChange={(e) => {
+                attach.add(imagesFrom(e.currentTarget.files));
+                e.currentTarget.value = "";
+              }}
+            />
+          </>
+        )}
         {conv.busy ? (
           <button className="btn sec sm" type="button" onClick={conv.stop}>
             停止
           </button>
         ) : (
-          <button className="btn sec sm" type="button" onClick={onSend} disabled={!draft.trim()}>
-            发送
+          <button
+            className="btn sec sm"
+            type="button"
+            onClick={onSend}
+            disabled={!canSend}
+            aria-busy={attach?.uploading || undefined}
+          >
+            {attach?.uploading ? "上传中…" : "发送"}
           </button>
         )}
       </div>

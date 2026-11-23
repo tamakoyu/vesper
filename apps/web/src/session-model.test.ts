@@ -94,6 +94,7 @@ describe("buildTimeline", () => {
   it("按顺序排：气泡、回复、阶段切换、工具、控件；作答不显示成气泡", () => {
     const items = buildTimeline(view);
     expect(kinds(items)).toEqual(["user", "ai", "phase", "tool", "widget"]);
+    expect(items[0]).toMatchObject({ text: "讲二重积分", images: [] });
     expect(items[2]).toMatchObject({ phase: "practice", reason: "做题" });
     expect(items[3]).toMatchObject({
       summary: "从题库取了一道题",
@@ -126,6 +127,32 @@ describe("buildTimeline", () => {
       quote: "多出来的 r",
       text: "是雅可比行列式",
     });
+  });
+
+  it("只发了照片也是一条学生消息", () => {
+    const v: SessionView = {
+      ...view,
+      messages: [
+        {
+          id: "p1",
+          seq: 0,
+          role: "user",
+          phase: null,
+          createdAt: 0,
+          parts: [{ type: "image", path: "uploads/a.jpg", mime: "image/jpeg" }],
+        },
+      ],
+      widgets: [],
+    };
+    expect(buildTimeline(v)).toEqual([
+      {
+        k: "user",
+        key: "p1",
+        mid: "p1",
+        text: "",
+        images: [{ path: "uploads/a.jpg", mime: "image/jpeg" }],
+      },
+    ]);
   });
 
   it("maxSeq 之后的消息不要", () => {

@@ -1,20 +1,27 @@
 /**
- * 会话里的控件（plan.md 5.2）：选择 / 多选 / 填空 / 解答 / 确认问题。样子照 docs/m3-sample.html，交互照 docs/motion.md。
+ * 会话里的控件（plan.md 5.2）：选择 / 多选 / 填空 / 解答（打字 / 手写 / 拍照）/ 确认问题 / 批改表。
+ * 样子照 docs/m3-sample.html，交互照 docs/motion.md。
  * 控件是会话里唯一带框的东西。作答走 WebSocket（widget.answer），判分结果由服务端推回来；AI 判的分可以纠正。
  */
 
 import type { AnswerResult } from "@vesper/core";
 import { LEVELS } from "@vesper/core";
 import { useEffect, useRef, useState } from "react";
-import { type Outcome, SubmitButton } from "../motion.tsx";
+import { type ImageRef, imagesFrom, uploadImage } from "../images.ts";
+import { Thumbs } from "../lightbox.tsx";
+import { type Outcome, SubmitButton, Tabs, toast } from "../motion.tsx";
 import { InlineRich, RichText } from "../rich-text.tsx";
 import { CORRECT_TO, RESULT_TEXT, scoreText, type WidgetView } from "../session-model.ts";
 
 export interface WidgetActions {
   /** 能不能作答：只读存档、这一回合还没结束时不能 */
   canAnswer: boolean;
-  answer: (w: WidgetView, a: { choice?: string[]; text?: string }) => Promise<Outcome>;
-  correct: (w: WidgetView, to: AnswerResult) => void;
+  answer: (
+    w: WidgetView,
+    a: { choice?: string[]; text?: string; images?: ImageRef[] },
+  ) => Promise<Outcome>;
+  /** 纠正判分；批改表带题号 */
+  correct: (w: WidgetView, to: AnswerResult, row?: string) => void;
   /** 解答题「不会，讲一下」：发一句话给夕星 */
   askHelp: (w: WidgetView) => void;
 }
@@ -25,6 +32,7 @@ const KIND_NAME: Record<WidgetView["kind"], string> = {
   blank: "填空题",
   essay: "解答题",
   confirm: "确认一下",
+  grading: "批改表",
 };
 
 export function Widget({ w, act }: { w: WidgetView; act: WidgetActions }) {
@@ -48,6 +56,8 @@ export function Widget({ w, act }: { w: WidgetView; act: WidgetActions }) {
         <Blank w={w} open={open} act={act} />
       ) : w.kind === "essay" ? (
         <Essay w={w} open={open} act={act} />
+      ) : w.kind === "grading" ? (
+        <Grading w={w} act={act} />
       ) : (
         <Confirm w={w} open={open} act={act} />
       )}
@@ -365,29 +375,280 @@ function Blank({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
   );
 }
 
-/* ───────── 解答 ───────── */
+/* ───────── 解答：打字 / 手写 / 拍照，可以混用 ───────── */
+
+type Pt = { x: number; y: number; p: number };
+
+/**
+ * 手写板：只认笔和鼠标（iPad 上手掌碰到是 touch，直接忽略），读压感；笔迹存成点，
+ * 屏幕上用字色画，交卷时另画一张白底黑字的 PNG 给模型看（深色模式下也一样清楚）。
+ */
+function InkPad({
+  strokes,
+  setStrokes,
+  disabled,
+}: {
+  strokes: Pt[][];
+  setStrokes: (f: (s: Pt[][]) => Pt[][]) => void;
+  disabled: boolean;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const cv = useRef<HTMLCanvasElement>(null);
+  const drawing = useRef<Pt[] | null>(null);
+
+  // 尺寸变了、笔迹变了都整张重画
+  useEffect(() => {
+    const el = box.current;
+    const c = cv.current;
+    if (!el || !c) return;
+    const paint = () => {
+      const r = el.getBoundingClientRect();
+      const d = devicePixelRatio || 1;
+      if (!r.width) return;
+      c.width = r.width * d;
+      c.height = r.height * d;
+      const g = c.getContext("2d");
+      if (!g) return;
+      g.setTransform(d, 0, 0, d, 0, 0);
+      g.strokeStyle = getComputedStyle(el).color;
+      drawStrokes(g, [...strokes, ...(drawing.current ? [drawing.current] : [])]);
+    };
+    paint();
+    const ro = new ResizeObserver(paint);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [strokes]);
+
+  const pt = (e: React.PointerEvent): Pt => {
+    const r = (cv.current as HTMLCanvasElement).getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top, p: e.pressure || 0.5 };
+  };
+  return (
+    <div
+      className={`ink${disabled ? " off" : ""}`}
+      ref={box}
+      onPointerDown={(e) => {
+        if (disabled || e.pointerType === "touch") return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drawing.current = [pt(e)];
+      }}
+      onPointerMove={(e) => {
+        const cur = drawing.current;
+        const c = cv.current?.getContext("2d");
+        if (!cur || !c) return;
+        const last = cur[cur.length - 1] as Pt;
+        const next = pt(e);
+        cur.push(next);
+        c.strokeStyle = getComputedStyle(e.currentTarget).color;
+        drawStrokes(c, [[last, next]]);
+      }}
+      onPointerUp={() => {
+        const cur = drawing.current;
+        drawing.current = null;
+        if (cur && cur.length > 1) setStrokes((s) => [...s, cur]);
+      }}
+    >
+      <canvas ref={cv} aria-label="手写板" role="img" />
+      {!strokes.length && <span className="hint">用鼠标、数位板或 Apple Pencil 写</span>}
+    </div>
+  );
+}
+
+function drawStrokes(g: CanvasRenderingContext2D, strokes: Pt[][]) {
+  g.lineCap = "round";
+  g.lineJoin = "round";
+  for (const s of strokes)
+    for (let i = 1; i < s.length; i++) {
+      const a = s[i - 1] as Pt;
+      const b = s[i] as Pt;
+      g.lineWidth = 1.2 + b.p * 1.6;
+      g.beginPath();
+      g.moveTo(a.x, a.y);
+      g.lineTo(b.x, b.y);
+      g.stroke();
+    }
+}
+
+/** 笔迹 → 白底黑字的 PNG（裁到写过的范围，留点边） */
+function inkToBlob(strokes: Pt[][]): Promise<Blob> {
+  const pts = strokes.flat();
+  const pad = 16;
+  const x0 = Math.min(...pts.map((p) => p.x)) - pad;
+  const y0 = Math.min(...pts.map((p) => p.y)) - pad;
+  const w = Math.max(...pts.map((p) => p.x)) - x0 + pad;
+  const h = Math.max(...pts.map((p) => p.y)) - y0 + pad;
+  const scale = 2;
+  const c = document.createElement("canvas");
+  c.width = Math.ceil(w * scale);
+  c.height = Math.ceil(h * scale);
+  const g = c.getContext("2d") as CanvasRenderingContext2D;
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, c.width, c.height);
+  g.setTransform(scale, 0, 0, scale, -x0 * scale, -y0 * scale);
+  g.strokeStyle = "#111";
+  drawStrokes(g, strokes);
+  return new Promise((ok, no) =>
+    c.toBlob((b) => (b ? ok(b) : no(new Error("手写转换失败"))), "image/png"),
+  );
+}
+
+type EssayTab = "type" | "ink" | "photo";
 
 function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActions }) {
   const st = w.state;
   const answered = w.status === "answered";
+  const [tab, setTab] = useState<EssayTab>("type");
   const [text, setText] = useState("");
+  const [strokes, setStrokes] = useState<Pt[][]>([]);
+  const [photos, setPhotos] = useState<{ file: File; url: string }[]>([]);
   const areaRef = useRef<HTMLTextAreaElement>(null);
+  const pick = useRef<HTMLInputElement>(null);
+  // 卸载时把还在用的预览地址都放掉（去掉某一张时单独放）
+  const photosRef = useRef(photos);
+  photosRef.current = photos;
+  useEffect(
+    () => () => {
+      for (const p of photosRef.current) URL.revokeObjectURL(p.url);
+    },
+    [],
+  );
+
+  const addPhotos = (files: File[]) => {
+    if (!files.length) return;
+    setPhotos((p) => [
+      ...p,
+      ...files
+        .slice(0, Math.max(0, 6 - p.length))
+        .map((file) => ({ file, url: URL.createObjectURL(file) })),
+    ]);
+  };
+  const has = { type: !!text.trim(), ink: strokes.length > 0, photo: photos.length > 0 };
+  const ready = open && (has.type || has.ink || has.photo);
+
+  async function submit(): Promise<Outcome> {
+    let images: ImageRef[] = [];
+    try {
+      const blobs: Blob[] = [
+        ...(has.ink ? [await inkToBlob(strokes)] : []),
+        ...photos.map((p) => p.file),
+      ];
+      images = await Promise.all(blobs.map(uploadImage));
+    } catch (e) {
+      toast(`图片没传上去：${(e as Error).message}`);
+      return "bad";
+    }
+    return act.answer(w, {
+      ...(text.trim() ? { text: text.trim() } : {}),
+      ...(images.length ? { images } : {}),
+    });
+  }
+
+  function clear() {
+    if (!open) return;
+    if (tab === "type") setText("");
+    else if (tab === "ink") setStrokes([]);
+    else {
+      for (const p of photos) URL.revokeObjectURL(p.url);
+      setPhotos([]);
+    }
+  }
+
+  const mark = (t: EssayTab) =>
+    has[t] ? (
+      <>
+        <span className="dot" aria-hidden="true" />
+        <span className="sr">（有内容）</span>
+      </>
+    ) : null;
   return (
     <>
       <div className="ctl-b">
         <InlineRich className="q" text={w.payload.stem} />
         {answered ? (
-          <RichText className="ans-done" text={st?.text ?? ""} />
+          <>
+            {st?.text && <RichText className="ans-done" text={st.text} />}
+            <Thumbs images={st?.images ?? []} className="shot ans-shot" />
+          </>
         ) : (
-          <textarea
-            ref={areaRef}
-            className="ans-text"
-            placeholder="写下过程，公式用 $…$"
-            aria-label="解答"
-            readOnly={!open}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-          />
+          <>
+            <Tabs<EssayTab>
+              label="作答方式"
+              value={tab}
+              onChange={setTab}
+              tabs={[
+                { id: "type", label: <>打字{mark("type")}</>, controls: `${w.id}-type` },
+                { id: "ink", label: <>手写{mark("ink")}</>, controls: `${w.id}-ink` },
+                { id: "photo", label: <>拍照{mark("photo")}</>, controls: `${w.id}-photo` },
+              ]}
+            />
+            <div className="ans-pane" id={`${w.id}-${tab}`} role="tabpanel">
+              {tab === "type" ? (
+                <textarea
+                  ref={areaRef}
+                  className="ans-text"
+                  placeholder="写下过程，公式用 $…$"
+                  aria-label="解答"
+                  readOnly={!open}
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                />
+              ) : tab === "ink" ? (
+                <InkPad strokes={strokes} setStrokes={setStrokes} disabled={!open} />
+              ) : (
+                // biome-ignore lint/a11y/noStaticElementInteractions: 拖图片进来；里面的按钮各自可以用键盘
+                <div
+                  className="photo"
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (open) addPhotos(imagesFrom(e.dataTransfer));
+                  }}
+                >
+                  {photos.length > 0 && (
+                    <div className="shot pick-shot">
+                      {photos.map((p, i) => (
+                        <span key={p.url}>
+                          <img src={p.url} alt="" />
+                          <button
+                            type="button"
+                            className="x"
+                            aria-label={`去掉第 ${i + 1} 张`}
+                            onClick={() => {
+                              URL.revokeObjectURL(p.url);
+                              setPhotos((all) => all.filter((x) => x !== p));
+                            }}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <button
+                    className="btn sec sm"
+                    type="button"
+                    onClick={() => open && pick.current?.click()}
+                    aria-disabled={!open || undefined}
+                  >
+                    {photos.length ? "再加一张" : "选照片"}
+                  </button>
+                  <span className="faint">或者把写好的纸拍下来拖进来</span>
+                  <input
+                    ref={pick}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    multiple
+                    hidden
+                    onChange={(e) => {
+                      addPhotos(imagesFrom(e.currentTarget.files));
+                      e.currentTarget.value = "";
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          </>
         )}
       </div>
       {answered && st?.feedback && (
@@ -411,7 +672,7 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
               <button
                 className="btn txt sm"
                 type="button"
-                onClick={() => open && setText("")}
+                onClick={clear}
                 aria-disabled={!open || undefined}
               >
                 清空
@@ -433,11 +694,196 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
             label="提交答案"
             doneLabel="已提交"
             done={answered}
-            ready={open && !!text.trim()}
-            onNotReady={() => areaRef.current?.focus()}
-            run={() => act.answer(w, { text: text.trim() })}
+            ready={ready}
+            onNotReady={() => {
+              if (tab === "type") areaRef.current?.focus();
+            }}
+            run={submit}
           />
         </div>
+      )}
+    </>
+  );
+}
+
+/* ───────── 批改表（讲题阶段判完卷） ───────── */
+
+function Grading({ w, act }: { w: WidgetView; act: WidgetActions }) {
+  const rows = w.payload.rows ?? [];
+  const states = w.state?.rows ?? [];
+  const [rj, setRj] = useState<string | null>(null);
+  const [asking, setAsking] = useState<string | null>(null);
+  const resBtns = useRef(new Map<string, HTMLButtonElement>());
+  const tone = (i: number) => RESULT_TEXT[states[i]?.result ?? "wrong"].tone;
+  const n = (t: "ok" | "half" | "bad") => rows.filter((_, i) => tone(i) === t).length;
+  const withMax = rows.some((r) => r.maxScore != null);
+  const total = rows.reduce((a, r) => a + (r.maxScore ?? 0), 0);
+  const got = states.reduce((a, s) => a + (s?.score ?? 0), 0);
+  const next = rows.find((_, i) => tone(i) !== "ok" && !states[i]?.explained);
+  const can = act.canAnswer && !asking;
+
+  async function explain(no: string) {
+    if (!can) return;
+    setAsking(no);
+    await act.answer(w, { choice: [no] });
+    setAsking(null);
+  }
+
+  return (
+    <>
+      <div className="ctl-b">
+        <div className="sum">
+          {withMax && (
+            <div>
+              <b className="n">{scoreText(got, total)}</b>
+              <span>得分</span>
+            </div>
+          )}
+          <div>
+            <b className="n">{n("ok")}</b>
+            <span>对</span>
+          </div>
+          <div>
+            <b className="n">{n("half")}</b>
+            <span>部分对</span>
+          </div>
+          <div>
+            <b className="n">{n("bad")}</b>
+            <span>错</span>
+          </div>
+        </div>
+        <div className="grade-wrap">
+          <table className="grade">
+            <thead>
+              <tr>
+                <th>题</th>
+                <th>考点</th>
+                <th>你的答案</th>
+                <th>结果</th>
+                <th>
+                  <span className="sr">讲解</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => {
+                const s = states[i];
+                if (!s) return null;
+                const t = RESULT_TEXT[s.result];
+                const shortCorrect = r.correct.length <= 16;
+                const label =
+                  t.tone === "ok"
+                    ? `${t.mark} ${t.name}`
+                    : t.tone === "bad" && shortCorrect && r.correct
+                      ? `${t.mark} 应为 ${r.correct}`
+                      : `${t.mark} ${t.name}`;
+                const sc = scoreText(s.score, r.maxScore);
+                return (
+                  <GradingRowView
+                    key={r.no}
+                    no={r.no}
+                    done={!!s.explained}
+                    open={rj === r.no}
+                    cells={
+                      <>
+                        <td className="n">{r.no}</td>
+                        <td>
+                          {r.point}
+                          {r.note && <small>{r.note}</small>}
+                        </td>
+                        <td>
+                          {r.answer ? (
+                            <InlineRich text={r.answer} />
+                          ) : (
+                            <span className="faint">空</span>
+                          )}
+                        </td>
+                        <td className="res">
+                          <button
+                            type="button"
+                            className={`res-btn ${t.tone}`}
+                            aria-expanded={rj === r.no}
+                            ref={(el) => {
+                              if (el) resBtns.current.set(r.no, el);
+                            }}
+                            onClick={() => setRj((v) => (v === r.no ? null : r.no))}
+                          >
+                            <InlineRich text={label} />
+                            {sc && t.tone === "half" && <span className="n"> · {sc}</span>}
+                            {s.corrected && <span className="faint">（已纠正）</span>}
+                            <span className="sr">，点一下纠正</span>
+                          </button>
+                        </td>
+                        <td>
+                          {t.tone === "ok" ? null : s.explained ? (
+                            <span className="muted">讲过</span>
+                          ) : (
+                            <button
+                              className="btn txt sm"
+                              type="button"
+                              aria-disabled={!can || undefined}
+                              onClick={() => explain(r.no)}
+                            >
+                              {asking === r.no ? "…" : "讲这道"}
+                            </button>
+                          )}
+                        </td>
+                      </>
+                    }
+                    rejudge={
+                      <Rejudge
+                        current={s.result}
+                        onPick={(to) => act.correct(w, to, r.no)}
+                        onClose={() => {
+                          setRj(null);
+                          resBtns.current.get(r.no)?.focus();
+                        }}
+                      />
+                    }
+                  />
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div className="ctl-f">
+        <span>{n("bad") ? `错的 ${n("bad")} 道已进错题本 · ` : ""}结果点一下可以纠正</span>
+        <span className="sp" />
+        {next && (
+          <button
+            className="btn sec sm"
+            type="button"
+            aria-disabled={!can || undefined}
+            onClick={() => explain(next.no)}
+          >
+            从第 {next.no} 题讲起
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+function GradingRowView({
+  done,
+  open,
+  cells,
+  rejudge,
+}: {
+  no: string;
+  done: boolean;
+  open: boolean;
+  cells: React.ReactNode;
+  rejudge: React.ReactNode;
+}) {
+  return (
+    <>
+      <tr className={done ? "done" : undefined}>{cells}</tr>
+      {open && (
+        <tr className="rjrow">
+          <td colSpan={5}>{rejudge}</td>
+        </tr>
       )}
     </>
   );
