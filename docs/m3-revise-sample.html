@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="guance" data-mode="light" data-accent="violet">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>夕星 · 会话页改版样板</title>
+<!-- 直接用应用的真实样式，下面只叠这次要改的部分 -->
+<link rel="stylesheet" href="../packages/ui/src/tokens.css">
+<link rel="stylesheet" href="../apps/web/src/app.css">
+<link rel="stylesheet" href="../apps/web/node_modules/katex/dist/katex.min.css">
+<script src="../apps/web/node_modules/katex/dist/katex.min.js"></script>
+<script src="../apps/web/node_modules/katex/dist/contrib/auto-render.min.js"></script>
+<style>
+body { overflow: auto; display: block; height: auto; min-height: 100vh; }
+.more-say[hidden], .inline-compose[hidden] { display: none; }
+.stage .composer { border-top: 0; padding: 0; }
+.page { max-width: 1040px; margin: 0 auto; padding: 40px 24px 120px; }
+.page > h1 { font-size: 20px; font-weight: 600; margin: 0 0 6px; }
+.page > p.lead { color: var(--ink2); margin: 0 0 32px; font-size: 14px; }
+.sec { margin: 0 0 56px; }
+.sec > h2 { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+.sec > .why { font-size: 13px; color: var(--ink2); margin: 0 0 16px; line-height: 1.7; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
+.pair > div > .tag { font-size: 12px; color: var(--ink3); margin-bottom: 8px; }
+@media (max-width: 860px) { .pair { grid-template-columns: 1fr; } }
+.stage { background: var(--bg); border: 1px dashed var(--rule2); border-radius: 10px; padding: 18px; }
+.switch { display: inline-flex; gap: 4px; margin: 0 0 12px; }
+.switch button { font: inherit; font-size: 12.5px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--rule2); background: none; color: var(--ink2); cursor: pointer; }
+.switch button[aria-pressed="true"] { color: var(--ink); border-color: var(--ink3); background: var(--surface); }
+.removed { columns: 2; font-size: 13px; color: var(--ink2); padding-left: 18px; margin: 0; }
+.removed li { margin: 0 0 6px; break-inside: avoid; }
+.removed s { color: var(--ink3); }
+
+/* ───────────── 新：回车键样式的发送按钮 ───────────── */
+.send-key {
+  width: 32px; height: 32px; flex: none; align-self: flex-end;
+  display: inline-grid; place-items: center;
+  border-radius: 8px; border: 1px solid var(--rule2);
+  background: var(--surface); color: var(--ink2); cursor: pointer;
+  box-shadow: inset 0 -1px 0 var(--rule2);
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.send-key:hover { color: var(--ink); border-color: var(--rule3); }
+.send-key:active { transform: translateY(1px); box-shadow: none; }
+.send-key[disabled] { opacity: .45; cursor: default; }
+.send-key svg { width: 16px; height: 16px; }
+.composer .box.new { align-items: flex-end; }
+
+/* 会话里：消息流末尾的「补充一句」 */
+.more-say { display: flex; justify-content: center; margin: 8px 0 0; }
+.inline-compose { margin-top: 10px; }
+
+/* ───────────── 新：白板（写思路 / 手写作答） ───────────── */
+.pad { position: relative; border: 1px solid var(--rule2); border-radius: 8px; background: var(--surface);
+  background-image: radial-gradient(var(--rule) 1px, transparent 1px); background-size: 20px 20px; }
+.pad canvas { display: block; width: 100%; touch-action: none; cursor: crosshair; }
+.pad .pad-acts { position: absolute; right: 6px; top: 6px; display: flex; gap: 2px; }
+.pad.h-sm canvas { height: 120px; } .pad.h-md canvas { height: 180px; } .pad.h-lg canvas { height: 280px; }
+.think-toggle { display: inline-flex; align-items: center; gap: 6px; }
+.think-toggle svg { width: 14px; height: 14px; color: var(--ink3); }
+.think { margin: 0 0 12px; }
+.ans-row { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.ans-row .sp { flex: 1; }
+
+/* ───────────── 新：答错后的「看懂了吗」 ───────────── */
+.ok-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+.ask-in { display: flex; gap: 6px; margin-top: 10px; }
+.ask-in .input { flex: 1; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>会话页改版样板</h1>
+  <p class="lead">左边是现在的样子，右边是改后的。都用的应用里真实的样式，按钮能点、白板能写。看完告诉我哪里要改，确认了再动代码。</p>
+
+  <!-- ═════════ 1 输入框 ═════════ -->
+  <section class="sec">
+    <h2>1　底部输入框</h2>
+    <p class="why">发送改成回车键样式的图标按钮；下面那行「回车发送，Shift + 回车换行」「选中回复里的一段文字可以追问」去掉。只有新会话页用这个输入框。</p>
+    <div class="pair">
+      <div><div class="tag">现在</div>
+        <div class="stage">
+          <div class="composer">
+            <div class="box">
+              <button class="icon-btn add-btn" type="button" aria-label="添加附件">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg></button>
+              <textarea rows="1" style="field-sizing:fixed;height:34px" placeholder="问点什么，或者发卷子照片进入讲题" aria-label="消息"></textarea>
+              <button class="btn sec sm" type="button">发送</button>
+            </div>
+            <div class="note"><span>回车发送，Shift + 回车换行</span><span>选中回复里的一段文字可以追问</span></div>
+          </div>
+        </div>
+      </div>
+      <div><div class="tag">改后</div>
+        <div class="stage">
+          <div class="composer">
+            <div class="box new">
+              <button class="icon-btn add-btn" type="button" aria-label="添加附件">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg></button>
+              <textarea rows="1" placeholder="想学什么，或者发卷子照片" aria-label="消息"></textarea>
+              <button class="send-key" type="button" aria-label="发送（回车）" title="发送（回车）">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3.5v4.5a2 2 0 0 1-2 2H3.5"/><path d="M6 7.5 3.5 10 6 12.5"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═════════ 2 会话里不放输入框 ═════════ -->
+  <section class="sec">
+    <h2>2　进了会话以后</h2>
+    <p class="why">底部输入框不再常驻。作答、写思路、提问都在题目卡片自己的框里；想追问某段讲解就划词。两种做法，点上面切换看：</p>
+    <div class="switch" role="group" aria-label="候选">
+      <button type="button" data-v="a" aria-pressed="true">A　完全不放</button>
+      <button type="button" data-v="b" aria-pressed="false">B　消息流末尾留一个「补充一句」（推荐）</button>
+    </div>
+    <div class="stage" id="convo">
+      <div class="m ai"><div class="who">夕星 · 讲解</div>
+        <div class="rich"><p>一句话记：区域是圆的，只说明上限可能好写；能不能省事，还得看被积函数换过去以后是变简单还是变复杂。</p></div></div>
+      <div class="more-say" id="moreSay" hidden>
+        <button class="btn txt sm" type="button" id="moreBtn">补充一句</button>
+      </div>
+      <div class="inline-compose" id="inlineCompose" hidden>
+        <div class="composer">
+          <div class="box new">
+            <textarea rows="1" placeholder="想问的、想换个讲法的，直接说" aria-label="补充一句"></textarea>
+            <button class="send-key" type="button" aria-label="发送（回车）">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3.5v4.5a2 2 0 0 1-2 2H3.5"/><path d="M6 7.5 3.5 10 6 12.5"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="why" style="margin-top:10px">B 的「补充一句」只在没有题等着作答时出现；有题的时候，问题就在题目卡片里问（「不会，讲一下」或下面第 5 节的输入框）。</p>
+  </section>
+
+  <!-- ═════════ 3 选择题：写思路 ═════════ -->
+  <section class="sec">
+    <h2>3　选择题加「写思路」白板</h2>
+    <p class="why">选项上面多一个「写思路」，点开是白板，用触控板 / 鼠标 / iPad 笔随手写。写了的话，选完答案时思路图一起交给老师，讲评就能看出你是蒙的还是哪一步想岔了。底部「选一个，提交后自动记录」去掉。</p>
+    <div class="pair">
+      <div><div class="tag">现在</div>
+        <section class="ctl"><div class="ctl-h"><span>选择题</span><span class="faint">真题 · 2006 数学一 第 8 题 · 中档</span></div>
+          <div class="ctl-b"><div class="q">设 $f(x,y)$ 连续，则 $\int_0^{\pi/4}d\theta\int_0^1 f(r\cos\theta,r\sin\theta)r\,dr$ 等于</div>
+            <fieldset class="opts"><button class="opt" type="button"><span class="l">A</span><span>$\int_0^{\frac{\sqrt2}{2}}dx\int_x^{\sqrt{1-x^2}}f\,dy$</span><span class="r"></span></button>
+              <button class="opt" type="button"><span class="l">B</span><span>$\int_0^{\frac{\sqrt2}{2}}dx\int_0^{\sqrt{1-x^2}}f\,dy$</span><span class="r"></span></button></fieldset></div>
+          <div class="ctl-f"><span>选一个，提交后自动记录</span></div></section>
+      </div>
+      <div><div class="tag">改后</div>
+        <section class="ctl"><div class="ctl-h"><span>选择题</span><span class="faint">真题 · 2006 数学一 第 8 题 · 中档</span></div>
+          <div class="ctl-b"><div class="q">设 $f(x,y)$ 连续，则 $\int_0^{\pi/4}d\theta\int_0^1 f(r\cos\theta,r\sin\theta)r\,dr$ 等于</div>
+            <div class="think" data-think>
+              <button class="btn txt sm think-toggle" type="button" aria-expanded="false">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 2.5l3 3L6 13H3v-3z"/></svg>写思路</button>
+              <div class="pad h-md" hidden><canvas></canvas><div class="pad-acts"><button class="btn txt sm" type="button" data-clear>清空</button></div></div>
+            </div>
+            <fieldset class="opts"><button class="opt" type="button"><span class="l">A</span><span>$\int_0^{\frac{\sqrt2}{2}}dx\int_x^{\sqrt{1-x^2}}f\,dy$</span><span class="r"></span></button>
+              <button class="opt" type="button"><span class="l">B</span><span>$\int_0^{\frac{\sqrt2}{2}}dx\int_0^{\sqrt{1-x^2}}f\,dy$</span><span class="r"></span></button></fieldset></div>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═════════ 4 填空 / 解答：手写为主 ═════════ -->
+  <section class="sec">
+    <h2>4　填空、解答：默认手写</h2>
+    <p class="why">打开就是白板，不用再管公式怎么用 <code>$</code> 包起来。解答题保留「拍照」（纸上写好拍下来）；打字退到最后，只留给不带公式的回答，也不再提 <code>$…$</code>。「可以写公式，比如 r^2，下面实时预览」这类说明全部去掉。</p>
+    <div class="pair">
+      <div><div class="tag">填空（改后）</div>
+        <section class="ctl"><div class="ctl-h"><span>填空题</span><span class="faint">AI 出题 · 中档</span></div>
+          <div class="ctl-b"><div class="q">计算 $\iint_D \dfrac{1}{1+(y/x)^2}\,dxdy$，其中 $D=\{1\le x^2+y^2\le4,\ x>0,\ y>0\}$。</div>
+            <div class="pad h-sm"><canvas></canvas><div class="pad-acts"><button class="btn txt sm" type="button" data-clear>清空</button></div></div>
+            <div class="ans-row"><button class="btn txt sm" type="button">改成打字</button><span class="sp"></span><button class="btn txt sm" type="button">不会，讲一下</button><button class="btn pri sm" type="button">提交答案</button></div>
+          </div></section>
+      </div>
+      <div><div class="tag">解答（改后）</div>
+        <section class="ctl"><div class="ctl-h"><span>解答题</span><span class="faint">真题 · 2016 数学一 第 15 题 · 中档</span></div>
+          <div class="ctl-b"><div class="q">已知 $D=\{(r,\theta)\mid 2\le r\le 2(1+\cos\theta),\ -\frac\pi2\le\theta\le\frac\pi2\}$，计算 $\iint_D x\,dxdy$。</div>
+            <div class="tabs" role="tablist" style="margin:0 0 10px"><button role="tab" aria-selected="true" class="tab">手写</button><button role="tab" aria-selected="false" class="tab">拍照</button><button role="tab" aria-selected="false" class="tab">打字</button></div>
+            <div class="pad h-lg"><canvas></canvas><div class="pad-acts"><button class="btn txt sm" type="button" data-clear>清空</button></div></div>
+            <div class="ans-row"><span class="sp"></span><button class="btn txt sm" type="button">不会，讲一下</button><button class="btn pri sm" type="button">提交答案</button></div>
+          </div></section>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═════════ 5 看懂了吗 ═════════ -->
+  <section class="sec">
+    <h2>5　答错后的「看懂了吗」</h2>
+    <p class="why">「看懂了，继续」单独做成主按钮；「第 n 步不懂」从三个减到两个；「其他…」直接换成输入框，有别的不懂就在这里打字问。</p>
+    <div class="pair">
+      <div><div class="tag">现在</div>
+        <section class="ctl"><div class="ctl-h"><span>确认一下</span></div>
+          <div class="ctl-b"><div class="q">看懂了吗？</div>
+            <fieldset class="chips"><button class="chip" type="button">看懂了，继续</button>
+              <button class="chip" type="button">第 2 步不懂：为什么用 x 型要分段、y 型不用</button>
+              <button class="chip" type="button">第 1 步不懂：θ=π/4 怎么就是直线 y=x</button>
+              <button class="chip" type="button">第 3 步不懂：√2/2 这个上限怎么来的</button>
+              <button class="chip" type="button">其他…</button></fieldset></div></section>
+      </div>
+      <div><div class="tag">改后</div>
+        <section class="ctl"><div class="ctl-b">
+            <div class="q">看懂了吗？</div>
+            <div class="ok-row">
+              <button class="btn pri sm" type="button">看懂了，继续</button>
+              <button class="chip" type="button">第 1 步：$\theta=\frac\pi4$ 怎么就是直线 $y=x$</button>
+              <button class="chip" type="button">第 2 步：为什么 Y 型不用分段</button>
+            </div>
+            <form class="ask-in" onsubmit="return false">
+              <input class="input" placeholder="别的地方没懂，直接问" aria-label="提问">
+              <button class="send-key" type="submit" aria-label="发送（回车）">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3.5v4.5a2 2 0 0 1-2 2H3.5"/><path d="M6 7.5 3.5 10 6 12.5"/></svg></button>
+            </form>
+          </div></section>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═════════ 6 计划图 ═════════ -->
+  <section class="sec">
+    <h2>6　计划图要有连线</h2>
+    <p class="why">刚才没有连线，是因为模型画计划图时一条「前置」都没给，节点只能各自排开。改法：提示词里要求标出前置（照插件的「依赖边只画真正的前置」）；模型还是一条都没给时，按讲的顺序自动连成一条线。下面右边是自动连线后的样子（宽度和右栏一样）。</p>
+    <div class="pair">
+      <div><div class="tag">现在（0 条边）</div><div class="stage" style="max-width:340px"><div class="plan" id="planOld"><svg aria-hidden="true"></svg></div></div></div>
+      <div><div class="tag">改后</div><div class="stage" style="max-width:340px"><div class="plan" id="planNew"><svg aria-hidden="true"></svg></div></div></div>
+    </div>
+  </section>
+
+  <!-- ═════════ 7 删掉的说明文字 ═════════ -->
+  <section class="sec">
+    <h2>7　去掉的说明文字</h2>
+    <p class="why">这些都是看一眼就知道的东西，删掉。状态类的（「已记一条作答 · 已进错题本」「已结算」）留着，因为那是结果，不是说明。</p>
+    <ul class="removed">
+      <li><s>回车发送，Shift + 回车换行</s></li>
+      <li><s>选中回复里的一段文字可以追问</s></li>
+      <li><s>选一个，提交后自动记录</s>／<s>可以选多个，选好了提交</s></li>
+      <li><s>可以写公式，比如 r^2，下面实时预览</s>（连同「预览」两个字）</li>
+      <li><s>填答案，公式直接写，比如 r^2</s></li>
+      <li><s>写下过程，公式用 <code>$…$</code></s></li>
+      <li><s>或者把写好的纸拍下来拖进来</s></li>
+      <li><s>评估不对可以先改，确认后才计入拾星</s></li>
+      <li><s>之后会话里有新内容，可以再结算</s></li>
+      <li><s>错的 n 道已进错题本 · 结果点一下可以纠正</s> → 只留「错的 n 道已进错题本」</li>
+      <li><s>修改的保留原文、只补缺漏；写之前先备份原文</s>（笔记草稿底部）</li>
+      <li><s>问这段的什么都行，比如「为什么是这样？」「举个例子」</s>（支线）</li>
+    </ul>
+  </section>
+</div>
+
+<script>
+/* 公式 */
+renderMathInElement(document.body, { delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }], throwOnError: false });
+
+/* 第 2 节：候选切换 */
+const say = document.getElementById('moreSay'), comp = document.getElementById('inlineCompose');
+document.querySelectorAll('.switch button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.switch button').forEach(x => x.setAttribute('aria-pressed', x === b));
+  say.hidden = b.dataset.v !== 'b'; comp.hidden = true;
+}));
+document.getElementById('moreBtn').addEventListener('click', () => { say.hidden = true; comp.hidden = false; comp.querySelector('textarea').focus(); });
+
+/* 白板：指针画线，支持压感笔 */
+function pad(el) {
+  const c = el.querySelector('canvas'); const g = c.getContext('2d'); let down = false, last;
+  const fit = () => { const r = c.getBoundingClientRect(); if (!r.width) return; const d = devicePixelRatio || 1; c.width = r.width * d; c.height = r.height * d; g.scale(d, d); g.lineCap = g.lineJoin = 'round'; g.strokeStyle = getComputedStyle(document.body).color; };
+  fit(); new ResizeObserver(fit).observe(c);
+  const pt = e => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top, e.pressure || .5]; };
+  c.addEventListener('pointerdown', e => { down = true; last = pt(e); c.setPointerCapture(e.pointerId); });
+  c.addEventListener('pointermove', e => { if (!down) return; const p = pt(e); g.lineWidth = 1.2 + p[2] * 1.6; g.beginPath(); g.moveTo(last[0], last[1]); g.lineTo(p[0], p[1]); g.stroke(); last = p; });
+  addEventListener('pointerup', () => down = false);
+  el.querySelector('[data-clear]')?.addEventListener('click', () => g.clearRect(0, 0, c.width, c.height));
+}
+document.querySelectorAll('.pad').forEach(pad);
+document.querySelectorAll('[data-think]').forEach(t => {
+  const b = t.querySelector('button'), p = t.querySelector('.pad');
+  b.addEventListener('click', () => { p.hidden = !p.hidden; b.setAttribute('aria-expanded', !p.hidden); });
+});
+
+/* 第 6 节：计划图（和应用里 plan-graph.tsx 同样的排法和画线） */
+const nodes = [
+  ['n1', '面积元素 r dr dθ', 'done'], ['n2', '极坐标条件 ↔ 边界', 'done'], ['n3', 'r = f(θ) 化圆', 'done'],
+  ['n4', '两种坐标系互换', 'cur'], ['n5', '该不该用极坐标', 'todo'], ['n6', '真题综合', 'todo'],
+];
+function draw(id, edges) {
+  const box = document.getElementById(id), svg = box.querySelector('svg');
+  const after = Object.fromEntries(nodes.map(n => [n[0], []])); edges.forEach(([a, b]) => after[b].push(a));
+  const depth = {}; const d = n => depth[n] ??= Math.max(0, ...after[n].map(p => d(p) + 1));
+  const rows = []; nodes.forEach(n => (rows[d(n[0])] ??= []).push(n));
+  rows.forEach(r => { const l = document.createElement('div'); l.className = 'layer';
+    r.forEach(([nid, label, st]) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'node ' + st; b.dataset.node = nid; b.innerHTML = '<span class="mk" aria-hidden="true"></span>' + label; l.append(b); });
+    box.append(l); });
+  const base = box.getBoundingClientRect(), at = n => { const r = box.querySelector(`[data-node="${n}"]`).getBoundingClientRect(); return { x: r.left - base.left + r.width / 2, t: r.top - base.top, b: r.bottom - base.top }; };
+  svg.innerHTML = edges.map(([a, b]) => { const p = at(a), q = at(b), m = (p.b + q.t) / 2; const todo = nodes.find(n => n[0] === b)[2] === 'todo';
+    return `<path class="${todo ? 'todo' : ''}" d="M${p.x},${p.b} C${p.x},${m} ${q.x},${m} ${q.x},${q.t}"/>`; }).join('');
+}
+draw('planOld', []);
+draw('planNew', [['n1', 'n2'], ['n2', 'n3'], ['n2', 'n4'], ['n3', 'n4'], ['n4', 'n5'], ['n5', 'n6']]);
+</script>
+</body>
+</html>

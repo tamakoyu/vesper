@@ -180,3 +180,30 @@ export const OUTLINE_ITEMS_OF_POINT: ReadonlyMap<string, readonly OutlineItem[]>
 export const EXTENSION_POINTS: readonly KnowledgePoint[] = POINTS.filter(
   (p) => (p.subject === "数学" || p.subject === "408") && !OUTLINE_ITEMS_OF_POINT.has(p.id),
 );
+
+/**
+ * 模型没给知识点 id 时的兜底：在题目的考点描述里找出现过的知识点名字（正式名或别名，至少 3 个字），
+ * 长的优先、最多 3 个。只认这个科目的。
+ */
+export function guessPoints(subject: string, text: string): KnowledgePoint[] {
+  const t = norm(text);
+  const index = namesBySubject.get(subject);
+  if (!t || !index) return [];
+  const hits = [...index]
+    .filter(([term]) => term.length >= 3 && t.includes(term))
+    .sort((a, b) => b[0].length - a[0].length);
+  const out: KnowledgePoint[] = [];
+  for (const [, ps] of hits)
+    for (const p of ps) if (!out.includes(p) && out.length < 3) out.push(p);
+  return out;
+}
+
+/** 模型给的 id 能用就用；一个都用不上时按文字兜底猜（guessPoints）。 */
+export function pointsFor(
+  ids: readonly string[] | null | undefined,
+  subject: string,
+  text: string,
+): string[] {
+  const valid = validPointIds(ids, subject);
+  return valid.length ? valid : guessPoints(subject, text).map((p) => p.id);
+}

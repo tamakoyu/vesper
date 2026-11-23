@@ -7,6 +7,7 @@ import { PROMPTS } from "./prompts.gen.ts";
 import { PHASE_NAMES, type Phase, type PlanView } from "./types.ts";
 
 export const RULES = [
+  "rules/method",
   "rules/formula",
   "rules/solution",
   "rules/questions",

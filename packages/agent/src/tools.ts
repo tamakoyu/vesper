@@ -2,13 +2,7 @@
  * 会话引擎的工具（plan.md 5.3，名字去掉了插件里的 kaoyan_ 前缀）。
  * 出控件的工具（open_question / ask_question / ask_confirm）是「终止」工具：调用后这一回合结束，等学生作答。
  */
-import {
-  ANSWER_RESULTS,
-  type AnswerResult,
-  newId,
-  POINTS_BY_LEAF,
-  validPointIds,
-} from "@vesper/core";
+import { ANSWER_RESULTS, type AnswerResult, newId, POINTS_BY_LEAF, pointsFor } from "@vesper/core";
 import {
   AnswersRepo,
   coverage,
@@ -184,12 +178,19 @@ export function buildTools(): ToolDef[] {
           },
           subject: { type: "string", enum: SUBJECTS },
           source: { type: "string", enum: ["真题", "习题"], description: "不填两种都找" },
+          pointId: {
+            type: "string",
+            description: "只找考到这个细知识点的题（exam_focus 给的细知识点 id）",
+          },
           limit: { type: "number", description: "最多几道，默认 8，最多 20" },
         },
-        required: ["query"],
       },
-      summary: (a: { query: string }) => `在题库里找「${a.query}」`,
-      run: async (ctx, a: { query: string; subject?: string; source?: string; limit?: number }) => {
+      summary: (a: { query?: string; pointId?: string }) =>
+        `在题库里找「${a.query || a.pointId?.split("#").pop() || ""}」`,
+      run: async (
+        ctx,
+        a: { query?: string; subject?: string; source?: string; pointId?: string; limit?: number },
+      ) => {
         // 出处写法（「2006 数一 第8题」「2006年数学一第8题」）单独认：年份、卷别、题号按字段找
         let rest = str(a.query);
         const where: string[] = ["q.source IN ('真题', '习题')"];
@@ -210,7 +211,14 @@ export function buildTools(): ToolDef[] {
           .split(/\s+/)
           .filter((w) => w && !/^[（()）,，]+$/.test(w))
           .slice(0, 5);
-        if (!words.length && where.length === 1) return { output: "关键词是空的", isError: true };
+        if (a.pointId) {
+          where.push(
+            "EXISTS (SELECT 1 FROM question_points qp WHERE qp.question_id = q.id AND qp.point_id = ? AND qp.relation = 'tested')",
+          );
+          args.push(str(a.pointId));
+        }
+        if (!words.length && where.length === 1)
+          return { output: "关键词和细知识点都没给", isError: true };
         for (const w of words) {
           where.push("(q.stem LIKE ? OR q.topics LIKE ? OR q.paper LIKE ?)");
           args.push(`%${w}%`, `%${w}%`, `%${w}%`);
@@ -415,7 +423,7 @@ export function buildTools(): ToolDef[] {
           .insert(questionDifficulty)
           .values({ questionId: id, level: difficulty, standard: 2, by: "ai", at })
           .run();
-        const pts = validPointIds(a.pointIds, str(a.subject));
+        const pts = pointsFor(a.pointIds, str(a.subject), `${str(a.topic)} ${str(a.stem)}`);
         for (const p of pts)
           await ctx.database.db
             .insert(questionPoints)
@@ -445,19 +453,19 @@ export function buildTools(): ToolDef[] {
     {
       name: "ask_confirm",
       description:
-        "问学生一个确认问题（「看懂了吗」这类），给 3–5 个具体选项；界面会再加一个「其他…」让他打字。调用后这一回合结束。",
+        "问学生一个问题，让他点选回答（「看懂了吗」、计划要不要调整、接下来做什么）。给 1–3 个具体选项，第一个是你推荐的，会显示成主按钮；界面下面还有一个输入框，他可以不选、直接打字问。调用后这一回合结束。",
       parameters: {
         type: "object",
         properties: {
           question: { type: "string" },
-          options: { type: "array", items: { type: "string" }, minItems: 2, maxItems: 5 },
+          options: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 3 },
         },
         required: ["question", "options"],
       },
       summary: () => "问了一个确认问题",
       run: async (ctx, a: { question: string; options: string[] }) => {
-        const opts = (a.options ?? []).map(str).filter(Boolean).slice(0, 5);
-        if (opts.length < 2) return { output: "至少给两个选项", isError: true };
+        const opts = (a.options ?? []).map(str).filter(Boolean).slice(0, 3);
+        if (!opts.length) return { output: "至少给一个选项", isError: true };
         const widget = await createWidget(
           ctx.database,
           {
@@ -658,7 +666,7 @@ export function buildTools(): ToolDef[] {
                 at: new Date(at),
               })
               .run();
-            for (const p of validPointIds(r.pointIds, subject))
+            for (const p of pointsFor(r.pointIds, subject, `${str(r.point)} ${str(r.stem)}`))
               await ctx.database.db
                 .insert(questionPoints)
                 .values({
@@ -732,7 +740,7 @@ export function buildTools(): ToolDef[] {
     {
       name: "exam_focus",
       description:
-        "看考研怎么考这个考点：分值、真题题数、近年真题考到的细知识点和次数。不给考点时列出这个科目「分值高、还能拿的分多」最该先学的考点。",
+        "看考研怎么考这个考点：分值、真题题数、全部细知识点（id、近年真题考到几次、学生做过几题对几题）。测底和查漏用它确定范围、找没测过的细知识点；出题时把细知识点 id 填进 pointIds。不给考点时列出这个科目「分值高、还能拿的分多」最该先学的考点。",
       parameters: {
         type: "object",
         properties: {
@@ -752,10 +760,29 @@ export function buildTools(): ToolDef[] {
             return { output: `找不到考点「${a.point}」，换个说法或写考点 id`, isError: true };
           const v = get(leaf.id);
           const freq = engine.pointFreq();
+          // 学生在每个细知识点上的作答（按题目归到的细知识点算），用来看哪些还没测到
+          const mine = new Map(
+            (
+              ctx.database.sqlite
+                .prepare(
+                  `SELECT qp.point_id AS id, count(*) AS n, sum(e.result = 'correct') AS ok
+                     FROM answer_events e JOIN question_points qp ON qp.question_id = e.question_id
+                    WHERE qp.relation = 'tested' AND qp.point_id LIKE ? GROUP BY qp.point_id`,
+                )
+                .all(`${leaf.id}#%`) as { id: string; n: number; ok: number }[]
+            ).map((r) => [r.id, r]),
+          );
           const pts = (POINTS_BY_LEAF.get(leaf.id) ?? [])
-            .map((p) => ({ 细知识点: p.name, 近年真题考到: freq.get(p.id) ?? 0 }))
-            .sort((x, y) => y.近年真题考到 - x.近年真题考到)
-            .slice(0, 12);
+            .map((p) => {
+              const m = mine.get(p.id);
+              return {
+                细知识点: p.name,
+                id: p.id,
+                近年真题考到: freq.get(p.id) ?? 0,
+                学生做过: m ? `${m.n} 题，对 ${m.ok}` : "没测过",
+              };
+            })
+            .sort((x, y) => y.近年真题考到 - x.近年真题考到);
           return {
             output: {
               考点: `${leaf.chapter} · ${leaf.name}`,
@@ -1137,7 +1164,7 @@ export function buildTools(): ToolDef[] {
             createdAt: new Date(at),
           })
           .run();
-        const pts = validPointIds(a.pointIds, str(a.subject));
+        const pts = pointsFor(a.pointIds, str(a.subject), `${str(a.topic)} ${str(a.question)}`);
         await new AnswersRepo(ctx.database.db).record({
           questionId: id,
           result: a.result,
@@ -1217,7 +1244,8 @@ export function buildTools(): ToolDef[] {
                 after: {
                   type: "array",
                   items: { type: "string" },
-                  description: "依赖哪些节点（id）",
+                  description:
+                    "前置节点的 id：不会它就学不了这个节点。只写真正的前置，不要为了从头推起拉长链条；第一个节点不写",
                 },
                 pointIds: { type: "array", items: { type: "string" } },
                 status: { type: "string", enum: ["todo", "doing", "done", "weak"] },
@@ -1280,6 +1308,11 @@ export function buildTools(): ToolDef[] {
               doneAt: null,
             })
             .run();
+        // 一条前置都没给时，按讲的顺序连成一条线（真模型试讲时常常不给，计划图就没有连线）
+        const noEdges = !nodes.some((n) => (n.after ?? []).some((f) => ids.has(f)));
+        if (noEdges)
+          for (let i = 1; i < nodes.length; i++)
+            (nodes[i] as { after?: string[] }).after = [(nodes[i - 1] as { id: string }).id];
         for (const n of nodes)
           for (const f of n.after ?? [])
             if (ids.has(f))
