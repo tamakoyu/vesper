@@ -9,6 +9,7 @@
  * - 迁移来的行带 origin（来源文件）和 origin_id（原 id），唯一索引保证迁移可以重复执行。
  * - 图片等大文件放在数据目录 files/ 下，库里只存相对路径。
  */
+import type { SettlementItem } from "@vesper/core";
 import { sql } from "drizzle-orm";
 import {
   index,
@@ -80,6 +81,7 @@ export const questions = sqliteTable(
     hasFigure: bool("has_figure").notNull().default(false),
     figureMissing: bool("figure_missing").notNull().default(false),
     topics: json<string[]>("topics"), // 原始的 topics 文本，归类前的线索
+    pointsEmpty: bool("points_empty").notNull().default(false), // AI 看过、判断没有可归的细知识点（纯计算练习、超纲题）
     sessionId: text("session_id"), // source = AI 生成 / 会话 时，出自哪个会话
     packId: text("pack_id"), // 从哪个题库包导入
     createdAt: createdAt(),
@@ -211,12 +213,14 @@ export const answerEvents = sqliteTable(
     photoPath: text("photo_path"),
     feedback: text("feedback"), // 判分说明
     context: text("context", { enum: ANSWER_CONTEXTS }).notNull(),
+    sourceLabel: text("source_label"), // 来源说明，只用于显示：快练 / 模考 / 教学会话 / 错题重做 …
     setId: text("set_id").references(() => practiceSets.id),
     sessionId: text("session_id").references(() => sessions.id),
     messageId: text("message_id"),
     mistakeId: text("mistake_id"), // context = redo 时指向错题
     durationMs: integer("duration_ms"),
     difficulty: integer("difficulty"), // 作答当时的难度，能力模型用
+    pointIds: json<string[]>("point_ids"), // 这次作答实际考到的细知识点（会话里 AI 判的），没有就用题目的
     note: text("note"),
     ...origin(),
   },
@@ -242,6 +246,7 @@ export const practiceSets = sqliteTable("practice_sets", {
   status: text("status", { enum: ["doing", "submitted", "abandoned"] }).notNull(),
   startedAt: ms("started_at").notNull(),
   submittedAt: ms("submitted_at"),
+  result: json<unknown>("result"), // 交卷结果：总分、得分、用时、英语复盘（错因、讲解、生词、下一篇）……
   ...origin(),
 });
 
@@ -282,8 +287,10 @@ export const mistakes = sqliteTable(
       .notNull()
       .references(() => questions.id),
     firstEventId: text("first_event_id").references(() => answerEvents.id),
+    topic: text("topic"), // 错题本里显示的考点名（学习者能看懂的说法）
     learnerAnswer: text("learner_answer"),
     errorType: text("error_type"), // 审题 / 概念 / 计算 / 方法 / 粗心 …
+    source: text("source"), // 在哪里记下的：测底 / 学习模式 / 教学会话 / 快练 …
     diagnosis: text("diagnosis"),
     // FSRS
     state: text("state", { enum: ["new", "learning", "review", "relearning"] }).notNull(),
@@ -479,11 +486,9 @@ export const settlements = sqliteTable(
     title: text("title"),
     subject: text("subject"),
     by: text("by", { enum: ["ai", "user"] }).notNull(),
-    items:
-      json<{ leaf: string; kind: string; result: string; q: number; n: number; note?: string }[]>(
-        "items",
-      ).notNull(),
+    items: json<SettlementItem[]>("items").notNull(),
     summary: text("summary"),
+    version: integer("version").notNull().default(2), // 1 = 旧版：练习评估里已经包含那次会话的错题，计分时不再单算那些错题
     coversUpTo: ms("covers_up_to").notNull(), // 结算覆盖到的会话时间（之后有新内容就提示再结算）
     settledAt: ms("settled_at").notNull(),
     ...origin(),
