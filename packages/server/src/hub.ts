@@ -4,6 +4,8 @@ import type { WebSocket } from "ws";
 export type ServerMessage =
   | { type: "chat.session"; requestId: string; sessionId: string }
   | { type: "chat.event"; requestId: string; event: import("@vesper/models").ChatEvent }
+  /** 会话引擎的其他事件：控件、阶段切换、计划图、工具调用 */
+  | { type: "session.event"; requestId: string; event: import("@vesper/agent").SessionEvent }
   | { type: "sessions.changed" }
   | { type: "appearance.changed" }
   | { type: "models.changed" }
@@ -12,7 +14,15 @@ export type ServerMessage =
 /** 客户端发给服务端的消息 */
 export type ClientMessage =
   | { type: "chat.send"; requestId: string; sessionId?: string; text: string }
-  | { type: "chat.stop"; requestId: string };
+  | { type: "chat.stop"; requestId: string }
+  /** 在控件里作答（选择题选项 / 确认问题选的那一项放 choice，填空和解答放 text） */
+  | {
+      type: "widget.answer";
+      requestId: string;
+      widgetId: string;
+      choice?: string[];
+      text?: string;
+    };
 
 export type LoginEvent =
   | { type: "auth_url"; url: string }

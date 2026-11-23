@@ -1,0 +1,62 @@
+/**
+ * 系统提示词组装（plan.md 5.1）：基础人设 + 当前阶段那一段 + 通用规则 + 这次会话的上下文。
+ * 每一段都是 prompts/ 下的 Markdown，设置里可以按段覆盖（键 prompts.<段名>，比如 prompts.phases/teach）。
+ */
+import { RUBRIC_SHORT } from "@vesper/core";
+import { PROMPTS } from "./prompts.gen.ts";
+import { PHASE_NAMES, type Phase, type PlanView } from "./types.ts";
+
+export const RULES = [
+  "rules/formula",
+  "rules/solution",
+  "rules/questions",
+  "rules/after-wrong",
+] as const;
+
+export interface PromptContext {
+  phase: Phase | null;
+  subject: string | null;
+  plan: PlanView | null;
+  /** 今天（本地日期） */
+  today: string;
+  examDate: string | null;
+  /** 还没作答的控件数 */
+  openWidgets: number;
+}
+
+const STATUS = { todo: "未开始", doing: "进行中", done: "已完成", weak: "需巩固" } as const;
+
+export function buildSystemPrompt(
+  ctx: PromptContext,
+  overrides: Record<string, string> = {},
+): string {
+  const part = (name: string) =>
+    (overrides[name] ?? PROMPTS[name] ?? "").replace("{{difficulty_rubric}}", RUBRIC_SHORT);
+  const sections = [part("base")];
+  sections.push(
+    ctx.phase
+      ? part(`phases/${ctx.phase}`)
+      : "## 现在的阶段：还没开始\n\n先弄清学生这次想学什么、学到哪了，再决定从测底、讲解还是练习开始，用 `set_phase` 进入。",
+  );
+  for (const r of RULES) sections.push(part(r));
+
+  const info: string[] = [`- 今天：${ctx.today}`];
+  if (ctx.examDate) {
+    const days = Math.ceil(
+      (Date.parse(`${ctx.examDate}T00:00:00`) - Date.parse(`${ctx.today}T00:00:00`)) / 86400000,
+    );
+    info.push(`- 考试日期：${ctx.examDate}（还有 ${days} 天）`);
+  }
+  if (ctx.subject) info.push(`- 这次会话的科目：${ctx.subject}`);
+  info.push(`- 当前阶段：${ctx.phase ? PHASE_NAMES[ctx.phase] : "还没开始"}`);
+  if (ctx.openWidgets) info.push(`- 还有 ${ctx.openWidgets} 个控件学生没作答，先等他答完再出新题`);
+  if (ctx.plan) {
+    info.push(`- 计划图「${ctx.plan.title}」：`);
+    for (const n of ctx.plan.nodes)
+      info.push(
+        `  - ${n.id} ${n.label}（${STATUS[n.status]}${n.after.length ? `，在 ${n.after.join("、")} 之后` : ""}）`,
+      );
+  }
+  sections.push(`## 这次会话\n\n${info.join("\n")}`);
+  return sections.join("\n\n");
+}

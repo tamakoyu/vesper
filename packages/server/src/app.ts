@@ -2,7 +2,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import fastifyStatic from "@fastify/static";
 import fastifyWebsocket from "@fastify/websocket";
-import { normalizeAppearance } from "@vesper/core";
+import { SessionEngine } from "@vesper/agent";
+import { ANSWER_RESULTS, type AnswerResult, normalizeAppearance } from "@vesper/core";
 import { type Database, SettingsRepo } from "@vesper/db";
 import {
   COMPATIBLE_PRESETS,
@@ -46,7 +47,8 @@ export async function createApp(opts: AppOptions): Promise<App> {
     compatible: await settings.get<CompatibleProviderConfig[]>("models.compatible", []),
     withFaux: opts.dev ?? false,
   });
-  const chat = new ChatService(opts.database, models, settings);
+  const chat = new ChatService(opts.database);
+  const engine = new SessionEngine({ database: opts.database, models, settings });
   const hub = new Hub();
 
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 2 * 1024 * 1024 });
@@ -235,6 +237,23 @@ export async function createApp(opts: AppOptions): Promise<App> {
   app.get<{ Params: { id: string } }>("/api/sessions/:id/messages", async (req) =>
     chat.getMessages(req.params.id),
   );
+  app.get<{ Params: { id: string } }>("/api/sessions/:id", async (req, reply) => {
+    const view = await engine.getSession(req.params.id);
+    return view ?? reply.code(404).send({ error: "会话不存在" });
+  });
+  // 纠正判分：AI 判错了，学生改成自己认为对的结果（作答记录和错题本跟着改，拾星重算）
+  app.post<{ Params: { id: string }; Body: { result?: string } }>(
+    "/api/widgets/:id/correct",
+    async (req, reply) => {
+      const result = req.body?.result as AnswerResult;
+      if (!ANSWER_RESULTS.includes(result)) return reply.code(400).send({ error: "结果不对" });
+      try {
+        return await engine.correct(req.params.id, result);
+      } catch (err) {
+        return reply.code(400).send({ error: (err as Error).message });
+      }
+    },
+  );
   app.delete<{ Params: { id: string } }>("/api/sessions/:id", async (req) => {
     await chat.deleteSession(req.params.id);
     hub.broadcast({ type: "sessions.changed" });
@@ -259,22 +278,34 @@ export async function createApp(opts: AppOptions): Promise<App> {
         running.get(msg.requestId)?.abort();
         return;
       }
-      if (msg.type !== "chat.send") return;
+      if (msg.type !== "chat.send" && msg.type !== "widget.answer") return;
       const { requestId } = msg;
       const abort = new AbortController();
       running.set(requestId, abort);
+      const events =
+        msg.type === "chat.send"
+          ? engine.send({ sessionId: msg.sessionId, text: msg.text }, { signal: abort.signal })
+          : engine.answer(
+              msg.widgetId,
+              {
+                ...(msg.choice ? { choice: msg.choice } : {}),
+                ...(msg.text ? { text: msg.text } : {}),
+              },
+              { signal: abort.signal },
+            );
       try {
-        for await (const event of chat.send(
-          { sessionId: msg.sessionId, text: msg.text },
-          {
-            signal: abort.signal,
-            onSession: (sessionId) => {
-              hub.send(socket, { type: "chat.session", requestId, sessionId });
-              hub.broadcast({ type: "sessions.changed" });
-            },
-          },
-        )) {
-          hub.send(socket, { type: "chat.event", requestId, event });
+        for await (const event of events) {
+          if (event.type === "session") {
+            hub.send(socket, { type: "chat.session", requestId, sessionId: event.sessionId });
+            hub.broadcast({ type: "sessions.changed" });
+          } else if (
+            event.type === "text" ||
+            event.type === "thinking" ||
+            event.type === "done" ||
+            event.type === "error"
+          )
+            hub.send(socket, { type: "chat.event", requestId, event });
+          else hub.send(socket, { type: "session.event", requestId, event });
         }
       } catch (err) {
         hub.send(socket, {

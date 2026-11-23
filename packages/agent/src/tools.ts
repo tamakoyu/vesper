@@ -1,0 +1,717 @@
+/**
+ * 会话引擎的工具（plan.md 5.3，名字去掉了插件里的 kaoyan_ 前缀）。
+ * 出控件的工具（open_question / ask_question / ask_confirm）是「终止」工具：调用后这一回合结束，等学生作答。
+ */
+import { ANSWER_RESULTS, type AnswerResult, newId, validPointIds } from "@vesper/core";
+import {
+  AnswersRepo,
+  type Database,
+  mistakes,
+  planEdges,
+  planNodes,
+  plans,
+  questionDifficulty,
+  questionPoints,
+  questions,
+  sessionPhases,
+  sessions,
+} from "@vesper/db";
+import { and, asc, eq } from "drizzle-orm";
+import { PHASE_NAMES, type Phase, type PlanView, type ToolDef, type WidgetKind } from "./types.ts";
+import { createWidget, gradeWidget } from "./widgets.ts";
+
+const PHASE_IDS = Object.keys(PHASE_NAMES) as Phase[];
+const ERROR_TYPES = ["概念不清", "方法选择", "计算失误", "审题错误", "知识盲区", "其他"] as const;
+const SUBJECTS = ["数学", "408", "英语", "政治"] as const;
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+const clampD = (v: unknown) => Math.max(1, Math.min(5, Math.round(Number(v) || 3)));
+
+const kindOfType = (type: string): WidgetKind =>
+  type === "单选" ? "choice" : type === "多选" ? "multi" : type === "填空" ? "blank" : "essay";
+
+type Row = Record<string, unknown>;
+
+/** 一回合里的所有工具。 */
+export function buildTools(): ToolDef[] {
+  // biome-ignore lint/suspicious/noExplicitAny: 每个工具的参数类型不同，这里只是把它们放进同一个列表
+  const tools: ToolDef<any>[] = [
+    /* ── 阶段 ── */
+    {
+      name: "set_phase",
+      description: "切换会话阶段。学生会在消息流里看到「进入 X · 理由」。",
+      parameters: {
+        type: "object",
+        properties: {
+          phase: {
+            type: "string",
+            enum: PHASE_IDS,
+            description:
+              "diagnose 测底 / plan 计划 / teach 讲解 / practice 练习 / review 讲题 / settle 结算",
+          },
+          reason: {
+            type: "string",
+            description: "一句话理由，给学生看，比如「推导看懂了，先用一道填空检验」",
+          },
+        },
+        required: ["phase", "reason"],
+      },
+      summary: (a: { phase: Phase }) => `进入${PHASE_NAMES[a.phase] ?? a.phase}`,
+      run: async (ctx, a: { phase: Phase; reason: string }) => {
+        if (!PHASE_IDS.includes(a.phase))
+          return { output: `没有这个阶段：${a.phase}`, isError: true };
+        const at = new Date(ctx.now());
+        await ctx.database.db
+          .update(sessions)
+          .set({ phase: a.phase, updatedAt: at })
+          .where(eq(sessions.id, ctx.sessionId))
+          .run();
+        await ctx.database.db
+          .insert(sessionPhases)
+          .values({
+            id: newId(ctx.now()),
+            sessionId: ctx.sessionId,
+            phase: a.phase,
+            messageId: ctx.messageId,
+            reason: str(a.reason),
+            at,
+          })
+          .run();
+        ctx.emit({ type: "phase", phase: a.phase, reason: str(a.reason) });
+        return { output: `已进入${PHASE_NAMES[a.phase]}阶段` };
+      },
+    },
+
+    /* ── 题库 ── */
+    {
+      name: "bank_search",
+      description:
+        "在题库（真题和习题）里按关键词找题，返回题目 id、出处、题型和标签，以及学生做过几次。题干和答案用 bank_get 看。",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "关键词，比如「极坐标 二重积分」「间断点」" },
+          subject: { type: "string", enum: SUBJECTS },
+          source: { type: "string", enum: ["真题", "习题"], description: "不填两种都找" },
+          limit: { type: "number", description: "最多几道，默认 8，最多 20" },
+        },
+        required: ["query"],
+      },
+      summary: (a: { query: string }) => `在题库里找「${a.query}」`,
+      run: async (ctx, a: { query: string; subject?: string; source?: string; limit?: number }) => {
+        const words = str(a.query).split(/\s+/).filter(Boolean).slice(0, 5);
+        if (!words.length) return { output: "关键词是空的", isError: true };
+        const where: string[] = ["q.source IN ('真题', '习题')"];
+        const args: (string | number)[] = [];
+        for (const w of words) {
+          where.push("(q.stem LIKE ? OR q.topics LIKE ? OR q.paper LIKE ?)");
+          args.push(`%${w}%`, `%${w}%`, `%${w}%`);
+        }
+        if (a.subject) {
+          where.push("q.subject = ?");
+          args.push(a.subject);
+        }
+        if (a.source) {
+          where.push("q.source = ?");
+          args.push(a.source);
+        }
+        const limit = Math.max(1, Math.min(20, Number(a.limit) || 8));
+        const rows = ctx.database.sqlite
+          .prepare(
+            `SELECT q.id, q.source, q.paper, q.number, q.type, q.topics, d.level,
+                    (SELECT count(*) FROM answer_events e WHERE e.question_id = q.id) AS done
+               FROM questions q LEFT JOIN question_difficulty d ON d.question_id = q.id
+              WHERE ${where.join(" AND ")} ORDER BY q.source, q.year DESC LIMIT ${limit}`,
+          )
+          .all(...args) as Row[];
+        if (!rows.length) return { output: "没找到。换个说法，或者少用几个关键词。" };
+        return {
+          output: rows
+            .map(
+              (r) =>
+                `${r.id} · ${r.source} · ${r.paper ?? ""} 第${r.number ?? "?"}题 · ${r.type} · 难度 ${r.level ?? "?"} · 标签 ${JSON.parse(String(r.topics ?? "[]")).join("、")} · 做过 ${r.done} 次`,
+            )
+            .join("\n"),
+        };
+      },
+    },
+    {
+      name: "bank_get",
+      description:
+        "看一道题库题的完整内容：题干、选项、标准答案、解析、细知识点。答案只给你自己看，不要原样念给学生。",
+      parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+      summary: () => "看了一道题",
+      run: async (ctx, a: { id: string }) => {
+        const q = await ctx.database.db
+          .select()
+          .from(questions)
+          .where(eq(questions.id, str(a.id)))
+          .get();
+        if (!q) return { output: "没有这道题", isError: true };
+        const pts = (
+          ctx.database.sqlite
+            .prepare(
+              "SELECT point_id FROM question_points WHERE question_id = ? AND relation = 'tested'",
+            )
+            .all(q.id) as Row[]
+        ).map((r) => r.point_id);
+        const d = await ctx.database.db
+          .select()
+          .from(questionDifficulty)
+          .where(eq(questionDifficulty.questionId, q.id))
+          .get();
+        return {
+          output: {
+            id: q.id,
+            source: q.source,
+            paper: q.paper,
+            number: q.number,
+            type: q.type,
+            score: q.score,
+            stem: q.stem,
+            options: q.options,
+            answer: q.answer,
+            analysis: q.analysis,
+            topics: q.topics,
+            difficulty: d?.level ?? null,
+            pointIds: pts,
+          },
+        };
+      },
+    },
+
+    /* ── 控件（终止：调用后这一回合结束，等学生作答） ── */
+    {
+      name: "open_question",
+      description:
+        "把题库里的一道题出给学生（单选 / 多选 / 填空 / 解答控件）。学生作答后服务端自动记录。调用后这一回合结束。",
+      parameters: {
+        type: "object",
+        properties: { id: { type: "string", description: "题目 id（来自 bank_search）" } },
+        required: ["id"],
+      },
+      summary: () => "从题库取了一道题",
+      run: async (ctx, a: { id: string }) => {
+        const q = await ctx.database.db
+          .select()
+          .from(questions)
+          .where(eq(questions.id, str(a.id)))
+          .get();
+        if (!q) return { output: "没有这道题", isError: true };
+        const d = await ctx.database.db
+          .select()
+          .from(questionDifficulty)
+          .where(eq(questionDifficulty.questionId, q.id))
+          .get();
+        const source =
+          `${q.source} · ${q.paper ?? ""}${q.number ? ` 第 ${q.number} 题` : ""}`.trim();
+        const widget = await createWidget(
+          ctx.database,
+          {
+            sessionId: ctx.sessionId,
+            messageId: ctx.messageId,
+            kind: kindOfType(q.type),
+            questionId: q.id,
+            payload: {
+              stem: q.stem,
+              ...(q.options?.length ? { options: q.options } : {}),
+              source,
+              ...(d ? { difficulty: d.level } : {}),
+            },
+          },
+          ctx.now(),
+        );
+        ctx.emit({ type: "widget", widget });
+        return { output: `已出给学生（控件 ${widget.id}），等作答。`, terminal: true };
+      },
+    },
+    {
+      name: "ask_question",
+      description:
+        "自己出一道题给学生（单选 / 多选 / 填空 / 解答控件）。必须先自己完整解一遍，写清标准答案和难度档。调用后这一回合结束。",
+      parameters: {
+        type: "object",
+        properties: {
+          type: { type: "string", enum: ["单选", "多选", "填空", "解答"] },
+          subject: { type: "string", enum: SUBJECTS },
+          stem: { type: "string", description: "题干，公式用 LaTeX" },
+          options: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { key: { type: "string" }, text: { type: "string" } },
+              required: ["key", "text"],
+            },
+            description: "单选 / 多选的选项，key 用 A B C D",
+          },
+          answer: {
+            type: "string",
+            description: "标准答案：选择题写字母（多选写 AC），填空写结果，解答写关键步骤和结果",
+          },
+          analysis: { type: "string", description: "解析，按「解题过程怎么写」" },
+          difficulty: { type: "number", description: "难度档 1–5" },
+          topic: { type: "string", description: "考点，学生看得懂的说法" },
+          pointIds: {
+            type: "array",
+            items: { type: "string" },
+            description: "细知识点 id（只用见过的）",
+          },
+          adaptedFrom: { type: "string", description: "改编自哪道题，比如「2023 数一 T11」" },
+        },
+        required: ["type", "subject", "stem", "answer", "difficulty"],
+      },
+      summary: (a: { type: string }) => `出了一道${a.type}题`,
+      run: async (
+        ctx,
+        a: {
+          type: string;
+          subject: string;
+          stem: string;
+          options?: { key: string; text: string }[];
+          answer: string;
+          analysis?: string;
+          difficulty: number;
+          topic?: string;
+          pointIds?: string[];
+          adaptedFrom?: string;
+        },
+      ) => {
+        const kind = kindOfType(str(a.type));
+        if (
+          (kind === "choice" || kind === "multi") &&
+          !(a.options?.length && a.options.length >= 2)
+        )
+          return { output: "选择题要给至少两个选项", isError: true };
+        const at = new Date(ctx.now());
+        const id = newId(ctx.now());
+        await ctx.database.db
+          .insert(questions)
+          .values({
+            id,
+            subject: str(a.subject) || "其他",
+            source: "会话",
+            type: str(a.type) || "解答",
+            stem: str(a.stem),
+            options: a.options?.length ? a.options : null,
+            answer: str(a.answer),
+            analysis: str(a.analysis) || null,
+            answerSource: "AI",
+            analysisSource: a.analysis ? "AI" : null,
+            topics: a.topic ? [a.topic] : [],
+            sessionId: ctx.sessionId,
+            createdAt: at,
+          })
+          .run();
+        const difficulty = clampD(a.difficulty);
+        await ctx.database.db
+          .insert(questionDifficulty)
+          .values({ questionId: id, level: difficulty, standard: 2, by: "ai", at })
+          .run();
+        const pts = validPointIds(a.pointIds, str(a.subject));
+        for (const p of pts)
+          await ctx.database.db
+            .insert(questionPoints)
+            .values({ questionId: id, pointId: p, relation: "tested", at, by: "ai" })
+            .onConflictDoNothing()
+            .run();
+        const widget = await createWidget(
+          ctx.database,
+          {
+            sessionId: ctx.sessionId,
+            messageId: ctx.messageId,
+            kind,
+            questionId: id,
+            payload: {
+              stem: str(a.stem),
+              ...(a.options?.length ? { options: a.options } : {}),
+              source: a.adaptedFrom ? `改编自 ${a.adaptedFrom}` : "AI 出题",
+              difficulty,
+            },
+          },
+          ctx.now(),
+        );
+        ctx.emit({ type: "widget", widget });
+        return { output: `已出给学生（控件 ${widget.id}），等作答。`, terminal: true };
+      },
+    },
+    {
+      name: "ask_confirm",
+      description:
+        "问学生一个确认问题（「看懂了吗」这类），给 3–5 个具体选项；界面会再加一个「其他…」让他打字。调用后这一回合结束。",
+      parameters: {
+        type: "object",
+        properties: {
+          question: { type: "string" },
+          options: { type: "array", items: { type: "string" }, minItems: 2, maxItems: 5 },
+        },
+        required: ["question", "options"],
+      },
+      summary: () => "问了一个确认问题",
+      run: async (ctx, a: { question: string; options: string[] }) => {
+        const opts = (a.options ?? []).map(str).filter(Boolean).slice(0, 5);
+        if (opts.length < 2) return { output: "至少给两个选项", isError: true };
+        const widget = await createWidget(
+          ctx.database,
+          {
+            sessionId: ctx.sessionId,
+            messageId: ctx.messageId,
+            kind: "confirm",
+            questionId: null,
+            payload: {
+              stem: str(a.question),
+              options: opts.map((text, i) => ({ key: String.fromCharCode(65 + i), text })),
+            },
+          },
+          ctx.now(),
+        );
+        ctx.emit({ type: "widget", widget });
+        return { output: `已问学生（控件 ${widget.id}），等回答。`, terminal: true };
+      },
+    },
+
+    /* ── 判分与记录 ── */
+    {
+      name: "grade_answer",
+      description:
+        "判学生在填空 / 解答控件里的作答（收到「【作答】」后先调用这个，再讲评）。会写进作答记录，答错的自动进错题本。",
+      parameters: {
+        type: "object",
+        properties: {
+          widgetId: { type: "string" },
+          result: {
+            type: "string",
+            enum: ANSWER_RESULTS,
+            description:
+              "correct 独立做对 / hinted 提示后做对 / partial 部分对 / careless 粗心错（方法对、算错或看错题）/ wrong 做错",
+          },
+          score: { type: "number", description: "解答题按步骤给的分" },
+          maxScore: { type: "number" },
+          feedback: { type: "string", description: "一句判分说明，学生会看到" },
+        },
+        required: ["widgetId", "result", "feedback"],
+      },
+      summary: () => "判了分",
+      run: async (
+        ctx,
+        a: {
+          widgetId: string;
+          result: AnswerResult;
+          score?: number;
+          maxScore?: number;
+          feedback: string;
+        },
+      ) => {
+        if (!ANSWER_RESULTS.includes(a.result))
+          return { output: `结果只能是 ${ANSWER_RESULTS.join(" / ")}`, isError: true };
+        try {
+          const widget = await gradeWidget(
+            ctx.database,
+            str(a.widgetId),
+            {
+              result: a.result,
+              score: a.score ?? null,
+              maxScore: a.maxScore ?? null,
+              feedback: str(a.feedback),
+            },
+            ctx.now(),
+          );
+          ctx.emit({ type: "widget", widget });
+          return {
+            output: `已记录：${a.result}${a.result === "wrong" || a.result === "careless" ? "，已进错题本，可以用 log_mistake 补错因" : ""}`,
+          };
+        } catch (err) {
+          return { output: (err as Error).message, isError: true };
+        }
+      },
+    },
+    {
+      name: "record_question",
+      description: "记一道口头问答、没走控件的题（走了控件的题会自动记录，不要再记）。",
+      parameters: {
+        type: "object",
+        properties: {
+          subject: { type: "string", enum: SUBJECTS },
+          topic: { type: "string" },
+          question: { type: "string" },
+          result: { type: "string", enum: ANSWER_RESULTS },
+          difficulty: { type: "number" },
+          pointIds: { type: "array", items: { type: "string" } },
+          note: { type: "string" },
+        },
+        required: ["subject", "topic", "question", "result", "difficulty"],
+      },
+      summary: (a: { topic: string }) => `记了一道口头题 · ${a.topic}`,
+      run: async (
+        ctx,
+        a: {
+          subject: string;
+          topic: string;
+          question: string;
+          result: AnswerResult;
+          difficulty: number;
+          pointIds?: string[];
+          note?: string;
+        },
+      ) => {
+        if (!ANSWER_RESULTS.includes(a.result))
+          return { output: `结果只能是 ${ANSWER_RESULTS.join(" / ")}`, isError: true };
+        const at = ctx.now();
+        const id = newId(at);
+        await ctx.database.db
+          .insert(questions)
+          .values({
+            id,
+            subject: str(a.subject),
+            source: "会话",
+            type: "解答",
+            stem: str(a.question),
+            topics: [str(a.topic)],
+            sessionId: ctx.sessionId,
+            createdAt: new Date(at),
+          })
+          .run();
+        const pts = validPointIds(a.pointIds, str(a.subject));
+        await new AnswersRepo(ctx.database.db).record({
+          questionId: id,
+          result: a.result,
+          context: "session",
+          at,
+          sessionId: ctx.sessionId,
+          messageId: ctx.messageId,
+          difficulty: clampD(a.difficulty),
+          pointIds: pts.length ? pts : null,
+          note: str(a.note) || null,
+          sourceLabel: "学习会话",
+        });
+        return { output: "已记录" };
+      },
+    },
+    {
+      name: "log_mistake",
+      description: "给一道答错的题补上错因和诊断（错题本身在作答时已经自动进了错题本）。",
+      parameters: {
+        type: "object",
+        properties: {
+          widgetId: { type: "string", description: "那道题的控件 id" },
+          errorType: { type: "string", enum: ERROR_TYPES },
+          diagnosis: { type: "string", description: "错在哪一步、学生写的是什么、为什么错" },
+          topic: {
+            type: "string",
+            description: "考点，学生看得懂的说法，比如「定积分换元：上下限没跟着换」",
+          },
+        },
+        required: ["widgetId", "errorType", "diagnosis"],
+      },
+      summary: (a: { errorType: string }) => `记了错因 · ${a.errorType}`,
+      run: async (
+        ctx,
+        a: { widgetId: string; errorType: string; diagnosis: string; topic?: string },
+      ) => {
+        const w = ctx.database.sqlite
+          .prepare("SELECT question_id FROM widgets WHERE id = ? AND session_id = ?")
+          .get(str(a.widgetId), ctx.sessionId) as Row | undefined;
+        if (!w?.question_id) return { output: "这个会话里没有这个控件", isError: true };
+        const m = await ctx.database.db
+          .select()
+          .from(mistakes)
+          .where(eq(mistakes.questionId, String(w.question_id)))
+          .get();
+        if (!m) return { output: "这道题不在错题本里（学生答对了？）", isError: true };
+        await ctx.database.db
+          .update(mistakes)
+          .set({
+            errorType: str(a.errorType),
+            diagnosis: str(a.diagnosis),
+            ...(a.topic ? { topic: a.topic } : {}),
+          })
+          .where(eq(mistakes.id, m.id))
+          .run();
+        return { output: "已补上错因" };
+      },
+    },
+
+    /* ── 计划图 ── */
+    {
+      name: "plan_init",
+      description:
+        "画出这次的学习路线（计划图）。重新规划时也用它，旧的计划保留但不再显示。节点数按需要定。",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          nodes: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string", description: "节点短 id，比如 n1" },
+                label: { type: "string", description: "不超过 16 个字" },
+                detail: { type: "string" },
+                after: {
+                  type: "array",
+                  items: { type: "string" },
+                  description: "依赖哪些节点（id）",
+                },
+                pointIds: { type: "array", items: { type: "string" } },
+                status: { type: "string", enum: ["todo", "doing", "done", "weak"] },
+              },
+              required: ["id", "label"],
+            },
+          },
+        },
+        required: ["title", "nodes"],
+      },
+      summary: (a: { nodes: unknown[] }) => `画了计划图 · ${a.nodes?.length ?? 0} 个节点`,
+      run: async (
+        ctx,
+        a: {
+          title: string;
+          nodes: {
+            id: string;
+            label: string;
+            detail?: string;
+            after?: string[];
+            pointIds?: string[];
+            status?: string;
+          }[];
+        },
+      ) => {
+        const nodes = (a.nodes ?? []).filter((n) => n && str(n.id) && str(n.label));
+        if (!nodes.length) return { output: "至少一个节点", isError: true };
+        const ids = new Set(nodes.map((n) => n.id));
+        const at = new Date(ctx.now());
+        const planId = newId(ctx.now());
+        await ctx.database.db
+          .update(plans)
+          .set({ active: false })
+          .where(eq(plans.sessionId, ctx.sessionId))
+          .run();
+        await ctx.database.db
+          .insert(plans)
+          .values({
+            id: planId,
+            sessionId: ctx.sessionId,
+            title: str(a.title) || "计划",
+            active: true,
+            createdAt: at,
+            updatedAt: at,
+          })
+          .run();
+        const STATUSES = ["todo", "doing", "done", "weak"];
+        for (const [ord, n] of nodes.entries())
+          await ctx.database.db
+            .insert(planNodes)
+            .values({
+              id: `${planId}:${n.id}`,
+              planId,
+              label: str(n.label).slice(0, 24),
+              detail: str(n.detail) || null,
+              pointIds: n.pointIds ?? null,
+              status: (STATUSES.includes(str(n.status)) ? n.status : "todo") as "todo",
+              ord,
+              messageId: null,
+              doneAt: null,
+            })
+            .run();
+        for (const n of nodes)
+          for (const f of n.after ?? [])
+            if (ids.has(f))
+              await ctx.database.db
+                .insert(planEdges)
+                .values({ planId, fromId: `${planId}:${f}`, toId: `${planId}:${n.id}` })
+                .onConflictDoNothing()
+                .run();
+        const plan = await loadPlan(ctx.database, ctx.sessionId);
+        if (plan) ctx.emit({ type: "plan", plan });
+        return {
+          output: `计划图已画好（${nodes.length} 个节点）。之后用 plan_update 改节点状态，节点 id 用你给的短 id。`,
+        };
+      },
+    },
+    {
+      name: "plan_update",
+      description: "改计划图里一个节点的状态：开始讲标 doing，学会了标 done，没掌握标 weak。",
+      parameters: {
+        type: "object",
+        properties: {
+          nodeId: { type: "string", description: "plan_init 里的短 id" },
+          status: { type: "string", enum: ["todo", "doing", "done", "weak"] },
+          detail: { type: "string" },
+        },
+        required: ["nodeId", "status"],
+      },
+      summary: (a: { status: string }) =>
+        `更新了计划图 · ${{ todo: "未开始", doing: "进行中", done: "已完成", weak: "需巩固" }[a.status] ?? a.status}`,
+      run: async (
+        ctx,
+        a: { nodeId: string; status: "todo" | "doing" | "done" | "weak"; detail?: string },
+      ) => {
+        const plan = await ctx.database.db
+          .select()
+          .from(plans)
+          .where(and(eq(plans.sessionId, ctx.sessionId), eq(plans.active, true)))
+          .get();
+        if (!plan) return { output: "还没有计划图，先 plan_init", isError: true };
+        const id = `${plan.id}:${str(a.nodeId)}`;
+        const node = await ctx.database.db
+          .select()
+          .from(planNodes)
+          .where(eq(planNodes.id, id))
+          .get();
+        if (!node) return { output: `计划图里没有节点 ${a.nodeId}`, isError: true };
+        await ctx.database.db
+          .update(planNodes)
+          .set({
+            status: a.status,
+            messageId: ctx.messageId,
+            ...(a.detail ? { detail: a.detail } : {}),
+            ...(a.status === "done" ? { doneAt: new Date(ctx.now()) } : {}),
+          })
+          .where(eq(planNodes.id, id))
+          .run();
+        await ctx.database.db
+          .update(plans)
+          .set({ updatedAt: new Date(ctx.now()) })
+          .where(eq(plans.id, plan.id))
+          .run();
+        const view = await loadPlan(ctx.database, ctx.sessionId);
+        if (view) ctx.emit({ type: "plan", plan: view });
+        return { output: "已更新" };
+      },
+    },
+  ];
+  return tools as ToolDef[];
+}
+
+/** 会话当前的计划图（没有就是 null）。节点 id 去掉了计划 id 前缀。 */
+export async function loadPlan(database: Database, sessionId: string): Promise<PlanView | null> {
+  const plan = await database.db
+    .select()
+    .from(plans)
+    .where(and(eq(plans.sessionId, sessionId), eq(plans.active, true)))
+    .get();
+  if (!plan) return null;
+  const strip = (id: string) => id.slice(plan.id.length + 1);
+  const nodes = await database.db
+    .select()
+    .from(planNodes)
+    .where(eq(planNodes.planId, plan.id))
+    .orderBy(asc(planNodes.ord))
+    .all();
+  const edges = await database.db
+    .select()
+    .from(planEdges)
+    .where(eq(planEdges.planId, plan.id))
+    .all();
+  return {
+    id: plan.id,
+    title: plan.title,
+    nodes: nodes.map((n) => ({
+      id: strip(n.id),
+      label: n.label,
+      detail: n.detail,
+      status: n.status,
+      pointIds: n.pointIds ?? [],
+      after: edges.filter((e) => e.toId === n.id).map((e) => strip(e.fromId)),
+    })),
+  };
+}

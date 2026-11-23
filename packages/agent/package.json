@@ -10,10 +10,14 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "gen:prompts": "node scripts/gen-prompts.mjs"
   },
   "dependencies": {
+    "@earendil-works/pi-ai": "1.6.0",
     "@vesper/core": "workspace:*",
-    "@vesper/models": "workspace:*"
+    "@vesper/db": "workspace:*",
+    "@vesper/models": "workspace:*",
+    "drizzle-orm": "^0.45.4"
   }
 }

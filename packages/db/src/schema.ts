@@ -369,7 +369,9 @@ export type MessagePart =
   | { type: "text"; text: string }
   | { type: "image"; path: string; mime: string }
   | { type: "tool_call"; id: string; name: string; input: unknown }
-  | { type: "tool_result"; id: string; output: unknown; isError?: boolean }
+  | { type: "tool_result"; id: string; name?: string; output: unknown; isError?: boolean }
+  /** 学习者在控件里的作答 / 纠正，作为一条用户消息交给模型（界面上显示在控件里，不显示成气泡） */
+  | { type: "answer"; widgetId: string; text: string }
   | { type: "widget"; widgetId: string }
   | { type: "reasoning"; text: string }
   /** 模型返回的原始消息（含思考签名等），下一轮原样交回同一个提供商；界面不显示 */

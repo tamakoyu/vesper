@@ -6,6 +6,7 @@ import {
   createProvider,
   envApiKeyAuth,
   type FauxProviderHandle,
+  type FauxResponseStep,
   fauxAssistantMessage,
   fauxProvider,
   fauxText,
@@ -65,8 +66,8 @@ export function explainError(message: string): string {
 export interface ModelServiceOptions {
   secrets: SecretStore;
   compatible?: CompatibleProviderConfig[];
-  /** 加一个不联网的假模型，开发和测试用 */
-  withFaux?: boolean;
+  /** 加一个不联网的假模型，开发和测试用。测试里可以把输出速度调到不限速（tokensPerSecond: 0） */
+  withFaux?: boolean | { tokensPerSecond?: number };
 }
 
 /**
@@ -100,10 +101,12 @@ export class ModelService {
     models.setProvider(deepseekProvider());
     for (const c of this.compatible) models.setProvider(compatibleProvider(c));
     if (this.opts.withFaux) {
+      const speed =
+        typeof this.opts.withFaux === "object" ? this.opts.withFaux.tokensPerSecond : 60;
       this.faux = fauxProvider({
         provider: FAUX_PROVIDER,
         models: [{ id: "faux-echo", name: "假模型（不联网）" }],
-        tokensPerSecond: 60,
+        ...(speed ? { tokensPerSecond: speed } : {}),
       });
       models.setProvider(this.faux.provider);
     }
@@ -288,6 +291,15 @@ export class ModelService {
       return;
     }
     yield { type: "done", usage: { input: final.usage.input, output: final.usage.output } };
+  }
+
+  /**
+   * 给假模型排好接下来的回复（测试和开发用）：每一步是一条固定的回复，或者一个按请求内容决定回复的函数。
+   * 排了的回复用完之前，不再自动回「收到：……」。
+   */
+  scriptFaux(steps: FauxResponseStep[]) {
+    if (!this.faux) throw new Error("没有开假模型（withFaux）");
+    this.faux.appendResponses(steps);
   }
 
   /** 假模型每次都按最后一句用户消息回一段固定格式的话，方便看流式效果。 */

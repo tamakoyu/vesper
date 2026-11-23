@@ -1,0 +1,332 @@
+/**
+ * 会话引擎的端到端测试：用 pi-ai 的假模型按剧本回复（不联网、不花钱），走一遍
+ * 测底出题 → 答错自动记录 → 补错因讲解 → 画计划图 → 自编填空题 → 模型判分 → 学生纠正。
+ */
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import {
+  type Database,
+  migrate,
+  openDatabase,
+  questions,
+  ScoreRepo,
+  SettingsRepo,
+} from "@vesper/db";
+import { MemorySecretStore, ModelService } from "@vesper/models";
+import { afterEach, describe, expect, it } from "vitest";
+import { SessionEngine } from "./engine.ts";
+import { buildSystemPrompt } from "./prompt.ts";
+import { PROMPTS } from "./prompts.gen.ts";
+import type { SessionEvent } from "./types.ts";
+
+let d: Database;
+let open = false;
+afterEach(() => {
+  if (open) d.close();
+  open = false;
+});
+
+async function setup() {
+  d = openDatabase(":memory:");
+  open = true;
+  migrate(d.sqlite);
+  const settings = new SettingsRepo(d.db);
+  await settings.set("models.slots", { main: { provider: "faux", model: "faux-echo" } });
+  await settings.set("exam.date", "2027-12-18");
+  const models = new ModelService({
+    secrets: new MemorySecretStore(),
+    withFaux: { tokensPerSecond: 0 },
+  });
+  await d.db
+    .insert(questions)
+    .values({
+      id: "q-polar",
+      subject: "数学",
+      source: "真题",
+      paper: "2024 数学一",
+      year: 2024,
+      number: "3",
+      type: "单选",
+      stem: "设 $D=\\{x^2+y^2\\le 2x\\}$，则 $\\iint_D \\sqrt{x^2+y^2}\\,d\\sigma=$",
+      options: [
+        { key: "A", text: "16/9" },
+        { key: "B", text: "32/9" },
+      ],
+      answer: "B",
+      score: 5,
+      topics: ["二重积分", "极坐标"],
+    })
+    .run();
+  let t = Date.parse("2026-11-23T02:00:00Z");
+  const engine = new SessionEngine({ database: d, models, settings, now: () => (t += 1000) });
+  return { engine, models };
+}
+
+const drain = async (it: AsyncGenerator<SessionEvent>) => {
+  const out: SessionEvent[] = [];
+  for await (const e of it) out.push(e);
+  return out;
+};
+const one = (sql: string, ...a: string[]) =>
+  d.sqlite.prepare(sql).get(...a) as Record<string, unknown>;
+
+describe("学习会话引擎（假模型）", () => {
+  it("测底出题 → 答错自动记录 → 计划图 → 填空判分 → 纠正", async () => {
+    const { engine, models } = await setup();
+
+    // ① 学生开口：模型进测底、搜题库（同一轮并行），再出题库原题（终止，等作答）
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          fauxText("先摸一下底。"),
+          fauxToolCall("set_phase", { phase: "diagnose", reason: "先摸清会不会极坐标换元" }),
+          fauxToolCall("bank_search", { query: "二重积分", subject: "数学" }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      (context) => {
+        // 上一轮的工具结果要原样交回模型，搜到的题在里面
+        const last = context.messages.at(-1);
+        expect(last?.role).toBe("toolResult");
+        expect(JSON.stringify(context.messages)).toContain("q-polar");
+        return fauxAssistantMessage([fauxToolCall("open_question", { id: "q-polar" })], {
+          stopReason: "toolUse",
+        });
+      },
+    ]);
+    const ev1 = await drain(engine.send({ text: "我想复习二重积分" }));
+    expect(ev1.map((e) => e.type)).toEqual([
+      "session",
+      "text",
+      "tool",
+      "tool",
+      "tool",
+      "tool",
+      "phase",
+      "tool",
+      "tool",
+      "widget",
+      "done",
+    ]);
+    const sessionId = (ev1[0] as { sessionId: string }).sessionId;
+    const widget = (
+      ev1.find((e) => e.type === "widget") as {
+        widget: { id: string; payload: { options?: unknown[] }; kind: string };
+      }
+    ).widget;
+    expect(widget.kind).toBe("choice");
+    expect(JSON.stringify(widget.payload)).not.toContain('"answer"'); // 标准答案不给界面
+    expect(one("SELECT phase FROM sessions WHERE id = ?", sessionId).phase).toBe("diagnose");
+
+    // ② 学生选 A（错）：服务端判错、记作答、进错题本；模型补错因再讲
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("log_mistake", {
+            widgetId: widget.id,
+            errorType: "概念不清",
+            diagnosis: "漏了面积元素里的 r",
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("这里最常见的错是漏掉面积元素里的 $r$。"),
+    ]);
+    const ev2 = await drain(engine.answer(widget.id, { choice: ["A"] }));
+    const answered = (ev2[0] as { widget: { state: { result: string; correct: string[] } } })
+      .widget;
+    expect(answered.state).toMatchObject({ result: "wrong", correct: ["B"] });
+    expect(ev2.at(-1)?.type).toBe("done");
+    expect(
+      one("SELECT result, session_id FROM answer_events WHERE question_id = 'q-polar'"),
+    ).toMatchObject({ result: "wrong", session_id: sessionId });
+    expect(
+      one("SELECT error_type, diagnosis FROM mistakes WHERE question_id = 'q-polar'"),
+    ).toMatchObject({ error_type: "概念不清", diagnosis: "漏了面积元素里的 r" });
+    await expect(drain(engine.answer(widget.id, { choice: ["B"] }))).resolves.toEqual([
+      { type: "error", message: "这道题已经答过了" },
+    ]);
+
+    // ③ 画计划图、进讲解、出一道自编填空题
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("plan_init", {
+            title: "二重积分",
+            nodes: [
+              { id: "n1", label: "极坐标换元" },
+              { id: "n2", label: "对称性", after: ["n1"] },
+            ],
+          }),
+          fauxToolCall("set_phase", { phase: "teach", reason: "从极坐标换元讲起" }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage(
+        [
+          fauxText("面积元素是 $r\\,dr\\,d\\theta$。来一道填空："),
+          fauxToolCall("plan_update", { nodeId: "n1", status: "doing" }),
+          fauxToolCall("ask_question", {
+            type: "填空",
+            subject: "数学",
+            stem: "极坐标下面积元素 $d\\sigma=$ ___",
+            answer: "r\\,dr\\,d\\theta",
+            difficulty: 1,
+            topic: "面积元素",
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+    ]);
+    const ev3 = await drain(engine.send({ sessionId, text: "懂了，画个计划吧" }));
+    const plan = ev3.filter((e) => e.type === "plan").at(-1) as {
+      plan: { nodes: { id: string; status: string; after: string[] }[] };
+    };
+    expect(plan.plan.nodes).toEqual([
+      expect.objectContaining({ id: "n1", status: "doing", after: [] }),
+      expect.objectContaining({ id: "n2", status: "todo", after: ["n1"] }),
+    ]);
+    const blank = (
+      ev3.find((e) => e.type === "widget") as {
+        widget: { id: string; kind: string; payload: { source: string } };
+      }
+    ).widget;
+    expect(blank).toMatchObject({ kind: "blank", payload: { source: "AI 出题" } });
+
+    // ④ 填空和标准答案不一样：交给模型判（部分对），再纠正成对
+    models.scriptFaux([
+      (context) => {
+        expect(JSON.stringify(context.messages.at(-1))).toContain("grade_answer");
+        return fauxAssistantMessage(
+          [
+            fauxToolCall("grade_answer", {
+              widgetId: blank.id,
+              result: "partial",
+              feedback: "少写了 r",
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      },
+      fauxAssistantMessage("面积元素里要带 $r$。"),
+    ]);
+    const ev4 = await drain(engine.answer(blank.id, { text: "dr dθ" }));
+    expect(
+      (ev4.filter((e) => e.type === "widget").at(-1) as { widget: { state: { result: string } } })
+        .widget.state.result,
+    ).toBe("partial");
+    const fixed = await engine.correct(blank.id, "correct");
+    expect(fixed.state).toMatchObject({ result: "correct", corrected: true });
+    expect(
+      one("SELECT result FROM answer_events WHERE id = ?", fixed.eventId as string).result,
+    ).toBe("correct");
+
+    // ⑤ 会话视图、拾星都能读到这些作答
+    const view = await engine.getSession(sessionId);
+    expect(view?.phase).toBe("teach");
+    expect(view?.widgets.map((w) => w.status)).toEqual(["answered", "answered"]);
+    expect(
+      view?.messages.some((m) =>
+        m.parts.some((p) => p.type === "answer" && p.text.startsWith("【纠正】")),
+      ),
+    ).toBe(true);
+    const inputs = new ScoreRepo(d).engine(() => Date.parse("2026-11-24T00:00:00Z"));
+    expect(inputs.collect().some((o) => o.qid === "q-polar")).toBe(true);
+  });
+
+  it("出了控件就结束这一回合，不再调用模型", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("ask_confirm", {
+            question: "看懂了吗？",
+            options: ["看懂了", "第 2 步不懂"],
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+    ]);
+    const ev = await drain(engine.send({ text: "讲讲极坐标" }));
+    expect(ev.at(-1)?.type).toBe("done");
+    const w = (ev.find((e) => e.type === "widget") as { widget: { id: string } }).widget;
+    models.scriptFaux([fauxAssistantMessage("好，接着讲。")]);
+    const ev2 = await drain(engine.answer(w.id, { choice: ["第 2 步不懂"] }));
+    expect((ev2[0] as { widget: { state: { choice: string[] } } }).widget.state.choice).toEqual([
+      "第 2 步不懂",
+    ]);
+  });
+
+  it("没选主模型、存档会话、坏工具调用都给出能看懂的错误", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      fauxAssistantMessage([fauxToolCall("no_such_tool", {})], { stopReason: "toolUse" }),
+      (context) => {
+        expect(JSON.stringify(context.messages.at(-1))).toContain("没有这个工具");
+        return fauxAssistantMessage("好的。");
+      },
+    ]);
+    const ev = await drain(engine.send({ text: "你好" }));
+    expect(
+      ev.filter((e) => e.type === "tool").map((e) => (e as { status: string }).status),
+    ).toEqual(["running", "error"]);
+    d.sqlite.prepare("UPDATE sessions SET archived_from = 'learnharness'").run();
+    const sid = (ev[0] as { sessionId: string }).sessionId;
+    await expect(drain(engine.send({ sessionId: sid, text: "继续" }))).resolves.toEqual([
+      { type: "error", message: "这是只读的存档会话，不能接着聊" },
+    ]);
+  });
+});
+
+describe("提示词", () => {
+  it("prompts.gen.ts 和 prompts/ 下的文件一致（改了提示词要跑 gen:prompts）", () => {
+    const dir = join(import.meta.dirname, "../prompts");
+    const files: Record<string, string> = {};
+    const walk = (p: string) => {
+      for (const f of readdirSync(p).sort()) {
+        const full = join(p, f);
+        if (statSync(full).isDirectory()) walk(full);
+        else if (f.endsWith(".md"))
+          files[full.slice(dir.length + 1, -3)] = readFileSync(full, "utf8").trim();
+      }
+    };
+    walk(dir);
+    expect(PROMPTS).toEqual(files);
+  });
+
+  it("按阶段拼装，带上难度标准、考试倒计时和计划图；设置里能覆盖某一段", () => {
+    const p = buildSystemPrompt({
+      phase: "practice",
+      subject: "数学",
+      today: "2026-11-23",
+      examDate: "2027-12-18",
+      openWidgets: 0,
+      plan: {
+        id: "p",
+        title: "二重积分",
+        nodes: [
+          { id: "n1", label: "极坐标", detail: null, status: "done", pointIds: [], after: [] },
+        ],
+      },
+    });
+    expect(p).toContain("现在的阶段：练习");
+    expect(p).not.toContain("现在的阶段：测底");
+    expect(p).toContain("预计得分率");
+    expect(p).toContain("还有 390 天");
+    expect(p).toContain("n1 极坐标（已完成）");
+    expect(
+      buildSystemPrompt(
+        {
+          phase: "teach",
+          subject: null,
+          today: "2026-11-23",
+          examDate: null,
+          openWidgets: 0,
+          plan: null,
+        },
+        { "phases/teach": "自定义讲法" },
+      ),
+    ).toContain("自定义讲法");
+  });
+});

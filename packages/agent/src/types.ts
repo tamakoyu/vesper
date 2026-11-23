@@ -1,0 +1,113 @@
+/** 学习会话引擎对外的类型：推给界面的事件、控件、计划图，以及工具的定义方式。 */
+import type { AnswerResult } from "@vesper/core";
+import type { Database, PHASES } from "@vesper/db";
+
+export type Phase = (typeof PHASES)[number];
+
+export const PHASE_NAMES: Record<Phase, string> = {
+  diagnose: "测底",
+  plan: "计划",
+  teach: "讲解",
+  practice: "练习",
+  review: "讲题",
+  settle: "结算",
+};
+
+export type WidgetKind = "choice" | "multi" | "blank" | "essay" | "confirm";
+
+/** 界面渲染控件需要的东西。不含标准答案（答案只在服务端判分时用）。 */
+export interface WidgetPayload {
+  /** 题干（选择 / 填空 / 解答）或问题（确认） */
+  stem: string;
+  options?: { key: string; text: string }[];
+  /** 「真题 · 2024 数学一 第 3 题」「AI 出题」这类来源说明 */
+  source?: string;
+  difficulty?: number;
+}
+
+export interface WidgetState {
+  /** 学生选的选项（选择 / 多选）或确认问题选的那一项 */
+  choice?: string[];
+  /** 学生写的答案（填空 / 解答） */
+  text?: string;
+  result?: AnswerResult;
+  score?: number | null;
+  maxScore?: number | null;
+  /** 选择题的正确选项，作答后才给界面 */
+  correct?: string[];
+  feedback?: string;
+  /** 填空 / 解答交了但模型还没判 */
+  pending?: boolean;
+  /** 学生纠正过判分 */
+  corrected?: boolean;
+}
+
+export interface WidgetView {
+  id: string;
+  kind: WidgetKind;
+  messageId: string;
+  questionId: string | null;
+  payload: WidgetPayload;
+  state: WidgetState | null;
+  status: "open" | "answered" | "expired";
+  eventId: string | null;
+}
+
+export interface PlanView {
+  id: string;
+  title: string;
+  nodes: {
+    id: string;
+    label: string;
+    detail: string | null;
+    status: "todo" | "doing" | "done" | "weak";
+    pointIds: string[];
+    after: string[];
+  }[];
+}
+
+/** 一回合里推给界面的事件 */
+export type SessionEvent =
+  | { type: "session"; sessionId: string }
+  | { type: "text"; delta: string }
+  | { type: "thinking"; delta: string }
+  | {
+      type: "tool";
+      id: string;
+      name: string;
+      summary: string;
+      status: "running" | "done" | "error";
+    }
+  | { type: "widget"; widget: WidgetView }
+  | { type: "phase"; phase: Phase; reason: string }
+  | { type: "plan"; plan: PlanView }
+  | { type: "done"; usage: { input: number; output: number } }
+  | { type: "error"; message: string };
+
+/** 工具执行时能用的东西 */
+export interface ToolContext {
+  database: Database;
+  sessionId: string;
+  /** 发起这次工具调用的助手消息 */
+  messageId: string;
+  now: () => number;
+  emit: (ev: SessionEvent) => void;
+}
+
+export interface ToolResult {
+  /** 交给模型的结果（字符串原样给，对象转成 JSON） */
+  output: string | object;
+  isError?: boolean;
+  /** 出了控件、要等学生作答：这一回合到此结束，不再调用模型 */
+  terminal?: boolean;
+}
+
+export interface ToolDef<A = Record<string, unknown>> {
+  name: string;
+  description: string;
+  /** 参数的 JSON Schema */
+  parameters: object;
+  /** 界面上那一行「工具调用」的说明，比如「从题库取了一道题 · 2024 数学一 第 3 题」 */
+  summary: (args: A) => string;
+  run: (ctx: ToolContext, args: A) => Promise<ToolResult>;
+}

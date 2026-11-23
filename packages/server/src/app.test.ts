@@ -1,3 +1,4 @@
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { migrate, openDatabase } from "@vesper/db";
 import { FAUX_PROVIDER, MemorySecretStore } from "@vesper/models";
 import { afterEach, describe, expect, it } from "vitest";
@@ -203,6 +204,84 @@ describe("会话（WebSocket）", () => {
     const sessions = (await f.inject({ url: "/api/sessions", headers: h })).json();
     expect(sessions).toHaveLength(1);
     expect(sessions[0].title).toBe("极限是什么");
+    ws.terminate();
+  });
+
+  it("出题控件：作答走 WebSocket，服务端判分记录；纠正走接口；会话视图带控件", async () => {
+    const f = await make();
+    await f.inject({
+      method: "PUT",
+      url: "/api/models/slots",
+      headers: h,
+      payload: { main: { provider: FAUX_PROVIDER, model: "faux-echo" } },
+    });
+    await f.ready();
+    const models = (app as App).models;
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("ask_question", {
+            type: "单选",
+            subject: "数学",
+            stem: "$1+1=$",
+            options: [
+              { key: "A", text: "1" },
+              { key: "B", text: "2" },
+            ],
+            answer: "B",
+            difficulty: 1,
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+    ]);
+    const ws = await f.injectWS("/api/ws", { headers: h });
+    const first = collect(ws, (m) => m.type === "chat.event" && m.event.type === "done");
+    ws.send(JSON.stringify({ type: "chat.send", requestId: "r1", text: "出道题" }));
+    const msgs = await first;
+    const w = msgs.find((m) => m.type === "session.event" && m.event.type === "widget");
+    const widgetId =
+      w?.type === "session.event" && w.event.type === "widget" ? w.event.widget.id : "";
+    expect(widgetId).toBeTruthy();
+    const sessionId = (msgs.find((m) => m.type === "chat.session") as { sessionId: string })
+      .sessionId;
+
+    models.scriptFaux([fauxAssistantMessage("答错了，1+1=2。")]);
+    const second = collect(ws, (m) => m.type === "chat.event" && m.event.type === "done");
+    ws.send(JSON.stringify({ type: "widget.answer", requestId: "r2", widgetId, choice: ["A"] }));
+    const msgs2 = await second;
+    const answered = msgs2.find((m) => m.type === "session.event" && m.event.type === "widget");
+    expect(
+      answered?.type === "session.event" &&
+        answered.event.type === "widget" &&
+        answered.event.widget.state,
+    ).toMatchObject({ result: "wrong" });
+
+    const fixed = await f.inject({
+      method: "POST",
+      url: `/api/widgets/${widgetId}/correct`,
+      headers: h,
+      payload: { result: "correct" },
+    });
+    expect(fixed.json().state).toMatchObject({ result: "correct", corrected: true });
+    const bad = await f.inject({
+      method: "POST",
+      url: `/api/widgets/${widgetId}/correct`,
+      headers: h,
+      payload: { result: "maybe" },
+    });
+    expect(bad.statusCode).toBe(400);
+
+    const view = (await f.inject({ url: `/api/sessions/${sessionId}`, headers: h })).json();
+    expect(view.widgets).toHaveLength(1);
+    expect(view.messages.map((m: { role: string }) => m.role)).toEqual([
+      "user",
+      "assistant",
+      "tool",
+      "user",
+      "assistant",
+      "user",
+    ]);
     ws.terminate();
   });
 });
