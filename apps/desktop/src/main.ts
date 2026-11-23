@@ -56,17 +56,17 @@ function startServer(): Promise<number> {
       else if (m.type === "open-external") {
         if (isSafeExternal(m.url)) shell.openExternal(m.url);
       } else if (m.type === "secret") {
-        try {
-          const value =
-            m.op === "get"
-              ? secrets.get(m.key)
-              : m.op === "set"
-                ? (secrets.set(m.key, m.value ?? ""), undefined)
-                : (secrets.delete(m.key), undefined);
-          send({ type: "secret-result", id: m.id, ...(value !== undefined ? { value } : {}) });
-        } catch (err) {
-          send({ type: "secret-result", id: m.id, error: (err as Error).message });
-        }
+        const op =
+          m.op === "get"
+            ? secrets.get(m.key)
+            : m.op === "set"
+              ? secrets.set(m.key, m.value ?? "").then(() => undefined)
+              : secrets.delete(m.key).then(() => undefined);
+        op.then(
+          (value) =>
+            send({ type: "secret-result", id: m.id, ...(value !== undefined ? { value } : {}) }),
+          (err: Error) => send({ type: "secret-result", id: m.id, error: err.message }),
+        );
       }
     });
     child.on("exit", (code) => {
