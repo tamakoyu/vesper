@@ -2031,3 +2031,141 @@ tr.rjrow .rj {
   border-top: 0;
   padding: 8px;
 }
+
+/* ───────────── 结算：每个考点一行，拾星总分用数字滚轴，只在确认时滚一次 ───────────── */
+.btn:not(.mbtn)[aria-disabled="true"] {
+  color: var(--ink3);
+  cursor: default;
+}
+.btn.sec:not(.mbtn)[aria-disabled="true"] {
+  border-style: dashed;
+  background: transparent;
+}
+.settled-tag {
+  font-size: 12px;
+  color: var(--ink3);
+  padding: 0 4px;
+}
+.settle-sum {
+  display: block;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink2);
+  margin: 0 0 12px;
+}
+.sky-sum {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 2px 0 12px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 12px;
+  color: var(--ink3);
+}
+.sky-sum .pend {
+  margin-left: auto;
+  color: var(--ink2);
+  transition: opacity var(--t-fast) var(--ease);
+}
+.sky-sum .pend[aria-busy="true"] {
+  opacity: 0.5;
+}
+.roller {
+  display: inline-flex;
+  font: 300 30px / 1 var(--num);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings:
+    "tnum" 1,
+    "lnum" 1;
+}
+.roller .w {
+  display: inline-block;
+  width: 1.05ch;
+  height: 1.16em;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(transparent, #000 16%, #000 84%, transparent);
+  mask-image: linear-gradient(transparent, #000 16%, #000 84%, transparent);
+}
+.roller .t {
+  display: block;
+  will-change: transform;
+}
+.roller .t span,
+.roller .s {
+  display: block;
+  height: 1.16em;
+  line-height: 1.16em;
+  text-align: center;
+}
+.settle-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 16px;
+  align-items: baseline;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 13.5px;
+}
+.settle-row:last-child {
+  border-bottom: 0;
+}
+.settle-row .k small {
+  display: block;
+  font-size: 12px;
+  color: var(--ink3);
+  margin-top: 2px;
+}
+.settle-row .r {
+  font-size: 12px;
+  color: var(--ink2);
+  white-space: nowrap;
+}
+.settle-row .d {
+  font: 13px var(--num);
+  font-variant-numeric: tabular-nums;
+  min-width: 44px;
+  text-align: right;
+}
+.settle-row .d.up,
+.settle-row .d.down {
+  color: var(--ink);
+}
+.settle-row .d.zero {
+  color: var(--ink3);
+}
+.eval {
+  height: 26px;
+  border: 1px solid var(--rule2);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink2);
+  font-size: 12px;
+  padding: 0 4px;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease);
+}
+.eval:hover {
+  border-color: var(--rule3);
+}
+.eval:focus-visible {
+  outline: 1.5px solid var(--ink2);
+  outline-offset: 2px;
+}
+.eval option {
+  background: var(--surface);
+  color: var(--ink);
+}
+@media (max-width: 760px) {
+  .settle-row {
+    grid-template-columns: 1fr auto;
+  }
+  .settle-row .r {
+    grid-column: 1;
+  }
+  .settle-row .d {
+    grid-row: 1;
+    grid-column: 2;
+  }
+}

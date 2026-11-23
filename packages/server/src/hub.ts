@@ -24,6 +24,8 @@ export type ClientMessage =
       images?: { path: string; mime: string }[];
     }
   | { type: "chat.stop"; requestId: string }
+  /** 点了会话页上的按钮（现在只有「结算」） */
+  | { type: "session.command"; requestId: string; sessionId: string; command: "settle" }
   /** 在控件里作答（选择题选项 / 确认问题选的那一项放 choice，填空和解答放 text） */
   | {
       type: "widget.answer";

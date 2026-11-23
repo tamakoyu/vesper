@@ -17,12 +17,16 @@ import {
   sessions,
 } from "@vesper/db";
 import { and, asc, eq } from "drizzle-orm";
+import { lastMessageAt, leafCatalog, levelsOf, previewSettlement, resolveLeaf } from "./settle.ts";
 import {
   type GradingRow,
   type GradingRowState,
   PHASE_NAMES,
   type Phase,
   type PlanView,
+  SETTLE_LEVELS,
+  type SettleItem,
+  type SettleLevel,
   type ToolDef,
   type WidgetKind,
 } from "./types.ts";
@@ -594,6 +598,131 @@ export function buildTools(): ToolDef[] {
         const wrong = rows.filter((r) => r.result !== "correct").map((r) => r.no);
         return {
           output: `批改表已给学生（控件 ${widget.id}）：对 ${count((x) => x === "correct")} 道，部分对 ${count((x) => x === "partial" || x === "hinted")} 道，错 ${count((x) => x === "wrong" || x === "careless")} 道；已逐题记作答，错题已进错题本。没全对的：${wrong.join("、") || "无"}。接下来简短说结果，提醒判得不对可以直接在表里纠正，问从哪道讲起（学生点「讲这道」会发来「【讲题】」消息）。`,
+        };
+      },
+    },
+
+    /* ── 结算 ── */
+    {
+      name: "settle",
+      description:
+        "结算这次会话：按计分考点给评估（考点用结算阶段目录里的编号 K…），学生看到结算表，确认前可以改，确认后计入拾星。调用后这一回合结束。逐题记过的题（控件里做的、批改表里的）不要算进来。",
+      parameters: {
+        type: "object",
+        properties: {
+          summary: {
+            type: "string",
+            description: "一两句话：这次学了什么、哪里还弱、下次先做什么",
+          },
+          items: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                point: { type: "string", description: "考点编号（目录里的 K…），也可以写考点 id" },
+                kind: {
+                  type: "string",
+                  enum: ["taught", "practice"],
+                  description: "taught 只听了讲解；practice 有没逐题记过的练习（口头做的题等）",
+                },
+                result: {
+                  type: "string",
+                  enum: SETTLE_LEVELS,
+                  description: "没懂 / 勉强 / 基本会 / 熟练；taught 最高到基本会",
+                },
+                n: { type: "number", description: "practice：没逐题记过的题有几道" },
+                level: { type: "number", description: "practice：这些题的典型难度档 1–5" },
+                note: { type: "string", description: "一句具体的评价：会了什么、还差什么" },
+              },
+              required: ["point", "kind", "result", "note"],
+            },
+          },
+        },
+        required: ["summary", "items"],
+      },
+      summary: (a: { items: unknown[] }) => `给出结算 · ${a.items?.length ?? 0} 个考点`,
+      run: async (
+        ctx,
+        a: {
+          summary: string;
+          items: {
+            point: string;
+            kind: string;
+            result: string;
+            n?: number;
+            level?: number;
+            note?: string;
+          }[];
+        },
+      ) => {
+        const s = await ctx.database.db
+          .select()
+          .from(sessions)
+          .where(eq(sessions.id, ctx.sessionId))
+          .get();
+        if (!s) return { output: "会话不存在", isError: true };
+        const cat = leafCatalog(ctx.database, s.subject);
+        const items: SettleItem[] = [];
+        const ai: SettleLevel[] = [];
+        const unknown: string[] = [];
+        for (const it of a.items ?? []) {
+          const leaf = resolveLeaf(cat, str(it.point));
+          if (!leaf) {
+            unknown.push(str(it.point));
+            continue;
+          }
+          if (items.some((x) => x.leaf === leaf.id)) continue;
+          const kind = it.kind === "practice" ? "practice" : "taught";
+          const levels = levelsOf(kind);
+          const r = levels.includes(it.result as SettleLevel)
+            ? (it.result as SettleLevel)
+            : kind === "taught" && it.result === "熟练"
+              ? "基本会"
+              : "勉强";
+          items.push({
+            leaf: leaf.id,
+            name: leaf.name,
+            chapter: leaf.chapter,
+            subject: leaf.subject,
+            kind,
+            n: kind === "practice" ? Math.max(1, Math.min(30, Math.round(Number(it.n) || 1))) : 0,
+            level: clampD(it.level),
+            note: str(it.note).slice(0, 300),
+          });
+          ai.push(r);
+        }
+        if (unknown.length)
+          return {
+            output: `这些考点在目录里找不到：${unknown.join("、")}。用结算阶段目录里的编号（K…）重新调用 settle。`,
+            isError: true,
+          };
+        if (!items.length)
+          return { output: "至少一个考点；这次会话没有可结算的内容就直接告诉学生", isError: true };
+        const coversUpTo = await lastMessageAt(ctx.database, ctx.sessionId, ctx.now());
+        const preview = previewSettlement(
+          ctx.database,
+          { id: s.id, title: s.title },
+          items,
+          ai,
+          coversUpTo,
+          ctx.now(),
+        );
+        const widget = await createWidget(
+          ctx.database,
+          {
+            sessionId: ctx.sessionId,
+            messageId: ctx.messageId,
+            kind: "settle",
+            questionId: null,
+            payload: { stem: str(a.summary), settle: { items, coversUpTo } },
+            state: { settle: { ai, results: ai, preview } },
+          },
+          ctx.now(),
+        );
+        ctx.emit({ type: "widget", widget });
+        return {
+          output: `结算表已给学生（控件 ${widget.id}）：${items.length} 个考点，确认后拾星 ${preview.before} → ${preview.after}。学生确认前可以改评估，以学生改的为准；等学生确认。`,
+          terminal: true,
         };
       },
     },

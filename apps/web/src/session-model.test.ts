@@ -3,6 +3,7 @@ import {
   applyEvent,
   buildTimeline,
   type Item,
+  lastContentAt,
   lastSeq,
   type SessionView,
   startLive,
@@ -27,6 +28,7 @@ const view: SessionView = {
   subject: "数学",
   phase: "practice",
   readOnly: false,
+  settled: null,
   parentId: null,
   quote: null,
   branches: [],
@@ -153,6 +155,55 @@ describe("buildTimeline", () => {
         images: [{ path: "uploads/a.jpg", mime: "image/jpeg" }],
       },
     ]);
+  });
+
+  it("点「结算」显示成进入结算的分隔线；确认结算的记录不算新内容", () => {
+    const v: SessionView = {
+      ...view,
+      messages: [
+        ...view.messages,
+        {
+          id: "u9",
+          seq: 3.5,
+          role: "user",
+          phase: "practice",
+          createdAt: 50,
+          parts: [{ type: "text", text: "再讲一遍" }],
+        },
+        {
+          id: "c1",
+          seq: 4,
+          role: "user",
+          phase: "practice",
+          createdAt: 60,
+          parts: [{ type: "command", name: "settle", text: "【结算】" }],
+        },
+        {
+          id: "t9",
+          seq: 6,
+          role: "tool",
+          phase: "settle",
+          createdAt: 80,
+          parts: [{ type: "tool_result", id: "x", name: "settle", output: "已给学生" }],
+        },
+        {
+          id: "c2",
+          seq: 5,
+          role: "user",
+          phase: "settle",
+          createdAt: 90,
+          parts: [{ type: "command", name: "settled", text: "【结算】学生确认了" }],
+        },
+      ],
+    };
+    expect(buildTimeline(v).at(-1)).toEqual({
+      k: "phase",
+      key: "c1:c",
+      mid: "c1",
+      phase: "settle",
+      reason: "你点了「结算」",
+    });
+    expect(lastContentAt(v)).toBe(50);
   });
 
   it("maxSeq 之后的消息不要", () => {

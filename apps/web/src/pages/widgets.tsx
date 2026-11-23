@@ -9,9 +9,16 @@ import { LEVELS } from "@vesper/core";
 import { useEffect, useRef, useState } from "react";
 import { type ImageRef, imagesFrom, uploadImage } from "../images.ts";
 import { Thumbs } from "../lightbox.tsx";
-import { type Outcome, SubmitButton, Tabs, toast } from "../motion.tsx";
+import { type Outcome, Roller, SubmitButton, Tabs, toast } from "../motion.tsx";
 import { InlineRich, RichText } from "../rich-text.tsx";
-import { CORRECT_TO, RESULT_TEXT, scoreText, type WidgetView } from "../session-model.ts";
+import {
+  CORRECT_TO,
+  RESULT_TEXT,
+  type SettleLevel,
+  type SettlePreview,
+  scoreText,
+  type WidgetView,
+} from "../session-model.ts";
 
 export interface WidgetActions {
   /** 能不能作答：只读存档、这一回合还没结束时不能 */
@@ -24,6 +31,10 @@ export interface WidgetActions {
   correct: (w: WidgetView, to: AnswerResult, row?: string) => void;
   /** 解答题「不会，讲一下」：发一句话给夕星 */
   askHelp: (w: WidgetView) => void;
+  /** 结算表：改了评估，按真实数据重算拾星 */
+  settlePreview: (w: WidgetView, results: SettleLevel[]) => Promise<SettlePreview>;
+  /** 结算表：确认，计入拾星 */
+  settleConfirm: (w: WidgetView, results: SettleLevel[]) => Promise<Outcome>;
 }
 
 const KIND_NAME: Record<WidgetView["kind"], string> = {
@@ -33,6 +44,7 @@ const KIND_NAME: Record<WidgetView["kind"], string> = {
   essay: "解答题",
   confirm: "确认一下",
   grading: "批改表",
+  settle: "结算",
 };
 
 export function Widget({ w, act }: { w: WidgetView; act: WidgetActions }) {
@@ -42,7 +54,9 @@ export function Widget({ w, act }: { w: WidgetView; act: WidgetActions }) {
       ? w.status === "answered"
         ? "已回答"
         : ""
-      : [w.payload.source, level].filter(Boolean).join(" · ");
+      : w.kind === "settle"
+        ? settleSide(w)
+        : [w.payload.source, level].filter(Boolean).join(" · ");
   const open = w.status === "open" && act.canAnswer;
   return (
     <section className="ctl" aria-label={KIND_NAME[w.kind]}>
@@ -58,6 +72,8 @@ export function Widget({ w, act }: { w: WidgetView; act: WidgetActions }) {
         <Essay w={w} open={open} act={act} />
       ) : w.kind === "grading" ? (
         <Grading w={w} act={act} />
+      ) : w.kind === "settle" ? (
+        <Settle w={w} act={act} />
       ) : (
         <Confirm w={w} open={open} act={act} />
       )}
@@ -885,6 +901,139 @@ function GradingRowView({
           <td colSpan={5}>{rejudge}</td>
         </tr>
       )}
+    </>
+  );
+}
+
+/* ───────── 结算 ───────── */
+
+const SETTLE_ALL: SettleLevel[] = ["没懂", "勉强", "基本会", "熟练"];
+const hhmm = (ms: number) =>
+  new Date(ms).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+
+function settleSide(w: WidgetView) {
+  const st = w.state?.settle;
+  const n = w.payload.settle?.items.length ?? 0;
+  if (st?.settledAt) return `已结算 · ${hhmm(st.settledAt)}`;
+  const at = w.payload.settle?.coversUpTo;
+  return `${at ? `覆盖到 ${hhmm(at)} · ` : ""}${n} 个考点`;
+}
+
+/** 拾星变化：一位小数；不到 0.1 的写两位，免得看着像没变 */
+const fmtDelta = (d: number) => {
+  const a = Math.abs(d);
+  const t = a >= 0.095 ? a.toFixed(1) : a >= 0.005 ? a.toFixed(2) : "0.0";
+  return t === "0.0" ? "0.0" : `${d > 0 ? "+" : "−"}${t}`;
+};
+
+function Settle({ w, act }: { w: WidgetView; act: WidgetActions }) {
+  const items = w.payload.settle?.items ?? [];
+  const st = w.state?.settle;
+  const settled = !!st?.settledAt;
+  const [results, setResults] = useState<SettleLevel[]>(st?.results ?? []);
+  const [preview, setPreview] = useState<SettlePreview | undefined>(st?.preview);
+  const [busy, setBusy] = useState(false);
+  // 确认之后数字才滚到新值（整个应用唯一的「主时刻」）；之前一直显示现在的总分
+  const [rolled, setRolled] = useState(settled);
+  const seq = useRef(0);
+  const open = w.status === "open" && act.canAnswer;
+
+  // 服务端推来的状态（确认、刷新）比本地新
+  useEffect(() => {
+    if (st?.results) setResults(st.results);
+    if (st?.preview) setPreview(st.preview);
+  }, [st?.results, st?.preview]);
+
+  async function change(i: number, r: SettleLevel) {
+    const next = results.map((x, k) => (k === i ? r : x));
+    setResults(next);
+    const my = ++seq.current;
+    setBusy(true);
+    try {
+      const p = await act.settlePreview(w, next);
+      if (my === seq.current) setPreview(p);
+    } catch (e) {
+      toast(`没算出来：${(e as Error).message}`);
+    } finally {
+      if (my === seq.current) setBusy(false);
+    }
+  }
+
+  const total = preview ? (rolled ? preview.after : preview.before) : null;
+  const delta = preview ? preview.after - preview.before : 0;
+  return (
+    <>
+      <div className="ctl-b">
+        {w.payload.stem && <InlineRich className="settle-sum" text={w.payload.stem} />}
+        <div className="sky-sum">
+          <span>拾星</span>
+          {total != null && <Roller value={total.toFixed(1)} animate={rolled} />}
+          <span>分</span>
+          <span className="pend n" aria-busy={busy || undefined}>
+            {preview &&
+              (settled || rolled
+                ? `${fmtDelta(delta)} · 已计入`
+                : `确认后 ${fmtDelta(delta)} → ${preview.after.toFixed(1)}`)}
+          </span>
+        </div>
+        {items.map((it, i) => {
+          const r = results[i] ?? "勉强";
+          const d = preview?.deltas[i] ?? 0;
+          const levels = it.kind === "taught" ? SETTLE_ALL.slice(0, 3) : SETTLE_ALL;
+          return (
+            <div className="settle-row" key={it.leaf}>
+              <div className="k">
+                {it.name}
+                <small>
+                  {it.chapter}
+                  {it.note && ` · ${it.note}`}
+                </small>
+              </div>
+              {/* biome-ignore lint/a11y/noLabelWithoutControl: 下拉框就在 label 里面 */}
+              <label className="r">
+                {it.kind === "taught" ? "讲解" : `练习 ${it.n} 题`} ·{" "}
+                {settled || !open ? (
+                  <span>{r}</span>
+                ) : (
+                  <select
+                    className="eval"
+                    value={r}
+                    aria-label={`${it.name} 的评估`}
+                    onChange={(e) => change(i, e.target.value as SettleLevel)}
+                  >
+                    {levels.map((l) => (
+                      <option key={l}>{l}</option>
+                    ))}
+                  </select>
+                )}
+              </label>
+              <span className={`d n ${d > 0.004 ? "up" : d < -0.004 ? "down" : "zero"}`}>
+                {fmtDelta(d)}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      <div className="ctl-f">
+        <span>
+          {settled ? "之后会话里有新内容，可以再结算" : "评估不对可以先改，确认后才计入拾星"}
+        </span>
+        <span className="sp" />
+        {w.status !== "expired" && (
+          <SubmitButton
+            className="btn pri sm"
+            label="确认结算"
+            doneLabel="已结算"
+            done={settled}
+            ready={open && !busy}
+            run={async () => {
+              const res = await act.settleConfirm(w, results);
+              if (res === "ok") setRolled(true);
+              return res;
+            }}
+          />
+        )}
+      </div>
     </>
   );
 }

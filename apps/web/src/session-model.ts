@@ -12,11 +12,22 @@ import type {
   SessionEvent,
   SessionMessageView,
   SessionView,
+  SettleLevel,
+  SettlePreview,
   WidgetView,
 } from "@vesper/agent";
 import type { AnswerResult } from "@vesper/core";
 
-export type { BranchSummary, Phase, PlanView, SessionEvent, SessionView, WidgetView };
+export type {
+  BranchSummary,
+  Phase,
+  PlanView,
+  SessionEvent,
+  SessionView,
+  SettleLevel,
+  SettlePreview,
+  WidgetView,
+};
 
 export const PHASE_NAMES: Record<Phase, string> = {
   diagnose: "测底",
@@ -58,6 +69,19 @@ export type Item =
 
 const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v));
 
+/**
+ * 会话最后一次有实际内容的时间（工具结果、「确认了结算」这类按钮记录都不算）：
+ * 比结算覆盖到的时间晚，就提示再结算。
+ */
+export const lastContentAt = (view: SessionView | undefined) =>
+  view?.messages
+    .filter(
+      (m) =>
+        (m.role === "user" || m.role === "assistant") &&
+        !m.parts.every((p) => p.type === "command"),
+    )
+    .reduce((a, m) => Math.max(a, m.createdAt), 0) ?? 0;
+
 /** 会话里最后一条消息的序号；没有消息是 -1 */
 export const lastSeq = (view: SessionView | undefined) =>
   view?.messages.reduce((a, m) => Math.max(a, m.seq), -1) ?? -1;
@@ -90,7 +114,15 @@ export function buildTimeline(view: SessionView, maxSeq = Number.POSITIVE_INFINI
       );
       if (text || images.length) out.push({ k: "user", key: m.id, mid: m.id, text, images });
       for (const p of m.parts)
-        if (p.type === "quote")
+        if (p.type === "command" && p.name === "settle")
+          out.push({
+            k: "phase",
+            key: `${m.id}:c`,
+            mid: m.id,
+            phase: "settle",
+            reason: "你点了「结算」",
+          });
+        else if (p.type === "quote")
           out.push({
             k: "quote",
             key: `${m.id}:q`,

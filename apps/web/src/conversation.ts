@@ -22,6 +22,7 @@ import {
   type Phase,
   RESULT_TEXT,
   type SessionView,
+  type SettlePreview,
   startLive,
   type WidgetView,
 } from "./session-model.ts";
@@ -163,6 +164,18 @@ export function useConversation(
     return true;
   }
 
+  /** 点了会话页上的按钮（「结算」）：和发消息一样走一回合，但不显示学生气泡 */
+  function command(name: "settle"): boolean {
+    if (!id || isBusy() || readOnly) return false;
+    const requestId = `${id}:${name}:${Date.now()}`;
+    const l = startLive(requestId, id, lastSeq(viewRef.current));
+    liveRef.current = l;
+    setLive(l);
+    optsRef.current.onActivity?.();
+    socket.send({ type: "session.command", requestId, sessionId: id, command: name });
+    return true;
+  }
+
   function stop() {
     if (ownLive) socket.send({ type: "chat.stop", requestId: ownLive.requestId });
   }
@@ -226,6 +239,29 @@ export function useConversation(
     answer,
     correct,
     askHelp: () => send("这道题我不会，讲一下吧。"),
+    settlePreview: (w, results) =>
+      api<SettlePreview>(`/api/widgets/${w.id}/settle-preview`, {
+        method: "POST",
+        body: { results },
+      }),
+    settleConfirm: async (w, results) => {
+      try {
+        const next = await api<WidgetView>(`/api/widgets/${w.id}/settle`, {
+          method: "POST",
+          body: { results },
+        });
+        patchWidget(id, next);
+        setLive((l) =>
+          l?.widgets[next.id] ? { ...l, widgets: { ...l.widgets, [next.id]: next } } : l,
+        );
+        // 结算时间、消息列表跟着变（顶栏的「结算 / 再结算」看它）
+        queryClient.invalidateQueries({ queryKey: ["session", id] });
+        return "ok";
+      } catch (e) {
+        toast(`没结算成功：${(e as Error).message}`);
+        return "bad";
+      }
+    },
   };
 
   return {
@@ -241,6 +277,7 @@ export function useConversation(
     items,
     widgets,
     send,
+    command,
     isBusy,
     stop,
     act,

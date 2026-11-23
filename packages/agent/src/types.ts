@@ -13,7 +13,36 @@ export const PHASE_NAMES: Record<Phase, string> = {
   settle: "结算",
 };
 
-export type WidgetKind = "choice" | "multi" | "blank" | "essay" | "confirm" | "grading";
+export type WidgetKind = "choice" | "multi" | "blank" | "essay" | "confirm" | "grading" | "settle";
+
+/** 结算的评估档：讲解只有前三档（没作答就判断不了熟练） */
+export const SETTLE_LEVELS = ["没懂", "勉强", "基本会", "熟练"] as const;
+export type SettleLevel = (typeof SETTLE_LEVELS)[number];
+
+/** 结算表的一行：一个计分考点 */
+export interface SettleItem {
+  /** 计分考点 id，比如「数学/高等数学/多元函数积分学/二重积分的计算」 */
+  leaf: string;
+  name: string;
+  chapter: string;
+  subject: string;
+  /** 只听了讲解 / 有没逐题记过的练习 */
+  kind: "taught" | "practice";
+  /** 没逐题记过的练习有几道 */
+  n: number;
+  /** 这些练习的典型难度档 1–5 */
+  level: number;
+  /** 一句具体的评价 */
+  note: string;
+}
+
+export interface SettlePreview {
+  /** 拾星总分：现在 / 按这份评估确认之后 */
+  before: number;
+  after: number;
+  /** 每一行带来的变化（和 items 一一对应） */
+  deltas: number[];
+}
 
 /** 批改表的一行（讲题阶段判完卷） */
 export interface GradingRow {
@@ -52,6 +81,8 @@ export interface WidgetPayload {
   difficulty?: number;
   /** 批改表：每道题一行 */
   rows?: GradingRow[];
+  /** 结算表 */
+  settle?: { items: SettleItem[]; coversUpTo: number };
 }
 
 export interface WidgetState {
@@ -73,6 +104,13 @@ export interface WidgetState {
   images?: { path: string; mime: string }[];
   /** 批改表每一行的结果（和 payload.rows 一一对应） */
   rows?: GradingRowState[];
+  /** 结算：AI 给的评估、学生改过的评估、预览的分数变化；确认后记下时间和最终分数 */
+  settle?: {
+    ai: SettleLevel[];
+    results: SettleLevel[];
+    preview: SettlePreview;
+    settledAt?: number;
+  };
 }
 
 export interface WidgetView {

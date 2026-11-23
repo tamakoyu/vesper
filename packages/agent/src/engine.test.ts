@@ -586,6 +586,119 @@ describe("学习会话引擎（假模型）", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+  it("结算：点「结算」进结算阶段 → 模型按考点目录给结算表 → 改评估预览拾星 → 确认写进结算记录 → 再结算替换", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      fauxAssistantMessage([fauxText("二重积分用极坐标换元，面积元素多一个 r。")]),
+    ]);
+    const ev0 = await drain(engine.send({ text: "讲讲二重积分" }));
+    const sid = (ev0[0] as { sessionId: string }).sessionId;
+
+    let code = "";
+    const settleOnce = async (point: string) =>
+      models.scriptFaux([
+        (context) => {
+          const prompt = getCurrentSystemPrompt(context.messages);
+          expect(prompt).toContain("现在的阶段：结算");
+          expect(prompt).toContain("计分考点目录");
+          code = /^(K\d+) 数学·[^\n]*·二重积分$/m.exec(prompt)?.[1] ?? "";
+          expect(code).toMatch(/^K\d+$/);
+          expect(JSON.stringify(context.messages.at(-1))).toContain("【结算】学生点了「结算」");
+          return fauxAssistantMessage(
+            [
+              fauxText("这次讲了极坐标换元，做了两道口头题。"),
+              fauxToolCall("settle", {
+                summary: "讲了极坐标换元，下次练对称性",
+                items: [
+                  {
+                    point,
+                    kind: "practice",
+                    result: "基本会",
+                    n: 2,
+                    level: 3,
+                    note: "面积元素会了",
+                  },
+                ],
+              }),
+            ],
+            { stopReason: "toolUse" },
+          );
+        },
+      ]);
+
+    // ① 考点写错：工具报错，模型按目录编号重来
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("settle", {
+            summary: "x",
+            items: [{ point: "没有这个考点", kind: "taught", result: "勉强", note: "" }],
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      (context) => {
+        expect(JSON.stringify(context.messages.at(-1))).toContain("在目录里找不到");
+        return fauxAssistantMessage([fauxText("我按目录重新给。")]);
+      },
+    ]);
+    const bad = await drain(engine.command({ sessionId: sid, name: "settle" }));
+    expect(bad[0]).toEqual({ type: "phase", phase: "settle", reason: "你点了「结算」" });
+    expect(bad.some((e) => e.type === "widget")).toBe(false);
+
+    // ② 正常结算：出结算表（终止这一回合），预览拾星会涨
+    await settleOnce("二重积分");
+    const ev1 = await drain(engine.command({ sessionId: sid, name: "settle" }));
+    expect(ev1.at(-1)?.type).toBe("done");
+    const w = (ev1.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
+    expect(w.kind).toBe("settle");
+    expect(w.payload.settle?.items).toMatchObject([
+      {
+        leaf: expect.stringContaining("/二重积分"),
+        name: "二重积分",
+        kind: "practice",
+        n: 2,
+        level: 3,
+      },
+    ]);
+    const p0 = w.state?.settle?.preview;
+    expect(p0 && p0.after > p0.before).toBe(true);
+    expect(p0?.deltas[0]).toBeGreaterThan(0);
+    expect((await engine.getSession(sid))?.phase).toBe("settle");
+
+    // ③ 改评估：重算拾星；乱填的拒绝
+    const pLow = await engine.previewSettle(w.id, ["没懂"]);
+    expect(pLow.after).toBeLessThan(p0?.after as number);
+    await expect(engine.previewSettle(w.id, ["很好"])).rejects.toThrow("评估只能是");
+    await expect(engine.previewSettle(w.id, [])).rejects.toThrow("对不上");
+
+    // ④ 确认：写进结算记录（学生改过 → by user），拾星按它算；不能再确认一次
+    const done = await engine.confirmSettle(w.id, ["勉强"]);
+    expect(done.status).toBe("answered");
+    expect(done.state?.settle?.settledAt).toBeTypeOf("number");
+    const row = one("SELECT by, version, items FROM settlements WHERE session_id = ?", sid);
+    expect(row.by).toBe("user");
+    expect(row.version).toBe(3);
+    expect(JSON.parse(String(row.items))).toMatchObject([
+      { kind: "practice", result: "勉强", q: 0.4, n: 2 },
+    ]);
+    const total = new ScoreRepo(d).engine().evaluate().total;
+    expect(total).toBe(done.state?.settle?.preview.after);
+    await expect(engine.confirmSettle(w.id, ["勉强"])).rejects.toThrow("已经确认过了");
+    const view = await engine.getSession(sid);
+    expect(view?.settled?.at).toBeTypeOf("number");
+    expect(JSON.stringify(view?.messages.at(-1)?.parts)).toContain(
+      "学生改了评估：二重积分：基本会 → 勉强",
+    );
+
+    // ⑤ 再结算：替换旧的，一个会话只留一份
+    await settleOnce(code);
+    const ev2 = await drain(engine.command({ sessionId: sid, name: "settle" }));
+    const w2 = (ev2.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
+    await engine.confirmSettle(w2.id, ["基本会"]);
+    expect(one("SELECT count(*) AS n FROM settlements WHERE session_id = ?", sid).n).toBe(1);
+    expect(one("SELECT by FROM settlements WHERE session_id = ?", sid).by).toBe("ai");
+  });
 });
 
 describe("提示词", () => {

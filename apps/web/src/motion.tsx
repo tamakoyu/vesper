@@ -337,3 +337,108 @@ export function Tabs<T extends string>({
     </div>
   );
 }
+
+/* ───────── 数字滚轴（全应用只在确认结算时用） ───────── */
+
+/** cubic-bezier 曲线（和 CSS 的一样），给 rAF 动画用 */
+function bezier(x1: number, y1: number, x2: number, y2: number) {
+  const cx = 3 * x1;
+  const bx = 3 * (x2 - x1) - cx;
+  const ax = 1 - cx - bx;
+  const cy = 3 * y1;
+  const by = 3 * (y2 - y1) - cy;
+  const ay = 1 - cy - by;
+  return (x: number) => {
+    let t = x;
+    for (let k = 0; k < 8; k++) {
+      const f = ((ax * t + bx) * t + cx) * t - x;
+      const d = (3 * ax * t + 2 * bx) * t + cx;
+      if (Math.abs(f) < 1e-6 || !d) break;
+      t -= f / d;
+    }
+    return ((ay * t + by) * t + cy) * t;
+  };
+}
+const rollEase = bezier(0.16, 1, 0.3, 1);
+const ROW = 1.16; // 每个数字的高度（em）
+const DIGITS = Array.from({ length: 50 }, (_, k) => k % 10);
+
+/**
+ * 每一位是一根 0–9 重复 5 遍的轨道。`value` 变了：位数没变就每位至少滚一整圈，900ms 停稳，相邻错开 45ms
+ * （上限总时长的 45%）；位数变了、或者不要动画时直接落到新值。
+ */
+export function Roller({ value, animate }: { value: string; animate: boolean }) {
+  const tracks = useRef<(HTMLSpanElement | null)[]>([]);
+  const shown = useRef<string>(value);
+  const chars = [...value];
+
+  // 只在数值变了的时候滚；animate 是那一刻的开关，不是触发条件
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 见上
+  useLayoutEffect(() => {
+    const from = [...shown.current].filter((c) => /\d/.test(c));
+    const to = [...value].filter((c) => /\d/.test(c));
+    shown.current = value;
+    const set = (el: HTMLSpanElement | null, off: number) => {
+      if (el) el.style.transform = `translate3d(0, ${-off * ROW}em, 0)`;
+    };
+    if (!animate || prefersReduced() || from.length !== to.length || from.join() === to.join()) {
+      for (const [i, d] of to.entries()) set(tracks.current[i] ?? null, Number(d));
+      return;
+    }
+    // 先摆在旧值上（这一帧还没画），再开始滚
+    for (const [i, d] of from.entries()) set(tracks.current[i] ?? null, Number(d));
+    const dur = 900;
+    const n = to.length;
+    const maxDelay = n > 1 ? Math.min(45 * (n - 1), dur * 0.45) : 0;
+    const span = dur - maxDelay;
+    let raf = 0;
+    const t0 = performance.now();
+    const frame = (now: number) => {
+      let running = false;
+      to.forEach((dStr, i) => {
+        const d = Number(dStr);
+        const f = Number(from[i]) % 10;
+        const target = d + 10 * Math.ceil((f + 10 - d) / 10); // 至少一整圈
+        const delay = n > 1 ? (maxDelay * i) / (n - 1) : 0;
+        const p = Math.min(1, Math.max(0, (now - t0 - delay) / span));
+        if (p < 1) running = true;
+        set(tracks.current[i] ?? null, p >= 1 ? d : f + (target - f) * rollEase(p));
+      });
+      if (running) raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+
+  let di = 0;
+  return (
+    <b className="roller" role="img" aria-label={value}>
+      {chars.map((c, i) => {
+        if (!/\d/.test(c))
+          return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: 字符位置就是身份
+            <span key={i} className="s" aria-hidden="true">
+              {c}
+            </span>
+          );
+        const k = di++;
+        return (
+          // biome-ignore lint/suspicious/noArrayIndexKey: 字符位置就是身份
+          <span key={i} className="w" aria-hidden="true">
+            <span
+              className="t"
+              ref={(el) => {
+                tracks.current[k] = el;
+              }}
+            >
+              {DIGITS.map((d, j) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: 轨道上的第几个数字
+                <span key={j}>{d}</span>
+              ))}
+            </span>
+          </span>
+        );
+      })}
+    </b>
+  );
+}

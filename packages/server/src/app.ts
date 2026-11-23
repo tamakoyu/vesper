@@ -296,6 +296,28 @@ export async function createApp(opts: AppOptions): Promise<App> {
       .send(createReadStream(full));
   });
 
+  // 结算：改评估时预览拾星变化；确认后写进结算记录
+  app.post<{ Params: { id: string }; Body: { results?: unknown } }>(
+    "/api/widgets/:id/settle-preview",
+    async (req, reply) => {
+      try {
+        return await engine.previewSettle(req.params.id, req.body?.results);
+      } catch (err) {
+        return reply.code(400).send({ error: (err as Error).message });
+      }
+    },
+  );
+  app.post<{ Params: { id: string }; Body: { results?: unknown } }>(
+    "/api/widgets/:id/settle",
+    async (req, reply) => {
+      try {
+        return await engine.confirmSettle(req.params.id, req.body?.results);
+      } catch (err) {
+        return reply.code(400).send({ error: (err as Error).message });
+      }
+    },
+  );
+
   // 划词追问：把支线的结论并入主线（插一条引用消息，不触发回复）；撤销时删掉那条
   app.post<{ Params: { id: string } }>("/api/sessions/:id/merge", async (req, reply) => {
     try {
@@ -335,30 +357,40 @@ export async function createApp(opts: AppOptions): Promise<App> {
         running.get(msg.requestId)?.abort();
         return;
       }
-      if (msg.type !== "chat.send" && msg.type !== "widget.answer") return;
+      if (
+        msg.type !== "chat.send" &&
+        msg.type !== "widget.answer" &&
+        msg.type !== "session.command"
+      )
+        return;
       const { requestId } = msg;
       const abort = new AbortController();
       running.set(requestId, abort);
       const events =
-        msg.type === "chat.send"
-          ? engine.send(
-              {
-                sessionId: msg.sessionId,
-                text: msg.text ?? "",
-                ...(msg.branch && !msg.sessionId ? { branch: msg.branch } : {}),
-                ...(msg.images ? { images: msg.images } : {}),
-              },
+        msg.type === "session.command"
+          ? engine.command(
+              { sessionId: msg.sessionId, name: msg.command },
               { signal: abort.signal },
             )
-          : engine.answer(
-              msg.widgetId,
-              {
-                ...(msg.choice ? { choice: msg.choice } : {}),
-                ...(msg.text ? { text: msg.text } : {}),
-                ...(msg.images ? { images: msg.images } : {}),
-              },
-              { signal: abort.signal },
-            );
+          : msg.type === "chat.send"
+            ? engine.send(
+                {
+                  sessionId: msg.sessionId,
+                  text: msg.text ?? "",
+                  ...(msg.branch && !msg.sessionId ? { branch: msg.branch } : {}),
+                  ...(msg.images ? { images: msg.images } : {}),
+                },
+                { signal: abort.signal },
+              )
+            : engine.answer(
+                msg.widgetId,
+                {
+                  ...(msg.choice ? { choice: msg.choice } : {}),
+                  ...(msg.text ? { text: msg.text } : {}),
+                  ...(msg.images ? { images: msg.images } : {}),
+                },
+                { signal: abort.signal },
+              );
       try {
         for await (const event of events) {
           if (event.type === "session") {

@@ -375,6 +375,8 @@ export type MessagePart =
   | { type: "widget"; widgetId: string }
   /** 支线追问的结论并入主线：选中的那段 + 支线最后的结论，作为一条用户消息插回主线（不触发回复） */
   | { type: "quote"; branchId: string; quote: string; text: string }
+  /** 学生点了界面上的按钮（比如「结算」）：交给模型的一句话，界面上不显示成气泡 */
+  | { type: "command"; name: string; text: string }
   | { type: "reasoning"; text: string }
   /** 模型返回的原始消息（含思考签名等），下一轮原样交回同一个提供商；界面不显示 */
   | { type: "provider_message"; message: unknown };
@@ -408,7 +410,7 @@ export const widgets = sqliteTable(
       .references(() => sessions.id, { onDelete: "cascade" }),
     messageId: text("message_id").notNull(),
     kind: text("kind", {
-      enum: ["choice", "multi", "blank", "essay", "code", "confirm", "plan", "grading"],
+      enum: ["choice", "multi", "blank", "essay", "code", "confirm", "plan", "grading", "settle"],
     }).notNull(),
     questionId: text("question_id").references(() => questions.id),
     payload: json<unknown>("payload").notNull(), // 渲染需要的东西

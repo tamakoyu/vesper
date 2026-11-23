@@ -24,6 +24,8 @@ export interface PromptContext {
   openWidgets: number;
   /** 支线追问（划词追问开的子会话）：选中的那段、出自哪条回复、主线最近的对话 */
   branch?: { quote: string; source: string | null; parentTitle: string; recent: string } | null;
+  /** 结算阶段：计分考点目录（编号 K… 一行一个） */
+  catalog?: string | null;
 }
 
 const STATUS = { todo: "未开始", doing: "进行中", done: "已完成", weak: "需巩固" } as const;
@@ -71,5 +73,6 @@ export function buildSystemPrompt(
       );
   }
   sections.push(`## 这次会话\n\n${info.join("\n")}`);
+  if (ctx.catalog) sections.push(`## 计分考点目录\n\n${ctx.catalog}`);
   return sections.join("\n\n");
 }

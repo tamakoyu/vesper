@@ -9,7 +9,7 @@ import { useConversation } from "../conversation.ts";
 import { type ImageRef, uploadImage } from "../images.ts";
 import { prefersReduced, Tabs, toast } from "../motion.tsx";
 import { useModels, useSessions } from "../queries.ts";
-import { MAIN_PHASES, PHASE_NAMES, visitedPhases } from "../session-model.ts";
+import { lastContentAt, MAIN_PHASES, PHASE_NAMES, visitedPhases } from "../session-model.ts";
 import { AskPopup, BranchPane, type BranchTarget } from "./branches.tsx";
 import { PlanGraph } from "./plan-graph.tsx";
 import { type Attachments, Composer, Thread, useStickToBottom } from "./timeline.tsx";
@@ -133,6 +133,12 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     return (mid: string) => by.get(mid) ?? [];
   }, [branches]);
 
+  // 结算：没结过 →「结算」；结过、之后又有新内容 →「再结算」；结过、没新内容 →「已结算」
+  const settled = view?.settled ?? null;
+  const fresh = !settled || lastContentAt(view) > settled.coversUpTo;
+  const pendingSettle = !!view?.widgets.some((w) => w.kind === "settle" && w.status === "open");
+  const canSettle = !!id && !!view && !readOnly && !view.parentId && view.messages.length > 0;
+
   const empty = !id && !live;
   const notFound = !!id && !!conv.loadError;
   const showPhases = !!id || !!live;
@@ -145,6 +151,22 @@ export function SessionPage({ id }: { id?: string | undefined }) {
           <div className="r1">
             <h1>{notFound ? "会话不存在" : title}</h1>
             <span className="sp" />
+            {canSettle &&
+              (fresh ? (
+                <button
+                  className="btn sec sm"
+                  type="button"
+                  aria-disabled={conv.busy || pendingSettle || undefined}
+                  title={pendingSettle ? "下面有一张结算表还没确认" : undefined}
+                  onClick={() => {
+                    if (!conv.busy && !pendingSettle) conv.command("settle");
+                  }}
+                >
+                  {settled ? "再结算" : "结算"}
+                </button>
+              ) : (
+                <span className="settled-tag">已结算</span>
+              ))}
             {id && (
               <button
                 className="btn txt sm only-narrow"

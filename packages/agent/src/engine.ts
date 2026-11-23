@@ -12,13 +12,16 @@ import {
   messages,
   SCORE_SETTING_KEYS,
   type SettingsRepo,
+  sessionPhases,
   sessions,
+  settlements,
   widgets,
 } from "@vesper/db";
 import type { ModelService, SlotConfig } from "@vesper/models";
-import { and, asc, eq, max } from "drizzle-orm";
+import { and, asc, desc, eq, max } from "drizzle-orm";
 import { checkImages, type ImageRef, readImageBase64 } from "./files.ts";
 import { buildSystemPrompt } from "./prompt.ts";
+import { checkResults, leafCatalog, previewSettlement, saveSettlement } from "./settle.ts";
 import { buildTools, loadPlan } from "./tools.ts";
 import type {
   Phase,
@@ -29,7 +32,7 @@ import type {
   ToolResult,
   WidgetView,
 } from "./types.ts";
-import { answerWidget, correctWidget, listWidgets, type WidgetAnswer } from "./widgets.ts";
+import { answerWidget, correctWidget, listWidgets, toView, type WidgetAnswer } from "./widgets.ts";
 
 /** 用第一句话当会话标题：最多 24 个字，不留半截公式。 */
 export function sessionTitle(text: string): string {
@@ -91,6 +94,8 @@ export interface SessionView {
   quote: string | null;
   /** 主线才有：从它开出去的支线，新的在后 */
   branches: BranchSummary[];
+  /** 最近一次结算：什么时候结的、覆盖到哪条消息的时间（之后有新内容就提示再结算） */
+  settled: { at: number; coversUpTo: number } | null;
   messages: SessionMessageView[];
   widgets: WidgetView[];
   plan: PlanView | null;
@@ -99,14 +104,14 @@ export interface SessionView {
 const outputText = (o: ToolResult["output"]) => (typeof o === "string" ? o : JSON.stringify(o));
 
 /** 支线追问里不给的工具：支线不推进主线的阶段和计划 */
-const MAIN_ONLY = new Set(["set_phase", "plan_init", "plan_update"]);
+const MAIN_ONLY = new Set(["set_phase", "plan_init", "plan_update", "settle"]);
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 /** 一条消息里给人看的文字（回复、学生的话、作答说明、并入的支线结论） */
 const plainText = (parts: MessagePart[]) =>
   parts
     .flatMap((p) =>
-      p.type === "text" || p.type === "answer"
+      p.type === "text" || p.type === "answer" || p.type === "command"
         ? [p.text]
         : p.type === "quote"
           ? [quoteNote(p)]
@@ -310,6 +315,129 @@ export class SessionEngine {
     return { parentId: m.sessionId };
   }
 
+  /**
+   * 学生点了界面上的按钮。现在只有「结算」：直接进结算阶段（消息流里显示「进入 结算 · 你点了「结算」」），
+   * 再让模型回看整段会话、调用 settle 出结算表。
+   */
+  async *command(
+    input: { sessionId: string; name: string },
+    opts: RunOptions = {},
+  ): AsyncGenerator<SessionEvent> {
+    if (input.name !== "settle")
+      return yield { type: "error", message: `不认识的操作：${input.name}` };
+    const s = await this.db.select().from(sessions).where(eq(sessions.id, input.sessionId)).get();
+    if (!s) return yield { type: "error", message: "会话不存在" };
+    if (s.archivedFrom) return yield { type: "error", message: "存档会话不能结算" };
+    if (s.parentId) return yield { type: "error", message: "支线不单独结算，在主线里结算" };
+    const ready = await this.checkModel();
+    if (ready) return yield ready;
+    const at = new Date(this.now());
+    const reason = "你点了「结算」";
+    await this.db
+      .update(sessions)
+      .set({ phase: "settle", updatedAt: at })
+      .where(eq(sessions.id, s.id))
+      .run();
+    const messageId = await this.append(s.id, "user", [
+      {
+        type: "command",
+        name: "settle",
+        text: "【结算】学生点了「结算」，已经进入结算阶段。回看整段会话，先用一两句话总结，再调用 settle 给出结算表。",
+      },
+    ]);
+    await this.db
+      .insert(sessionPhases)
+      .values({ id: newId(this.now()), sessionId: s.id, phase: "settle", messageId, reason, at })
+      .run();
+    yield { type: "phase", phase: "settle", reason };
+    yield* this.run(s.id, opts);
+  }
+
+  /** 学生在结算表里改了评估：按真实数据重算拾星，存下改过的评估（关掉再打开还在）。 */
+  async previewSettle(widgetId: string, results: unknown) {
+    const { w, s, items } = await this.settleWidget(widgetId);
+    const res = checkResults(items, results);
+    const preview = previewSettlement(
+      this.deps.database,
+      { id: s.id, title: s.title },
+      items,
+      res,
+      w.payload.settle?.coversUpTo ?? this.now(),
+      this.now(),
+    );
+    const st = w.state?.settle;
+    await this.db
+      .update(widgets)
+      .set({ state: { ...w.state, settle: { ai: st?.ai ?? res, results: res, preview } } })
+      .where(eq(widgets.id, widgetId))
+      .run();
+    return preview;
+  }
+
+  /** 确认结算：写进结算记录（替换这个会话的旧结算），拾星按它重算；留一句话给模型下一回合看到。 */
+  async confirmSettle(widgetId: string, results: unknown): Promise<WidgetView> {
+    const { w, s, items } = await this.settleWidget(widgetId);
+    const res = checkResults(items, results);
+    const coversUpTo = w.payload.settle?.coversUpTo ?? this.now();
+    const preview = previewSettlement(
+      this.deps.database,
+      { id: s.id, title: s.title },
+      items,
+      res,
+      coversUpTo,
+      this.now(),
+    );
+    const ai = w.state?.settle?.ai ?? res;
+    const changed = await saveSettlement(this.deps.database, {
+      sessionId: s.id,
+      title: s.title,
+      subject: s.subject,
+      items,
+      results: res,
+      ai,
+      summary: w.payload.stem,
+      coversUpTo,
+      now: this.now(),
+    });
+    const state = { ...w.state, settle: { ai, results: res, preview, settledAt: this.now() } };
+    await this.db
+      .update(widgets)
+      .set({ state, status: "answered", answeredAt: new Date(this.now()) })
+      .where(eq(widgets.id, widgetId))
+      .run();
+    const diffs = items
+      .map((it, i) => (res[i] !== ai[i] ? `${it.name}：${ai[i]} → ${res[i]}` : ""))
+      .filter(Boolean);
+    await this.append(s.id, "user", [
+      {
+        type: "command",
+        name: "settled",
+        text: `【结算】学生确认了结算，拾星 ${preview.before} → ${preview.after}。${changed ? `学生改了评估：${diffs.join("；")}。以学生为准。` : ""}`,
+      },
+    ]);
+    return { ...w, state, status: "answered" };
+  }
+
+  private async settleWidget(widgetId: string) {
+    const r = await this.db.select().from(widgets).where(eq(widgets.id, widgetId)).get();
+    if (!r || r.kind !== "settle") throw new Error("找不到这张结算表");
+    const w = toView(r);
+    if (w.status !== "open") throw new Error("这张结算表已经确认过了");
+    const s = await this.db.select().from(sessions).where(eq(sessions.id, r.sessionId)).get();
+    if (!s) throw new Error("会话不存在");
+    return { w, s, items: w.payload.settle?.items ?? [] };
+  }
+
+  private async settledOf(sessionId: string) {
+    const r = await this.db
+      .select({ at: settlements.settledAt, covers: settlements.coversUpTo })
+      .from(settlements)
+      .where(eq(settlements.sessionId, sessionId))
+      .orderBy(desc(settlements.settledAt))
+      .get();
+    return r ? { at: r.at.getTime(), coversUpTo: r.covers.getTime() } : null;
+  }
+
   /** 会话页要的全部：消息（按块）、控件、计划图、当前阶段。 */
   async getSession(sessionId: string): Promise<SessionView | null> {
     const s = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
@@ -328,6 +456,7 @@ export class SessionEngine {
       readOnly: !!s.archivedFrom,
       parentId: s.parentId,
       quote: s.branchQuote,
+      settled: await this.settledOf(s.id),
       branches: s.parentId
         ? []
         : (
@@ -555,6 +684,10 @@ export class SessionEngine {
         examDate: (await this.deps.settings.get<string>(SCORE_SETTING_KEYS.examDate)) ?? null,
         openWidgets: open.n,
         branch: s?.parentId ? await this.branchContext(s.parentId, s) : null,
+        catalog:
+          s?.phase === "settle" && !s.parentId
+            ? leafCatalog(this.deps.database, s.subject).text
+            : null,
       },
       overrides,
     );
