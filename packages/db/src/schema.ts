@@ -373,6 +373,8 @@ export type MessagePart =
   /** 学习者在控件里的作答 / 纠正，作为一条用户消息交给模型（界面上显示在控件里，不显示成气泡） */
   | { type: "answer"; widgetId: string; text: string }
   | { type: "widget"; widgetId: string }
+  /** 支线追问的结论并入主线：选中的那段 + 支线最后的结论，作为一条用户消息插回主线（不触发回复） */
+  | { type: "quote"; branchId: string; quote: string; text: string }
   | { type: "reasoning"; text: string }
   /** 模型返回的原始消息（含思考签名等），下一轮原样交回同一个提供商；界面不显示 */
   | { type: "provider_message"; message: unknown };

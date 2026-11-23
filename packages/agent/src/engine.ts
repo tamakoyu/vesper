@@ -67,18 +67,53 @@ export interface SessionMessageView {
   createdAt: number;
 }
 
+export interface BranchSummary {
+  id: string;
+  title: string;
+  quote: string;
+  /** 从主线哪条回复里选的 */
+  fromMessageId: string | null;
+  mergedAt: number | null;
+  updatedAt: number;
+}
+
 export interface SessionView {
   id: string;
   title: string;
   subject: string | null;
   phase: Phase | null;
   readOnly: boolean;
+  /** 支线（划词追问开的子会话）才有：主线 id 和选中的那段 */
+  parentId: string | null;
+  quote: string | null;
+  /** 主线才有：从它开出去的支线，新的在后 */
+  branches: BranchSummary[];
   messages: SessionMessageView[];
   widgets: WidgetView[];
   plan: PlanView | null;
 }
 
 const outputText = (o: ToolResult["output"]) => (typeof o === "string" ? o : JSON.stringify(o));
+
+/** 支线追问里不给的工具：支线不推进主线的阶段和计划 */
+const MAIN_ONLY = new Set(["set_phase", "plan_init", "plan_update"]);
+
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
+/** 一条消息里给人看的文字（回复、学生的话、作答说明、并入的支线结论） */
+const plainText = (parts: MessagePart[]) =>
+  parts
+    .flatMap((p) =>
+      p.type === "text" || p.type === "answer"
+        ? [p.text]
+        : p.type === "quote"
+          ? [quoteNote(p)]
+          : [],
+    )
+    .join("\n\n")
+    .trim();
+/** 并入主线的支线结论交给模型时的写法 */
+const quoteNote = (p: Extract<MessagePart, { type: "quote" }>) =>
+  `【支线结论】学生在「${clip(p.quote, 200)}」这段上开了一条支线追问，把结论并入了主线：\n${p.text}`;
 
 export class SessionEngine {
   private readonly tools: ToolDef[];
@@ -97,7 +132,13 @@ export class SessionEngine {
 
   /** 学生发一句话。新会话会先推一个 session 事件交回会话 id。 */
   async *send(
-    input: { sessionId?: string | undefined; text: string; subject?: string },
+    input: {
+      sessionId?: string | undefined;
+      text: string;
+      subject?: string;
+      /** 开一条支线追问（新会话时）：主线 id、选中的那段、出自哪条回复 */
+      branch?: { parentId: string; quote: string; fromMessageId?: string | undefined };
+    },
     opts: RunOptions = {},
   ): AsyncGenerator<SessionEvent> {
     const text = input.text.trim();
@@ -110,9 +151,18 @@ export class SessionEngine {
       if (!s) return yield { type: "error", message: "会话不存在" };
       if (s.archivedFrom) return yield { type: "error", message: "这是只读的存档会话，不能接着聊" };
     } else {
+      const b = input.branch;
+      const parent = b
+        ? await this.db.select().from(sessions).where(eq(sessions.id, b.parentId)).get()
+        : undefined;
+      if (b) {
+        if (!parent) return yield { type: "error", message: "主线会话不存在" };
+        if (parent.parentId) return yield { type: "error", message: "支线里不能再开支线" };
+        if (!b.quote.trim()) return yield { type: "error", message: "没有选中文字" };
+      }
       sessionId = newId(this.now());
       const at = new Date(this.now());
-      const subject = input.subject ?? classifySubject(text);
+      const subject = parent ? parent.subject : (input.subject ?? classifySubject(text));
       await this.db
         .insert(sessions)
         .values({
@@ -121,6 +171,13 @@ export class SessionEngine {
           subject: subject === "其他" ? null : subject,
           createdAt: at,
           updatedAt: at,
+          ...(b
+            ? {
+                parentId: b.parentId,
+                branchQuote: b.quote.trim().slice(0, 4000),
+                branchFromMessageId: b.fromMessageId ?? null,
+              }
+            : {}),
         })
         .run();
       yield { type: "session", sessionId };
@@ -159,6 +216,66 @@ export class SessionEngine {
     return widget;
   }
 
+  /**
+   * 把支线的结论并入主线：支线最后一条回复（连同选中的那段）作为一条用户消息插回主线，不马上调用模型。
+   * 返回插进主线的消息 id（撤销用）。
+   */
+  async mergeBranch(branchId: string): Promise<{ parentId: string; messageId: string }> {
+    const b = await this.db.select().from(sessions).where(eq(sessions.id, branchId)).get();
+    if (!b?.parentId) throw new Error("这不是支线");
+    const rows = await this.db
+      .select()
+      .from(messages)
+      .where(eq(messages.sessionId, branchId))
+      .orderBy(asc(messages.seq))
+      .all();
+    const last = rows
+      .filter((r) => r.role === "assistant")
+      .map((r) =>
+        r.parts
+          .flatMap((p) => (p.type === "text" ? [p.text] : []))
+          .join("\n\n")
+          .trim(),
+      )
+      .filter(Boolean)
+      .at(-1);
+    if (!last) throw new Error("支线里还没有回复，没有结论可以并入");
+    const messageId = await this.append(b.parentId, "user", [
+      { type: "quote", branchId, quote: b.branchQuote ?? "", text: last },
+    ]);
+    const at = new Date(this.now());
+    await this.db
+      .update(sessions)
+      .set({ mergedAt: at, updatedAt: at })
+      .where(eq(sessions.id, branchId))
+      .run();
+    return { parentId: b.parentId, messageId };
+  }
+
+  /** 撤销并入：删掉插进主线的那条消息。只删并入的结论，别的消息不动。 */
+  async unmergeBranch(messageId: string): Promise<{ parentId: string }> {
+    const m = await this.db.select().from(messages).where(eq(messages.id, messageId)).get();
+    const q = m?.parts.find((p) => p.type === "quote");
+    if (!m || !q || q.type !== "quote") throw new Error("这条不是并入的支线结论");
+    await this.db.delete(messages).where(eq(messages.id, messageId)).run();
+    // 同一条支线可能并入过不止一次：都撤掉了才清掉「已并入」
+    const rest = await this.db
+      .select({ parts: messages.parts })
+      .from(messages)
+      .where(eq(messages.sessionId, m.sessionId))
+      .all();
+    const still = rest.some((r) =>
+      r.parts.some((p) => p.type === "quote" && p.branchId === q.branchId),
+    );
+    if (!still)
+      await this.db
+        .update(sessions)
+        .set({ mergedAt: null })
+        .where(eq(sessions.id, q.branchId))
+        .run();
+    return { parentId: m.sessionId };
+  }
+
   /** 会话页要的全部：消息（按块）、控件、计划图、当前阶段。 */
   async getSession(sessionId: string): Promise<SessionView | null> {
     const s = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
@@ -175,6 +292,25 @@ export class SessionEngine {
       subject: s.subject,
       phase: s.phase,
       readOnly: !!s.archivedFrom,
+      parentId: s.parentId,
+      quote: s.branchQuote,
+      branches: s.parentId
+        ? []
+        : (
+            await this.db
+              .select()
+              .from(sessions)
+              .where(eq(sessions.parentId, s.id))
+              .orderBy(asc(sessions.createdAt))
+              .all()
+          ).map((b) => ({
+            id: b.id,
+            title: b.title,
+            quote: b.branchQuote ?? "",
+            fromMessageId: b.branchFromMessageId,
+            mergedAt: b.mergedAt?.getTime() ?? null,
+            updatedAt: b.updatedAt.getTime(),
+          })),
       messages: rows.map((r) => ({
         id: r.id,
         seq: r.seq,
@@ -233,11 +369,16 @@ export class SessionEngine {
     const maxSteps = this.deps.maxSteps ?? 12;
     const usage = { input: 0, output: 0 };
     const pending: SessionEvent[] = [];
-    const tools: Tool[] = this.tools.map((t) => ({
-      name: t.name,
-      description: t.description,
-      parameters: t.parameters,
-    }));
+    const isBranch = !!(
+      await this.db
+        .select({ p: sessions.parentId })
+        .from(sessions)
+        .where(eq(sessions.id, sessionId))
+        .get()
+    )?.p;
+    const tools: Tool[] = this.tools
+      .filter((t) => !(isBranch && MAIN_ONLY.has(t.name)))
+      .map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }));
 
     for (let step = 0; step < maxSteps; step++) {
       const context: Context = {
@@ -297,7 +438,7 @@ export class SessionEngine {
       };
       for (const c of calls)
         yield { type: "tool", id: c.id, name: c.name, summary: this.summary(c), status: "running" };
-      const results = await Promise.all(calls.map((c) => this.exec(ctx, c)));
+      const results = await Promise.all(calls.map((c) => this.exec(ctx, c, isBranch)));
       for (const [i, c] of calls.entries())
         yield {
           type: "tool",
@@ -339,9 +480,15 @@ export class SessionEngine {
     }
   }
 
-  private async exec(ctx: ToolContext, c: ToolCall): Promise<ToolResult> {
+  private async exec(ctx: ToolContext, c: ToolCall, isBranch = false): Promise<ToolResult> {
     const t = this.byName.get(c.name);
-    if (!t) return { output: `没有这个工具：${c.name}`, isError: true };
+    if (!t || (isBranch && MAIN_ONLY.has(c.name)))
+      return {
+        output: t
+          ? `支线追问里不能用 ${c.name}：阶段和计划只在主线里改`
+          : `没有这个工具：${c.name}`,
+        isError: true,
+      };
     if (c.argumentsError)
       return { output: `参数不是合法的 JSON：${c.argumentsError}`, isError: true };
     try {
@@ -365,9 +512,45 @@ export class SessionEngine {
         today: localDay(new Date(this.now())),
         examDate: (await this.deps.settings.get<string>(SCORE_SETTING_KEYS.examDate)) ?? null,
         openWidgets: open.n,
+        branch: s?.parentId ? await this.branchContext(s.parentId, s) : null,
       },
       overrides,
     );
+  }
+
+  /** 支线的上下文：选中的那段、它出自的那条回复、主线最近的几轮对话（节选，控制长度） */
+  private async branchContext(
+    parentId: string,
+    s: { branchQuote: string | null; branchFromMessageId: string | null },
+  ) {
+    const parent = await this.db.select().from(sessions).where(eq(sessions.id, parentId)).get();
+    const rows = await this.db
+      .select()
+      .from(messages)
+      .where(eq(messages.sessionId, parentId))
+      .orderBy(asc(messages.seq))
+      .all();
+    const src = s.branchFromMessageId
+      ? rows.find((r) => r.id === s.branchFromMessageId)
+      : undefined;
+    const lines: string[] = [];
+    let budget = 4000;
+    for (const r of [...rows].reverse()) {
+      if (r.role !== "user" && r.role !== "assistant") continue;
+      const t = plainText(r.parts);
+      if (!t) continue;
+      const line = `${r.role === "user" ? "学生" : "夕星"}：${clip(t.replace(/\s+/g, " "), 400)}`;
+      if (line.length > budget) break;
+      budget -= line.length;
+      lines.unshift(line);
+      if (lines.length >= 10) break;
+    }
+    return {
+      quote: s.branchQuote ?? "",
+      source: src ? clip(plainText(src.parts), 3000) || null : null,
+      parentTitle: parent?.title ?? "",
+      recent: lines.join("\n"),
+    };
   }
 
   /** 已有消息还原成模型上下文。助手消息用存下来的原始消息；出错没存原始消息的跳过。 */
@@ -383,9 +566,7 @@ export class SessionEngine {
     for (const r of rows) {
       const t = r.createdAt.getTime();
       if (r.role === "user") {
-        const text = r.parts
-          .flatMap((p) => (p.type === "text" || p.type === "answer" ? [p.text] : []))
-          .join("\n\n");
+        const text = plainText(r.parts);
         if (text) out.push({ role: "user", content: text, timestamp: t });
       } else if (r.role === "assistant") {
         const raw = r.parts.find((p) => p.type === "provider_message");

@@ -59,7 +59,9 @@ export class ChatService {
       }));
   }
 
+  /** 删会话连同从它开出去的支线 */
   async deleteSession(sessionId: string) {
+    await this.db.delete(sessions).where(eq(sessions.parentId, sessionId));
     await this.db.delete(sessions).where(eq(sessions.id, sessionId));
   }
 }

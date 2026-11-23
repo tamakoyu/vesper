@@ -4,7 +4,13 @@
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import {
+  fauxAssistantMessage,
+  fauxText,
+  fauxToolCall,
+  getCurrentSystemPrompt,
+  getCurrentTools,
+} from "@earendil-works/pi-ai";
 import {
   type Database,
   migrate,
@@ -137,7 +143,7 @@ describe("学习会话引擎（假模型）", () => {
     const answered = (ev2[0] as { widget: { state: { result: string; correct: string[] } } })
       .widget;
     expect(answered.state).toMatchObject({ result: "wrong", correct: ["B"] });
-    expect(ev2.at(-1)?.type).toBe("done");
+    expect(ev2.at(-1)).toEqual({ type: "done", usage: expect.anything() });
     expect(
       one("SELECT result, session_id FROM answer_events WHERE question_id = 'q-polar'"),
     ).toMatchObject({ result: "wrong", session_id: sessionId });
@@ -276,6 +282,99 @@ describe("学习会话引擎（假模型）", () => {
     await expect(drain(engine.send({ sessionId: sid, text: "继续" }))).resolves.toEqual([
       { type: "error", message: "这是只读的存档会话，不能接着聊" },
     ]);
+  });
+
+  it("划词追问：开支线 → 支线里不能切阶段 → 结论并入主线 → 撤销", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      fauxAssistantMessage([
+        fauxText("极坐标换元时面积元素是 $r\\,dr\\,d\\theta$，多出来的 r 很关键。"),
+      ]),
+    ]);
+    const ev1 = await drain(engine.send({ text: "讲讲极坐标换元" }));
+    const mainId = (ev1[0] as { sessionId: string }).sessionId;
+    const main1 = await engine.getSession(mainId);
+    const from = main1?.messages.find((m) => m.role === "assistant")?.id;
+
+    // ① 开支线：上下文里有选中的那段和它出自的回复；没有切阶段 / 计划图的工具，硬调会报错
+    models.scriptFaux([
+      (context) => {
+        const prompt = getCurrentSystemPrompt(context.messages);
+        expect(prompt).toContain("一条支线追问");
+        expect(prompt).toContain("> 多出来的 r");
+        expect(prompt).toContain("面积元素是");
+        expect(prompt).toContain("讲讲极坐标换元");
+        const names = getCurrentTools(context.messages).map((t) => t.name);
+        expect(names).not.toContain("set_phase");
+        expect(names).not.toContain("plan_init");
+        expect(names).toContain("ask_question");
+        return fauxAssistantMessage(
+          [fauxToolCall("set_phase", { phase: "teach", reason: "试试" })],
+          { stopReason: "toolUse" },
+        );
+      },
+      (context) => {
+        const last = context.messages.at(-1);
+        expect(last?.role === "toolResult" && last.isError).toBe(true);
+        return fauxAssistantMessage([fauxText("结论：多出来的 r 是雅可比行列式的绝对值。")]);
+      },
+    ]);
+    const ev2 = await drain(
+      engine.send({
+        text: "为什么会多一个 r？",
+        branch: { parentId: mainId, quote: "多出来的 r", fromMessageId: from },
+      }),
+    );
+    expect(ev2.at(-1)).toEqual({ type: "done", usage: expect.anything() });
+    const branchId = (ev2[0] as { sessionId: string }).sessionId;
+    expect(branchId).not.toBe(mainId);
+    const branch = await engine.getSession(branchId);
+    expect(branch).toMatchObject({ parentId: mainId, quote: "多出来的 r", branches: [] });
+    expect(branch?.subject).toBe(main1?.subject);
+    const main2 = await engine.getSession(mainId);
+    expect(main2?.phase).toBeNull(); // 支线没动主线的阶段
+    expect(main2?.branches).toMatchObject([
+      { id: branchId, quote: "多出来的 r", fromMessageId: from, mergedAt: null },
+    ]);
+
+    // 支线里不能再开支线
+    const nested = await drain(
+      engine.send({ text: "再问", branch: { parentId: branchId, quote: "雅可比" } }),
+    );
+    expect(nested).toEqual([{ type: "error", message: "支线里不能再开支线" }]);
+
+    // ② 并入主线：插一条引用消息，下一回合模型能看到
+    const { messageId, parentId } = await engine.mergeBranch(branchId);
+    expect(parentId).toBe(mainId);
+    const main3 = await engine.getSession(mainId);
+    expect(main3?.messages.at(-1)?.parts).toEqual([
+      {
+        type: "quote",
+        branchId,
+        quote: "多出来的 r",
+        text: "结论：多出来的 r 是雅可比行列式的绝对值。",
+      },
+    ]);
+    expect(main3?.branches[0]?.mergedAt).not.toBeNull();
+    models.scriptFaux([
+      (context) => {
+        const users = context.messages.filter((m) => m.role === "user");
+        expect(JSON.stringify(users)).toContain("【支线结论】");
+        expect(JSON.stringify(users)).toContain("雅可比行列式");
+        return fauxAssistantMessage([fauxText("好，接着讲。")]);
+      },
+    ]);
+    expect((await drain(engine.send({ sessionId: mainId, text: "继续" }))).at(-1)?.type).toBe(
+      "done",
+    );
+
+    // ③ 撤销并入：那条消息删掉，支线回到没并入
+    await engine.unmergeBranch(messageId);
+    const main4 = await engine.getSession(mainId);
+    expect(main4?.messages.some((m) => m.id === messageId)).toBe(false);
+    expect(main4?.branches[0]?.mergedAt).toBeNull();
+    await expect(engine.unmergeBranch(messageId)).rejects.toThrow("不是并入的支线结论");
+    await expect(engine.mergeBranch(mainId)).rejects.toThrow("这不是支线");
   });
 });
 

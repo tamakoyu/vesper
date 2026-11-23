@@ -13,7 +13,14 @@ export type ServerMessage =
 
 /** 客户端发给服务端的消息 */
 export type ClientMessage =
-  | { type: "chat.send"; requestId: string; sessionId?: string; text: string }
+  | {
+      type: "chat.send";
+      requestId: string;
+      sessionId?: string;
+      text: string;
+      /** 划词追问：开一条支线（新会话），主线 id、选中的那段、出自哪条回复 */
+      branch?: { parentId: string; quote: string; fromMessageId?: string };
+    }
   | { type: "chat.stop"; requestId: string }
   /** 在控件里作答（选择题选项 / 确认问题选的那一项放 choice，填空和解答放 text） */
   | {

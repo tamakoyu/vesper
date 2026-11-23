@@ -1,7 +1,14 @@
 /**
  * docs/motion.md 里的通用交互：提交按钮、提示条、屏幕阅读器播报。时长和曲线见 tokens.css 的 --t-* / --e-*。
  */
-import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 export const prefersReduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, prefersReduced() ? 0 : ms));
@@ -245,5 +252,88 @@ function ToastBtn({ onClick, children }: { onClick: () => void; children: ReactN
     <button className="btn txt sm" type="button" onClick={onClick}>
       {children}
     </button>
+  );
+}
+
+/* ───────── 标签页 ───────── */
+
+/**
+ * 一组标签只有一条下划线，left / width 260ms 滑到选中项；第一次显示、尺寸变化时直接落位，不播动画。
+ * 左右方向键在标签之间移动。
+ */
+export function Tabs<T extends string>({
+  tabs,
+  value,
+  onChange,
+  label,
+  end,
+}: {
+  tabs: { id: T; label: ReactNode; controls?: string }[];
+  value: T;
+  onChange: (id: T) => void;
+  label: string;
+  /** 标签右边的东西（比如窄窗口的「收起」） */
+  end?: ReactNode;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const ind = useRef<HTMLSpanElement>(null);
+  const placed = useRef(false);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 选中项变了要重新落位（滑过去），value 就是触发条件
+  useLayoutEffect(() => {
+    const el = box.current;
+    const bar = ind.current;
+    if (!el || !bar) return;
+    const place = (animate: boolean) => {
+      const b = el.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (!b?.offsetWidth) return;
+      const still = !animate || !placed.current || prefersReduced();
+      if (still) bar.style.transition = "none";
+      bar.style.left = `${b.offsetLeft + 10}px`;
+      bar.style.width = `${b.offsetWidth - 20}px`;
+      if (still) {
+        void bar.offsetWidth; // 先落位，再恢复过渡
+        bar.style.transition = "";
+      }
+      placed.current = true;
+    };
+    place(true);
+    const ro = new ResizeObserver(() => place(false));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [value]);
+
+  return (
+    <div className="tabs has-ind" role="tablist" aria-label={label} ref={box}>
+      {tabs.map((t, i) => (
+        <button
+          key={t.id}
+          type="button"
+          role="tab"
+          aria-selected={t.id === value}
+          aria-controls={t.controls}
+          tabIndex={t.id === value ? 0 : -1}
+          onClick={() => onChange(t.id)}
+          onKeyDown={(e) => {
+            if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+            const next = tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+            if (!next) return;
+            onChange(next.id);
+            requestAnimationFrame(() =>
+              box.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus(),
+            );
+          }}
+        >
+          {t.label}
+        </button>
+      ))}
+      <span className="ind" ref={ind} aria-hidden="true" />
+      {end && (
+        <>
+          <span className="sp" />
+          {end}
+        </>
+      )}
+    </div>
   );
 }

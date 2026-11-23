@@ -254,6 +254,21 @@ export async function createApp(opts: AppOptions): Promise<App> {
       }
     },
   );
+  // 划词追问：把支线的结论并入主线（插一条引用消息，不触发回复）；撤销时删掉那条
+  app.post<{ Params: { id: string } }>("/api/sessions/:id/merge", async (req, reply) => {
+    try {
+      return await engine.mergeBranch(req.params.id);
+    } catch (err) {
+      return reply.code(400).send({ error: (err as Error).message });
+    }
+  });
+  app.delete<{ Params: { messageId: string } }>("/api/merges/:messageId", async (req, reply) => {
+    try {
+      return await engine.unmergeBranch(req.params.messageId);
+    } catch (err) {
+      return reply.code(400).send({ error: (err as Error).message });
+    }
+  });
   app.delete<{ Params: { id: string } }>("/api/sessions/:id", async (req) => {
     await chat.deleteSession(req.params.id);
     hub.broadcast({ type: "sessions.changed" });
@@ -284,7 +299,14 @@ export async function createApp(opts: AppOptions): Promise<App> {
       running.set(requestId, abort);
       const events =
         msg.type === "chat.send"
-          ? engine.send({ sessionId: msg.sessionId, text: msg.text }, { signal: abort.signal })
+          ? engine.send(
+              {
+                sessionId: msg.sessionId,
+                text: msg.text,
+                ...(msg.branch && !msg.sessionId ? { branch: msg.branch } : {}),
+              },
+              { signal: abort.signal },
+            )
           : engine.answer(
               msg.widgetId,
               {

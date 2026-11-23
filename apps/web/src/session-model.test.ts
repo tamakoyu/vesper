@@ -27,6 +27,9 @@ const view: SessionView = {
   subject: "数学",
   phase: "practice",
   readOnly: false,
+  parentId: null,
+  quote: null,
+  branches: [],
   plan: null,
   widgets: [widget()],
   messages: [
@@ -98,6 +101,31 @@ describe("buildTimeline", () => {
       status: "done",
     });
     expect(items[4]).toMatchObject({ widgetId: "w1", mid: "a1" });
+  });
+
+  it("并入主线的支线结论单独成一项", () => {
+    const v: SessionView = {
+      ...view,
+      messages: [
+        ...view.messages,
+        {
+          id: "u3",
+          seq: 4,
+          role: "user",
+          phase: "practice",
+          createdAt: 0,
+          parts: [{ type: "quote", branchId: "b1", quote: "多出来的 r", text: "是雅可比行列式" }],
+        },
+      ],
+    };
+    expect(buildTimeline(v).at(-1)).toEqual({
+      k: "quote",
+      key: "u3:q",
+      mid: "u3",
+      branchId: "b1",
+      quote: "多出来的 r",
+      text: "是雅可比行列式",
+    });
   });
 
   it("maxSeq 之后的消息不要", () => {

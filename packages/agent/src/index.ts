@@ -1,4 +1,5 @@
 export {
+  type BranchSummary,
   type EngineDeps,
   SessionEngine,
   type SessionMessageView,

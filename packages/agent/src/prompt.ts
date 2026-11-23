@@ -22,6 +22,8 @@ export interface PromptContext {
   examDate: string | null;
   /** 还没作答的控件数 */
   openWidgets: number;
+  /** 支线追问（划词追问开的子会话）：选中的那段、出自哪条回复、主线最近的对话 */
+  branch?: { quote: string; source: string | null; parentTitle: string; recent: string } | null;
 }
 
 const STATUS = { todo: "未开始", doing: "进行中", done: "已完成", weak: "需巩固" } as const;
@@ -34,9 +36,11 @@ export function buildSystemPrompt(
     (overrides[name] ?? PROMPTS[name] ?? "").replace("{{difficulty_rubric}}", RUBRIC_SHORT);
   const sections = [part("base")];
   sections.push(
-    ctx.phase
-      ? part(`phases/${ctx.phase}`)
-      : "## 现在的阶段：还没开始\n\n先弄清学生这次想学什么、学到哪了，再决定从测底、讲解还是练习开始，用 `set_phase` 进入。",
+    ctx.branch
+      ? part("branch")
+      : ctx.phase
+        ? part(`phases/${ctx.phase}`)
+        : "## 现在的阶段：还没开始\n\n先弄清学生这次想学什么、学到哪了，再决定从测底、讲解还是练习开始，用 `set_phase` 进入。",
   );
   for (const r of RULES) sections.push(part(r));
 
@@ -48,8 +52,17 @@ export function buildSystemPrompt(
     info.push(`- 考试日期：${ctx.examDate}（还有 ${days} 天）`);
   }
   if (ctx.subject) info.push(`- 这次会话的科目：${ctx.subject}`);
-  info.push(`- 当前阶段：${ctx.phase ? PHASE_NAMES[ctx.phase] : "还没开始"}`);
+  if (!ctx.branch) info.push(`- 当前阶段：${ctx.phase ? PHASE_NAMES[ctx.phase] : "还没开始"}`);
   if (ctx.openWidgets) info.push(`- 还有 ${ctx.openWidgets} 个控件学生没作答，先等他答完再出新题`);
+  if (ctx.branch) {
+    const b = ctx.branch;
+    info.push(`- 主线会话：「${b.parentTitle}」`);
+    const extra = [`### 学生选中的这段\n\n> ${b.quote.replace(/\n/g, "\n> ")}`];
+    if (b.source) extra.push(`### 这段出自主线的这条回复\n\n${b.source}`);
+    if (b.recent) extra.push(`### 主线最近的对话（节选）\n\n${b.recent}`);
+    sections.push(`## 这次会话\n\n${info.join("\n")}\n\n${extra.join("\n\n")}`);
+    return sections.join("\n\n");
+  }
   if (ctx.plan) {
     info.push(`- 计划图「${ctx.plan.title}」：`);
     for (const n of ctx.plan.nodes)

@@ -6,6 +6,7 @@
  * 只从 @vesper/agent 引类型：它的运行时代码要连数据库，不能打进前端。
  */
 import type {
+  BranchSummary,
   Phase,
   PlanView,
   SessionEvent,
@@ -15,7 +16,7 @@ import type {
 } from "@vesper/agent";
 import type { AnswerResult } from "@vesper/core";
 
-export type { Phase, PlanView, SessionEvent, SessionView, WidgetView };
+export type { BranchSummary, Phase, PlanView, SessionEvent, SessionView, WidgetView };
 
 export const PHASE_NAMES: Record<Phase, string> = {
   diagnose: "测底",
@@ -46,6 +47,8 @@ export type Item =
       output?: string;
     }
   | { k: "phase"; key: string; mid: string; phase: Phase; reason: string }
+  /** 并入主线的支线结论 */
+  | { k: "quote"; key: string; mid: string; branchId: string; quote: string; text: string }
   | { k: "widget"; key: string; mid: string; widgetId: string };
 
 const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v));
@@ -78,6 +81,16 @@ export function buildTimeline(view: SessionView, maxSeq = Number.POSITIVE_INFINI
         .join("\n\n")
         .trim();
       if (text) out.push({ k: "user", key: m.id, mid: m.id, text });
+      for (const p of m.parts)
+        if (p.type === "quote")
+          out.push({
+            k: "quote",
+            key: `${m.id}:q`,
+            mid: m.id,
+            branchId: p.branchId,
+            quote: p.quote,
+            text: p.text,
+          });
     } else if (m.role === "assistant") out.push(...assistantItems(m, results));
     for (const w of byMsg.get(m.id) ?? [])
       out.push({ k: "widget", key: `w:${w.id}`, mid: m.id, widgetId: w.id });

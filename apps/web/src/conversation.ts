@@ -1,0 +1,234 @@
+/**
+ * 一个会话的数据和动作（主线和支线共用）：读会话、发消息、控件作答、纠正判分、流式事件。
+ *
+ * 读：GET /api/sessions/:id。发消息走 WebSocket chat.send（开支线时带 branch），控件作答走 widget.answer；
+ * 这一回合的文字（chat.event）和控件 / 阶段 / 计划图 / 工具调用（session.event）流式推回来，接在读出来的内容后面；
+ * 回合结束再读一次，换成库里的版本。纠正判分调 POST /api/widgets/:id/correct。
+ */
+import { useQuery } from "@tanstack/react-query";
+import type { AnswerResult } from "@vesper/core";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, socket } from "./api.ts";
+import { type Outcome, toast } from "./motion.tsx";
+import type { WidgetActions } from "./pages/widgets.tsx";
+import { queryClient } from "./queries.ts";
+import {
+  applyEvent,
+  buildTimeline,
+  type Item,
+  type Live,
+  lastSeq,
+  type Phase,
+  RESULT_TEXT,
+  type SessionView,
+  startLive,
+  type WidgetView,
+} from "./session-model.ts";
+
+export const useSessionView = (id: string | undefined) =>
+  useQuery({
+    queryKey: ["session", id],
+    queryFn: () => api<SessionView>(`/api/sessions/${id}`),
+    enabled: !!id,
+  });
+
+/** 改缓存里的一个控件（纠正之后） */
+function patchWidget(id: string | undefined, w: WidgetView) {
+  queryClient.setQueryData<SessionView>(["session", id], (v) =>
+    v ? { ...v, widgets: v.widgets.map((x) => (x.id === w.id ? w : x)) } : v,
+  );
+}
+
+export interface BranchStart {
+  parentId: string;
+  quote: string;
+  fromMessageId?: string;
+}
+
+export function useConversation(
+  id: string | undefined,
+  opts: {
+    /** 新会话（或新支线）在服务端建好了 */
+    onCreated?: (sessionId: string) => void;
+    /** 学生发了话或交了答案：滚动区回到底部跟着走 */
+    onActivity?: () => void;
+  } = {},
+) {
+  const { data: view, isLoading, error: loadError } = useSessionView(id);
+  const [live, setLive] = useState<Live | undefined>();
+  const liveRef = useRef(live);
+  liveRef.current = live;
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const optsRef = useRef(opts);
+  optsRef.current = opts;
+  /** 正在等结果的控件作答：服务端推回这个控件（已记录）就算交上去了，先报错就算失败 */
+  const pendingAnswer = useRef<{
+    requestId: string;
+    widgetId: string;
+    resolve: (o: Outcome) => void;
+  } | null>(null);
+
+  const ownLive = live && (live.sessionId === id || (!live.sessionId && !id)) ? live : undefined;
+  const readOnly = !!view?.readOnly;
+  const busy = !!ownLive && !ownLive.done && !ownLive.error;
+  const phase: Phase | null = ownLive?.phase ?? view?.phase ?? null;
+  const plan = ownLive?.plan ?? view?.plan ?? null;
+
+  // 换了会话：清掉别的会话还在显示的流式回复（服务端会自己写完）
+  useEffect(() => {
+    setLive((l) => (l && l.sessionId === id ? l : undefined));
+  }, [id]);
+
+  useEffect(() => {
+    // 回合结束：重新读一次会话，读到之后再收起流式显示，避免闪一下
+    async function finish(cur: Live) {
+      if (cur.sessionId)
+        await queryClient.invalidateQueries({ queryKey: ["session", cur.sessionId] });
+      setLive((l) => (l?.requestId === cur.requestId && !l.error ? undefined : l));
+    }
+    return socket.on((m) => {
+      const cur = liveRef.current;
+      if (!cur || !("requestId" in m) || m.requestId !== cur.requestId) return;
+      if (m.type === "chat.session") {
+        const next = { ...cur, sessionId: m.sessionId };
+        liveRef.current = next;
+        setLive(next);
+        optsRef.current.onCreated?.(m.sessionId);
+        return;
+      }
+      if (m.type !== "chat.event" && m.type !== "session.event") return;
+      const ev = m.event;
+      const pa = pendingAnswer.current;
+      if (pa?.requestId === m.requestId) {
+        if (ev.type === "widget" && ev.widget.id === pa.widgetId) {
+          pa.resolve("ok");
+          pendingAnswer.current = null;
+        } else if (ev.type === "error") {
+          pa.resolve("bad");
+          pendingAnswer.current = null;
+        }
+      }
+      const next = applyEvent(cur, ev, viewRef.current?.phase ?? null);
+      liveRef.current = next;
+      setLive(next);
+      if (ev.type === "done") finish(next);
+      // 出错了：已经写进库的部分（比如作答记录）也读回来，下一回合从对的位置接上
+      if (ev.type === "error" && next.sessionId)
+        queryClient.invalidateQueries({ queryKey: ["session", next.sessionId] });
+    });
+  }, []);
+
+  /* ───────── 时间线 ───────── */
+  const history = useMemo(
+    () => (view ? buildTimeline(view, ownLive ? ownLive.baseSeq : Number.POSITIVE_INFINITY) : []),
+    [view, ownLive],
+  );
+  const items: Item[] = useMemo(() => [...history, ...(ownLive?.items ?? [])], [history, ownLive]);
+  const widgets = useMemo(() => {
+    const map = new Map<string, WidgetView>();
+    for (const w of view?.widgets ?? []) map.set(w.id, w);
+    for (const w of Object.values(ownLive?.widgets ?? {})) map.set(w.id, w);
+    return map;
+  }, [view, ownLive]);
+
+  /* ───────── 动作 ───────── */
+  /** 发一句话。新支线（id 为空）时带上 branch，服务端建好后 onCreated 交回支线 id。返回是否发出去了 */
+  function send(text: string, branch?: BranchStart): boolean {
+    const t = text.trim();
+    const cur = liveRef.current;
+    const curBusy = !!cur && !cur.done && !cur.error && (cur.sessionId === id || !cur.sessionId);
+    if (!t || curBusy || readOnly) return false;
+    const requestId = `${id ?? "new"}:${Date.now()}`;
+    const l = startLive(requestId, id, lastSeq(viewRef.current), t);
+    liveRef.current = l;
+    setLive(l);
+    optsRef.current.onActivity?.();
+    socket.send({
+      type: "chat.send",
+      requestId,
+      ...(id ? { sessionId: id } : {}),
+      text: t,
+      ...(!id && branch ? { branch } : {}),
+    });
+    return true;
+  }
+
+  function stop() {
+    if (ownLive) socket.send({ type: "chat.stop", requestId: ownLive.requestId });
+  }
+
+  const answer = useCallback<WidgetActions["answer"]>(
+    (w, a) => {
+      const cur = liveRef.current;
+      if (!id || readOnly || (cur && !cur.done && !cur.error && cur.sessionId === id))
+        return Promise.resolve(null);
+      const requestId = `${id}:${w.id}:${Date.now()}`;
+      const l = startLive(requestId, id, lastSeq(viewRef.current));
+      liveRef.current = l;
+      setLive(l);
+      optsRef.current.onActivity?.();
+      return new Promise<Outcome>((resolve) => {
+        pendingAnswer.current = { requestId, widgetId: w.id, resolve };
+        socket.send({ type: "widget.answer", requestId, widgetId: w.id, ...a });
+      });
+    },
+    [id, readOnly],
+  );
+
+  const correct = useCallback<WidgetActions["correct"]>(
+    async (w, to) => {
+      const from = w.state?.result;
+      const apply = async (r: AnswerResult) => {
+        const next = await api<WidgetView>(`/api/widgets/${w.id}/correct`, {
+          method: "POST",
+          body: { result: r },
+        });
+        patchWidget(id, next);
+        setLive((l) =>
+          l?.widgets[next.id] ? { ...l, widgets: { ...l.widgets, [next.id]: next } } : l,
+        );
+        return next;
+      };
+      try {
+        await apply(to);
+        toast(`已纠正为「${RESULT_TEXT[to].name}」· 拾星已重算`, {
+          ...(from
+            ? {
+                undo: () => apply(from).catch((e: Error) => toast(`没撤销成功：${e.message}`)),
+              }
+            : {}),
+        });
+      } catch (e) {
+        toast(`没纠正成功：${(e as Error).message}`);
+      }
+    },
+    [id],
+  );
+
+  const act: WidgetActions = {
+    canAnswer: !readOnly && !busy,
+    answer,
+    correct,
+    askHelp: () => send("这道题我不会，讲一下吧。"),
+  };
+
+  return {
+    view,
+    isLoading,
+    loadError: loadError as Error | null,
+    live: ownLive,
+    busy,
+    readOnly,
+    phase,
+    plan,
+    history,
+    items,
+    widgets,
+    send,
+    stop,
+    act,
+  };
+}
+
+export type Conversation = ReturnType<typeof useConversation>;
