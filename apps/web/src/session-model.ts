@@ -43,13 +43,27 @@ export interface ImageRef {
   mime: string;
 }
 
+export interface FileRef {
+  path: string;
+  mime: string;
+  name: string;
+}
+
 export const MAIN_PHASES: Phase[] = ["diagnose", "plan", "teach", "practice", "settle"];
 
 /** 这些工具的效果界面上直接看得到（阶段分隔线、控件本身、控件里的判分），不再单独列一行 */
 const QUIET_TOOLS = new Set(["set_phase", "ask_question", "ask_confirm", "grade_answer"]);
 
 export type Item =
-  | { k: "user"; key: string; mid: string; text: string; images: ImageRef[] }
+  | {
+      k: "user";
+      key: string;
+      mid: string;
+      text: string;
+      images: ImageRef[];
+      /** 文本附件（txt / md / csv） */
+      files: FileRef[];
+    }
   | { k: "ai"; key: string; mid: string; text: string; phase: Phase | null }
   | {
       k: "tool";
@@ -112,7 +126,11 @@ export function buildTimeline(view: SessionView, maxSeq = Number.POSITIVE_INFINI
       const images = m.parts.flatMap((p) =>
         p.type === "image" ? [{ path: p.path, mime: p.mime }] : [],
       );
-      if (text || images.length) out.push({ k: "user", key: m.id, mid: m.id, text, images });
+      const files = m.parts.flatMap((p) =>
+        p.type === "file" ? [{ path: p.path, mime: p.mime, name: p.name }] : [],
+      );
+      if (text || images.length || files.length)
+        out.push({ k: "user", key: m.id, mid: m.id, text, images, files });
       for (const p of m.parts)
         if (p.type === "command" && p.name === "settle")
           out.push({
@@ -188,8 +206,9 @@ export interface Live {
   baseSeq: number;
   /** 学生这次发的话（控件作答时没有，作答显示在控件里） */
   user?: string;
-  /** 这次一起发的图片 */
+  /** 这次一起发的图片、文本附件 */
   images?: ImageRef[];
+  files?: FileRef[];
   items: Item[];
   /** 这一回合里推来的控件（新出的，或者刚作答 / 判过分的），比读出来的新 */
   widgets: Record<string, WidgetView>;
@@ -207,6 +226,7 @@ export function startLive(
   baseSeq: number,
   user?: string,
   images?: ImageRef[],
+  files?: FileRef[],
 ): Live {
   return {
     requestId,
@@ -214,6 +234,7 @@ export function startLive(
     baseSeq,
     ...(user ? { user } : {}),
     ...(images?.length ? { images } : {}),
+    ...(files?.length ? { files } : {}),
     items: [],
     widgets: {},
     thinking: false,

@@ -31,7 +31,7 @@ import {
 import { MemorySecretStore, ModelService } from "@vesper/models";
 import { afterEach, describe, expect, it } from "vitest";
 import { SessionEngine } from "./engine.ts";
-import { saveImage } from "./files.ts";
+import { saveImage, saveTextFile } from "./files.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import { PROMPTS } from "./prompts.gen.ts";
 import { loadPlan } from "./tools.ts";
@@ -1023,6 +1023,44 @@ describe("学习会话引擎（假模型）", () => {
     expect(one("SELECT count(*) AS n FROM answer_events WHERE session_id = ?", sid).n).toBe(2);
     expect(one("SELECT count(*) AS n FROM coverage WHERE session_id = ?", sid).n).toBe(1);
     expect(one("SELECT count(*) AS n FROM settlements WHERE session_id = ?", sid).n).toBe(1);
+  });
+  it("文本附件：只发一个 md 文件，模型收到的消息里有文件内容", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vesper-file-"));
+    try {
+      const { engine, models } = await setup(dir);
+      const ref = saveTextFile(
+        dir,
+        Buffer.from("# 极坐标\n面积元素多一个 r"),
+        "text/markdown",
+        "笔记.md",
+      );
+      expect(
+        await drain(
+          engine.send({
+            text: "",
+            files: [{ path: "uploads/nope.md", mime: "text/markdown", name: "x" }],
+          }),
+        ),
+      ).toEqual([{ type: "error", message: "附件找不到了，重新选一次" }]);
+      models.scriptFaux([
+        (context) => {
+          const last = JSON.stringify(context.messages.at(-1));
+          expect(last).toContain("【附件：笔记.md】");
+          expect(last).toContain("面积元素多一个 r");
+          return fauxAssistantMessage([fauxText("看到了。")]);
+        },
+      ]);
+      const ev = await drain(engine.send({ text: "", files: [ref] }));
+      expect(ev.at(-1)?.type).toBe("done");
+      const sid = (ev[0] as { sessionId: string }).sessionId;
+      const view = await engine.getSession(sid);
+      expect(view?.title).toBe("附件 · 笔记.md");
+      expect(view?.messages[0]?.parts).toEqual([
+        { type: "file", path: ref.path, mime: "text/markdown", name: "笔记.md" },
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

@@ -6,15 +6,21 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useConversation } from "../conversation.ts";
-import { PanelIcon } from "../icons.tsx";
-import { type ImageRef, uploadImage } from "../images.ts";
+import { NoteIcon, PanelIcon, StarIcon } from "../icons.tsx";
+import { type FileRef, type ImageRef, uploadImage, uploadTextFile } from "../images.ts";
 import { prefersReduced, Tabs, toast } from "../motion.tsx";
 import { useStoredFlag } from "../prefs.ts";
 import { useModels, useSessions } from "../queries.ts";
 import { lastContentAt, MAIN_PHASES, PHASE_NAMES, visitedPhases } from "../session-model.ts";
 import { AskPopup, BranchPane, type BranchTarget } from "./branches.tsx";
 import { PlanGraph } from "./plan-graph.tsx";
-import { type Attachments, Composer, Thread, useStickToBottom } from "./timeline.tsx";
+import {
+  type Attachment,
+  type Attachments,
+  Composer,
+  Thread,
+  useStickToBottom,
+} from "./timeline.tsx";
 
 type SideTab = "plan" | "branch";
 
@@ -23,7 +29,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const { data: sessions = [] } = useSessions();
   const { data: models } = useModels();
   const [draft, setDraft] = useState("");
-  const [pics, setPics] = useState<{ file: File; url: string }[]>([]);
+  const [items, setItems] = useState<Attachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [sideOpen, setSideOpen] = useState(false);
   // 宽窗口时右栏可以收起，记住上次的状态；窄窗口时右栏是抽屉，用 sideOpen
@@ -65,39 +71,60 @@ export function SessionPage({ id }: { id?: string | undefined }) {
 
   async function send() {
     if (uploading || conv.isBusy()) return;
-    if (!draft.trim() && !pics.length) return;
+    if (!draft.trim() && !items.length) return;
     let images: ImageRef[] = [];
-    if (pics.length) {
+    let files: FileRef[] = [];
+    if (items.length) {
       setUploading(true);
       try {
-        images = await Promise.all(pics.map((p) => uploadImage(p.file)));
+        [images, files] = await Promise.all([
+          Promise.all(items.filter((x) => x.kind === "image").map((x) => uploadImage(x.file))),
+          Promise.all(items.filter((x) => x.kind === "text").map((x) => uploadTextFile(x.file))),
+        ]);
       } catch (e) {
-        toast(`照片没传上去：${(e as Error).message}`);
+        toast(`附件没传上去：${(e as Error).message}`);
         return;
       } finally {
         setUploading(false);
       }
     }
-    if (conv.send(draft, undefined, images)) {
+    if (conv.send(draft, undefined, images, files)) {
       setDraft("");
-      for (const p of pics) URL.revokeObjectURL(p.url);
-      setPics([]);
+      for (const x of items) if (x.url) URL.revokeObjectURL(x.url);
+      setItems([]);
     }
   }
   const attach: Attachments = {
-    pics,
+    items,
     uploading,
-    add: (files) =>
-      setPics((p) => [
-        ...p,
-        ...files
-          .slice(0, Math.max(0, 12 - p.length))
-          .map((file) => ({ file, url: URL.createObjectURL(file) })),
-      ]),
-    remove: (url) => {
-      URL.revokeObjectURL(url);
-      setPics((p) => p.filter((x) => x.url !== url));
-    },
+    add: (picked) =>
+      setItems((cur) => {
+        const imgs = cur.filter((x) => x.kind === "image").length;
+        const texts = cur.length - imgs;
+        const next = [...cur];
+        let i = imgs;
+        let t = texts;
+        for (const file of picked) {
+          const image = file.type.startsWith("image/");
+          // 一次最多 12 张图、6 个文本文件（服务端也这么限）
+          if (image ? i >= 12 : t >= 6) continue;
+          if (image) i++;
+          else t++;
+          next.push({
+            id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+            file,
+            kind: image ? "image" : "text",
+            url: image ? URL.createObjectURL(file) : "",
+          });
+        }
+        return next;
+      }),
+    remove: (rid) =>
+      setItems((cur) => {
+        const it = cur.find((x) => x.id === rid);
+        if (it?.url) URL.revokeObjectURL(it.url);
+        return cur.filter((x) => x.id !== rid);
+      }),
   };
 
   const narrow = () => matchMedia("(max-width: 1180px)").matches;
@@ -158,48 +185,66 @@ export function SessionPage({ id }: { id?: string | undefined }) {
           <div className="r1">
             <h1>{notFound ? "会话不存在" : title}</h1>
             <span className="sp" />
-            {!!id && !!view && !view.parentId && view.messages.length > 0 && (
-              <button
-                className="btn txt sm"
-                type="button"
-                aria-disabled={conv.busy || undefined}
-                onClick={() => {
-                  if (!conv.busy) conv.command("note");
-                }}
-              >
-                整理到笔记
-              </button>
-            )}
-            {canSettle &&
-              (fresh ? (
+            {/* 顶栏工具：同一种安静的按钮（图标 + 字）；切换右栏是看的东西，用竖线和动作隔开 */}
+            <div className="head-acts">
+              {!!id && !!view && !view.parentId && view.messages.length > 0 && (
                 <button
-                  className="btn sec sm"
+                  className="hbtn"
                   type="button"
-                  aria-disabled={conv.busy || pendingSettle || undefined}
-                  title={pendingSettle ? "下面有一张结算表还没确认" : undefined}
+                  title="按笔记库里的规范起草笔记，看过再写进去"
+                  aria-disabled={conv.busy || undefined}
                   onClick={() => {
-                    if (!conv.busy && !pendingSettle) conv.command("settle");
+                    if (!conv.busy) conv.command("note");
                   }}
                 >
-                  {settled ? "再结算" : "结算"}
+                  <NoteIcon />
+                  整理到笔记
                 </button>
-              ) : (
-                <span className="settled-tag">已结算</span>
-              ))}
-            {id && (
-              <button
-                className="btn txt sm side-toggle"
-                type="button"
-                aria-expanded={sideOpen}
-                aria-controls="rside"
-                ref={sideBtn}
-                title="展开右栏"
-                onClick={() => openSide()}
-              >
-                <PanelIcon side="right" />
-                {branches.length ? "计划图 · 支线" : "计划图"}
-              </button>
-            )}
+              )}
+              {canSettle &&
+                (fresh ? (
+                  <button
+                    className="hbtn"
+                    type="button"
+                    aria-disabled={conv.busy || pendingSettle || undefined}
+                    title={
+                      pendingSettle
+                        ? "下面有一张结算表还没确认"
+                        : settled
+                          ? "结算之后又有新内容，再结算一次"
+                          : "按考点总结这次学得怎样，确认后计入拾星"
+                    }
+                    onClick={() => {
+                      if (!conv.busy && !pendingSettle) conv.command("settle");
+                    }}
+                  >
+                    <StarIcon />
+                    {settled ? "再结算" : "结算"}
+                  </button>
+                ) : (
+                  <span className="hbtn done" title="这次会话已经结算过了">
+                    <StarIcon filled />
+                    已结算
+                  </span>
+                ))}
+              {id && (
+                <>
+                  <span className="head-sep side-toggle" aria-hidden="true" />
+                  <button
+                    className="hbtn side-toggle"
+                    type="button"
+                    aria-expanded={sideOpen}
+                    aria-controls="rside"
+                    ref={sideBtn}
+                    title="展开右栏"
+                    onClick={() => openSide()}
+                  >
+                    <PanelIcon side="right" />
+                    {branches.length ? "计划图 · 支线" : "计划图"}
+                  </button>
+                </>
+              )}
+            </div>
           </div>
           <div className="meta">
             {[view?.subject, readOnly ? "LearnHarness 存档 · 只读" : null]

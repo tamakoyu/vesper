@@ -22,6 +22,8 @@ export type ClientMessage =
       branch?: { parentId: string; quote: string; fromMessageId?: string };
       /** 卷子照片等图片：先 POST /api/files 上传，这里放返回的路径 */
       images?: { path: string; mime: string }[];
+      /** 文本附件（txt / md / csv），同样先上传 */
+      files?: { path: string; mime: string; name: string }[];
     }
   | { type: "chat.stop"; requestId: string }
   /** 点了会话页上的按钮：「结算」「整理到笔记」 */

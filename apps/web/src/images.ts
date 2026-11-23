@@ -61,3 +61,51 @@ export function imagesFrom(list: DataTransfer | FileList | null | undefined): Fi
   const files = "files" in list ? [...list.files] : [...list];
   return files.filter((f) => f.type.startsWith("image/"));
 }
+
+/* ───────── 文本附件（txt / md / csv）：原始字节上传，类型和文件名放在头里 ───────── */
+
+export interface FileRef {
+  path: string;
+  mime: string;
+  name: string;
+}
+
+/** 选文件框能选的：图片和文本文件 */
+export const ATTACH_ACCEPT = "image/*,.txt,.md,.markdown,.csv,.tex";
+
+/** 文本附件的类型；不是文本附件返回 null（浏览器常常认不出 .md，按扩展名补） */
+export function textMimeOf(file: File): string | null {
+  if (["text/plain", "text/markdown", "text/csv"].includes(file.type)) return file.type;
+  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  if (ext === "md" || ext === "markdown") return "text/markdown";
+  if (ext === "csv") return "text/csv";
+  if (ext === "txt" || ext === "tex") return "text/plain";
+  return null;
+}
+
+/** 从粘贴 / 拖进来 / 选文件框里的东西挑出能当附件的（图片、文本文件）；另外列出不支持的文件名 */
+export function attachmentsFrom(list: DataTransfer | FileList | null | undefined) {
+  if (!list) return { ok: [] as File[], skipped: [] as string[] };
+  const files = "files" in list ? [...list.files] : [...list];
+  const usable = (f: File) => f.type.startsWith("image/") || !!textMimeOf(f);
+  return { ok: files.filter(usable), skipped: files.filter((f) => !usable(f)).map((f) => f.name) };
+}
+
+export async function uploadTextFile(file: File): Promise<FileRef> {
+  const mime = textMimeOf(file);
+  if (!mime) throw new Error(`${file.name} 不是 txt / md / csv`);
+  const res = await fetch("/api/files", {
+    method: "POST",
+    headers: {
+      "x-vesper-token": token,
+      "content-type": "application/octet-stream",
+      "x-vesper-mime": mime,
+      "x-vesper-name": encodeURIComponent(file.name),
+    },
+    body: file,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok)
+    throw new ApiError((data as { error?: string }).error ?? `上传失败（${res.status}）`);
+  return data as FileRef;
+}

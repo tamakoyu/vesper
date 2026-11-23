@@ -368,6 +368,8 @@ export const sessions = sqliteTable(
 export type MessagePart =
   | { type: "text"; text: string }
   | { type: "image"; path: string; mime: string }
+  /** 文本附件（txt / md / csv）：交给模型时把内容放进消息 */
+  | { type: "file"; path: string; mime: string; name: string }
   | { type: "tool_call"; id: string; name: string; input: unknown }
   | { type: "tool_result"; id: string; name?: string; output: unknown; isError?: boolean }
   /** 学习者在控件里的作答 / 纠正，作为一条用户消息交给模型（界面上显示在控件里，不显示成气泡） */

@@ -7,9 +7,12 @@ import {
   IMAGE_TYPES,
   listNotes,
   MAX_IMAGE_BYTES,
+  MAX_TEXT_BYTES,
   resolveFile,
   SessionEngine,
   saveImage,
+  saveTextFile,
+  TEXT_TYPES,
 } from "@vesper/agent";
 import { ANSWER_RESULTS, type AnswerResult, normalizeAppearance } from "@vesper/core";
 import { type Database, SettingsRepo } from "@vesper/db";
@@ -279,14 +282,26 @@ export async function createApp(opts: AppOptions): Promise<App> {
     { parseAs: "buffer", bodyLimit: MAX_IMAGE_BYTES },
     (_req, body, done) => done(null, body),
   );
+  // 文本附件（txt / md / csv）用原始字节上传：Content-Type 是 application/octet-stream，
+  // 真正的类型和文件名放在 x-vesper-mime / x-vesper-name（文件名做过 encodeURIComponent）
+  app.addContentTypeParser(
+    "application/octet-stream",
+    { parseAs: "buffer", bodyLimit: MAX_TEXT_BYTES },
+    (_req, body, done) => done(null, body),
+  );
   app.post("/api/files", { bodyLimit: MAX_IMAGE_BYTES }, async (req, reply) => {
     if (!opts.filesDir) return reply.code(400).send({ error: "没有配置文件目录" });
-    const mime =
-      String(req.headers["content-type"] ?? "")
-        .split(";")[0]
-        ?.trim() ?? "";
-    if (!Buffer.isBuffer(req.body)) return reply.code(400).send({ error: "不是图片" });
+    const header = (k: string) => String(req.headers[k] ?? "");
+    const mime = (header("x-vesper-mime") || header("content-type")).split(";")[0]?.trim() ?? "";
+    if (!Buffer.isBuffer(req.body)) return reply.code(400).send({ error: "不是文件" });
     try {
+      if (TEXT_TYPES[mime]) {
+        let name = header("x-vesper-name");
+        try {
+          name = decodeURIComponent(name);
+        } catch {}
+        return saveTextFile(opts.filesDir, req.body, mime, name);
+      }
       return saveImage(opts.filesDir, req.body, mime);
     } catch (err) {
       return reply.code(400).send({ error: (err as Error).message });
@@ -296,7 +311,9 @@ export async function createApp(opts: AppOptions): Promise<App> {
     const rel = req.params["*"];
     const full = opts.filesDir ? resolveFile(opts.filesDir, rel) : null;
     const ext = rel.split(".").pop() ?? "";
-    const mime = Object.entries(IMAGE_TYPES).find(([, e]) => e === ext)?.[0];
+    const image = Object.entries(IMAGE_TYPES).find(([, e]) => e === ext)?.[0];
+    const text = Object.entries(TEXT_TYPES).find(([, e]) => e === ext)?.[0];
+    const mime = image ?? (text ? `${text}; charset=utf-8` : undefined);
     if (!full || !mime || !existsSync(full)) return reply.code(404).send({ error: "找不到" });
     return reply
       .header("content-type", mime)
@@ -449,6 +466,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
                   text: msg.text ?? "",
                   ...(msg.branch && !msg.sessionId ? { branch: msg.branch } : {}),
                   ...(msg.images ? { images: msg.images } : {}),
+                  ...(msg.files ? { files: msg.files } : {}),
                 },
                 { signal: abort.signal },
               )

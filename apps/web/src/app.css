@@ -2041,11 +2041,6 @@ tr.rjrow .rj {
   border-style: dashed;
   background: transparent;
 }
-.settled-tag {
-  font-size: 12px;
-  color: var(--ink3);
-  padding: 0 4px;
-}
 .settle-sum {
   display: block;
   font-size: 14px;
@@ -2393,4 +2388,186 @@ tr.rjrow .rj {
   color: var(--signal);
   text-decoration: underline dotted;
   text-underline-offset: 3px;
+}
+
+/* ───────────── 会话顶栏的工具：图标 + 字，同一种安静的按钮 ───────────── */
+.head-acts {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: -8px;
+}
+.hbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--ink2);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease),
+    transform 140ms var(--ease);
+}
+.hbtn svg {
+  flex: none;
+  color: var(--ink3);
+  transition: color var(--t-fast) var(--ease);
+}
+.hbtn:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.hbtn:hover svg {
+  color: var(--ink2);
+}
+.hbtn:active {
+  transform: translateY(1px);
+  transition-duration: 40ms;
+}
+.hbtn[aria-disabled="true"],
+.hbtn.done {
+  color: var(--ink3);
+  background: none;
+  cursor: default;
+}
+.hbtn[aria-disabled="true"]:active,
+.hbtn.done:active {
+  transform: none;
+}
+.hbtn.done svg {
+  color: var(--signal);
+}
+.head-sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 6px;
+  background: var(--rule2);
+}
+/* 右栏开着（宽窗口）时不需要「计划图」和它前面的竖线 */
+.head-sep.side-toggle {
+  display: none;
+}
+.sess.side-off .head-sep.side-toggle {
+  display: inline-block;
+}
+@media (max-width: 1180px) {
+  .head-sep.side-toggle {
+    display: inline-block;
+  }
+}
+.side-toggle.hbtn {
+  display: none;
+}
+.sess.side-off .side-toggle.hbtn {
+  display: inline-flex;
+}
+@media (max-width: 1180px) {
+  .side-toggle.hbtn {
+    display: inline-flex;
+  }
+}
+
+/* ───────────── 输入框：左边加号添加附件；待发的图片是缩略图，文本文件是带名字的小块 ───────────── */
+.composer .box .add-btn {
+  align-self: flex-end;
+  margin: 0 2px 0 -6px;
+}
+.composer .box:has(.add-btn) {
+  padding-left: 10px;
+}
+.composer .tray {
+  max-width: 720px;
+  margin: 0 auto 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.tray-img {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  border: 1px solid var(--rule2);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface);
+  flex: none;
+}
+.tray-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.tray-img .x,
+.fchip .x {
+  border: 1px solid var(--rule2);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--ink2);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color var(--t-fast) var(--ease);
+}
+.tray-img .x {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 22px;
+  height: 22px;
+}
+.tray-img .x:hover,
+.fchip .x:hover {
+  color: var(--ink);
+}
+.fchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  height: 32px;
+  padding: 0 6px 0 10px;
+  border: 1px solid var(--rule2);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 12.5px;
+  color: var(--ink2);
+}
+.fchip svg {
+  flex: none;
+  color: var(--ink3);
+}
+.fchip .nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fchip .x {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border: 0;
+  background: none;
+  color: var(--ink3);
+}
+.bub .bub-files {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin: 2px 0 6px;
+}
+.bub .bub-files:last-child {
+  margin-bottom: 2px;
+}
+.bub .fchip {
+  padding-right: 10px;
 }

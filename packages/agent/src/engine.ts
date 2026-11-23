@@ -21,7 +21,14 @@ import {
 } from "@vesper/db";
 import type { ModelService, SlotConfig } from "@vesper/models";
 import { and, asc, desc, eq, max } from "drizzle-orm";
-import { checkImages, type ImageRef, readImageBase64 } from "./files.ts";
+import {
+  checkFiles,
+  checkImages,
+  type FileRef,
+  type ImageRef,
+  readImageBase64,
+  readTextFile,
+} from "./files.ts";
 import {
   checkVault,
   cleanNotePath,
@@ -134,7 +141,9 @@ const plainText = (parts: MessagePart[]) =>
         ? [p.text]
         : p.type === "quote"
           ? [quoteNote(p)]
-          : [],
+          : p.type === "file"
+            ? [`（附件：${p.name}）`]
+            : [],
     )
     .join("\n\n")
     .trim();
@@ -167,17 +176,22 @@ export class SessionEngine {
       branch?: { parentId: string; quote: string; fromMessageId?: string | undefined };
       /** 卷子照片等图片（已经用 POST /api/files 上传） */
       images?: unknown;
+      /** 文本附件（txt / md / csv，已经上传） */
+      files?: unknown;
     },
     opts: RunOptions = {},
   ): AsyncGenerator<SessionEvent> {
     const text = input.text.trim();
     let images: ImageRef[];
+    let files: FileRef[];
     try {
       images = checkImages(this.deps.filesDir, input.images);
+      files = checkFiles(this.deps.filesDir, input.files);
     } catch (err) {
       return yield { type: "error", message: (err as Error).message };
     }
-    if (!text && !images.length) return yield { type: "error", message: "消息是空的" };
+    if (!text && !images.length && !files.length)
+      return yield { type: "error", message: "消息是空的" };
     const ready = await this.checkModel(images.length > 0);
     if (ready) return yield ready;
     let sessionId = input.sessionId;
@@ -202,7 +216,10 @@ export class SessionEngine {
         .insert(sessions)
         .values({
           id: sessionId,
-          title: sessionTitle(text || `讲题 · ${images.length} 张照片`),
+          title: sessionTitle(
+            text ||
+              (images.length ? `讲题 · ${images.length} 张照片` : `附件 · ${files[0]?.name ?? ""}`),
+          ),
           subject: subject === "其他" ? null : subject,
           createdAt: at,
           updatedAt: at,
@@ -220,6 +237,7 @@ export class SessionEngine {
     await this.append(sessionId, "user", [
       ...(text ? [{ type: "text" as const, text }] : []),
       ...images.map((i) => ({ type: "image" as const, path: i.path, mime: i.mime })),
+      ...files.map((f) => ({ type: "file" as const, path: f.path, mime: f.mime, name: f.name })),
     ]);
     yield* this.run(sessionId, opts);
   }
@@ -906,7 +924,15 @@ export class SessionEngine {
     for (const r of rows) {
       const t = r.createdAt.getTime();
       if (r.role === "user") {
-        const text = plainText(r.parts);
+        // 文本附件：内容直接放进这条消息
+        const attached = r.parts.flatMap((p) => {
+          if (p.type !== "file") return [];
+          const body = readTextFile(this.deps.filesDir, p.path);
+          return [`【附件：${p.name}】\n${body ?? "（文件已经找不到了）"}`];
+        });
+        const text = [plainText(r.parts.filter((p) => p.type !== "file")), ...attached]
+          .filter(Boolean)
+          .join("\n\n");
         const pics = r.parts.flatMap((p) => (p.type === "image" ? [p] : []));
         if (!pics.length) {
           if (text) out.push({ role: "user", content: text, timestamp: t });

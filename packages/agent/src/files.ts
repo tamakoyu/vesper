@@ -64,3 +64,68 @@ export function readImageBase64(filesDir: string | undefined, path: string): str
   if (!full || !existsSync(full)) return null;
   return readFileSync(full).toString("base64");
 }
+
+/* ───────── 文本附件（txt / md / csv）：交给模型时把内容放进消息 ───────── */
+
+export const TEXT_TYPES: Record<string, string> = {
+  "text/plain": "txt",
+  "text/markdown": "md",
+  "text/csv": "csv",
+};
+/** 文本附件最大 1 MB；交给模型时最多放 40000 字 */
+export const MAX_TEXT_BYTES = 1024 * 1024;
+const MAX_TEXT_CHARS = 40000;
+
+export interface FileRef {
+  path: string;
+  mime: string;
+  /** 原来的文件名（显示用） */
+  name: string;
+}
+
+const cleanName = (n: unknown) =>
+  String(n ?? "")
+    .replace(/[\\/\0]/g, "_")
+    .trim()
+    .slice(0, 120) || "附件";
+
+export function saveTextFile(
+  filesDir: string,
+  data: Buffer,
+  mime: string,
+  name: string,
+  now = Date.now(),
+): FileRef {
+  const ext = TEXT_TYPES[mime];
+  if (!ext) throw new Error("附件只支持图片和 txt / md / csv 文本文件");
+  if (!data.length) throw new Error("文件是空的");
+  if (data.length > MAX_TEXT_BYTES) throw new Error("文本文件太大了（超过 1 MB）");
+  if (data.includes(0)) throw new Error("这不像文本文件");
+  mkdirSync(join(filesDir, "uploads"), { recursive: true });
+  const path = `uploads/${newId(now)}.${ext}`;
+  writeFileSync(join(filesDir, path), data);
+  return { path, mime, name: cleanName(name) };
+}
+
+/** 检查学生发来的文本附件引用：已经上传、在 uploads 下、格式认得 */
+export function checkFiles(filesDir: string | undefined, refs: unknown): FileRef[] {
+  if (!Array.isArray(refs) || !refs.length) return [];
+  if (!filesDir) throw new Error("没有配置文件目录，不能发附件");
+  if (refs.length > 6) throw new Error("一次最多 6 个文本附件");
+  return refs.map((r) => {
+    const { path, mime, name } = (r ?? {}) as Partial<FileRef>;
+    const full = typeof path === "string" ? resolveFile(filesDir, path) : null;
+    if (!full || !path?.startsWith("uploads/") || !mime || !TEXT_TYPES[mime] || !existsSync(full))
+      throw new Error("附件找不到了，重新选一次");
+    return { path, mime, name: cleanName(name) };
+  });
+}
+
+export function readTextFile(filesDir: string | undefined, path: string): string | null {
+  const full = filesDir ? resolveFile(filesDir, path) : null;
+  if (!full || !existsSync(full)) return null;
+  const t = readFileSync(full, "utf8");
+  return t.length > MAX_TEXT_CHARS
+    ? `${t.slice(0, MAX_TEXT_CHARS)}\n…（后面还有 ${t.length - MAX_TEXT_CHARS} 字没放进来）`
+    : t;
+}

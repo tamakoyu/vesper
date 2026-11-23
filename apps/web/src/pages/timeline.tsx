@@ -4,10 +4,18 @@
 import { Link } from "@tanstack/react-router";
 import { Component, type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
 import type { Conversation } from "../conversation.ts";
-import { imagesFrom } from "../images.ts";
+import { FileIcon, PlusIcon } from "../icons.tsx";
+import { ATTACH_ACCEPT, attachmentsFrom } from "../images.ts";
 import { Thumbs } from "../lightbox.tsx";
+import { toast } from "../motion.tsx";
 import { InlineRich, RichText } from "../rich-text.tsx";
-import { type BranchSummary, type Item, PHASE_NAMES, type WidgetView } from "../session-model.ts";
+import {
+  type BranchSummary,
+  type FileRef,
+  type Item,
+  PHASE_NAMES,
+  type WidgetView,
+} from "../session-model.ts";
 import { Widget, type WidgetActions } from "./widgets.tsx";
 
 export interface ThreadExtras {
@@ -56,10 +64,11 @@ export function Thread({ conv, extras = {} }: { conv: Conversation; extras?: Thr
   return (
     <>
       {conv.history.map((it) => body(it, false))}
-      {(live?.user || live?.images?.length) && (
+      {(live?.user || live?.images?.length || live?.files?.length) && (
         <div className="m me">
           <div className="bub">
             <Thumbs images={live.images ?? []} />
+            <FileChips files={live.files ?? []} />
             {live.user}
           </div>
         </div>
@@ -129,6 +138,7 @@ function ItemBody({
         <div className="m me" data-mid={it.mid}>
           <div className="bub">
             <Thumbs images={it.images} />
+            <FileChips files={it.files} />
             {it.text}
           </div>
         </div>
@@ -197,6 +207,21 @@ function ItemBody({
   }
 }
 
+/** 气泡里的文本附件：只显示名字（内容已经交给夕星了） */
+function FileChips({ files }: { files: FileRef[] }) {
+  if (!files.length) return null;
+  return (
+    <div className="bub-files">
+      {files.map((f) => (
+        <span className="fchip" key={f.path} title={f.name}>
+          <FileIcon />
+          <span className="nm">{f.name}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 /** 截短一段带公式的文字：不留半截 $…$ */
@@ -246,10 +271,19 @@ function ToolLine({ it }: { it: Extract<Item, { k: "tool" }> }) {
 }
 
 /** 输入框：回车发送，Shift + 回车换行；输入法选词时的回车不算 */
+/** 待发的附件：图片带预览地址，文本文件只有名字 */
+export interface Attachment {
+  id: string;
+  file: File;
+  kind: "image" | "text";
+  /** 图片的预览地址（object URL）；文本文件是空字符串 */
+  url: string;
+}
+
 export interface Attachments {
-  pics: { file: File; url: string }[];
+  items: Attachment[];
   add: (files: File[]) => void;
-  remove: (url: string) => void;
+  remove: (id: string) => void;
   /** 正在上传 */
   uploading: boolean;
 }
@@ -273,45 +307,92 @@ export function Composer({
   label: string;
   autoFocus?: boolean;
   note?: React.ReactNode;
-  /** 可以带图片（主线：发卷子照片进入讲题） */
+  /** 可以带附件（主线：卷子照片进入讲题，或者 txt / md / csv） */
   attach?: Attachments;
 }) {
   const pick = useRef<HTMLInputElement>(null);
-  const canSend = !!draft.trim() || !!attach?.pics.length;
+  const canSend = !!draft.trim() || !!attach?.items.length;
+  // 粘贴 / 拖进来 / 选文件框：图片和 txt / md / csv 收下，别的说一声
+  const take = (list: DataTransfer | FileList | null) => {
+    if (!attach) return false;
+    const { ok, skipped } = attachmentsFrom(list);
+    if (skipped.length)
+      toast(
+        `${skipped.length === 1 ? `「${skipped[0]}」` : `${skipped.length} 个文件`}没加上：附件只支持图片和 txt / md / csv`,
+      );
+    if (ok.length) attach.add(ok);
+    return ok.length > 0 || skipped.length > 0;
+  };
   return (
     <>
-      {attach && attach.pics.length > 0 && (
-        <div className="shot pick-shot tray">
-          {attach.pics.map((p, i) => (
-            <span key={p.url}>
-              <img src={p.url} alt="" />
-              <button
-                type="button"
-                className="x"
-                aria-label={`去掉第 ${i + 1} 张`}
-                onClick={() => attach.remove(p.url)}
-              >
-                ×
-              </button>
-            </span>
-          ))}
+      {attach && attach.items.length > 0 && (
+        <div className="tray">
+          {attach.items.map((it) =>
+            it.kind === "image" ? (
+              <span className="tray-img" key={it.id}>
+                <img src={it.url} alt="" />
+                <button
+                  type="button"
+                  className="x"
+                  aria-label={`去掉图片 ${it.file.name}`}
+                  onClick={() => attach.remove(it.id)}
+                >
+                  ×
+                </button>
+              </span>
+            ) : (
+              <span className="fchip" key={it.id}>
+                <FileIcon />
+                <span className="nm">{it.file.name}</span>
+                <button
+                  type="button"
+                  className="x"
+                  aria-label={`去掉附件 ${it.file.name}`}
+                  onClick={() => attach.remove(it.id)}
+                >
+                  ×
+                </button>
+              </span>
+            ),
+          )}
         </div>
       )}
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: 拖图片进来；输入框和按钮各自可以用键盘 */}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: 拖附件进来；输入框和按钮各自可以用键盘 */}
       <div
         className="box"
         onDragOver={attach ? (e) => e.preventDefault() : undefined}
         onDrop={
           attach
             ? (e) => {
-                const files = imagesFrom(e.dataTransfer);
-                if (!files.length) return;
-                e.preventDefault();
-                attach.add(files);
+                if (take(e.dataTransfer)) e.preventDefault();
               }
             : undefined
         }
       >
+        {attach && (
+          <>
+            <button
+              className="icon-btn add-btn"
+              type="button"
+              aria-label="添加附件"
+              title="添加附件：图片（卷子照片、截图）或 txt / md / csv"
+              onClick={() => pick.current?.click()}
+            >
+              <PlusIcon />
+            </button>
+            <input
+              ref={pick}
+              type="file"
+              accept={ATTACH_ACCEPT}
+              multiple
+              hidden
+              onChange={(e) => {
+                take(e.currentTarget.files);
+                e.currentTarget.value = "";
+              }}
+            />
+          </>
+        )}
         <textarea
           rows={1}
           placeholder={placeholder}
@@ -323,10 +404,8 @@ export function Composer({
           onPaste={
             attach
               ? (e) => {
-                  const files = imagesFrom(e.clipboardData);
-                  if (!files.length) return;
-                  e.preventDefault();
-                  attach.add(files);
+                  // 粘贴的是文件才接管；粘贴文字照常
+                  if (e.clipboardData.files.length && take(e.clipboardData)) e.preventDefault();
                 }
               : undefined
           }
@@ -337,24 +416,6 @@ export function Composer({
             }
           }}
         />
-        {attach && (
-          <>
-            <button className="btn txt sm" type="button" onClick={() => pick.current?.click()}>
-              照片
-            </button>
-            <input
-              ref={pick}
-              type="file"
-              accept="image/*"
-              multiple
-              hidden
-              onChange={(e) => {
-                attach.add(imagesFrom(e.currentTarget.files));
-                e.currentTarget.value = "";
-              }}
-            />
-          </>
-        )}
         {conv.busy ? (
           <button className="btn sec sm" type="button" onClick={conv.stop}>
             停止

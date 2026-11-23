@@ -15,6 +15,7 @@ import { queryClient } from "./queries.ts";
 import {
   applyEvent,
   buildTimeline,
+  type FileRef,
   type ImageRef,
   type Item,
   type Live,
@@ -145,11 +146,16 @@ export function useConversation(
    * 发一句话（可以带已经上传的图片）。新支线（id 为空）时带上 branch，服务端建好后 onCreated 交回支线 id。
    * 返回是否发出去了。
    */
-  function send(text: string, branch?: BranchStart, images: ImageRef[] = []): boolean {
+  function send(
+    text: string,
+    branch?: BranchStart,
+    images: ImageRef[] = [],
+    files: FileRef[] = [],
+  ): boolean {
     const t = text.trim();
-    if ((!t && !images.length) || isBusy() || readOnly) return false;
+    if ((!t && !images.length && !files.length) || isBusy() || readOnly) return false;
     const requestId = `${id ?? "new"}:${Date.now()}`;
-    const l = startLive(requestId, id, lastSeq(viewRef.current), t, images);
+    const l = startLive(requestId, id, lastSeq(viewRef.current), t, images, files);
     liveRef.current = l;
     setLive(l);
     optsRef.current.onActivity?.();
@@ -160,6 +166,7 @@ export function useConversation(
       text: t,
       ...(!id && branch ? { branch } : {}),
       ...(images.length ? { images } : {}),
+      ...(files.length ? { files } : {}),
     });
     return true;
   }

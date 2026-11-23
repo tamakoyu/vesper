@@ -96,7 +96,7 @@ describe("buildTimeline", () => {
   it("按顺序排：气泡、回复、阶段切换、工具、控件；作答不显示成气泡", () => {
     const items = buildTimeline(view);
     expect(kinds(items)).toEqual(["user", "ai", "phase", "tool", "widget"]);
-    expect(items[0]).toMatchObject({ text: "讲二重积分", images: [] });
+    expect(items[0]).toMatchObject({ text: "讲二重积分", images: [], files: [] });
     expect(items[2]).toMatchObject({ phase: "practice", reason: "做题" });
     expect(items[3]).toMatchObject({
       summary: "从题库取了一道题",
@@ -153,6 +153,7 @@ describe("buildTimeline", () => {
         mid: "p1",
         text: "",
         images: [{ path: "uploads/a.jpg", mime: "image/jpeg" }],
+        files: [],
       },
     ]);
   });

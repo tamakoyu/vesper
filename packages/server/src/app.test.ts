@@ -353,6 +353,49 @@ describe("图片", () => {
       expect(bad.json().error).toContain("只支持");
       const out = await f.inject({ url: "/api/files/..%2F..%2Fetc%2Fpasswd.png", headers: h });
       expect(out.statusCode).toBe(404);
+
+      // 文本附件：原始字节，类型和文件名放在头里
+      const md = await f.inject({
+        method: "POST",
+        url: "/api/files",
+        headers: {
+          ...h,
+          "content-type": "application/octet-stream",
+          "x-vesper-mime": "text/markdown",
+          "x-vesper-name": encodeURIComponent("二重积分笔记.md"),
+        },
+        payload: Buffer.from("# 极坐标\n面积元素多一个 r"),
+      });
+      expect(md.statusCode).toBe(200);
+      const fref = md.json() as { path: string; mime: string; name: string };
+      expect(fref).toMatchObject({ mime: "text/markdown", name: "二重积分笔记.md" });
+      expect(fref.path).toMatch(/^uploads\/.+\.md$/);
+      const back = await f.inject({ url: `/api/files/${fref.path}`, headers: h });
+      expect(back.headers["content-type"]).toBe("text/markdown; charset=utf-8");
+      expect(back.body).toContain("面积元素");
+      // 二进制冒充文本、不认得的类型都拒绝
+      const bin = await f.inject({
+        method: "POST",
+        url: "/api/files",
+        headers: {
+          ...h,
+          "content-type": "application/octet-stream",
+          "x-vesper-mime": "text/plain",
+        },
+        payload: Buffer.from([0x50, 0x4b, 0x00, 0x03]),
+      });
+      expect(bin.json().error).toContain("不像文本");
+      const pdf = await f.inject({
+        method: "POST",
+        url: "/api/files",
+        headers: {
+          ...h,
+          "content-type": "application/octet-stream",
+          "x-vesper-mime": "application/pdf",
+        },
+        payload: Buffer.from("%PDF"),
+      });
+      expect(pdf.json().error).toContain("只支持");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
