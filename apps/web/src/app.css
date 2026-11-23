@@ -123,8 +123,8 @@ a {
   color: var(--ink3);
   margin-right: auto;
 }
-/* 新会话：和导航项同一种安静的行，不加边框、不加深；
-   左边一个细线方框里的加号做记号，悬停只是极浅的底色，快捷键悬停时才浮现 */
+/* 新会话：在左栏最顶上、品牌名下面（和 Claude、Codex 一样），和导航项同一种安静的行，不加边框、不加深；
+   左边一个不带框的加号做记号，悬停只是极浅的底色，快捷键悬停时才浮现 */
 .new-sess {
   display: flex;
   align-items: center;
@@ -132,7 +132,7 @@ a {
   width: 100%;
   height: 32px;
   padding: 0 10px;
-  margin: 0 0 6px;
+  margin: 0 0 10px;
   flex: none;
   border: 0;
   border-radius: 7px;
@@ -157,12 +157,6 @@ a {
   width: 18px;
   height: 18px;
   flex: none;
-  border: 1px solid var(--rule2);
-  border-radius: 5px;
-  transition: border-color var(--t-fast) var(--ease);
-}
-.new-sess:hover .plus {
-  border-color: var(--rule3);
 }
 .new-sess .plus::before,
 .new-sess .plus::after {
@@ -174,13 +168,13 @@ a {
   border-radius: 1px;
 }
 .new-sess .plus::before {
-  width: 8px;
-  height: 1.25px;
+  width: 11px;
+  height: 1.5px;
   transform: translate(-50%, -50%);
 }
 .new-sess .plus::after {
-  width: 1.25px;
-  height: 8px;
+  width: 1.5px;
+  height: 11px;
   transform: translate(-50%, -50%);
 }
 .new-sess kbd {
@@ -689,6 +683,7 @@ a {
     scrollbar-width: none;
   }
   .nav .brand,
+  .nav .new-sess,
   .nav .nsess,
   .nav .nb .st {
     display: none;
