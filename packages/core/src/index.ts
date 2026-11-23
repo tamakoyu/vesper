@@ -1,3 +1,15 @@
 export * from "./appearance.ts";
+export type { FsrsCard, FsrsState } from "./fsrs.ts";
+export * as fsrs from "./fsrs.ts";
 export { newId } from "./id.ts";
+export { classifySubject } from "./knowledge/classify.ts";
+export * from "./knowledge/points.ts";
+export * from "./knowledge/question-knowledge.ts";
+export * from "./progress.ts";
+export * from "./score/answers.ts";
+export * from "./score/difficulty.ts";
+export * from "./score/engine.ts";
+export * from "./score/frame.ts";
+export * from "./score/types.ts";
+export * from "./score/vocab.ts";
 export { SUBJECT_IDS, type SubjectId } from "./subjects.ts";

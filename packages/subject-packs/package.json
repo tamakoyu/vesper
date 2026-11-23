@@ -5,6 +5,7 @@
   "description": "科目包：考纲、知识点、分值框架、题型",
   "license": "MIT",
   "type": "module",
+  "sideEffects": false,
   "exports": {
     ".": "./src/index.ts"
   },

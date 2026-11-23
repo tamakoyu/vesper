@@ -91,7 +91,11 @@ importers:
         specifier: workspace:*
         version: link:../models
 
-  packages/core: {}
+  packages/core:
+    dependencies:
+      '@vesper/subject-packs':
+        specifier: workspace:*
+        version: link:../subject-packs
 
   packages/db:
     dependencies:
@@ -165,6 +169,13 @@ importers:
       '@vesper/db':
         specifier: workspace:*
         version: link:../packages/db
+      drizzle-orm:
+        specifier: ^0.45.4
+        version: 0.45.4
+    devDependencies:
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
 
 packages:
 
@@ -4768,7 +4779,7 @@ snapshots:
       es6-error: 4.1.1
       matcher: 3.0.0
       roarr: 2.15.4
-      semver: 7.7.4
+      semver: 7.8.6
       serialize-error: 7.0.1
     optional: true
 
@@ -5099,11 +5110,11 @@ snapshots:
 
   node-abi@4.43.0:
     dependencies:
-      semver: 7.7.4
+      semver: 7.8.6
 
   node-api-version@0.2.1:
     dependencies:
-      semver: 7.7.4
+      semver: 7.8.6
 
   node-domexception@1.0.0: {}
 
@@ -5120,7 +5131,7 @@ snapshots:
       graceful-fs: 4.2.12
       nopt: 9.0.0
       proc-log: 6.1.0
-      semver: 7.7.4
+      semver: 7.8.6
       tar: 7.5.23
       tinyglobby: 0.2.17
       undici: 6.29.1

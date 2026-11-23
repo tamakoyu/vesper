@@ -7,7 +7,14 @@
   },
   "files": {
     "ignoreUnknown": false,
-    "includes": ["**", "!docs", "!**/migrations", "!**/*.gen.ts"]
+    "includes": [
+      "**",
+      "!docs",
+      "!**/migrations",
+      "!**/*.gen.ts",
+      "!**/__fixtures__",
+      "!packages/subject-packs/data"
+    ]
   },
   "formatter": {
     "enabled": true,
