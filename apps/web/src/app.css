@@ -2004,6 +2004,10 @@ fieldset.chips {
 .grade tr:last-child td {
   border-bottom: 0;
 }
+/* 考点列不让长公式挤窄：放不下时整张表在框里横向滚动 */
+.grade td:nth-child(2) {
+  min-width: 11em;
+}
 .grade td small {
   display: block;
   font-size: 12px;

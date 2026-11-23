@@ -104,7 +104,8 @@ describe("学习会话引擎（假模型）", () => {
         [
           fauxText("先摸一下底。"),
           fauxToolCall("set_phase", { phase: "diagnose", reason: "先摸清会不会极坐标换元" }),
-          fauxToolCall("bank_search", { query: "二重积分", subject: "数学" }),
+          // 出处写法也能找到：年份、卷别、题号按字段匹配
+          fauxToolCall("bank_search", { query: "2024 数一 第3题 二重积分", subject: "数学" }),
         ],
         { stopReason: "toolUse" },
       ),

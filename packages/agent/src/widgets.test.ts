@@ -118,6 +118,9 @@ describe("sameAnswer：批卷前查「答案一样却判错」", () => {
     expect(sameAnswer("$\\frac{3\\pi}{8}$", "3π/8")).toBe(true);
     expect(sameAnswer("∫_0^{2π}dθ∫_0^2 r^2·r dr = 2π·4 = 8π", "8\\pi")).toBe(true);
     expect(sameAnswer("π(1−e^{−1})", "\\pi(1-e^{-1})")).toBe(true);
+    expect(sameAnswer("∫…r dr，结果 $\\pi(1-e^{-1})$", "π(1−e^{−1})")).toBe(true);
+    expect(sameAnswer("18π", "8π")).toBe(false);
+    expect(sameAnswer("-8π", "8π")).toBe(false);
     expect(sameAnswer("4π", "8π")).toBe(false);
     expect(sameAnswer("", "")).toBe(false);
   });

@@ -127,10 +127,14 @@ export function sameAnswer(a: string, b: string): boolean {
       .replace(/[\s${}]/g, "")
       .replace(/[（(]([^()（）]*)[)）]/g, "$1")
       .toLowerCase();
-  // 学生答案常带着过程（「…=2π·4=8π」）：也拿最后一个等号后面的结果比
+  // 学生答案常带着过程（「…=2π·4=8π」「…，结果 8π」）：看最后是不是落在这个结果上
   const last = (s: string) => s.split("=").at(-1) ?? s;
   const y = norm(last(b));
-  return !!y && (norm(a) === norm(b) || norm(last(a)) === y);
+  if (!y) return false;
+  const x = norm(a);
+  if (x === norm(b) || norm(last(a)) === y) return true;
+  // 结尾一样，且前面不是还连着数字、字母、正负号（18π、-8π 不算 8π）
+  return x.endsWith(y) && !/[0-9a-zπ.+\-^_/·]$/.test(x.slice(0, -y.length));
 }
 
 export function buildTools(): ToolDef[] {
@@ -169,11 +173,15 @@ export function buildTools(): ToolDef[] {
     {
       name: "bank_search",
       description:
-        "在题库（真题和习题）里按关键词找题，返回题目 id、出处、题型和标签，以及学生做过几次。题干和答案用 bank_get 看。",
+        "在题库（真题和习题）里按关键词找题，返回题目 id、出处、题型和标签，以及学生做过几次。题干和答案用 bank_get 看。知道出处时直接写出处，比如「2006 数一 第8题」。",
       parameters: {
         type: "object",
         properties: {
-          query: { type: "string", description: "关键词，比如「极坐标 二重积分」「间断点」" },
+          query: {
+            type: "string",
+            description:
+              "关键词，比如「极坐标 二重积分」「间断点」；找真题原题写「2006 数一 第8题」",
+          },
           subject: { type: "string", enum: SUBJECTS },
           source: { type: "string", enum: ["真题", "习题"], description: "不填两种都找" },
           limit: { type: "number", description: "最多几道，默认 8，最多 20" },
@@ -182,10 +190,27 @@ export function buildTools(): ToolDef[] {
       },
       summary: (a: { query: string }) => `在题库里找「${a.query}」`,
       run: async (ctx, a: { query: string; subject?: string; source?: string; limit?: number }) => {
-        const words = str(a.query).split(/\s+/).filter(Boolean).slice(0, 5);
-        if (!words.length) return { output: "关键词是空的", isError: true };
+        // 出处写法（「2006 数一 第8题」「2006年数学一第8题」）单独认：年份、卷别、题号按字段找
+        let rest = str(a.query);
         const where: string[] = ["q.source IN ('真题', '习题')"];
         const args: (string | number)[] = [];
+        const year = /((?:19|20)\d{2})\s*年?/.exec(rest);
+        const exam = /数学?([一二三])|英语([一二])/.exec(rest);
+        const no = /第\s*(\d{1,2})\s*题/.exec(rest);
+        if (year && (exam || no)) {
+          where.push("q.paper LIKE ?");
+          args.push(`%${year[1]}%${exam ? (exam[1] ? `数学${exam[1]}` : `英语${exam[2]}`) : ""}%`);
+          if (no) {
+            where.push("q.number = ?");
+            args.push(no[1] as string);
+          }
+          for (const m of [year, exam, no]) if (m) rest = rest.replace(m[0], " ");
+        }
+        const words = rest
+          .split(/\s+/)
+          .filter((w) => w && !/^[（()）,，]+$/.test(w))
+          .slice(0, 5);
+        if (!words.length && where.length === 1) return { output: "关键词是空的", isError: true };
         for (const w of words) {
           where.push("(q.stem LIKE ? OR q.topics LIKE ? OR q.paper LIKE ?)");
           args.push(`%${w}%`, `%${w}%`, `%${w}%`);
