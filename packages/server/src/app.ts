@@ -1,0 +1,292 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import fastifyStatic from "@fastify/static";
+import fastifyWebsocket from "@fastify/websocket";
+import { normalizeAppearance } from "@vesper/core";
+import { type Database, SettingsRepo } from "@vesper/db";
+import {
+  COMPATIBLE_PRESETS,
+  type CompatibleProviderConfig,
+  type ModelRef,
+  ModelService,
+  type SecretStore,
+  SLOTS,
+  type SlotConfig,
+} from "@vesper/models";
+import Fastify, { type FastifyInstance } from "fastify";
+import { ChatService } from "./chat.ts";
+import { type ClientMessage, Hub, type LoginEvent } from "./hub.ts";
+
+export interface AppOptions {
+  database: Database;
+  secrets: SecretStore;
+  /** 每次启动随机生成；客户端必须带上，防止别的网页或程序调本机接口 */
+  token: string;
+  /** 前端构建产物目录。不传就只提供接口（开发时前端由 Vite 提供） */
+  webRoot?: string;
+  /** 在系统浏览器里打开链接（ChatGPT 登录页） */
+  openExternal?: (url: string) => void;
+  /** 开发模式：带上不联网的假模型 */
+  dev?: boolean;
+  logger?: boolean;
+}
+
+export interface App {
+  fastify: FastifyInstance;
+  models: ModelService;
+  hub: Hub;
+}
+
+const ALLOWED_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+export async function createApp(opts: AppOptions): Promise<App> {
+  const settings = new SettingsRepo(opts.database.db);
+  const models = new ModelService({
+    secrets: opts.secrets,
+    compatible: await settings.get<CompatibleProviderConfig[]>("models.compatible", []),
+    withFaux: opts.dev ?? false,
+  });
+  const chat = new ChatService(opts.database, models, settings);
+  const hub = new Hub();
+
+  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 2 * 1024 * 1024 });
+
+  // ── 安全：只接受本机的 Host（防 DNS 重绑定），接口要带启动时的令牌 ──
+  app.addHook("onRequest", async (req, reply) => {
+    const host = (req.headers.host ?? "").replace(/:\d+$/, "");
+    if (!ALLOWED_HOSTS.has(host)) return reply.code(403).send({ error: "host not allowed" });
+    if (!req.url.startsWith("/api/")) return;
+    const q = req.query as Record<string, string | undefined>;
+    const token = req.headers["x-vesper-token"] ?? q.token;
+    if (token !== opts.token) return reply.code(401).send({ error: "unauthorized" });
+  });
+
+  await app.register(fastifyWebsocket);
+
+  app.get("/api/health", async () => ({ ok: true }));
+
+  // ── 外观 ──
+  app.get("/api/appearance", async () => normalizeAppearance(await settings.get("appearance")));
+  app.put("/api/appearance", async (req) => {
+    const value = normalizeAppearance(req.body);
+    await settings.set("appearance", value);
+    hub.broadcast({ type: "appearance.changed" });
+    return value;
+  });
+
+  // ── 模型 ──
+  app.get("/api/models", async () => ({
+    slotDefs: SLOTS,
+    slots: await settings.get<SlotConfig>("models.slots", {}),
+    providers: await models.listProviders(),
+    presets: COMPATIBLE_PRESETS,
+  }));
+
+  app.put("/api/models/slots", async (req, reply) => {
+    const body = (req.body ?? {}) as Record<string, ModelRef | null>;
+    const slots = await settings.get<SlotConfig>("models.slots", {});
+    for (const s of SLOTS) {
+      if (!(s.id in body)) continue;
+      const ref = body[s.id];
+      if (ref === null) delete slots[s.id];
+      else if (ref && typeof ref.provider === "string" && typeof ref.model === "string") {
+        if (!models.getModel(ref))
+          return reply.code(400).send({ error: `找不到模型 ${ref.provider}/${ref.model}` });
+        slots[s.id] = { provider: ref.provider, model: ref.model };
+      }
+    }
+    await settings.set("models.slots", slots);
+    hub.broadcast({ type: "models.changed" });
+    return slots;
+  });
+
+  app.put<{ Params: { id: string }; Body: { key?: string } }>(
+    "/api/models/providers/:id/key",
+    async (req, reply) => {
+      try {
+        await models.setApiKey(req.params.id, req.body?.key ?? "");
+      } catch (err) {
+        return reply.code(400).send({ error: (err as Error).message });
+      }
+      hub.broadcast({ type: "models.changed" });
+      return { ok: true };
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>("/api/models/providers/:id/credential", async (req) => {
+    await models.logout(req.params.id);
+    hub.broadcast({ type: "models.changed" });
+    return { ok: true };
+  });
+
+  // 自定义 OpenAI 兼容接口
+  app.post<{ Body: Partial<CompatibleProviderConfig> }>(
+    "/api/models/compatible",
+    async (req, reply) => {
+      const b = req.body ?? {};
+      const name = (b.name ?? "").trim();
+      const baseUrl = (b.baseUrl ?? "").trim().replace(/\/+$/, "");
+      const list = (b.models ?? [])
+        .map((m) => ({ ...m, id: (m.id ?? "").trim() }))
+        .filter((m) => m.id);
+      if (!name || !/^https?:\/\//.test(baseUrl) || list.length === 0) {
+        return reply
+          .code(400)
+          .send({ error: "要填名字、以 http(s):// 开头的地址，和至少一个模型名" });
+      }
+      const all = await settings.get<CompatibleProviderConfig[]>("models.compatible", []);
+      const cfg: CompatibleProviderConfig = {
+        id: `custom-${Date.now().toString(36)}`,
+        name,
+        baseUrl,
+        models: list,
+      };
+      all.push(cfg);
+      await settings.set("models.compatible", all);
+      models.setCompatible(all);
+      hub.broadcast({ type: "models.changed" });
+      return cfg;
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>("/api/models/compatible/:id", async (req) => {
+    const all = (await settings.get<CompatibleProviderConfig[]>("models.compatible", [])).filter(
+      (c) => c.id !== req.params.id,
+    );
+    await settings.set("models.compatible", all);
+    await models.logout(req.params.id);
+    models.setCompatible(all);
+    // 删掉指向它的槽位
+    const slots = await settings.get<SlotConfig>("models.slots", {});
+    for (const s of SLOTS) if (slots[s.id]?.provider === req.params.id) delete slots[s.id];
+    await settings.set("models.slots", slots);
+    hub.broadcast({ type: "models.changed" });
+    return { ok: true };
+  });
+
+  // ChatGPT 订阅登录：进度通过 WebSocket 广播（login.event）
+  type LoginState = { abort: AbortController; submitCode?: (code: string) => void };
+  let login: LoginState | undefined;
+  const loginEvent = (event: LoginEvent) => hub.broadcast({ type: "login.event", event });
+
+  app.post("/api/models/chatgpt/login", async (_req, reply) => {
+    if (login) return reply.code(409).send({ error: "已经在登录了" });
+    const abort = new AbortController();
+    const current: LoginState = { abort };
+    login = current;
+    models
+      .loginChatGPT({
+        signal: abort.signal,
+        notify: (e) => {
+          if (e.type === "auth_url") {
+            opts.openExternal?.(e.url);
+            loginEvent({ type: "auth_url", url: e.url });
+          } else if (e.type === "progress" || e.type === "info") {
+            loginEvent({ type: "progress", message: e.message });
+          }
+        },
+        prompt: (p) =>
+          new Promise<string>((resolve, reject) => {
+            if (p.type !== "manual_code") {
+              reject(new Error(`不支持的登录步骤：${p.type}`));
+              return;
+            }
+            current.submitCode = resolve;
+            loginEvent({ type: "need_code", message: p.message });
+            p.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+          }),
+      })
+      .then(() => {
+        loginEvent({ type: "done" });
+        hub.broadcast({ type: "models.changed" });
+      })
+      .catch((err: Error) => {
+        loginEvent({ type: "error", message: abort.signal.aborted ? "已取消登录" : err.message });
+      })
+      .finally(() => {
+        if (login === current) login = undefined;
+      });
+    return { started: true };
+  });
+
+  app.post<{ Body: { code?: string } }>("/api/models/chatgpt/code", async (req, reply) => {
+    if (!login?.submitCode) return reply.code(409).send({ error: "现在不需要粘贴地址" });
+    login.submitCode((req.body?.code ?? "").trim());
+    return { ok: true };
+  });
+
+  app.post("/api/models/chatgpt/cancel", async () => {
+    login?.abort.abort();
+    return { ok: true };
+  });
+
+  // ── 会话 ──
+  app.get("/api/sessions", async () => chat.listSessions());
+  app.get<{ Params: { id: string } }>("/api/sessions/:id/messages", async (req) =>
+    chat.getMessages(req.params.id),
+  );
+  app.delete<{ Params: { id: string } }>("/api/sessions/:id", async (req) => {
+    await chat.deleteSession(req.params.id);
+    hub.broadcast({ type: "sessions.changed" });
+    return { ok: true };
+  });
+
+  // ── WebSocket：流式回复 + 广播 ──
+  app.get("/api/ws", { websocket: true }, (socket) => {
+    hub.add(socket);
+    const running = new Map<string, AbortController>();
+    socket.on("close", () => {
+      for (const a of running.values()) a.abort();
+    });
+    socket.on("message", async (raw: Buffer) => {
+      let msg: ClientMessage;
+      try {
+        msg = JSON.parse(raw.toString());
+      } catch {
+        return;
+      }
+      if (msg.type === "chat.stop") {
+        running.get(msg.requestId)?.abort();
+        return;
+      }
+      if (msg.type !== "chat.send") return;
+      const { requestId } = msg;
+      const abort = new AbortController();
+      running.set(requestId, abort);
+      try {
+        for await (const event of chat.send(
+          { sessionId: msg.sessionId, text: msg.text },
+          {
+            signal: abort.signal,
+            onSession: (sessionId) => {
+              hub.send(socket, { type: "chat.session", requestId, sessionId });
+              hub.broadcast({ type: "sessions.changed" });
+            },
+          },
+        )) {
+          hub.send(socket, { type: "chat.event", requestId, event });
+        }
+      } catch (err) {
+        hub.send(socket, {
+          type: "chat.event",
+          requestId,
+          event: { type: "error", message: (err as Error).message },
+        });
+      } finally {
+        running.delete(requestId);
+        hub.broadcast({ type: "sessions.changed" });
+      }
+    });
+  });
+
+  // ── 前端静态文件（打包后的应用和 iPad 都从这里拿页面） ──
+  if (opts.webRoot && existsSync(join(opts.webRoot, "index.html"))) {
+    await app.register(fastifyStatic, { root: opts.webRoot, wildcard: false });
+    app.setNotFoundHandler((req, reply) => {
+      if (req.url.startsWith("/api/")) return reply.code(404).send({ error: "not found" });
+      return reply.sendFile("index.html");
+    });
+  }
+
+  return { fastify: app, models, hub };
+}

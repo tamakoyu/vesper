@@ -364,7 +364,9 @@ export type MessagePart =
   | { type: "tool_call"; id: string; name: string; input: unknown }
   | { type: "tool_result"; id: string; output: unknown; isError?: boolean }
   | { type: "widget"; widgetId: string }
-  | { type: "reasoning"; text: string };
+  | { type: "reasoning"; text: string }
+  /** 模型返回的原始消息（含思考签名等），下一轮原样交回同一个提供商；界面不显示 */
+  | { type: "provider_message"; message: unknown };
 
 export const messages = sqliteTable(
   "messages",

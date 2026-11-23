@@ -1,0 +1,211 @@
+import { migrate, openDatabase } from "@vesper/db";
+import { FAUX_PROVIDER, MemorySecretStore } from "@vesper/models";
+import { afterEach, describe, expect, it } from "vitest";
+import { type App, createApp } from "./app.ts";
+import type { ServerMessage } from "./hub.ts";
+
+const TOKEN = "t0ken";
+let app: App | undefined;
+
+async function make() {
+  const database = openDatabase(":memory:");
+  migrate(database.sqlite);
+  app = await createApp({ database, secrets: new MemorySecretStore(), token: TOKEN, dev: true });
+  return app.fastify;
+}
+
+const h = { "x-vesper-token": TOKEN, host: "127.0.0.1:4321" };
+
+afterEach(async () => {
+  await app?.fastify.close();
+  app = undefined;
+});
+
+describe("安全", () => {
+  it("没有令牌的接口请求被拒绝", async () => {
+    const f = await make();
+    const res = await f.inject({ url: "/api/health", headers: { host: "127.0.0.1" } });
+    expect(res.statusCode).toBe(401);
+  });
+
+  it("不是本机的 Host 被拒绝（防 DNS 重绑定）", async () => {
+    const f = await make();
+    const res = await f.inject({
+      url: "/api/health",
+      headers: { ...h, host: "evil.example:4321" },
+    });
+    expect(res.statusCode).toBe(403);
+  });
+
+  it("带令牌可以访问", async () => {
+    const f = await make();
+    const res = await f.inject({ url: "/api/health", headers: h });
+    expect(res.json()).toEqual({ ok: true });
+  });
+});
+
+describe("外观", () => {
+  it("默认值、保存、坏值退回默认", async () => {
+    const f = await make();
+    expect((await f.inject({ url: "/api/appearance", headers: h })).json()).toEqual({
+      theme: "guance",
+      mode: "system",
+      accent: "violet",
+    });
+    await f.inject({
+      method: "PUT",
+      url: "/api/appearance",
+      headers: h,
+      payload: { theme: "xizhao", mode: "dark" },
+    });
+    expect((await f.inject({ url: "/api/appearance", headers: h })).json()).toMatchObject({
+      theme: "xizhao",
+      mode: "dark",
+    });
+    const bad = await f.inject({
+      method: "PUT",
+      url: "/api/appearance",
+      headers: h,
+      payload: { theme: "rainbow" },
+    });
+    expect(bad.json().theme).toBe("guance");
+  });
+});
+
+describe("模型设置", () => {
+  it("填 Key、选槽位、拒绝不存在的模型", async () => {
+    const f = await make();
+    const key = await f.inject({
+      method: "PUT",
+      url: "/api/models/providers/deepseek/key",
+      headers: h,
+      payload: { key: "sk-x" },
+    });
+    expect(key.statusCode).toBe(200);
+    const list = (await f.inject({ url: "/api/models", headers: h })).json();
+    expect(list.providers.find((p: { id: string }) => p.id === "deepseek").configured).toBe(
+      "api_key",
+    );
+    // 列表里绝不能出现密钥本身
+    expect(JSON.stringify(list)).not.toContain("sk-x");
+
+    const bad = await f.inject({
+      method: "PUT",
+      url: "/api/models/slots",
+      headers: h,
+      payload: { main: { provider: "deepseek", model: "no-such-model" } },
+    });
+    expect(bad.statusCode).toBe(400);
+
+    const ok = await f.inject({
+      method: "PUT",
+      url: "/api/models/slots",
+      headers: h,
+      payload: { main: { provider: FAUX_PROVIDER, model: "faux-echo" } },
+    });
+    expect(ok.json()).toEqual({ main: { provider: FAUX_PROVIDER, model: "faux-echo" } });
+  });
+
+  it("加和删自定义接口，删的时候清掉指向它的槽位", async () => {
+    const f = await make();
+    const add = await f.inject({
+      method: "POST",
+      url: "/api/models/compatible",
+      headers: h,
+      payload: {
+        name: "通义",
+        baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1/",
+        models: [{ id: "qwen-plus" }],
+      },
+    });
+    const cfg = add.json();
+    expect(cfg.id).toMatch(/^custom-/);
+    expect(cfg.baseUrl).toBe("https://dashscope.aliyuncs.com/compatible-mode/v1");
+    await f.inject({
+      method: "PUT",
+      url: "/api/models/slots",
+      headers: h,
+      payload: { cheap: { provider: cfg.id, model: "qwen-plus" } },
+    });
+    await f.inject({ method: "DELETE", url: `/api/models/compatible/${cfg.id}`, headers: h });
+    const list = (await f.inject({ url: "/api/models", headers: h })).json();
+    expect(list.providers.some((p: { id: string }) => p.id === cfg.id)).toBe(false);
+    expect(list.slots.cheap).toBeUndefined();
+  });
+});
+
+describe("会话（WebSocket）", () => {
+  it("没选主模型时给出提示", async () => {
+    const f = await make();
+    await f.ready();
+    const ws = await f.injectWS("/api/ws", { headers: h });
+    const got = collect(ws, (m) => m.type === "chat.event" && m.event.type === "error");
+    ws.send(JSON.stringify({ type: "chat.send", requestId: "r1", text: "你好" }));
+    const msgs = await got;
+    const last = msgs.at(-1);
+    expect(
+      last?.type === "chat.event" && last.event.type === "error" && last.event.message,
+    ).toMatch(/主模型/);
+    ws.terminate();
+  });
+
+  it("用假模型流式回复，消息存进库里，第二轮接着同一个会话", async () => {
+    const f = await make();
+    await f.inject({
+      method: "PUT",
+      url: "/api/models/slots",
+      headers: h,
+      payload: { main: { provider: FAUX_PROVIDER, model: "faux-echo" } },
+    });
+    await f.ready();
+    const ws = await f.injectWS("/api/ws", { headers: h });
+
+    const first = collect(ws, (m) => m.type === "chat.event" && m.event.type === "done");
+    ws.send(JSON.stringify({ type: "chat.send", requestId: "r1", text: "极限是什么" }));
+    const msgs = await first;
+    const session = msgs.find((m) => m.type === "chat.session");
+    const sessionId = session?.type === "chat.session" ? session.sessionId : "";
+    expect(sessionId).toBeTruthy();
+    const deltas = msgs.filter((m) => m.type === "chat.event" && m.event.type === "text");
+    expect(deltas.length).toBeGreaterThan(1);
+
+    const second = collect(ws, (m) => m.type === "chat.event" && m.event.type === "done");
+    ws.send(JSON.stringify({ type: "chat.send", requestId: "r2", sessionId, text: "再说一遍" }));
+    await second;
+
+    const history = (
+      await f.inject({ url: `/api/sessions/${sessionId}/messages`, headers: h })
+    ).json();
+    expect(history.map((m: { role: string }) => m.role)).toEqual([
+      "user",
+      "assistant",
+      "user",
+      "assistant",
+    ]);
+    expect(history[1].text).toContain("收到：「极限是什么」");
+    const sessions = (await f.inject({ url: "/api/sessions", headers: h })).json();
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0].title).toBe("极限是什么");
+    ws.terminate();
+  });
+});
+
+function collect(
+  ws: import("ws").WebSocket,
+  until: (m: ServerMessage) => boolean,
+): Promise<ServerMessage[]> {
+  return new Promise((resolve, reject) => {
+    const out: ServerMessage[] = [];
+    const timer = setTimeout(() => reject(new Error(`超时，收到：${JSON.stringify(out)}`)), 5000);
+    const onMsg = (raw: Buffer) => {
+      const m = JSON.parse(raw.toString()) as ServerMessage;
+      out.push(m);
+      if (until(m)) {
+        clearTimeout(timer);
+        ws.off("message", onMsg);
+        resolve(out);
+      }
+    };
+    ws.on("message", onMsg);
+  });
+}
