@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>夕星图标样板</title>
+<style>
+  :root {
+    --bg: #F5F4ED; --panel: #FFFFFF; --ink: #262624; --ink2: #5E5D59;
+    --line: rgba(38, 38, 36, .12); --signal: #B0522D;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.6 -apple-system, "PingFang SC", sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 40px 16px 64px; }
+  h1 { font-size: 22px; font-weight: 500; margin: 0 0 4px; }
+  p.lead { color: var(--ink2); margin: 0 0 24px; max-width: 46em; }
+  .picker { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 28px; }
+  .picker button {
+    font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 14px; cursor: pointer; transition: border-color 140ms, color 140ms;
+  }
+  .picker button:hover { border-color: rgba(38,38,36,.3); }
+  .picker button:active { transform: translateY(1px); transition-duration: 40ms; }
+  .picker button:focus-visible { outline: 2px solid var(--signal); outline-offset: 3px; }
+  .picker button[aria-pressed="true"] { border-color: var(--signal); color: var(--signal); }
+  .picker .old { color: var(--ink2); }
+  .hero { display: grid; grid-template-columns: 300px 1fr; gap: 40px; align-items: center; margin-bottom: 36px; }
+  .hero .big svg { width: 300px; height: 300px; display: block; }
+  .hero h2 { font-size: 18px; font-weight: 500; margin: 0 0 6px; }
+  .hero p { color: var(--ink2); margin: 0 0 10px; }
+  .hero .ref { font-size: 13px; }
+  .desks { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .desk { border-radius: 12px; padding: 24px; border: 1px solid var(--line); }
+  .desk.light { background: #E4E1D7; }
+  .desk.dark { background: #1B1B1A; color: #ECEAE3; }
+  .desk .label { font-size: 12px; opacity: .72; margin-bottom: 16px; }
+  .sizes { display: flex; align-items: flex-end; gap: 18px; flex-wrap: wrap; }
+  .sizes figure { margin: 0; text-align: center; font-size: 12px; opacity: .85; }
+  .sizes svg { display: block; margin: 0 auto 6px; }
+  .dock {
+    margin-top: 22px; display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 20px;
+    background: rgba(255,255,255,.5); border: 1px solid rgba(0,0,0,.08);
+  }
+  .desk.dark .dock { background: rgba(60,60,58,.7); border-color: rgba(255,255,255,.08); }
+  .dock svg { width: 64px; height: 64px; display: block; }
+  .all { margin-top: 36px; }
+  .all h3 { font-size: 14px; font-weight: 500; color: var(--ink2); margin: 0 0 12px; }
+  .all .row { display: flex; gap: 8px; flex-wrap: wrap; padding: 16px; border-radius: 12px; background: #E4E1D7; }
+  .all svg { width: 96px; height: 96px; }
+  @media (max-width: 760px) { .hero, .desks { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>夕星 · 应用图标（第二版）</h1>
+  <p class="lead">参考了 Timepage、Flighty、Bear、Craft 和 Apple 的图标规范：主体做大、敢伸出边缘；背景用同一个颜色的轻微深浅代替死平的纯色；两三个有填充的形状叠出层次，不用细线。颜色仍然只有夕照的炭黑、陶土橙和象牙白。</p>
+  <div class="picker" role="group" aria-label="候选">
+    <button data-k="d" aria-pressed="true">D 落日与星</button>
+    <button data-k="e">E 夕字</button>
+    <button data-k="f">F 天际</button>
+    <button data-k="a" class="old">上一版 A（对比）</button>
+  </div>
+  <section class="hero">
+    <div class="big" id="big"></div>
+    <div><h2 id="name"></h2><p id="desc"></p><p class="ref" id="ref"></p></div>
+  </section>
+  <section class="desks">
+    <div class="desk light"><div class="label">浅色桌面 · 实际尺寸</div><div class="sizes" id="s-light"></div><div class="dock" id="d-light"></div></div>
+    <div class="desk dark"><div class="label">深色桌面 · 实际尺寸</div><div class="sizes" id="s-dark"></div><div class="dock" id="d-dark"></div></div>
+  </section>
+  <section class="all"><h3>放在一起比</h3><div class="row" id="all"></div></section>
+</main>
+<script>
+// 1024 画布：macOS 15 及以前，图标自带圆角和投影；内容区 824（四周各留 100 给投影），圆角 ≈ 185
+let uid = 0;
+function shell(defs, inner) {
+  const k = `i${uid++}`;
+  return `<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg"><defs>
+    <clipPath id="${k}c"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    <filter id="${k}s" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity=".28"/></filter>
+    <linearGradient id="${k}rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".25"/></linearGradient>
+    ${defs(k)}</defs>
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="#000" filter="url(#${k}s)" opacity=".9"/>
+    <g clip-path="url(#${k}c)">${inner(k)}</g>
+    <rect x="101" y="101" width="822" height="822" rx="184" fill="none" stroke="url(#${k}rim)" stroke-width="2"/>
+  </svg>`;
+}
+const ICONS = {
+  d: {
+    name: "D 落日与星",
+    desc: "太阳刚落下一半，压在画面底部、伸出边缘；上方暗下来的天里亮起一颗象牙白的星。「黄昏里最先亮起的那颗」一眼就能读出来，缩到 16px 也是「一块橙 + 一个白点」。",
+    ref: "参考：Bear 的主体出血、Timepage 的炭黑 + 陶土橙。",
+    svg: () => shell(
+      (k) => `<linearGradient id="${k}sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1E1D1C"/><stop offset=".62" stop-color="#2E2724"/><stop offset="1" stop-color="#4A2E22"/></linearGradient>
+        <linearGradient id="${k}sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E38A68"/><stop offset="1" stop-color="#B0522D"/></linearGradient>
+        <radialGradient id="${k}star" cx=".38" cy=".34" r=".7"><stop offset="0" stop-color="#FFFDF7"/><stop offset="1" stop-color="#E9E3D2"/></radialGradient>`,
+      (k) => `<rect x="100" y="100" width="824" height="824" fill="url(#${k}sky)"/>
+        <circle cx="512" cy="930" r="300" fill="url(#${k}sun)"/>
+        <circle cx="636" cy="356" r="62" fill="url(#${k}star)"/>`),
+  },
+  e: {
+    name: "E 夕字",
+    desc: "一个几何化的「夕」：撇和横撇用象牙白粗笔画，里面那一点画成一颗圆的星——夕字里的那一点，就是那颗星。最有辨识度，也最「像一个品牌」。缺点：「夕」和日文片假名「タ」几乎同形。",
+    ref: "参考：Craft、Notion 这类单字标记；Apple 不建议放文字，但单个字形当图形用是常见做法。",
+    svg: () => shell(
+      (k) => `<linearGradient id="${k}bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C05E37"/><stop offset="1" stop-color="#9C4626"/></linearGradient>
+        <linearGradient id="${k}ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFBF2"/><stop offset="1" stop-color="#EFE8D8"/></linearGradient>`,
+      (k) => `<rect x="100" y="100" width="824" height="824" fill="url(#${k}bg)"/>
+        <g fill="none" stroke="url(#${k}ink)" stroke-width="78" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M452 236 L330 420"/>
+          <path d="M398 344 L700 344 C 660 560 520 720 300 800"/>
+        </g>
+        <circle cx="510" cy="532" r="60" fill="url(#${k}ink)"/>`),
+  },
+  f: {
+    name: "F 天际",
+    desc: "画面一分为二：上面是陶土橙的暮色，下面一大块炭黑的地，地平线是一道很缓的弧；象牙白的星悬在天上。最像 Timepage 那种两大色块的做法，色块感最强、最安静。",
+    ref: "参考：Timepage 的双色块和中间那道「缝」。",
+    svg: () => shell(
+      (k) => `<linearGradient id="${k}sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9E4727"/><stop offset="1" stop-color="#D9774F"/></linearGradient>
+        <linearGradient id="${k}ground" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2A2927"/><stop offset="1" stop-color="#1A1918"/></linearGradient>
+        <radialGradient id="${k}star" cx=".38" cy=".34" r=".7"><stop offset="0" stop-color="#FFFDF7"/><stop offset="1" stop-color="#EDE6D4"/></radialGradient>`,
+      (k) => `<rect x="100" y="100" width="824" height="824" fill="url(#${k}sky)"/>
+        <path d="M100 640 Q 512 560 924 640 L924 924 L100 924 Z" fill="url(#${k}ground)"/>
+        <circle cx="400" cy="380" r="70" fill="url(#${k}star)"/>`),
+  },
+  a: {
+    name: "上一版 A 地平线",
+    desc: "放在这里做对比：星太小、细线缩小后看不见、整块平涂没有材质感，像占位图。",
+    ref: "",
+    svg: () => shell(() => "", () => `<rect x="100" y="100" width="824" height="824" fill="#262624"/>
+      <rect x="100" y="664" width="824" height="260" fill="#1D1C1B"/><rect x="100" y="660" width="824" height="6" fill="#4A4844"/>
+      <circle cx="410" cy="430" r="78" fill="#DE8263"/>`),
+  },
+};
+const sized = (svg, s) => svg.replace("<svg ", `<svg width="${s}" height="${s}" `);
+function show(k) {
+  const it = ICONS[k];
+  document.getElementById("big").innerHTML = it.svg();
+  document.getElementById("name").textContent = it.name;
+  document.getElementById("desc").textContent = it.desc;
+  document.getElementById("ref").textContent = it.ref;
+  for (const t of ["light", "dark"]) {
+    document.getElementById(`s-${t}`).innerHTML = [128, 64, 32, 16].map((s) => `<figure>${sized(it.svg(), s)}${s}px</figure>`).join("");
+    document.getElementById(`d-${t}`).innerHTML = ["d", "e", "f"].map((x) => ICONS[x].svg()).join("");
+  }
+  for (const b of document.querySelectorAll(".picker button")) b.setAttribute("aria-pressed", String(b.dataset.k === k));
+}
+document.getElementById("all").innerHTML = ["d", "e", "f", "a"].map((x) => ICONS[x].svg()).join("");
+for (const b of document.querySelectorAll(".picker button")) b.addEventListener("click", () => show(b.dataset.k));
+show("d");
+</script>
+</body>
+</html>
