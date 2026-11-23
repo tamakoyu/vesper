@@ -2,6 +2,7 @@ import { migrate, openDatabase } from "@vesper/db";
 import { FAUX_PROVIDER, MemorySecretStore } from "@vesper/models";
 import { afterEach, describe, expect, it } from "vitest";
 import { type App, createApp } from "./app.ts";
+import { sessionTitle } from "./chat.ts";
 import type { ServerMessage } from "./hub.ts";
 
 const TOKEN = "t0ken";
@@ -209,3 +210,17 @@ function collect(
     ws.on("message", onMsg);
   });
 }
+
+describe("sessionTitle", () => {
+  it("短的原样保留，长的截断加省略号", () => {
+    expect(sessionTitle("极限是什么")).toBe("极限是什么");
+    expect(sessionTitle("一二三四五六七八九十一二三四五六七八九十一二三四五六")).toBe(
+      "一二三四五六七八九十一二三四五六七八九十一二三四…",
+    );
+  });
+  it("不在公式中间截断", () => {
+    expect(sessionTitle("什么是二重积分的极坐标换元 $dx\\,dy = r\\,dr\\,d\\theta$")).toBe(
+      "什么是二重积分的极坐标换元…",
+    );
+  });
+});

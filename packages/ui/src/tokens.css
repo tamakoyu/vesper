@@ -1,0 +1,400 @@
+/* 夕星设计令牌与基础样式。来源：docs/ui-sample.html（M0 定稿样板）。
+   用法：<html data-theme="guance" data-mode="light" data-accent="violet">，样式只引用这里的变量。 */
+/*    每套模板只定义：底色 bg、唯一的面 surface、字色三档、唯一强调色 signal。
+   细线、悬停底色、主按钮都从字色推出来，所以换模板时整体一致。
+   强调色 signal 只表示一件事：「现在该做的」（到期、当前阶段、进行中的节点）。 */
+:root {
+  --ease: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --t-fast: 120ms;
+  --t-in: 280ms;
+  --t-out: 200ms;
+  --num: "SF Pro Display", "Helvetica Neue", "PingFang SC", sans-serif;
+  --sans: "PingFang SC", -apple-system, "Helvetica Neue", "Microsoft YaHei", sans-serif;
+  --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+
+  --rule: color-mix(in srgb, var(--ink) 12%, transparent);
+  --rule2: color-mix(in srgb, var(--ink) 24%, transparent);
+  --rule3: color-mix(in srgb, var(--ink) 45%, transparent);
+  --hover: color-mix(in srgb, var(--ink) 4.5%, transparent);
+  --press: color-mix(in srgb, var(--ink) 2.5%, transparent);
+  --sel: color-mix(in srgb, var(--ink) 7%, transparent);
+  --pri-bg: var(--ink);
+  --pri-ink: var(--bg);
+  --pri-hover: color-mix(in srgb, var(--ink) 86%, var(--bg));
+  --pri-press: color-mix(in srgb, var(--ink) 78%, var(--bg));
+}
+[data-mode="light"] {
+  --ok: #2f7a4f;
+  --warn: #8a5d00;
+  --bad: #b23a44;
+  --pri-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(0, 0, 0, 0.22),
+    0 1px 2px rgba(0, 0, 0, 0.18);
+  --pri-shadow-press: inset 0 1px 2px rgba(0, 0, 0, 0.3);
+  --pop-shadow: 0 16px 40px -16px rgba(30, 25, 20, 0.22), 0 2px 6px -2px rgba(30, 25, 20, 0.08);
+  color-scheme: light;
+}
+[data-mode="dark"] {
+  --ok: #86c4a0;
+  --warn: #d6b46e;
+  --bad: #e8939a;
+  --pri-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.75), inset 0 -1px 0 rgba(0, 0, 0, 0.18),
+    0 1px 0 rgba(0, 0, 0, 0.5), 0 2px 6px -2px rgba(0, 0, 0, 0.6);
+  --pri-shadow-press: inset 0 1px 2px rgba(0, 0, 0, 0.28);
+  --pop-shadow: 0 30px 60px -30px rgba(0, 0, 0, 0.85);
+  color-scheme: dark;
+}
+
+/* 观测（默认）：和现在的拾星一致 */
+[data-theme="guance"][data-mode="light"] {
+  --bg: #f6f5f1;
+  --surface: #fdfcf9;
+  --ink: #1d1d1b;
+  --ink2: #54544f;
+  --ink3: #6d6c66;
+  --signal: #3d5d8a;
+}
+[data-theme="guance"][data-mode="dark"] {
+  --bg: #0d0e11;
+  --surface: #16171b;
+  --ink: #ecebe6;
+  --ink2: #a8a9ad;
+  --ink3: #818389;
+  --signal: #a9bfdf;
+}
+/* 夕照：偏 Claude 的暖色。浅色是象牙白纸 + 陶土橙，深色是暖炭灰 + 珊瑚橙；陶土橙压深一点，当字色时对比度也够 */
+[data-theme="xizhao"][data-mode="light"] {
+  --bg: #f5f4ed;
+  --surface: #faf9f5;
+  --ink: #141413;
+  --ink2: #3d3d3a;
+  --ink3: #6b6a64;
+  --signal: #b0522d;
+}
+[data-theme="xizhao"][data-mode="dark"] {
+  --bg: #262624;
+  --surface: #30302e;
+  --ink: #faf9f5;
+  --ink2: #c2c0b6;
+  --ink3: #9c9a92;
+  --signal: #de8263;
+}
+/* 纸本：像纸质笔记 */
+[data-theme="zhiben"][data-mode="light"] {
+  --bg: #f7f4ec;
+  --surface: #fdfbf6;
+  --ink: #1f2430;
+  --ink2: #4e5462;
+  --ink3: #676c78;
+  --signal: #2f4a7a;
+}
+[data-theme="zhiben"][data-mode="dark"] {
+  --bg: #11161f;
+  --surface: #192030;
+  --ink: #e6e8ee;
+  --ink2: #a6acb9;
+  --ink3: #868c99;
+  --signal: #9fb4dc;
+}
+/* 石墨：冷静、偏工具感 */
+[data-theme="shimo"][data-mode="light"] {
+  --bg: #eef0f1;
+  --surface: #f8f9fa;
+  --ink: #1b1e20;
+  --ink2: #4b5155;
+  --ink3: #62686d;
+  --signal: #2a7269;
+}
+[data-theme="shimo"][data-mode="dark"] {
+  --bg: #111314;
+  --surface: #1a1d1f;
+  --ink: #e4e7e8;
+  --ink2: #a2a8ab;
+  --ink3: #81878b;
+  --signal: #72c2b5;
+}
+/* 夜航：深夜刷题。强调色不再用琥珀，三个候选 */
+[data-theme="yehang"][data-mode="light"] {
+  --bg: #f0f0f2;
+  --surface: #f9f9fb;
+  --ink: #1c1c22;
+  --ink2: #4d4d57;
+  --ink3: #65656f;
+}
+[data-theme="yehang"][data-mode="dark"] {
+  --bg: #08090c;
+  --surface: #121319;
+  --ink: #e8e8ec;
+  --ink2: #a3a4ad;
+  --ink3: #80818b;
+}
+[data-theme="yehang"][data-mode="light"][data-accent="violet"] {
+  --signal: #5f56a0;
+}
+[data-theme="yehang"][data-mode="dark"][data-accent="violet"] {
+  --signal: #aea6dc;
+}
+[data-theme="yehang"][data-mode="light"][data-accent="slate"] {
+  --signal: #466574;
+}
+[data-theme="yehang"][data-mode="dark"][data-accent="slate"] {
+  --signal: #98b3bf;
+}
+[data-theme="yehang"][data-accent="none"] {
+  --signal: var(--ink);
+}
+
+/* ───────────────────────── 基础 ───────────────────────── */
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+/* 整页不滚动：控制条 + 应用占满窗口，只有内容区自己滚，左侧导航始终不动 */
+body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: 14px / 1.6 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  transition:
+    background var(--t-in) var(--ease),
+    color var(--t-in) var(--ease);
+}
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 3px;
+}
+.n {
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+}
+.muted {
+  color: var(--ink2);
+}
+.faint {
+  color: var(--ink3);
+}
+.sig {
+  color: var(--signal);
+}
+/* 强调色设为「无色」时，靠虚下划线区分状态 */
+[data-accent="none"][data-theme="yehang"] .sig {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+::selection {
+  background: color-mix(in srgb, var(--signal) 28%, transparent);
+}
+#root {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* ───────────────────────── 按钮 ───────────────────────── */
+.btn {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  user-select: none;
+  white-space: nowrap;
+  position: relative;
+  border: 1px solid transparent;
+  background: transparent;
+  transition:
+    background var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease),
+    box-shadow 140ms var(--ease),
+    transform 140ms var(--ease);
+}
+.btn:active {
+  transform: translateY(1px);
+  transition-duration: 40ms;
+}
+.pri {
+  background: var(--pri-bg);
+  color: var(--pri-ink);
+  border: 0;
+  box-shadow: var(--pri-shadow);
+}
+.pri:hover {
+  background: var(--pri-hover);
+}
+.pri:active {
+  background: var(--pri-press);
+  box-shadow: var(--pri-shadow-press);
+}
+.sec {
+  border-color: var(--rule2);
+  color: var(--ink);
+}
+.sec:hover {
+  border-color: var(--rule3);
+  background: var(--hover);
+}
+.sec:active {
+  background: var(--press);
+}
+.txt {
+  color: var(--ink2);
+  padding: 0 8px;
+}
+.txt:hover {
+  color: var(--ink);
+}
+.txt.sig {
+  color: var(--signal);
+}
+.txt.sig:hover {
+  color: color-mix(in srgb, var(--signal) 70%, var(--ink));
+}
+.sm {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+.btn[disabled] {
+  color: var(--ink3);
+  border: 1px dashed var(--rule);
+  background: transparent;
+  box-shadow: none;
+  pointer-events: none;
+}
+.dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+/* ───────────────────────── 表单 ───────────────────────── */
+.seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+.seg button {
+  font-size: 12px;
+  color: var(--ink2);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  padding: 3px 10px;
+  cursor: pointer;
+  min-height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+.seg button:hover {
+  color: var(--ink);
+}
+.seg button[aria-pressed="true"] {
+  background: var(--sel);
+  color: var(--ink);
+}
+.input,
+.select {
+  height: 34px;
+  border: 1px solid var(--rule2);
+  border-radius: 8px;
+  background: transparent;
+  padding: 0 10px;
+  font-size: 13px;
+  min-width: 0;
+  transition: border-color var(--t-fast) var(--ease);
+}
+.input::placeholder {
+  color: var(--ink3);
+}
+.input:hover,
+.select:hover {
+  border-color: var(--rule3);
+}
+.input:focus-visible,
+.select:focus-visible {
+  outline: none;
+  border-color: var(--ink2);
+}
+.select {
+  appearance: none;
+  padding-right: 28px;
+  cursor: pointer;
+  background:
+    linear-gradient(45deg, transparent 50%, var(--ink2) 50%) right 14px center / 5px 5px no-repeat,
+    linear-gradient(-45deg, transparent 50%, var(--ink2) 50%) right 9px center / 5px 5px no-repeat;
+}
+.select option {
+  background: var(--surface);
+  color: var(--ink);
+}
+.tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--rule);
+}
+.tabs button {
+  border: 0;
+  background: none;
+  padding: 6px 10px 8px;
+  font-size: 13px;
+  color: var(--ink3);
+  cursor: pointer;
+  position: relative;
+  transition: color var(--t-fast) var(--ease);
+}
+.tabs button:hover {
+  color: var(--ink);
+}
+.tabs button[aria-selected="true"] {
+  color: var(--ink);
+}
+.tabs button[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -1px;
+  height: 1.5px;
+  background: var(--ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

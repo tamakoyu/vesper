@@ -8,3 +8,7 @@ allowBuilds:
   electron: true
   protobufjs: false
   "@google/genai": false
+
+minimumReleaseAgeExclude:
+  - '@tanstack/query-core@5.108.3'
+  - '@tanstack/react-query@5.108.3'

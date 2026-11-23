@@ -18,6 +18,16 @@ export interface ChatMessage {
   createdAt: number;
 }
 
+/** 用第一句话当会话标题：最多 24 个字，不留半截公式。M3 改成让模型起标题。 */
+export function sessionTitle(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (flat.length <= 24) return flat;
+  let cut = flat.slice(0, 24);
+  const dollars = (cut.match(/\$/g) ?? []).length;
+  if (dollars % 2 === 1) cut = cut.slice(0, cut.lastIndexOf("$"));
+  return `${cut.trimEnd()}…`;
+}
+
 const textOf = (parts: MessagePart[]) =>
   parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("");
 
@@ -111,7 +121,7 @@ export class ChatService {
       sessionId = newId();
       await this.db.insert(sessions).values({
         id: sessionId,
-        title: text.slice(0, 24),
+        title: sessionTitle(text),
         createdAt: now,
         updatedAt: now,
       });
