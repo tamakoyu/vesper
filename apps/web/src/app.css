@@ -367,7 +367,7 @@ a {
   color: var(--ink3);
   margin-top: 1px;
 }
-/* 阶段条：一条线上的五个刻度，当前阶段用强调色；讲题岔在右边 */
+/* 阶段条：一条线上的几个刻度（按会话类型变，见 phaseTrack），当前阶段用强调色；学习中途讲题岔在右边 */
 .phases {
   display: flex;
   margin: 12px 0 0;
@@ -426,6 +426,18 @@ a {
 }
 .phases .alt.cur::after {
   display: none;
+}
+.phases .alt.done::after {
+  display: none;
+}
+/* 阶段条第一次出现、或者多出一格（中途进了讲题）时淡入，不跳 */
+.phases li {
+  animation: phase-in var(--t-enter) var(--e-enter) both;
+}
+@keyframes phase-in {
+  from {
+    opacity: 0;
+  }
 }
 /* 没有阶段条时（只读存档）用一条细线和消息流分开 */
 .chead:not(:has(.phases)) {

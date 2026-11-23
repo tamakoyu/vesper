@@ -330,6 +330,34 @@ export function visitedPhases(items: Item[]): Set<Phase> {
   return new Set(items.flatMap((x) => (x.k === "phase" ? [x.phase] : [])));
 }
 
+/**
+ * 阶段条显示哪几格：按会话类型变，看这次会话第一次进的是哪个阶段。
+ *
+ * - 还没进任何阶段（刚开的会话、随便问问）：不显示。
+ * - 讲题型（从「讲题」开始，学生一上来发卷子）：讲题 → 之后走过的主线阶段 → 结算。
+ * - 学习型：从第一次进的主线阶段起往后排（直接要练题就是「练习 → 结算」，说从零学就没有「测底」），
+ *   之前回头补过的阶段也放进来；中途发卷子讲题，「讲题」岔在右边（alt）。
+ */
+export function phaseTrack(
+  items: Item[],
+  phase: Phase | null,
+): { steps: Phase[]; alt: boolean } | null {
+  const order = items.flatMap((x) => (x.k === "phase" ? [x.phase] : []));
+  const first = order[0] ?? phase;
+  if (!first) return null;
+  const seen = new Set<Phase>(order);
+  if (phase) seen.add(phase);
+  if (first === "review") {
+    const later = MAIN_PHASES.filter((p) => p !== "settle" && seen.has(p));
+    return { steps: ["review", ...later, "settle"], alt: false };
+  }
+  const start = MAIN_PHASES.indexOf(first);
+  return {
+    steps: MAIN_PHASES.filter((p, i) => i >= start || seen.has(p)),
+    alt: seen.has("review"),
+  };
+}
+
 /* ───────── 判分的文字 ───────── */
 
 export const RESULT_TEXT: Record<

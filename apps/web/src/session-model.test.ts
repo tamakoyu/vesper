@@ -5,6 +5,8 @@ import {
   type Item,
   lastContentAt,
   lastSeq,
+  type Phase,
+  phaseTrack,
   type SessionView,
   startLive,
   type WidgetView,
@@ -276,5 +278,47 @@ describe("applyEvent", () => {
     const l = startLive("r", "s1", 3);
     expect(applyEvent(l, { type: "done", usage: { input: 1, output: 1 } }, null).done).toBe(true);
     expect(applyEvent(l, { type: "error", message: "坏了" }, null).error).toBe("坏了");
+  });
+});
+
+describe("phaseTrack：阶段条按会话类型变", () => {
+  const ph = (...ps: Phase[]): Item[] =>
+    ps.map((phase, i) => ({ k: "phase", key: `p${i}`, mid: `m${i}`, phase, reason: "" }));
+
+  it("还没进阶段：不显示", () => {
+    expect(phaseTrack([], null)).toBeNull();
+  });
+  it("从测底开始：完整五格，没讲题", () => {
+    expect(phaseTrack(ph("diagnose"), "diagnose")).toEqual({
+      steps: ["diagnose", "plan", "teach", "practice", "settle"],
+      alt: false,
+    });
+  });
+  it("直接要练题：练习 → 结算", () => {
+    expect(phaseTrack(ph("practice"), "practice")?.steps).toEqual(["practice", "settle"]);
+  });
+  it("从练习开始又回头讲：讲解也放进来，按主线顺序", () => {
+    expect(phaseTrack(ph("practice", "teach"), "teach")?.steps).toEqual([
+      "teach",
+      "practice",
+      "settle",
+    ]);
+  });
+  it("学习中途发卷子：讲题岔在右边", () => {
+    expect(phaseTrack(ph("teach", "review"), "review")).toEqual({
+      steps: ["teach", "practice", "settle"],
+      alt: true,
+    });
+  });
+  it("一上来发卷子：讲题 → 结算；之后练了就插在中间", () => {
+    expect(phaseTrack(ph("review"), "review")).toEqual({ steps: ["review", "settle"], alt: false });
+    expect(phaseTrack(ph("review", "practice"), "practice")?.steps).toEqual([
+      "review",
+      "practice",
+      "settle",
+    ]);
+  });
+  it("流式回复里刚进的阶段（还没进时间线）也算", () => {
+    expect(phaseTrack([], "review")?.steps).toEqual(["review", "settle"]);
   });
 });

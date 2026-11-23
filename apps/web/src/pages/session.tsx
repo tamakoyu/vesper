@@ -11,7 +11,7 @@ import { type FileRef, type ImageRef, uploadImage, uploadTextFile } from "../ima
 import { prefersReduced, Tabs, toast } from "../motion.tsx";
 import { useStoredFlag } from "../prefs.ts";
 import { useModels, useSessions } from "../queries.ts";
-import { lastContentAt, MAIN_PHASES, PHASE_NAMES, visitedPhases } from "../session-model.ts";
+import { lastContentAt, PHASE_NAMES, phaseTrack, visitedPhases } from "../session-model.ts";
 import { AskPopup, BranchPane, type BranchTarget } from "./branches.tsx";
 import { PlanGraph } from "./plan-graph.tsx";
 import {
@@ -176,7 +176,8 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const empty = !id && !live;
   const notFound = !!id && !!conv.loadError;
   const showPhases = !!id || !!live;
-  const curMain = phase ? MAIN_PHASES.indexOf(phase) : -1;
+  const track = useMemo(() => phaseTrack(conv.items, phase), [conv.items, phase]);
+  const curStep = phase && track ? track.steps.indexOf(phase) : -1;
 
   return (
     <div className={`sess${id ? "" : " no-side"}${sideOff ? " side-off" : ""}`}>
@@ -262,11 +263,11 @@ export function SessionPage({ id }: { id?: string | undefined }) {
               </>
             )}
           </div>
-          {showPhases && !readOnly && (
+          {showPhases && !readOnly && track && (
             <ol className="phases" aria-label="会话阶段">
-              {MAIN_PHASES.map((p, i) => {
+              {track.steps.map((p, i) => {
                 const cur = p === phase;
-                const done = !cur && (visited.has(p) || (curMain >= 0 && i < curMain));
+                const done = !cur && (visited.has(p) || (curStep >= 0 && i < curStep));
                 return (
                   <li
                     key={p}
@@ -277,12 +278,14 @@ export function SessionPage({ id }: { id?: string | undefined }) {
                   </li>
                 );
               })}
-              <li
-                className={`alt${phase === "review" ? " cur" : ""}`}
-                aria-current={phase === "review" ? "step" : undefined}
-              >
-                讲题{phase === "review" ? " · 进行中" : ""}
-              </li>
+              {track.alt && (
+                <li
+                  className={`alt${phase === "review" ? " cur" : " done"}`}
+                  aria-current={phase === "review" ? "step" : undefined}
+                >
+                  讲题{phase === "review" ? " · 进行中" : ""}
+                </li>
+              )}
             </ol>
           )}
         </header>
