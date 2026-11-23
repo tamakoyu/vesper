@@ -5,6 +5,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  type ErrorComponentProps,
   RouterProvider,
   useParams,
 } from "@tanstack/react-router";
@@ -22,7 +23,21 @@ applyAppearance(cachedAppearance());
 // macOS 桌面窗口用了隐藏标题栏，左上角要给红绿灯留位置（见 app.css）
 if (window.vesper) document.documentElement.dataset.platform = window.vesper.platform;
 
-const root = createRootRoute({ component: Shell });
+const root = createRootRoute({ component: Shell, errorComponent: PageError });
+
+/** 页面出错时的兜底：说清楚出了什么错，给一个重新加载（默认的是英文 Something went wrong!） */
+function PageError({ error }: ErrorComponentProps) {
+  return (
+    <div className="stub" role="alert">
+      <h2>这一页出错了</h2>
+      <p>{(error as Error)?.message || String(error)}</p>
+      <p className="faint">数据没有受影响。重新加载试试；还是不行就把这段报错发给开发者。</p>
+      <button className="btn sec sm" type="button" onClick={() => location.reload()}>
+        重新加载
+      </button>
+    </div>
+  );
+}
 
 function SessionRoute() {
   const { id } = useParams({ from: "/session/{-$id}" });

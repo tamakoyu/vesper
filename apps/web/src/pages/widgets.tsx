@@ -154,7 +154,10 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
         {answered ? (
           <>
             {st.result && <Verdict result={st.result} plain />}
-            <span>{st.result === "correct" ? "已记一条作答" : "已记一条作答 · 已进错题本"}</span>
+            {/* 从 LearnHarness 导入的题没挂作答记录，不说「已记」 */}
+            {w.eventId && (
+              <span>{st.result === "correct" ? "已记一条作答" : "已记一条作答 · 已进错题本"}</span>
+            )}
           </>
         ) : w.status === "expired" ? (
           <span>这道题没有作答</span>
@@ -1060,9 +1063,10 @@ function Confirm({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAc
     <div className="ctl-b">
       <InlineRich className="q" text={w.payload.stem} />
       <fieldset className={`chips${answered || !open ? " answered" : ""}`} aria-label="选项">
-        {opts.map((t) => (
+        {opts.map((t, i) => (
           <button
-            key={t}
+            // biome-ignore lint/suspicious/noArrayIndexKey: 选项文字可能重复（旧数据里还有空的），带上位置
+            key={`${i}:${t}`}
             type="button"
             className="chip"
             aria-pressed={(answered ? chosen : sending) === t}

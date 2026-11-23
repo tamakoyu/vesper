@@ -2,7 +2,7 @@
  * 会话的消息流（主线和支线共用）：AI 回复、学生气泡、阶段切换、工具调用、控件、并入的支线结论。
  */
 import { Link } from "@tanstack/react-router";
-import { type RefObject, useLayoutEffect, useRef } from "react";
+import { Component, type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
 import type { Conversation } from "../conversation.ts";
 import { imagesFrom } from "../images.ts";
 import { Thumbs } from "../lightbox.tsx";
@@ -43,14 +43,15 @@ export function Thread({ conv, extras = {} }: { conv: Conversation; extras?: Thr
   const { live, busy, phase } = conv;
   const waiting = busy && (live?.items.at(-1)?.k !== "ai" || live.thinking);
   const body = (it: Item, streaming: boolean) => (
-    <ItemBody
-      key={it.key}
-      it={it}
-      streaming={streaming}
-      widget={it.k === "widget" ? conv.widgets.get(it.widgetId) : undefined}
-      act={conv.act}
-      extras={extras}
-    />
+    <ItemGuard key={it.key}>
+      <ItemBody
+        it={it}
+        streaming={streaming}
+        widget={it.k === "widget" ? conv.widgets.get(it.widgetId) : undefined}
+        act={conv.act}
+        extras={extras}
+      />
+    </ItemGuard>
   );
   return (
     <>
@@ -85,6 +86,28 @@ export function Thread({ conv, extras = {} }: { conv: Conversation; extras?: Thr
       )}
     </>
   );
+}
+
+/**
+ * 一条消息显示出错（多半是旧数据格式不对）时只坏这一条：显示一行说明，整个会话页照常能用。
+ */
+class ItemGuard extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  componentDidCatch(error: Error) {
+    console.error("会话里有一条显示不了：", error);
+  }
+  render() {
+    if (this.state.error)
+      return (
+        <p className="item-broken" role="note">
+          这一条显示不了（{this.state.error.message}）
+        </p>
+      );
+    return this.props.children;
+  }
 }
 
 function ItemBody({

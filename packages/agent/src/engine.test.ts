@@ -26,6 +26,7 @@ import { SessionEngine } from "./engine.ts";
 import { saveImage } from "./files.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import { PROMPTS } from "./prompts.gen.ts";
+import { loadPlan } from "./tools.ts";
 import type { SessionEvent, WidgetView } from "./types.ts";
 
 let d: Database;
@@ -698,6 +699,33 @@ describe("学习会话引擎（假模型）", () => {
     await engine.confirmSettle(w2.id, ["基本会"]);
     expect(one("SELECT count(*) AS n FROM settlements WHERE session_id = ?", sid).n).toBe(1);
     expect(one("SELECT by FROM settlements WHERE session_id = ?", sid).by).toBe("ai");
+  });
+  it("从 LearnHarness 导入的计划图：节点 id 是「会话 id:短 id」，读出来也是短 id，连线对得上", async () => {
+    await setup();
+    const sid = "chat_x";
+    const at = new Date();
+    d.sqlite
+      .prepare("INSERT INTO sessions (id, title, updated_at) VALUES (?, ?, ?)")
+      .run(sid, "导入的", at.getTime());
+    d.sqlite
+      .prepare(
+        "INSERT INTO plans (id, session_id, title, active, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)",
+      )
+      .run(`${sid}:plan`, sid, "计划", at.getTime(), at.getTime());
+    for (const [i, n] of ["impdef", "split"].entries())
+      d.sqlite
+        .prepare(
+          "INSERT INTO plan_nodes (id, plan_id, label, status, ord) VALUES (?, ?, ?, 'done', ?)",
+        )
+        .run(`${sid}:${n}`, `${sid}:plan`, n, i);
+    d.sqlite
+      .prepare("INSERT INTO plan_edges (plan_id, from_id, to_id) VALUES (?, ?, ?)")
+      .run(`${sid}:plan`, `${sid}:impdef`, `${sid}:split`);
+    const plan = await loadPlan(d, sid);
+    expect(plan?.nodes.map((n) => [n.id, n.after])).toEqual([
+      ["impdef", []],
+      ["split", ["impdef"]],
+    ]);
   });
 });
 

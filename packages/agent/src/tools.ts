@@ -1049,7 +1049,9 @@ export async function loadPlan(database: Database, sessionId: string): Promise<P
     .where(and(eq(plans.sessionId, sessionId), eq(plans.active, true)))
     .get();
   if (!plan) return null;
-  const strip = (id: string) => id.slice(plan.id.length + 1);
+  // 节点 id 是「计划 id:短 id」；从 LearnHarness 导入的是「会话 id:短 id」，取最后一段
+  const strip = (id: string) =>
+    id.startsWith(`${plan.id}:`) ? id.slice(plan.id.length + 1) : id.slice(id.lastIndexOf(":") + 1);
   const nodes = await database.db
     .select()
     .from(planNodes)

@@ -88,7 +88,8 @@ export function RichText({
   streaming = false,
   className,
 }: {
-  text: string;
+  /** 旧数据里可能没有：当空字符串 */
+  text: string | undefined;
   streaming?: boolean;
   className?: string;
 }) {
@@ -97,19 +98,26 @@ export function RichText({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    paint(el, text, streaming, born.current);
+    paint(el, text ?? "", streaming, born.current);
     if (streaming) appendCaret(el);
   }, [text, streaming]);
   return <div ref={ref} className={className ? `rich ${className}` : "rich"} />;
 }
 
 /** 一行里的短文字（题干、选项、判分说明）：只渲染公式和行内格式，不分段。 */
-export function InlineRich({ text, className }: { text: string; className?: string }) {
+export function InlineRich({
+  text,
+  className,
+}: {
+  /** 旧数据里可能没有：当空字符串 */
+  text: string | undefined;
+  className?: string;
+}) {
   const ref = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    paint(el, text, false, []);
+    paint(el, text ?? "", false, []);
     // 只有一段时去掉 <p>，免得撑出段落间距
     const only = el.firstElementChild;
     if (el.childElementCount === 1 && only?.tagName === "P") only.replaceWith(...only.childNodes);

@@ -20,16 +20,90 @@ import type { WidgetKind, WidgetPayload, WidgetState, WidgetView } from "./types
 
 type WidgetRow = typeof widgets.$inferSelect;
 
-export const toView = (r: WidgetRow): WidgetView => ({
-  id: r.id,
-  kind: r.kind as WidgetKind,
-  messageId: r.messageId,
-  questionId: r.questionId,
-  payload: r.payload as WidgetPayload,
-  state: (r.state as WidgetState | null) ?? null,
-  status: r.status,
-  eventId: r.eventId,
-});
+export const toView = (r: WidgetRow): WidgetView => {
+  const legacy = fromLearnHarness(r);
+  return {
+    id: r.id,
+    kind: legacy?.kind ?? (r.kind as WidgetKind),
+    messageId: r.messageId,
+    questionId: r.questionId,
+    payload: legacy?.payload ?? (r.payload as WidgetPayload),
+    state: legacy ? legacy.state : ((r.state as WidgetState | null) ?? null),
+    status: legacy?.status ?? r.status,
+    eventId: r.eventId,
+  };
+};
+
+type LhOption = { index?: number; label?: string; value?: string };
+type LhAnswer = { index?: number; label?: string; value?: string };
+const LETTERS = "ABCDEFGHIJKLMNOP";
+const asObj = (v: unknown): Record<string, unknown> =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+
+/**
+ * 从 LearnHarness 导入的控件存的是插件的格式：题干在 question，选项是 { label, value }，
+ * 作答在 state.output（一段 JSON）和 state.details 里；插件显示时打乱过选项顺序，以 details 里的为准。
+ * 读出来时换成现在的格式，界面和模型看到的都一样。认不出的返回 null（不是旧格式）。
+ */
+export function fromLearnHarness(r: {
+  kind: string;
+  payload: unknown;
+  state: unknown;
+  status: WidgetView["status"];
+}): Pick<WidgetView, "kind" | "payload" | "state" | "status"> | null {
+  const p = asObj(r.payload);
+  if (typeof p.stem === "string") return null;
+  if (r.kind !== "choice" && r.kind !== "confirm") return null;
+  const st = asObj(r.state);
+  const det = asObj(st.details);
+  let out: Record<string, unknown> = {};
+  try {
+    out = asObj(typeof st.output === "string" ? JSON.parse(st.output) : st.output);
+  } catch {
+    // 作答记录坏了（当时工具调用出错留下的报错文字）：只显示题目
+  }
+  const stem = String(p.question ?? det.questionText ?? "");
+  const shown: LhOption[] = Array.isArray(det.options)
+    ? (det.options as LhOption[])
+    : Array.isArray(p.options)
+      ? (p.options as LhOption[]).map((o, i) => ({ ...o, index: i + 1 }))
+      : [];
+  const keyOf = (index: number | undefined) => LETTERS[(index ?? 0) - 1] ?? "?";
+  const options = shown.map((o) => ({
+    key: keyOf(o.index),
+    text: String(o.label ?? o.value ?? ""),
+  }));
+  const answers = (Array.isArray(out.answers) ? out.answers : (det.answers ?? [])) as LhAnswer[];
+  // 作答里记的是显示的第几项；找不到就按选项文字对
+  const picked = (Array.isArray(answers) ? answers : []).map((a) => {
+    const hit = a.index ? shown.find((o) => o.index === a.index) : undefined;
+    return hit ?? shown.find((o) => o.label === a.label);
+  });
+  const payload: WidgetPayload = { stem, ...(options.length ? { options } : {}) };
+  if (r.kind === "confirm") {
+    const label = (answers as LhAnswer[])[0]?.label;
+    return {
+      kind: "confirm",
+      payload,
+      state: label ? { choice: [label] } : null,
+      status: label ? "answered" : r.status,
+    };
+  }
+  const kind: WidgetKind = p.multiSelect ? "multi" : "choice";
+  if (!picked.length || picked.some((x) => !x))
+    return { kind, payload, state: null, status: r.status };
+  const choice = (picked as LhOption[]).map((o) => keyOf(o.index));
+  const correctIdx = Array.isArray(det.correctIndices) ? (det.correctIndices as number[]) : null;
+  const correct = correctIdx ? correctIdx.map((i) => keyOf(i)) : out.correct === true ? choice : [];
+  const result: AnswerResult | undefined =
+    out.correct === true ? "correct" : out.correct === false ? "wrong" : undefined;
+  return {
+    kind,
+    payload,
+    state: { choice, correct, ...(result ? { result } : {}) },
+    status: "answered",
+  };
+}
 
 export async function createWidget(
   database: Database,

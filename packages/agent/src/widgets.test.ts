@@ -1,0 +1,112 @@
+/** 从 LearnHarness 导入的控件（插件的格式）读出来时换成现在的格式。样例的结构照真实导入的数据。 */
+import { describe, expect, it } from "vitest";
+import { fromLearnHarness } from "./widgets.ts";
+
+const quiz = (output: unknown, details: Record<string, unknown> = {}) => ({
+  output: typeof output === "string" ? output : JSON.stringify(output),
+  details: { kind: "quiz", ...details },
+});
+
+describe("LearnHarness 导入的控件", () => {
+  it("选择题：按插件当时显示的顺序排选项，作答和正确答案都对上", () => {
+    const v = fromLearnHarness({
+      kind: "choice",
+      status: "expired",
+      payload: {
+        type: "check",
+        question: "$\\int_0^{+\\infty}\\sin x\\,dx$ 的敛散性？",
+        options: [
+          { label: "发散", value: "div" },
+          { label: "收敛于 1", value: "one" },
+        ],
+      },
+      state: quiz(
+        {
+          kind: "quiz",
+          answers: [{ index: 1, label: "收敛于 1" }],
+          correct: false,
+          confidence: 80,
+        },
+        {
+          options: [
+            { index: 1, label: "收敛于 1" },
+            { index: 2, label: "发散" },
+          ],
+          correctIndices: [2],
+        },
+      ),
+    });
+    expect(v).toEqual({
+      kind: "choice",
+      payload: {
+        stem: "$\\int_0^{+\\infty}\\sin x\\,dx$ 的敛散性？",
+        options: [
+          { key: "A", text: "收敛于 1" },
+          { key: "B", text: "发散" },
+        ],
+      },
+      state: { choice: ["A"], correct: ["B"], result: "wrong" },
+      status: "answered",
+    });
+  });
+
+  it("没有显示顺序时按原来的选项顺序，按文字对上作答；多选题", () => {
+    const v = fromLearnHarness({
+      kind: "choice",
+      status: "expired",
+      payload: {
+        question: "哪两个收敛？",
+        multiSelect: true,
+        options: [{ label: "甲" }, { label: "乙" }, { label: "丙" }],
+      },
+      state: quiz({ kind: "quiz", answers: [{ label: "甲" }, { label: "丙" }], correct: true }),
+    });
+    expect(v?.kind).toBe("multi");
+    expect(v?.state).toEqual({ choice: ["A", "C"], correct: ["A", "C"], result: "correct" });
+  });
+
+  it("点了「不会」、作答记录坏了：只显示题目，保持过期", () => {
+    const dontKnow = fromLearnHarness({
+      kind: "choice",
+      status: "expired",
+      payload: { question: "题", options: [{ label: "甲" }] },
+      state: quiz({ kind: "quiz", dontKnow: true }),
+    });
+    expect(dontKnow).toMatchObject({ state: null, status: "expired", payload: { stem: "题" } });
+    const broken = fromLearnHarness({
+      kind: "confirm",
+      status: "expired",
+      payload: {},
+      state: { output: 'Invalid arguments for tool "ask_user_question": …' },
+    });
+    expect(broken).toEqual({
+      kind: "confirm",
+      payload: { stem: "" },
+      state: null,
+      status: "expired",
+    });
+  });
+
+  it("确认问题：选的那一项", () => {
+    const v = fromLearnHarness({
+      kind: "confirm",
+      status: "expired",
+      payload: { question: "想学到什么程度？", options: [{ label: "讲透原理", value: "p" }] },
+      state: {
+        output: JSON.stringify({ kind: "ask", answers: [{ index: 1, label: "讲透原理" }] }),
+      },
+    });
+    expect(v).toEqual({
+      kind: "confirm",
+      payload: { stem: "想学到什么程度？", options: [{ key: "A", text: "讲透原理" }] },
+      state: { choice: ["讲透原理"] },
+      status: "answered",
+    });
+  });
+
+  it("现在格式的控件原样不动", () => {
+    expect(
+      fromLearnHarness({ kind: "choice", status: "open", payload: { stem: "题" }, state: null }),
+    ).toBeNull();
+  });
+});
