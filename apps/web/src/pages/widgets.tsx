@@ -58,6 +58,7 @@ const KIND_NAME: Record<WidgetView["kind"], string> = {
   grading: "批改表",
   settle: "结算",
   note: "整理到笔记",
+  scope: "测底范围",
 };
 
 export function Widget({ w, act }: { w: WidgetView; act: WidgetActions }) {
