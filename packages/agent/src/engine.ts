@@ -38,6 +38,7 @@ import {
   writeNotes,
 } from "./notes.ts";
 import { buildSystemPrompt } from "./prompt.ts";
+import { withScopeAuto } from "./scope.ts";
 import { checkResults, leafCatalog, previewSettlement, saveSettlement } from "./settle.ts";
 import { buildTools, loadPlan } from "./tools.ts";
 import type {
@@ -130,7 +131,14 @@ export interface SessionView {
 const outputText = (o: ToolResult["output"]) => (typeof o === "string" ? o : JSON.stringify(o));
 
 /** 支线追问里不给的工具：支线不推进主线的阶段和计划 */
-const MAIN_ONLY = new Set(["set_phase", "plan_init", "plan_update", "settle"]);
+const MAIN_ONLY = new Set([
+  "set_phase",
+  "plan_init",
+  "plan_update",
+  "settle",
+  "show_scope",
+  "scope_mark",
+]);
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 /** 一条消息里给人看的文字（回复、学生的话、作答说明、并入的支线结论） */
@@ -681,7 +689,11 @@ export class SessionEngine {
         phase: r.phase,
         createdAt: r.createdAt.getTime(),
       })),
-      widgets: await listWidgets(this.deps.database, sessionId),
+      widgets: withScopeAuto(
+        this.deps.database,
+        sessionId,
+        await listWidgets(this.deps.database, sessionId),
+      ),
       plan: await loadPlan(this.deps.database, sessionId),
     };
   }

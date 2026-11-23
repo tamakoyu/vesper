@@ -423,6 +423,7 @@ export const widgets = sqliteTable(
         "grading",
         "settle",
         "note",
+        "scope",
       ],
     }).notNull(),
     questionId: text("question_id").references(() => questions.id),

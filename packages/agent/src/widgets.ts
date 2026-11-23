@@ -297,7 +297,7 @@ export async function answerWidget(
     };
   }
 
-  if (w.kind === "confirm") {
+  if (w.kind === "confirm" || w.kind === "scope") {
     const pick = answer.choice?.[0] ?? answer.text ?? "";
     if (!pick.trim()) throw new Error("还没选");
     const widget = await saveState(
@@ -306,7 +306,13 @@ export async function answerWidget(
       { choice: [pick] },
       { status: "answered", at: now },
     );
-    return { widget, note: `【作答】确认问题「${w.payload.stem}」：${pick}` };
+    return {
+      widget,
+      note:
+        w.kind === "scope"
+          ? `【作答】测底范围「${w.payload.title ?? ""}」：${pick}`
+          : `【作答】确认问题「${w.payload.stem}」：${pick}`,
+    };
   }
 
   const { q, difficulty } = await questionInfo(database, w.questionId as string);
@@ -325,10 +331,12 @@ export async function answerWidget(
       score: result === "correct" ? q.score : q.score ? 0 : null,
       maxScore: q.score,
     });
+    // 选择题可以附一段思路（题目下面的「写思路」框），讲评时看得出是蒙的还是哪一步想岔了
+    const thinking = (answer.text ?? "").trim().slice(0, 4000);
     const widget = await saveState(
       database,
       w,
-      { choice: pick, result, correct: key },
+      { choice: pick, result, correct: key, ...(thinking ? { text: thinking } : {}) },
       { status: "answered", eventId, at: now },
     );
     // 选项原文也带上：只给字母时模型讲评容易对错选项（真模型试讲时出现过）
@@ -342,7 +350,7 @@ export async function answerWidget(
         .join("、");
     return {
       widget,
-      note: `【作答】${w.kind === "multi" ? "多选题" : "选择题"}：选了 ${spell(pick)}，正确答案 ${spell(key)}，${result === "correct" ? "答对" : "答错"}（服务端已判分并记录${result === "correct" ? "" : "，已进错题本"}）。`,
+      note: `【作答】${w.kind === "multi" ? "多选题" : "选择题"}：选了 ${spell(pick)}，正确答案 ${spell(key)}，${result === "correct" ? "答对" : "答错"}（服务端已判分并记录${result === "correct" ? "" : "，已进错题本"}）。${thinking ? `\n他写的思路：\n${thinking}` : "他没写思路。"}`,
     };
   }
 

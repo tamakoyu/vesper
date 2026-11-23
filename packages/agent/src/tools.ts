@@ -21,6 +21,7 @@ import {
 } from "@vesper/db";
 import { and, asc, eq } from "drizzle-orm";
 import { checkVault, readNote, searchNotes } from "./notes.ts";
+import { buildScopeTools, pointStats, statText, toolDegree, toolsOfLeaf } from "./scope.ts";
 import { lastMessageAt, leafCatalog, levelsOf, previewSettlement, resolveLeaf } from "./settle.ts";
 import {
   type GradingRow,
@@ -740,7 +741,7 @@ export function buildTools(): ToolDef[] {
     {
       name: "exam_focus",
       description:
-        "看考研怎么考这个考点：分值、真题题数、全部细知识点（id、近年真题考到几次、学生做过几题对几题）。测底和查漏用它确定范围、找没测过的细知识点；出题时把细知识点 id 填进 pointIds。不给考点时列出这个科目「分值高、还能拿的分多」最该先学的考点。",
+        "看考研怎么考这个考点：分值、真题题数、全部细知识点（id、近年真题考到几次、通用度、学生做过几题对几题），以及做这个考点的题要用到的别的知识点（公式、前置方法）。通用度 = 和几个别的考点同题出现过，高的是到处要用的工具（如等价无穷小、变限积分求导）。测底和查漏用它确定范围；出题时把细知识点 id 填进 pointIds。不给考点时列出这个科目「分值高、还能拿的分多」最该先学的考点。",
       parameters: {
         type: "object",
         properties: {
@@ -761,28 +762,30 @@ export function buildTools(): ToolDef[] {
           const v = get(leaf.id);
           const freq = engine.pointFreq();
           // 学生在每个细知识点上的作答（按题目归到的细知识点算），用来看哪些还没测到
-          const mine = new Map(
-            (
-              ctx.database.sqlite
-                .prepare(
-                  `SELECT qp.point_id AS id, count(*) AS n, sum(e.result = 'correct') AS ok
-                     FROM answer_events e JOIN question_points qp ON qp.question_id = e.question_id
-                    WHERE qp.relation = 'tested' AND qp.point_id LIKE ? GROUP BY qp.point_id`,
-                )
-                .all(`${leaf.id}#%`) as { id: string; n: number; ok: number }[]
-            ).map((r) => [r.id, r]),
-          );
-          const pts = (POINTS_BY_LEAF.get(leaf.id) ?? [])
-            .map((p) => {
-              const m = mine.get(p.id);
-              return {
-                细知识点: p.name,
-                id: p.id,
-                近年真题考到: freq.get(p.id) ?? 0,
-                学生做过: m ? `${m.n} 题，对 ${m.ok}` : "没测过",
-              };
-            })
+          const own = POINTS_BY_LEAF.get(leaf.id) ?? [];
+          const tools = toolsOfLeaf(ctx.database, leaf.id);
+          const stats = pointStats(ctx.database, [
+            ...own.map((p) => p.id),
+            ...tools.map((t) => t.id),
+          ]);
+          const degree = toolDegree(ctx.database, leaf.subject);
+          const pts = own
+            .map((p) => ({
+              细知识点: p.name,
+              id: p.id,
+              近年真题考到: freq.get(p.id) ?? 0,
+              通用度: degree.get(p.id) ?? 0,
+              学生做过: statText(stats.get(p.id)),
+            }))
             .sort((x, y) => y.近年真题考到 - x.近年真题考到);
+          // 做这个考点的题要用到的别的知识点（公式、前置方法）：本身可能不常单独考，但做不出来就卡住
+          const uses = tools.map((t) => ({
+            细知识点: t.id.split("#").pop(),
+            id: t.id,
+            考点: t.id.split("#")[0]?.split("/").pop(),
+            一起出现的题数: t.n,
+            学生做过: statText(stats.get(t.id)),
+          }));
           return {
             output: {
               考点: `${leaf.chapter} · ${leaf.name}`,
@@ -790,6 +793,7 @@ export function buildTools(): ToolDef[] {
               分值: v ? round1(v.points) : null,
               真题题数: v?.realCount ?? null,
               细知识点: pts,
+              要用到的别的知识点: uses,
             },
           };
         }
@@ -1274,6 +1278,13 @@ export function buildTools(): ToolDef[] {
         const nodes = (a.nodes ?? []).filter((n) => n && str(n.id) && str(n.label));
         if (!nodes.length) return { output: "至少一个节点", isError: true };
         const ids = new Set(nodes.map((n) => n.id));
+        // 一条前置都没给，计划图就只是一排散点（真模型试讲时出现过）：退回去重画
+        if (nodes.length >= 3 && !nodes.some((n) => (n.after ?? []).some((f) => ids.has(f))))
+          return {
+            output:
+              "每个节点（第一个除外）都要用 after 写前置节点 id。并列的节点挂在同一个前置下面，画成有分叉的图，最后几支汇到「真题综合」。重新调用 plan_init。",
+            isError: true,
+          };
         const at = new Date(ctx.now());
         const planId = newId(ctx.now());
         await ctx.database.db
@@ -1308,11 +1319,6 @@ export function buildTools(): ToolDef[] {
               doneAt: null,
             })
             .run();
-        // 一条前置都没给时，按讲的顺序连成一条线（真模型试讲时常常不给，计划图就没有连线）
-        const noEdges = !nodes.some((n) => (n.after ?? []).some((f) => ids.has(f)));
-        if (noEdges)
-          for (let i = 1; i < nodes.length; i++)
-            (nodes[i] as { after?: string[] }).after = [(nodes[i - 1] as { id: string }).id];
         for (const n of nodes)
           for (const f of n.after ?? [])
             if (ids.has(f))
@@ -1379,6 +1385,7 @@ export function buildTools(): ToolDef[] {
         return { output: "已更新" };
       },
     },
+    ...buildScopeTools(),
   ];
   return tools as ToolDef[];
 }

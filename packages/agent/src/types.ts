@@ -21,7 +21,8 @@ export type WidgetKind =
   | "confirm"
   | "grading"
   | "settle"
-  | "note";
+  | "note"
+  | "scope";
 
 /** 「整理到笔记」的一篇草稿 */
 export interface NoteDraft {
@@ -104,6 +105,8 @@ export interface WidgetPayload {
   options?: { key: string; text: string }[];
   /** 「真题 · 2024 数学一 第 3 题」「AI 出题」这类来源说明 */
   source?: string;
+  /** 测底范围的主题 */
+  title?: string;
   difficulty?: number;
   /** 批改表：每道题一行 */
   rows?: GradingRow[];
@@ -111,7 +114,21 @@ export interface WidgetPayload {
   settle?: { items: SettleItem[]; coversUpTo: number };
   /** 笔记草稿 */
   notes?: NoteDraft[];
+  /** 测底范围（思维导图）：按考点分组的细知识点；tool 是别的考点里、这里做题要用到的工具知识点 */
+  scope?: ScopeGroup[];
 }
+
+/** 测底范围里的一个考点和它下面要看的细知识点 */
+export interface ScopeGroup {
+  leaf: string;
+  name: string;
+  /** 是这次主题本身的考点，还是做题要用到的别的考点（工具、前置） */
+  role: "core" | "tool";
+  points: { id: string; name: string; why?: string }[];
+}
+
+/** 测底过程中每个细知识点的结论：会 / 不会 / 做对了更难的题推断会 / 这次不测 */
+export type ScopeMark = "known" | "weak" | "inferred" | "skip";
 
 export interface WidgetState {
   /** 学生选的选项（选择 / 多选）或确认问题选的那一项 */
@@ -139,6 +156,8 @@ export interface WidgetState {
     preview: SettlePreview;
     settledAt?: number;
   };
+  /** 测底范围：模型标的结论（scope_mark）；作答记录推出来的结论在读会话时另外算 */
+  scope?: { marks: Record<string, ScopeMark>; auto?: Record<string, "ok" | "bad"> };
   /** 笔记草稿：放弃了 / 写进去的结果 */
   note?: {
     discarded?: boolean;
