@@ -50,3 +50,13 @@ export type ChatEvent =
   | { type: "thinking"; delta: string }
   | { type: "done"; usage: { input: number; output: number } }
   | { type: "error"; message: string };
+
+/** 「测试连接」的结果 */
+export interface ConnectionTest {
+  ok: boolean;
+  /** 用哪个模型测的 */
+  model?: string;
+  /** 用时（毫秒） */
+  ms?: number;
+  error?: string;
+}

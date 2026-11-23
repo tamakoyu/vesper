@@ -13,13 +13,42 @@ import {
   type MutableModels,
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { SecretCredentialStore } from "./credentials.ts";
 import type { SecretStore } from "./secrets.ts";
-import type { ChatEvent, CompatibleProviderConfig, ModelRef, ProviderInfo } from "./types.ts";
+import type {
+  ChatEvent,
+  CompatibleProviderConfig,
+  ConnectionTest,
+  ModelRef,
+  ProviderInfo,
+} from "./types.ts";
 
 export const FAUX_PROVIDER = "faux";
+const DEVICE_ID_KEY = "device.id";
+
+// pi-ai 默认按「相对自己文件的路径」动态加载 OAuth 登录模块，桌面版用 esbuild 打成一个包以后那个路径就不存在了，
+// ChatGPT 登录会报找不到模块。这里改成静态注册（pi-ai 给单文件程序留的入口），打包工具能把登录代码一起带上。
+registerBunOAuthFlows();
+
+/** 测试连接时，各提供商优先用哪个模型（便宜、所有账号都能用的那个） */
+const TEST_MODEL: Record<string, string> = { openai: "gpt-5.4-mini" };
+
+/** 把常见的接口错误翻成能照着做的话 */
+export function explainError(message: string): string {
+  if (/401|unauthori[sz]ed|invalid.*(api.?key|token)|incorrect api key/i.test(message))
+    return `Key 不对或已失效（${message}）`;
+  if (/402|insufficient|balance|quota|billing/i.test(message))
+    return `账户余额或额度不够（${message}）`;
+  if (/429|rate.?limit|too many/i.test(message)) return `请求太频繁，稍后再试（${message}）`;
+  if (/404|not.?found|does not exist|model/i.test(message) && /model/i.test(message))
+    return `这个账号用不了这个模型（${message}）`;
+  if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|fetch failed|network|timeout|aborted/i.test(message))
+    return `连不上接口，检查网络或接口地址（${message}）`;
+  return message;
+}
 
 export interface ModelServiceOptions {
   secrets: SecretStore;
@@ -86,7 +115,12 @@ export class ModelService {
               : undefined;
       return {
         id: p.id,
-        name: p.id === "openai" ? "OpenAI / ChatGPT" : (p.name ?? p.id),
+        name:
+          p.id === "openai"
+            ? "OpenAI / ChatGPT"
+            : p.id === FAUX_PROVIDER
+              ? "假模型"
+              : (p.name ?? p.id),
         methods,
         ...(configured ? { configured } : {}),
         custom: p.id.startsWith("custom-"),
@@ -115,11 +149,65 @@ export class ModelService {
    * 浏览器登录完会回调本机端口，也可能要求用户手动粘贴回调地址（prompt 的 manual_code）。
    */
   async loginChatGPT(interaction: AuthInteraction) {
-    await this.models.login("openai", "oauth", interaction);
+    // OpenAI 要一个「这台电脑上这份安装」的固定 ID；第一次登录时生成，以后一直用同一个
+    let deviceId = await this.opts.secrets.get(DEVICE_ID_KEY);
+    if (!deviceId) {
+      deviceId = crypto.randomUUID();
+      await this.opts.secrets.set(DEVICE_ID_KEY, deviceId);
+    }
+    const id = deviceId;
+    await this.models.login("openai", "oauth", interaction, {
+      getDeviceId: () => id,
+      agentName: "Vesper",
+    });
   }
 
   getModel(ref: ModelRef): Model<string> | undefined {
     return this.models.getModel(ref.provider, ref.model);
+  }
+
+  /**
+   * 测试连接：用一个很短的请求问一句，看能不能拿到回复。
+   * prefer 是槽位里正在用的模型，优先测它；没有就用这个提供商默认的便宜模型。
+   */
+  async testConnection(providerId: string, prefer?: string): Promise<ConnectionTest> {
+    const list = this.models.getModels(providerId);
+    const pick =
+      list.find((m) => m.id === prefer) ??
+      list.find((m) => m.id === TEST_MODEL[providerId]) ??
+      list[0];
+    if (!pick) return { ok: false, error: "这个提供商没有可用的模型" };
+    if (providerId === FAUX_PROVIDER) this.queueFauxReply({ messages: [] });
+    const started = Date.now();
+    try {
+      const reply = await this.models.complete(
+        pick,
+        {
+          systemPrompt: "只回复两个字：收到",
+          messages: [{ role: "user", content: "测试连接", timestamp: started }],
+        },
+        { signal: AbortSignal.timeout(30_000), maxTokens: 32 },
+      );
+      const ms = Date.now() - started;
+      if (reply.stopReason === "error" || reply.stopReason === "aborted") {
+        return {
+          ok: false,
+          model: pick.id,
+          ms,
+          error: explainError(
+            reply.errorMessage ?? (reply.stopReason === "aborted" ? "超时" : "未知错误"),
+          ),
+        };
+      }
+      return { ok: true, model: pick.id, ms };
+    } catch (err) {
+      return {
+        ok: false,
+        model: pick.id,
+        ms: Date.now() - started,
+        error: explainError((err as Error).message),
+      };
+    }
   }
 
   /**
@@ -142,7 +230,7 @@ export class ModelService {
       if (ev.type === "text_delta") yield { type: "text", delta: ev.delta };
       else if (ev.type === "thinking_delta") yield { type: "thinking", delta: ev.delta };
       else if (ev.type === "error") {
-        yield { type: "error", message: ev.error.errorMessage ?? "模型返回了错误" };
+        yield { type: "error", message: explainError(ev.error.errorMessage ?? "模型返回了错误") };
         return;
       }
     }
@@ -152,7 +240,9 @@ export class ModelService {
       yield {
         type: "error",
         message:
-          final.errorMessage ?? (final.stopReason === "aborted" ? "已停止" : "模型返回了错误"),
+          final.stopReason === "aborted"
+            ? "已停止"
+            : explainError(final.errorMessage ?? "模型返回了错误"),
       };
       return;
     }

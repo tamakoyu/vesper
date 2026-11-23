@@ -107,6 +107,22 @@ describe("模型设置", () => {
     expect(ok.json()).toEqual({ main: { provider: FAUX_PROVIDER, model: "faux-echo" } });
   });
 
+  it("测试连接：假模型成功，没配置的失败", async () => {
+    const f = await make();
+    const ok = await f.inject({
+      method: "POST",
+      url: `/api/models/providers/${FAUX_PROVIDER}/test`,
+      headers: h,
+    });
+    expect(ok.json()).toMatchObject({ ok: true, model: "faux-echo" });
+    const bad = await f.inject({
+      method: "POST",
+      url: "/api/models/providers/deepseek/test",
+      headers: h,
+    });
+    expect(bad.json().ok).toBe(false);
+  });
+
   it("加和删自定义接口，删的时候清掉指向它的槽位", async () => {
     const f = await make();
     const add = await f.inject({

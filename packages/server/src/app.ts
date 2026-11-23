@@ -113,6 +113,13 @@ export async function createApp(opts: AppOptions): Promise<App> {
     },
   );
 
+  // 测试连接：优先测槽位里正在用的这个提供商的模型
+  app.post<{ Params: { id: string } }>("/api/models/providers/:id/test", async (req) => {
+    const slots = await settings.get<SlotConfig>("models.slots", {});
+    const prefer = SLOTS.map((s) => slots[s.id]).find((r) => r?.provider === req.params.id)?.model;
+    return models.testConnection(req.params.id, prefer);
+  });
+
   app.delete<{ Params: { id: string } }>("/api/models/providers/:id/credential", async (req) => {
     await models.logout(req.params.id);
     hub.broadcast({ type: "models.changed" });

@@ -2,7 +2,7 @@ import type { Context } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vitest";
 import { SecretCredentialStore } from "./credentials.ts";
 import { MemorySecretStore } from "./secrets.ts";
-import { FAUX_PROVIDER, ModelService } from "./service.ts";
+import { explainError, FAUX_PROVIDER, ModelService } from "./service.ts";
 import type { ChatEvent } from "./types.ts";
 
 const ctx = (text: string): Context => ({
@@ -111,4 +111,60 @@ describe("ModelService", () => {
     for await (const ev of svc.stream({ provider: "nope", model: "x" }, ctx("hi"))) events.push(ev);
     expect(events).toEqual([{ type: "error", message: "找不到模型 nope / x" }]);
   });
+});
+
+describe("测试连接", () => {
+  it("假模型连得上，报出用的模型和用时", async () => {
+    const svc = new ModelService({ secrets: new MemorySecretStore(), withFaux: true });
+    const r = await svc.testConnection(FAUX_PROVIDER);
+    expect(r.ok).toBe(true);
+    expect(r.model).toBe("faux-echo");
+    expect(r.ms).toBeGreaterThanOrEqual(0);
+  });
+
+  it("没填 Key 时给出失败结果，不抛异常", async () => {
+    const svc = new ModelService({ secrets: new MemorySecretStore() });
+    const r = await svc.testConnection("deepseek");
+    expect(r.ok).toBe(false);
+    expect(r.error).toBeTruthy();
+  });
+
+  it("OpenAI 默认用便宜模型测，槽位里有模型时优先测它", async () => {
+    const svc = new ModelService({ secrets: new MemorySecretStore() });
+    expect((await svc.testConnection("openai")).model).toBe("gpt-5.4-mini");
+    expect((await svc.testConnection("openai", "gpt-5.5")).model).toBe("gpt-5.5");
+  });
+
+  it("常见错误翻成能照着做的话", () => {
+    expect(explainError("401 Unauthorized")).toMatch(/^Key 不对/);
+    expect(explainError("Insufficient Balance")).toMatch(/^账户余额/);
+    expect(explainError("fetch failed")).toMatch(/^连不上接口/);
+    expect(explainError("奇怪的错误")).toBe("奇怪的错误");
+  });
+});
+
+describe("ChatGPT 登录模块", () => {
+  it("登录流程能加载出来（打包后也能，因为是静态注册的）", async () => {
+    const svc = new ModelService({ secrets: new MemorySecretStore() });
+    const abort = new AbortController();
+    let url = "";
+    const done = svc
+      .loginChatGPT({
+        signal: abort.signal,
+        notify: (e) => {
+          if (e.type === "auth_url") {
+            url = e.url;
+            abort.abort();
+          }
+        },
+        prompt: (p) =>
+          new Promise((_, reject) =>
+            p.signal?.addEventListener("abort", () => reject(new Error("aborted"))),
+          ),
+      })
+      .catch((e: Error) => e.message);
+    const msg = await done;
+    expect(msg).not.toMatch(/Cannot find module/);
+    expect(url).toMatch(/^https:\/\/auth\.openai\.com\//);
+  }, 15_000);
 });

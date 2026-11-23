@@ -123,6 +123,48 @@ a {
   color: var(--ink3);
   margin-right: auto;
 }
+/* 新会话：会话区顶部整行宽的按钮，好点；右边标出快捷键 */
+.new-sess {
+  width: 100%;
+  height: 34px;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 0 10px;
+  margin: 0 0 8px;
+  flex: none;
+  font-size: 13.5px;
+}
+.new-sess .plus {
+  position: relative;
+  width: 11px;
+  height: 11px;
+  flex: none;
+}
+.new-sess .plus::before,
+.new-sess .plus::after {
+  content: "";
+  position: absolute;
+  background: currentColor;
+  border-radius: 1px;
+}
+.new-sess .plus::before {
+  left: 0;
+  right: 0;
+  top: 5px;
+  height: 1.5px;
+}
+.new-sess .plus::after {
+  top: 0;
+  bottom: 0;
+  left: 5px;
+  width: 1.5px;
+}
+.new-sess kbd {
+  margin-left: auto;
+  font: 11.5px var(--num);
+  color: var(--ink3);
+  letter-spacing: 0.02em;
+}
 .nsess .search {
   width: 100%;
   height: 30px;
@@ -530,23 +572,42 @@ a {
   flex: 1;
   min-width: 220px;
 }
-.login-box {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+.test {
+  grid-column: 1 / -1;
   font-size: 12.5px;
-  max-width: 460px;
+  line-height: 1.6;
+}
+.test.ok {
+  color: var(--ok);
+}
+.test.bad {
+  color: var(--bad);
+}
+.login-box {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: 10px 12px;
+  border: 1px solid var(--rule2);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.login-box p {
+  margin: 0;
+  color: var(--ink2);
 }
 .login-box form {
-  display: flex;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 8px;
   align-items: center;
-  flex-wrap: wrap;
+  width: 100%;
 }
-.login-box .input {
-  min-width: 240px;
+.login-box form .faint {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  color: var(--ink3);
 }
 .add-compat {
   margin-top: 10px;

@@ -1,6 +1,6 @@
 import { type Appearance, THEMES } from "@vesper/core";
-import type { ProviderInfo, SlotId } from "@vesper/models";
-import { useEffect, useState } from "react";
+import type { ConnectionTest, ProviderInfo, SlotId } from "@vesper/models";
+import { useEffect, useRef, useState } from "react";
 import { api, socket } from "../api.ts";
 import {
   addCompatible,
@@ -199,11 +199,27 @@ function status(p: ProviderInfo) {
   return "未配置";
 }
 
+type TestState = { running: true } | (ConnectionTest & { running?: false }) | undefined;
+
 function ProviderRow({ p }: { p: ProviderInfo }) {
   const [keyOpen, setKeyOpen] = useState(false);
   const [key, setKey] = useState("");
   const [err, setErr] = useState("");
+  const [test, setTest] = useState<TestState>();
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["models"] });
+  const runTest = async () => {
+    setTest({ running: true });
+    try {
+      setTest(await api<ConnectionTest>(`/api/models/providers/${p.id}/test`, { method: "POST" }));
+    } catch (e) {
+      setTest({ ok: false, error: (e as Error).message });
+    }
+  };
+  // 登录成功或保存 Key 之后自动测一次，马上知道能不能用
+  const login = useChatGPTLogin(() => {
+    refresh();
+    runTest();
+  }, p.methods.includes("chatgpt"));
 
   const submitKey = async () => {
     setErr("");
@@ -212,10 +228,13 @@ function ProviderRow({ p }: { p: ProviderInfo }) {
       setKey("");
       setKeyOpen(false);
       refresh();
+      runTest();
     } catch (e) {
       setErr((e as Error).message);
     }
   };
+
+  const loggingIn = login.s.step === "waiting";
 
   return (
     <div className="row prow">
@@ -227,8 +246,22 @@ function ProviderRow({ p }: { p: ProviderInfo }) {
         </div>
       </div>
       <div className="acts">
-        {p.id !== "faux" && !p.configured && p.methods.includes("chatgpt") && <ChatGPTLogin />}
-        {p.id !== "faux" && p.methods.includes("api_key") && !keyOpen && (
+        {p.configured && (
+          <button
+            className="btn sec sm"
+            type="button"
+            onClick={runTest}
+            disabled={test?.running === true}
+          >
+            {test?.running ? "测试中…" : "测试连接"}
+          </button>
+        )}
+        {p.id !== "faux" && !p.configured && p.methods.includes("chatgpt") && !loggingIn && (
+          <button className="btn sec sm" type="button" onClick={login.start}>
+            用 ChatGPT 登录
+          </button>
+        )}
+        {p.id !== "faux" && p.methods.includes("api_key") && !keyOpen && !loggingIn && (
           <button
             className={`btn ${p.configured ? "txt" : "sec"} sm`}
             type="button"
@@ -243,6 +276,7 @@ function ProviderRow({ p }: { p: ProviderInfo }) {
             type="button"
             onClick={async () => {
               await removeCredential(p.id);
+              setTest(undefined);
               refresh();
             }}
           >
@@ -263,6 +297,58 @@ function ProviderRow({ p }: { p: ProviderInfo }) {
           </button>
         )}
       </div>
+
+      {test && !test.running && (
+        <div className={`test ${test.ok ? "ok" : "bad"}`} role="status">
+          {test.ok
+            ? `✓ 连接正常 · ${test.model} · ${((test.ms ?? 0) / 1000).toFixed(1)} 秒`
+            : `✗ 连不上${test.model ? `（${test.model}）` : ""}：${test.error}`}
+        </div>
+      )}
+
+      {login.s.step === "error" && <div className="test bad">✗ {login.s.message}</div>}
+
+      {loggingIn && login.s.step === "waiting" && (
+        <div className="login-box">
+          <p>
+            已在浏览器里打开 ChatGPT 登录页，登录完会自动回到这里。
+            {login.s.url && (
+              <>
+                {" "}
+                <a className="link" href={login.s.url} target="_blank" rel="noreferrer">
+                  没打开？点这里
+                </a>
+              </>
+            )}
+          </p>
+          {login.s.needCode && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                login.submit();
+              }}
+            >
+              <span className="faint">
+                浏览器最后停在 127.0.0.1 开头的页面、没有自动跳回？把地址栏里的完整网址贴到这里：
+              </span>
+              <input
+                className="input"
+                value={login.code}
+                onChange={(e) => login.setCode(e.target.value)}
+                placeholder="http://127.0.0.1:1455/auth/callback?code=…"
+                aria-label="回调网址"
+              />
+              <button className="btn sec sm" type="submit" disabled={!login.code.trim()}>
+                提交
+              </button>
+            </form>
+          )}
+          <button className="btn txt sm" type="button" onClick={login.cancel}>
+            取消登录
+          </button>
+        </div>
+      )}
+
       {keyOpen && (
         <form
           className="keyform"
@@ -295,102 +381,56 @@ function ProviderRow({ p }: { p: ProviderInfo }) {
 
 type LoginState =
   | { step: "idle" }
-  | { step: "waiting"; url?: string; message?: string }
-  | { step: "code"; message: string }
+  | { step: "waiting"; url?: string; needCode?: boolean }
   | { step: "error"; message: string };
 
-function ChatGPTLogin() {
+/** ChatGPT 登录的进度：服务端通过 WebSocket 推 login.event 过来 */
+function useChatGPTLogin(onDone: () => void, enabled: boolean) {
   const [s, setS] = useState<LoginState>({ step: "idle" });
   const [code, setCode] = useState("");
+  const doneRef = useRef(onDone);
+  doneRef.current = onDone;
 
   useEffect(
     () =>
       socket.on((m) => {
-        if (m.type !== "login.event") return;
+        if (m.type !== "login.event" || !enabled) return;
         const e = m.event;
-        if (e.type === "auth_url")
-          setS((x) => ({
-            step: "waiting",
-            url: e.url,
-            ...(x.step === "waiting" && x.message ? { message: x.message } : {}),
-          }));
-        else if (e.type === "progress")
-          setS((x) => ({
-            ...(x.step === "waiting" ? x : {}),
-            step: "waiting",
-            message: e.message,
-          }));
-        else if (e.type === "need_code") setS({ step: "code", message: e.message });
-        else if (e.type === "done") setS({ step: "idle" });
-        else if (e.type === "error") setS({ step: "error", message: e.message });
+        setS((x) => {
+          const cur = x.step === "waiting" ? x : { step: "waiting" as const };
+          if (e.type === "auth_url") return { ...cur, url: e.url };
+          if (e.type === "need_code") return { ...cur, needCode: true };
+          if (e.type === "progress") return cur;
+          if (e.type === "done") return { step: "idle" };
+          if (e.type === "error")
+            return e.message === "已取消登录"
+              ? { step: "idle" }
+              : { step: "error", message: e.message };
+          return x;
+        });
+        if (e.type === "done") doneRef.current();
       }),
-    [],
+    [enabled],
   );
 
-  const start = async () => {
-    setS({ step: "waiting" });
-    try {
-      await api("/api/models/chatgpt/login", { method: "POST" });
-    } catch (e) {
-      setS({ step: "error", message: (e as Error).message });
-    }
+  return {
+    s,
+    code,
+    setCode,
+    start: async () => {
+      setS({ step: "waiting" });
+      try {
+        await api("/api/models/chatgpt/login", { method: "POST" });
+      } catch (e) {
+        setS({ step: "error", message: (e as Error).message });
+      }
+    },
+    submit: async () => {
+      await api("/api/models/chatgpt/code", { method: "POST", body: { code } });
+      setCode("");
+    },
+    cancel: () => api("/api/models/chatgpt/cancel", { method: "POST" }),
   };
-
-  if (s.step === "idle" || s.step === "error")
-    return (
-      <>
-        {s.step === "error" && <span className="err">{s.message}</span>}
-        <button className="btn sec sm" type="button" onClick={start}>
-          用 ChatGPT 登录
-        </button>
-      </>
-    );
-
-  return (
-    <div className="login-box">
-      {s.step === "waiting" && (
-        <span className="faint">
-          已在浏览器里打开登录页，登录完会自动回到这里。
-          {s.url && (
-            <>
-              {" "}
-              <a className="link" href={s.url} target="_blank" rel="noreferrer">
-                没打开？点这里
-              </a>
-            </>
-          )}
-        </span>
-      )}
-      {s.step === "code" && (
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            await api("/api/models/chatgpt/code", { method: "POST", body: { code } });
-            setCode("");
-            setS({ step: "waiting" });
-          }}
-        >
-          <span className="faint">如果浏览器没有自动跳回，把地址栏里的完整网址粘贴到这里：</span>
-          <input
-            className="input"
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            aria-label="回调网址"
-          />
-          <button className="btn sec sm" type="submit" disabled={!code.trim()}>
-            提交
-          </button>
-        </form>
-      )}
-      <button
-        className="btn txt sm"
-        type="button"
-        onClick={() => api("/api/models/chatgpt/cancel", { method: "POST" })}
-      >
-        取消
-      </button>
-    </div>
-  );
 }
 
 function AddCompatible({ presets }: { presets: readonly { name: string; baseUrl: string }[] }) {

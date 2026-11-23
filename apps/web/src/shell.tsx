@@ -45,6 +45,21 @@ export function Shell() {
   const navigate = useNavigate();
   const { data: sessions = [] } = useSessions();
   const [q, setQ] = useState("");
+  const mac =
+    (window.vesper?.platform ?? navigator.platform).toLowerCase().startsWith("darwin") ||
+    /mac/i.test(navigator.platform);
+  const newSession = () => navigate({ to: "/session/{-$id}", params: {} });
+  // ⌘N / Ctrl+N 开新会话（浏览器里 ⌘N 会被浏览器自己拦走，桌面版里有效）
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        navigate({ to: "/session/{-$id}", params: {} });
+      }
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [navigate]);
   const groups = useMemo(
     () => groupSessions(q ? sessions.filter((s) => s.title.includes(q)) : sessions),
     [sessions, q],
@@ -73,14 +88,12 @@ export function Shell() {
         <section className="nsess" aria-label="学习会话">
           <div className="nsess-h">
             <span>学习会话</span>
-            <button
-              className="btn txt sm"
-              type="button"
-              onClick={() => navigate({ to: "/session/{-$id}", params: {} })}
-            >
-              新会话
-            </button>
           </div>
+          <button className="btn sec new-sess" type="button" onClick={newSession}>
+            <span className="plus" aria-hidden="true" />
+            新会话
+            <kbd>{mac ? "⌘N" : "Ctrl N"}</kbd>
+          </button>
           <input
             className="input search"
             placeholder="搜索会话"
