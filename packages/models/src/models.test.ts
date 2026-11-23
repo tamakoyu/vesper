@@ -143,6 +143,31 @@ describe("测试连接", () => {
   });
 });
 
+describe("ChatGPT 订阅能用的模型", () => {
+  it("用 ChatGPT 登录时只列 Codex 目录里的模型，API Key 时列全部", async () => {
+    const secrets = new MemorySecretStore();
+    const svc = new ModelService({ secrets });
+    const all =
+      (await svc.listProviders()).find((p) => p.id === "openai")?.models.map((m) => m.id) ?? [];
+    expect(all).toContain("gpt-5.4-mini");
+
+    // 模拟已经用 ChatGPT 登录（不发请求，只看列表）
+    await new SecretCredentialStore(secrets).modify("openai", async () => ({
+      type: "oauth",
+      access: "a",
+      refresh: "r",
+      expires: Date.now() + 3_600_000,
+    }));
+    const sub = (await svc.listProviders()).find((p) => p.id === "openai");
+    const ids = sub?.models.map((m) => m.id) ?? [];
+    expect(sub?.configured).toBe("chatgpt");
+    expect(ids).not.toContain("gpt-5.4-mini");
+    expect(ids).toContain("gpt-5.6-luna");
+    expect(await svc.isUsable({ provider: "openai", model: "gpt-5.4-mini" })).toBe(false);
+    expect(await svc.isUsable({ provider: "openai", model: "gpt-5.6-luna" })).toBe(true);
+  });
+});
+
 describe("ChatGPT 登录模块", () => {
   it("登录流程能加载出来（打包后也能，因为是静态注册的）", async () => {
     const svc = new ModelService({ secrets: new MemorySecretStore() });

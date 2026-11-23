@@ -89,7 +89,7 @@ export function Shell() {
           <div className="nsess-h">
             <span>学习会话</span>
           </div>
-          <button className="btn sec new-sess" type="button" onClick={newSession}>
+          <button className="new-sess" type="button" onClick={newSession}>
             <span className="plus" aria-hidden="true" />
             新会话
             <kbd>{mac ? "⌘N" : "Ctrl N"}</kbd>

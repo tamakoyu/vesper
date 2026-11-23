@@ -16,6 +16,7 @@ import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completio
 import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
+import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
 import { SecretCredentialStore } from "./credentials.ts";
 import type { SecretStore } from "./secrets.ts";
 import type {
@@ -33,8 +34,19 @@ const DEVICE_ID_KEY = "device.id";
 // ChatGPT 登录会报找不到模块。这里改成静态注册（pi-ai 给单文件程序留的入口），打包工具能把登录代码一起带上。
 registerBunOAuthFlows();
 
-/** 测试连接时，各提供商优先用哪个模型（便宜、所有账号都能用的那个） */
-const TEST_MODEL: Record<string, string> = { openai: "gpt-5.4-mini" };
+/**
+ * 用 ChatGPT 订阅登录时，OpenAI 只让用 Codex 目录里的模型（gpt-5.6 / gpt-6 系列），
+ * 别的模型会报 model_not_found。用 API Key 时整个 OpenAI 目录都能用。
+ */
+const CHATGPT_MODELS: ReadonlySet<string> = new Set(
+  Object.values(OPENAI_CODEX_MODELS).map((m) => m.id),
+);
+
+/** 测试连接时默认用哪个模型（便宜、这种登录方式一定能用的） */
+const TEST_MODEL: Record<string, string> = {
+  openai: "gpt-5.4-mini",
+  "openai:chatgpt": "gpt-5.6-luna",
+};
 
 /** 把常见的接口错误翻成能照着做的话 */
 export function explainError(message: string): string {
@@ -124,13 +136,28 @@ export class ModelService {
         methods,
         ...(configured ? { configured } : {}),
         custom: p.id.startsWith("custom-"),
-        models: this.models.getModels(p.id).map((m) => ({
+        models: this.usableModels(p.id, type).map((m) => ({
           id: m.id,
           name: m.name ?? m.id,
           vision: m.input.includes("image"),
         })),
       };
     });
+  }
+
+  /** 这个提供商在当前登录方式下真正能用的模型 */
+  private usableModels(providerId: string, credentialType: string | undefined) {
+    const all = this.models.getModels(providerId);
+    if (providerId === "openai" && credentialType === "oauth")
+      return all.filter((m) => CHATGPT_MODELS.has(m.id));
+    return all;
+  }
+
+  /** 槽位要用的模型在当前登录方式下能不能用（比如 ChatGPT 账号用不了 gpt-5.4-mini） */
+  async isUsable(ref: ModelRef): Promise<boolean> {
+    if (!this.getModel(ref)) return false;
+    const cred = await this.credentials.read(ref.provider);
+    return this.usableModels(ref.provider, cred?.type).some((m) => m.id === ref.model);
   }
 
   async setApiKey(providerId: string, key: string) {
@@ -171,10 +198,12 @@ export class ModelService {
    * prefer 是槽位里正在用的模型，优先测它；没有就用这个提供商默认的便宜模型。
    */
   async testConnection(providerId: string, prefer?: string): Promise<ConnectionTest> {
-    const list = this.models.getModels(providerId);
+    const cred = await this.credentials.read(providerId);
+    const list = this.usableModels(providerId, cred?.type);
+    const testKey = cred?.type === "oauth" ? `${providerId}:chatgpt` : providerId;
     const pick =
       list.find((m) => m.id === prefer) ??
-      list.find((m) => m.id === TEST_MODEL[providerId]) ??
+      list.find((m) => m.id === TEST_MODEL[testKey]) ??
       list[0];
     if (!pick) return { ok: false, error: "这个提供商没有可用的模型" };
     if (providerId === FAUX_PROVIDER) this.queueFauxReply({ messages: [] });

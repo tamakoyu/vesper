@@ -92,6 +92,8 @@ export async function createApp(opts: AppOptions): Promise<App> {
       else if (ref && typeof ref.provider === "string" && typeof ref.model === "string") {
         if (!models.getModel(ref))
           return reply.code(400).send({ error: `找不到模型 ${ref.provider}/${ref.model}` });
+        if (!(await models.isUsable(ref)))
+          return reply.code(400).send({ error: `现在的登录方式用不了 ${ref.model}` });
         slots[s.id] = { provider: ref.provider, model: ref.model };
       }
     }

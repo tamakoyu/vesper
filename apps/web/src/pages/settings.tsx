@@ -147,6 +147,10 @@ function ModelsSection() {
         {data.slotDefs.map((s) => {
           const cur = data.slots[s.id as SlotId];
           const value = cur ? `${cur.provider}::${cur.model}` : "";
+          // 槽位里存的模型现在用不了（比如换成 ChatGPT 登录后，API 专用的模型不能用了）
+          const stale =
+            cur &&
+            !ready.some((p) => p.id === cur.provider && p.models.some((m) => m.id === cur.model));
           return (
             <div key={s.id} className="row">
               <div>
@@ -165,6 +169,11 @@ function ModelsSection() {
                 }}
               >
                 <option value="">{ready.length ? "未选择" : "先在下面配置一个提供商"}</option>
+                {stale && (
+                  <option value={value} disabled>
+                    {cur.model}（现在用不了，请换一个）
+                  </option>
+                )}
                 {ready.map((p) => (
                   <optgroup key={p.id} label={p.name}>
                     {p.models.map((m) => (
