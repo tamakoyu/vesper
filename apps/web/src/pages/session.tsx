@@ -6,7 +6,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useConversation } from "../conversation.ts";
-import { NoteIcon, PanelIcon, StarIcon } from "../icons.tsx";
+import { NoteIcon, PanelIcon, SayIcon, StarIcon, StopIcon } from "../icons.tsx";
 import { type FileRef, type ImageRef, uploadImage, uploadTextFile } from "../images.ts";
 import { prefersReduced, Tabs, toast } from "../motion.tsx";
 import { useStoredFlag } from "../prefs.ts";
@@ -24,12 +24,17 @@ import {
 
 type SideTab = "plan" | "branch";
 
+/** 等学生作答的控件 */
+const ASK_KINDS = new Set(["choice", "multi", "blank", "essay", "confirm", "scope"]);
+
 export function SessionPage({ id }: { id?: string | undefined }) {
   const navigate = useNavigate();
   const { data: sessions = [] } = useSessions();
   const { data: models } = useModels();
   const [draft, setDraft] = useState("");
   const [items, setItems] = useState<Attachment[]>([]);
+  const [sayOpen, setSayOpen] = useState(false);
+  const dockRef = useRef<HTMLDivElement>(null);
   const [uploading, setUploading] = useState(false);
   const [sideOpen, setSideOpen] = useState(false);
   // 宽窗口时右栏可以收起，记住上次的状态；窄窗口时右栏是抽屉，用 sideOpen
@@ -49,6 +54,10 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     scroll.stick.current = true;
   };
   const { view, live, readOnly, phase, plan } = conv;
+  // 有题在等作答：问题在题目卡片里问，不出「补充一句」
+  const waiting = [...conv.widgets.values()].some(
+    (w) => w.status === "open" && ASK_KINDS.has(w.kind),
+  );
   const branches = view?.branches ?? [];
   const visited = useMemo(() => visitedPhases(conv.items), [conv.items]);
 
@@ -66,6 +75,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     setSideOpen(false);
     setSideTab("plan");
     setBranch({ kind: "list" });
+    setSayOpen(false);
     scroll.stick.current = true;
   }, [id, scroll.stick]);
 
@@ -104,6 +114,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     }
     if (conv.send(draft, undefined, images, files)) {
       setDraft("");
+      setSayOpen(false);
       for (const x of items) if (x.url) URL.revokeObjectURL(x.url);
       setItems([]);
     }
@@ -327,7 +338,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
           <div className="composer ro">
             <div className="note">这是从 LearnHarness 导入的存档，只能看，不能接着聊。</div>
           </div>
-        ) : (
+        ) : !id ? (
           <div className="composer">
             <Composer
               conv={conv}
@@ -335,15 +346,44 @@ export function SessionPage({ id }: { id?: string | undefined }) {
               setDraft={setDraft}
               onSend={send}
               label="消息"
-              placeholder="问点什么，或者发卷子照片进入讲题"
               attach={attach}
-              note={
-                <>
-                  <span>回车发送，Shift + 回车换行</span>
-                  {id && <span>选中回复里的一段文字可以追问</span>}
-                </>
-              }
             />
+          </div>
+        ) : (
+          // 会话里没有常驻输入框：作答、提问都在题目卡片里。没有题在等作答时，底部正中浮一个「补充一句」，
+          // 点开就地变成输入框；生成中换成「停止」
+          <div className={`dock${sayOpen ? " open" : ""}`} ref={dockRef}>
+            {sayOpen ? (
+              <div className="composer">
+                <Composer
+                  conv={conv}
+                  draft={draft}
+                  setDraft={setDraft}
+                  onSend={send}
+                  label="补充一句"
+                  attach={attach}
+                  autoFocus
+                  onEscape={() => setSayOpen(false)}
+                  onBlur={(e) => {
+                    const to = e.relatedTarget as Node | null;
+                    if (to && dockRef.current?.contains(to)) return;
+                    if (!draft.trim() && !items.length) setSayOpen(false);
+                  }}
+                />
+              </div>
+            ) : conv.busy ? (
+              <button className="say" type="button" onClick={conv.stop}>
+                <StopIcon />
+                停止
+              </button>
+            ) : (
+              !waiting && (
+                <button className="say" type="button" onClick={() => setSayOpen(true)}>
+                  <SayIcon />
+                  补充一句
+                </button>
+              )
+            )}
           </div>
         )}
       </div>

@@ -11,7 +11,7 @@ import {
   useState,
 } from "react";
 import type { Conversation } from "../conversation.ts";
-import { FileIcon, PlusIcon } from "../icons.tsx";
+import { FileIcon, PlusIcon, ReturnIcon, StopIcon } from "../icons.tsx";
 import { ATTACH_ACCEPT, attachmentsFrom } from "../images.ts";
 import { Thumbs } from "../lightbox.tsx";
 import { toast } from "../motion.tsx";
@@ -305,15 +305,21 @@ export function Composer({
   autoFocus,
   note,
   attach,
+  onEscape,
+  onBlur,
 }: {
   conv: Conversation;
   draft: string;
   setDraft: (s: string) => void;
   onSend: () => void;
-  placeholder: string;
+  placeholder?: string;
   label: string;
   autoFocus?: boolean;
   note?: React.ReactNode;
+  /** 输入框里按 Esc（会话里的「补充一句」用来收起） */
+  onEscape?: () => void;
+  /** 输入框失焦（同上：没写东西就收起） */
+  onBlur?: (e: React.FocusEvent) => void;
   /** 可以带附件（主线：卷子照片进入讲题，或者 txt / md / csv） */
   attach?: Attachments;
 }) {
@@ -402,7 +408,7 @@ export function Composer({
         )}
         <textarea
           rows={1}
-          placeholder={placeholder}
+          placeholder={placeholder ?? ""}
           aria-label={label}
           value={draft}
           // biome-ignore lint/a11y/noAutofocus: 点了「追问」就是要打字
@@ -421,21 +427,28 @@ export function Composer({
               e.preventDefault();
               onSend();
             }
+            if (e.key === "Escape" && onEscape) {
+              e.preventDefault();
+              onEscape();
+            }
           }}
+          onBlur={onBlur}
         />
         {conv.busy ? (
-          <button className="btn sec sm" type="button" onClick={conv.stop}>
-            停止
+          <button className="ret" type="button" onClick={conv.stop} aria-label="停止" title="停止">
+            <StopIcon />
           </button>
         ) : (
           <button
-            className="btn sec sm"
+            className={`ret${canSend ? " on" : ""}`}
             type="button"
             onClick={onSend}
             disabled={!canSend}
             aria-busy={attach?.uploading || undefined}
+            aria-label={attach?.uploading ? "上传中" : "发送（回车）"}
+            title={attach?.uploading ? "上传中" : "发送（回车）"}
           >
-            {attach?.uploading ? "上传中…" : "发送"}
+            <ReturnIcon />
           </button>
         )}
       </div>

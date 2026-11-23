@@ -356,7 +356,8 @@ export async function answerWidget(
 
   // 填空 / 解答（解答题可以只交手写 / 照片）
   const text = (answer.text ?? "").trim();
-  const images = w.kind === "essay" ? (answer.images ?? []) : [];
+  // 填空也可以切到白板手写，交上来的是图
+  const images = answer.images ?? [];
   if (!text && !images.length) throw new Error("还没写答案");
   if (w.kind === "blank" && q.answer && normBlank(text) === normBlank(q.answer)) {
     const eventId = await record(database, w, session, {

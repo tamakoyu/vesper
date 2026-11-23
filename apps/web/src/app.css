@@ -1084,10 +1084,11 @@ fieldset.chips {
   margin: 0 auto;
   border: 1px solid var(--rule2);
   border-radius: 12px;
-  padding: 8px 8px 8px 14px;
+  background: var(--surface);
+  padding: 6px 6px 6px 14px;
   display: flex;
   align-items: flex-end;
-  gap: 6px;
+  gap: 4px;
   transition: border-color var(--t-fast) var(--ease);
 }
 .composer .box:focus-within {
@@ -2597,4 +2598,313 @@ tr.rjrow .rj {
 }
 .bub .fchip {
   padding-right: 10px;
+}
+
+/* ───────────── 输入框里的回车键：没有边框，框里有字时变深 ───────────── */
+.ret {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  background: none;
+  border-radius: 8px;
+  color: var(--ink3);
+  cursor: pointer;
+  transition:
+    color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease);
+}
+.ret.on {
+  color: var(--ink);
+}
+.ret:not(:disabled):hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.ret:not(:disabled):active {
+  transform: translateY(1px);
+}
+.ret:disabled {
+  cursor: default;
+}
+.ret:focus-visible {
+  outline: 1.5px solid var(--ink2);
+  outline-offset: 2px;
+}
+
+/* ───────────── 会话里：底部正中的「补充一句」，点开就地变成输入框 ───────────── */
+.conv {
+  position: relative;
+}
+.sess .conv:has(.dock) .msgs-in {
+  padding-bottom: 72px;
+}
+.dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 28px 28px 16px;
+  display: flex;
+  justify-content: center;
+  background: linear-gradient(to bottom, transparent, var(--bg) 45%);
+  pointer-events: none;
+}
+.dock:empty {
+  display: none;
+}
+.dock > * {
+  pointer-events: auto;
+}
+.dock .composer {
+  width: 100%;
+  max-width: 720px;
+  border: 0;
+  padding: 0;
+  animation: dock-in var(--t-enter) var(--e-enter) both;
+}
+@keyframes dock-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scaleX(0.6);
+  }
+}
+.say {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 16px;
+  border: 1px solid var(--rule2);
+  background: var(--surface);
+  color: var(--ink2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease);
+}
+.say:hover {
+  color: var(--ink);
+  border-color: var(--rule3);
+}
+.say svg {
+  color: var(--ink3);
+}
+.say:focus-visible {
+  outline: 1.5px solid var(--ink2);
+  outline-offset: 3px;
+}
+
+/* ───────────── 卡片里的输入框：和选项一样大（40px 高、8px 圆角、1px 细线） ───────────── */
+.cfield {
+  display: grid;
+  grid-template-columns: 26px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  margin-top: 6px;
+  padding: 4px 5px 4px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: transparent;
+  cursor: text;
+  transition: border-color var(--t-fast) var(--ease);
+}
+.cfield:focus-within {
+  border-color: var(--rule3);
+}
+/* 没有左边那一格标签的（填空、直接问）：输入框从左边开始 */
+.cfield:not(:has(> .lb)) {
+  grid-template-columns: 1fr auto;
+  padding-left: 12px;
+}
+.cfield .lb {
+  font-size: 12px;
+  color: var(--ink3);
+}
+.cfield input,
+.cfield textarea {
+  width: 100%;
+  border: 0;
+  background: none;
+  outline: none;
+  resize: none;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+  padding: 3px 0;
+  color: var(--ink);
+  field-sizing: content;
+  min-height: 24px;
+  max-height: 200px;
+}
+.cfield.done {
+  cursor: default;
+  color: var(--ink2);
+}
+.cfield.done .txt {
+  font-size: 14px;
+  line-height: 1.6;
+  padding: 3px 0;
+  white-space: pre-wrap;
+  grid-column: span 2;
+}
+.cfield:not(:has(> .lb)).done .txt {
+  grid-column: 1 / -1;
+}
+.opts + .cfield {
+  margin-top: 6px;
+}
+
+/* 确认类控件：第一个是推荐的主按钮，其余是小块；答过以后没选的变淡 */
+.ask-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+}
+.ask-row.answered > :not([aria-pressed="true"]) {
+  opacity: 0.45;
+}
+.ask-row.answered > * {
+  pointer-events: none;
+}
+.ask-row + .cfield {
+  margin-top: 10px;
+}
+
+/* 填空切到白板：白板占满，右边一个键盘图标切回打字 */
+.fill-ink {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 6px;
+}
+.fill-ink > :first-child {
+  flex: 1;
+}
+.fill-ink .ink {
+  height: 130px;
+}
+
+/* ───────────── 测底范围：思维导图（主题 → 考点 → 细知识点） ───────────── */
+.mind {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: 36px;
+  padding: 4px 0;
+  overflow-x: auto;
+}
+.mind svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+.mind svg path {
+  fill: none;
+  stroke: var(--rule3);
+  stroke-width: 1;
+}
+.mind svg path.aux {
+  stroke-dasharray: 3 3;
+}
+.m-root {
+  font-size: 14px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border: 1px solid var(--ink3);
+  border-radius: 8px;
+  background: var(--surface);
+  white-space: nowrap;
+}
+.m-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.m-group {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: 36px;
+}
+.m-g {
+  font-size: 13px;
+  padding: 4px 10px;
+  border: 1px solid var(--rule2);
+  border-radius: 6px;
+  background: var(--surface);
+  white-space: nowrap;
+}
+.m-g.aux {
+  border-style: dashed;
+  color: var(--ink2);
+}
+.m-g small {
+  display: block;
+  font-size: 12px;
+  color: var(--ink3);
+}
+.m-pts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.m-pt {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.m-pt .mk {
+  width: 14px;
+  flex: none;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ink3);
+}
+.m-pt .why {
+  font-size: 12px;
+  color: var(--ink3);
+}
+.m-pt.known .mk,
+.m-pt.weak .mk {
+  color: var(--ink);
+}
+.m-pt.skip > span:nth-child(2) {
+  color: var(--ink3);
+  text-decoration: line-through;
+  text-decoration-color: var(--rule3);
+}
+.m-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 12px;
+  color: var(--ink3);
+  margin-top: 14px;
+}
+.m-legend .k {
+  color: var(--ink2);
+}
+.scope-q {
+  margin-top: 16px;
 }

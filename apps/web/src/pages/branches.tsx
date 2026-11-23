@@ -280,9 +280,6 @@ function BranchThread({
           {branch?.mergedAt && <span className="faint">已并入主线</span>}
         </div>
         <Quote text={quote} max={300} />
-        {target.kind === "draft" && !conv.live && (
-          <p className="side-hint">问这段的什么都行，比如「为什么是这样？」「举个例子」。</p>
-        )}
         {conv.isLoading && target.kind === "open" && !conv.live && (
           <div className="faint">加载中…</div>
         )}
@@ -312,7 +309,6 @@ function BranchThread({
           setDraft={setDraft}
           onSend={send}
           label="追问"
-          placeholder={target.kind === "draft" ? "问这一段" : "接着问"}
           autoFocus={target.kind === "draft"}
         />
       </div>

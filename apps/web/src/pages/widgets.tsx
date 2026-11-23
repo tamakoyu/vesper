@@ -10,6 +10,7 @@ import { LEVELS } from "@vesper/core";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api.ts";
 import { Dialog } from "../dialog.tsx";
+import { KeyboardIcon, PenIcon, ReturnIcon } from "../icons.tsx";
 import { type ImageRef, imagesFrom, uploadImage } from "../images.ts";
 import { Thumbs } from "../lightbox.tsx";
 import { type Outcome, Roller, SubmitButton, Tabs, toast } from "../motion.tsx";
@@ -22,6 +23,7 @@ import {
   scoreText,
   type WidgetView,
 } from "../session-model.ts";
+import { ScopeMap, scopeCount } from "./scope-map.tsx";
 
 export interface WidgetActions {
   /** 能不能作答：只读存档、这一回合还没结束时不能 */
@@ -68,11 +70,15 @@ export function Widget({ w, act }: { w: WidgetView; act: WidgetActions }) {
       ? w.status === "answered"
         ? "已回答"
         : ""
-      : w.kind === "settle"
-        ? settleSide(w)
-        : w.kind === "note"
-          ? noteSide(w)
-          : [w.payload.source, level].filter(Boolean).join(" · ");
+      : w.kind === "scope"
+        ? w.status === "answered"
+          ? "已确认"
+          : `${scopeCount(w)} 个知识点`
+        : w.kind === "settle"
+          ? settleSide(w)
+          : w.kind === "note"
+            ? noteSide(w)
+            : [w.payload.source, level].filter(Boolean).join(" · ");
   const open = w.status === "open" && act.canAnswer;
   return (
     <section className="ctl" aria-label={KIND_NAME[w.kind]}>
@@ -92,6 +98,8 @@ export function Widget({ w, act }: { w: WidgetView; act: WidgetActions }) {
         <Settle w={w} act={act} />
       ) : w.kind === "note" ? (
         <NoteDraftView w={w} act={act} />
+      ) : w.kind === "scope" ? (
+        <Scope w={w} open={open} act={act} />
       ) : (
         <Confirm w={w} open={open} act={act} />
       )}
@@ -105,16 +113,22 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
   const multi = w.kind === "multi";
   const [picked, setPicked] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
+  // 思路：写不写都行，写了跟着答案一起交给老师
+  const [thinking, setThinking] = useState("");
   const st = w.state;
   const answered = w.status === "answered" && !!st;
   const mine = answered ? (st.choice ?? []) : picked;
   const right = st?.correct ?? [];
+  const withThinking = (choice: string[]) => ({
+    choice,
+    ...(thinking.trim() ? { text: thinking.trim() } : {}),
+  });
 
   async function pickOne(k: string) {
     if (!open || sending) return;
     setPicked([k]);
     setSending(true);
-    const res = await act.answer(w, { choice: [k] });
+    const res = await act.answer(w, withThinking([k]));
     setSending(false);
     if (res !== "ok") setPicked([]);
   }
@@ -167,36 +181,55 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
             );
           })}
         </fieldset>
-      </div>
-      <div className="ctl-f">
-        {answered ? (
-          <>
-            {st.result && <Verdict result={st.result} plain />}
-            {/* 从 LearnHarness 导入的题没挂作答记录，不说「已记」 */}
-            {w.eventId && (
-              <span>{st.result === "correct" ? "已记一条作答" : "已记一条作答 · 已进错题本"}</span>
+        {answered
+          ? st.text && (
+              <div className="cfield done">
+                <span className="lb">思路</span>
+                <span className="txt">{st.text}</span>
+              </div>
+            )
+          : w.status !== "expired" && (
+              <label className="cfield">
+                <span className="lb">思路</span>
+                <textarea
+                  rows={1}
+                  aria-label="思路"
+                  value={thinking}
+                  readOnly={!open}
+                  onChange={(e) => setThinking(e.target.value)}
+                />
+              </label>
             )}
-          </>
-        ) : w.status === "expired" ? (
-          <span>这道题没有作答</span>
-        ) : sending ? (
-          <span>提交中…</span>
-        ) : (
-          <span>{multi ? "可以选多个，选好了提交" : "选一个，提交后自动记录"}</span>
-        )}
-        {multi && w.status !== "expired" && (
-          <>
-            <span className="sp" />
-            <SubmitButton
-              label="提交答案"
-              doneLabel="已提交"
-              done={answered}
-              ready={open && picked.length > 0}
-              run={() => act.answer(w, { choice: picked })}
-            />
-          </>
-        )}
       </div>
+      {(answered || w.status === "expired" || multi) && (
+        <div className="ctl-f">
+          {answered ? (
+            <>
+              {st.result && <Verdict result={st.result} plain />}
+              {/* 从 LearnHarness 导入的题没挂作答记录，不说「已记」 */}
+              {w.eventId && (
+                <span>
+                  {st.result === "correct" ? "已记一条作答" : "已记一条作答 · 已进错题本"}
+                </span>
+              )}
+            </>
+          ) : w.status === "expired" ? (
+            <span>这道题没有作答</span>
+          ) : null}
+          {multi && w.status !== "expired" && (
+            <>
+              <span className="sp" />
+              <SubmitButton
+                label="提交答案"
+                doneLabel="已提交"
+                done={answered}
+                ready={open && picked.length > 0}
+                run={() => act.answer(w, withThinking(picked))}
+              />
+            </>
+          )}
+        </div>
+      )}
     </>
   );
 }
@@ -352,46 +385,85 @@ function Blank({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
   const st = w.state;
   const answered = w.status === "answered";
   const [text, setText] = useState("");
-  const btnBox = useRef<HTMLDivElement>(null);
+  // 默认打字；右边的笔切到白板手写（公式不好打的时候）
+  const [ink, setInk] = useState(false);
+  const [strokes, setStrokes] = useState<Pt[][]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
-  const value = answered ? (st?.text ?? "") : text;
+  const ready = open && (ink ? strokes.length > 0 : !!text.trim());
+
+  async function submit(): Promise<Outcome> {
+    if (!ink) return act.answer(w, { text: text.trim() });
+    let images: ImageRef[] = [];
+    try {
+      images = [await uploadImage(await inkToBlob(strokes))];
+    } catch (e) {
+      toast(`图片没传上去：${(e as Error).message}`);
+      return "bad";
+    }
+    return act.answer(w, { images });
+  }
+
   return (
     <>
       <div className="ctl-b">
         <InlineRich className="q" text={w.payload.stem} />
-        <div className="fill" ref={btnBox}>
-          <input
-            ref={inputRef}
-            className="input"
-            placeholder="填答案，公式直接写，比如 r^2"
-            aria-label="填空"
-            autoComplete="off"
-            spellCheck={false}
-            readOnly={!open}
-            value={value}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                btnBox.current?.querySelector<HTMLButtonElement>(".mbtn")?.click();
-              }
-            }}
-          />
-          {w.status !== "expired" && (
-            <SubmitButton
-              label="提交答案"
-              doneLabel="已提交"
-              done={answered}
-              ready={open && !!text.trim()}
-              onNotReady={() => inputRef.current?.focus()}
-              run={() => act.answer(w, { text: text.trim() })}
-            />
-          )}
-        </div>
-        <div className="fill-pre" aria-live="off">
-          <span className="lb">预览</span>
-          {value.trim() && <InlineRich text={`$${value.trim().replace(/\$/g, "")}$`} />}
-        </div>
+        {answered ? (
+          <>
+            {st?.text && (
+              <div className="cfield done">
+                <InlineRich className="txt" text={`$${st.text.replace(/\$/g, "")}$`} />
+              </div>
+            )}
+            <Thumbs images={st?.images ?? []} className="shot ans-shot" />
+          </>
+        ) : (
+          w.status !== "expired" &&
+          (ink ? (
+            <div className="fill-ink">
+              <InkPad strokes={strokes} setStrokes={setStrokes} disabled={!open} />
+              <button
+                type="button"
+                className="ret"
+                aria-label="打字"
+                title="打字"
+                onClick={() => setInk(false)}
+              >
+                <KeyboardIcon />
+              </button>
+            </div>
+          ) : (
+            <label className="cfield">
+              <input
+                ref={inputRef}
+                aria-label="填空"
+                autoComplete="off"
+                spellCheck={false}
+                readOnly={!open}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  // 回车提交：点卡片底部的「提交答案」，提交按钮自己的动画照常播
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    e.currentTarget
+                      .closest(".ctl")
+                      ?.querySelector<HTMLButtonElement>(".mbtn")
+                      ?.click();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="ret"
+                aria-label="手写"
+                title="手写"
+                onClick={() => open && setInk(true)}
+              >
+                <PenIcon />
+              </button>
+            </label>
+          ))
+        )}
       </div>
       {st?.pending ? (
         <Judging />
@@ -401,11 +473,35 @@ function Blank({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
           act={act}
           note={st.feedback ? <InlineRich className="fb" text={st.feedback} /> : undefined}
         />
+      ) : w.status === "expired" ? (
+        <div className="ctl-f">
+          <span>这道题没有作答</span>
+        </div>
       ) : (
         <div className="ctl-f">
-          <span>
-            {w.status === "expired" ? "这道题没有作答" : "可以写公式，比如 r^2，下面实时预览"}
-          </span>
+          {ink && (
+            <button className="btn txt sm" type="button" onClick={() => open && setStrokes([])}>
+              清空
+            </button>
+          )}
+          <span className="sp" />
+          <button
+            className="btn txt sm"
+            type="button"
+            onClick={() => open && act.askHelp(w)}
+            aria-disabled={!open || undefined}
+          >
+            不会，讲一下
+          </button>
+          <SubmitButton
+            className="btn pri sm"
+            label="提交答案"
+            doneLabel="已提交"
+            done={answered}
+            ready={ready}
+            onNotReady={() => inputRef.current?.focus()}
+            run={submit}
+          />
         </div>
       )}
     </>
@@ -486,7 +582,6 @@ function InkPad({
       }}
     >
       <canvas ref={cv} aria-label="手写板" role="img" />
-      {!strokes.length && <span className="hint">用鼠标、数位板或 Apple Pencil 写</span>}
     </div>
   );
 }
@@ -534,7 +629,7 @@ type EssayTab = "type" | "ink" | "photo";
 function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActions }) {
   const st = w.state;
   const answered = w.status === "answered";
-  const [tab, setTab] = useState<EssayTab>("type");
+  const [tab, setTab] = useState<EssayTab>("ink");
   const [text, setText] = useState("");
   const [strokes, setStrokes] = useState<Pt[][]>([]);
   const [photos, setPhotos] = useState<{ file: File; url: string }[]>([]);
@@ -613,9 +708,9 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
               value={tab}
               onChange={setTab}
               tabs={[
-                { id: "type", label: <>打字{mark("type")}</>, controls: `${w.id}-type` },
                 { id: "ink", label: <>手写{mark("ink")}</>, controls: `${w.id}-ink` },
                 { id: "photo", label: <>拍照{mark("photo")}</>, controls: `${w.id}-photo` },
+                { id: "type", label: <>打字{mark("type")}</>, controls: `${w.id}-type` },
               ]}
             />
             <div className="ans-pane" id={`${w.id}-${tab}`} role="tabpanel">
@@ -623,7 +718,6 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
                 <textarea
                   ref={areaRef}
                   className="ans-text"
-                  placeholder="写下过程，公式用 $…$"
                   aria-label="解答"
                   readOnly={!open}
                   value={text}
@@ -669,7 +763,6 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
                   >
                     {photos.length ? "再加一张" : "选照片"}
                   </button>
-                  <span className="faint">或者把写好的纸拍下来拖进来</span>
                   <input
                     ref={pick}
                     type="file"
@@ -889,7 +982,7 @@ function Grading({ w, act }: { w: WidgetView; act: WidgetActions }) {
         </div>
       </div>
       <div className="ctl-f">
-        <span>{n("bad") ? `错的 ${n("bad")} 道已进错题本 · ` : ""}结果点一下可以纠正</span>
+        {n("bad") > 0 && <span>错的 {n("bad")} 道已进错题本</span>}
         <span className="sp" />
         {next && (
           <button
@@ -1044,9 +1137,6 @@ function Settle({ w, act }: { w: WidgetView; act: WidgetActions }) {
         })}
       </div>
       <div className="ctl-f">
-        <span>
-          {settled ? "之后会话里有新内容，可以再结算" : "评估不对可以先改，确认后才计入拾星"}
-        </span>
         <span className="sp" />
         {act.organize && (
           <button className="btn txt sm" type="button" onClick={act.organize}>
@@ -1160,11 +1250,7 @@ function NoteDraftView({ w, act }: { w: WidgetView; act: WidgetActions }) {
         );
       })}
       <div className="ctl-f">
-        <span>
-          {done
-            ? "写好了。笔记在 Obsidian 里继续改就行"
-            : "修改的保留原文、只补缺漏；写之前先备份原文"}
-        </span>
+        {done && <span>已写进笔记库</span>}
         <span className="sp" />
         {!done && (
           <button
@@ -1304,13 +1390,12 @@ function Confirm({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAc
   const answered = w.status === "answered";
   const chosen = w.state?.choice?.[0];
   const [sending, setSending] = useState<string>();
-  const [other, setOther] = useState(false);
   const [text, setText] = useState("");
   const opts = (w.payload.options ?? []).map((o) => o.text);
   const custom = answered && chosen && !opts.includes(chosen) ? chosen : undefined;
 
   async function pick(t: string) {
-    if (!open || sending) return;
+    if (!open || sending || !t.trim()) return;
     setSending(t);
     await act.answer(w, { choice: [t] });
     setSending(undefined);
@@ -1319,59 +1404,142 @@ function Confirm({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAc
   return (
     <div className="ctl-b">
       <InlineRich className="q" text={w.payload.stem} />
-      <fieldset className={`chips${answered || !open ? " answered" : ""}`} aria-label="选项">
-        {opts.map((t, i) => (
-          <button
-            // biome-ignore lint/suspicious/noArrayIndexKey: 选项文字可能重复（旧数据里还有空的），带上位置
-            key={`${i}:${t}`}
-            type="button"
-            className="chip"
-            aria-pressed={(answered ? chosen : sending) === t}
-            aria-disabled={!open || undefined}
-            onClick={() => pick(t)}
-          >
-            <InlineRich text={t} />
-          </button>
-        ))}
-        {custom ? (
-          <button type="button" className="chip" aria-pressed="true" aria-disabled>
-            其他：{custom}
-          </button>
-        ) : (
-          !answered && (
-            <button
-              type="button"
-              className="chip"
-              aria-expanded={other}
-              aria-disabled={!open || undefined}
-              onClick={() => open && setOther((v) => !v)}
-            >
-              其他…
-            </button>
-          )
-        )}
-      </fieldset>
-      {other && !answered && (
-        <form
-          className="other"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (text.trim()) pick(text.trim());
-          }}
+      <AskRow
+        opts={opts}
+        chosen={answered ? chosen : sending}
+        answered={answered}
+        open={open}
+        onPick={pick}
+      />
+      {custom ? (
+        <div className="cfield done">
+          <span className="txt">{custom}</span>
+        </div>
+      ) : (
+        !answered && (
+          <AskInput value={text} setValue={setText} open={open} onSend={() => pick(text.trim())} />
+        )
+      )}
+    </div>
+  );
+}
+
+/** 确认类控件的选项：第一个是推荐的，做成主按钮；其余是小块 */
+function AskRow({
+  opts,
+  chosen,
+  answered,
+  open,
+  onPick,
+}: {
+  opts: string[];
+  chosen: string | undefined;
+  answered: boolean;
+  open: boolean;
+  onPick: (t: string) => void;
+}) {
+  return (
+    <fieldset className={`ask-row${answered || !open ? " answered" : ""}`} aria-label="选项">
+      {opts.map((t, i) => (
+        <button
+          // biome-ignore lint/suspicious/noArrayIndexKey: 选项文字可能重复（旧数据里还有空的），带上位置
+          key={`${i}:${t}`}
+          type="button"
+          className={i === 0 ? "btn pri sm" : "chip"}
+          aria-pressed={chosen === t}
+          aria-disabled={!open || undefined}
+          onClick={() => onPick(t)}
         >
-          <input
-            className="input"
-            placeholder="说说你的情况"
-            aria-label="其他"
-            // biome-ignore lint/a11y/noAutofocus: 点了「其他…」就是要打字
-            autoFocus
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-          />
-          <button className="btn sec sm" type="submit">
-            发送
-          </button>
-        </form>
+          <InlineRich text={t} />
+        </button>
+      ))}
+    </fieldset>
+  );
+}
+
+/** 确认类控件下面的输入框：和选项一样大，回车图标在框里 */
+function AskInput({
+  value,
+  setValue,
+  open,
+  onSend,
+}: {
+  value: string;
+  setValue: (s: string) => void;
+  open: boolean;
+  onSend: () => void;
+}) {
+  return (
+    <label className="cfield ask-in">
+      <textarea
+        rows={1}
+        aria-label="直接问"
+        value={value}
+        readOnly={!open}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            onSend();
+          }
+        }}
+      />
+      <button
+        type="button"
+        className={`ret${value.trim() ? " on" : ""}`}
+        aria-label="发送（回车）"
+        title="发送（回车）"
+        disabled={!open || !value.trim()}
+        onClick={onSend}
+      >
+        <ReturnIcon />
+      </button>
+    </label>
+  );
+}
+
+/* ───────── 测底范围：思维导图 + 确认 ───────── */
+
+function Scope({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActions }) {
+  const answered = w.status === "answered";
+  const chosen = w.state?.choice?.[0];
+  const [sending, setSending] = useState<string>();
+  const [text, setText] = useState("");
+  const OK = "就测这些";
+
+  async function pick(t: string) {
+    if (!open || sending || !t.trim()) return;
+    setSending(t);
+    await act.answer(w, { choice: [t] });
+    setSending(undefined);
+  }
+
+  return (
+    <div className="ctl-b">
+      <ScopeMap w={w} />
+      <div className="m-legend" aria-hidden="true">
+        <span>○ 待测</span>
+        <span className="k">✓ 会</span>
+        <span>✓ 推断会（做对了更难的题）</span>
+        <span className="k">✗ 不会</span>
+        <span>— 这次不测</span>
+      </div>
+      {!answered && <InlineRich className="q scope-q" text={w.payload.stem} />}
+      <AskRow
+        opts={[OK]}
+        chosen={answered ? (chosen === OK ? OK : undefined) : sending}
+        answered={answered}
+        open={open}
+        onPick={pick}
+      />
+      {answered && chosen && chosen !== OK ? (
+        <div className="cfield done">
+          <span className="txt">{chosen}</span>
+        </div>
+      ) : (
+        !answered && (
+          <AskInput value={text} setValue={setText} open={open} onSend={() => pick(text.trim())} />
+        )
       )}
     </div>
   );
