@@ -1,0 +1,64 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { type Database, migrate, openDatabase } from "./client.ts";
+import { MIGRATIONS } from "./migrations.gen.ts";
+import { SettingsRepo } from "./settings.ts";
+
+let d: Database;
+afterEach(() => d?.close());
+
+describe("迁移", () => {
+  it("在空库上建出全部表，再跑一次什么都不做", () => {
+    d = openDatabase(":memory:");
+    expect(migrate(d.sqlite)).toEqual(MIGRATIONS.map((m) => m.tag));
+    expect(migrate(d.sqlite)).toEqual([]);
+    const tables = d.sqlite
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'notes_fts_%'",
+      )
+      .all() as { name: string }[];
+    const names = tables.map((t) => t.name);
+    expect(names).toContain("questions");
+    expect(names).toContain("answer_events");
+    expect(names).toContain("notes_fts");
+  });
+
+  it("外键是开着的", () => {
+    d = openDatabase(":memory:");
+    migrate(d.sqlite);
+    expect(() =>
+      d.sqlite
+        .prepare(
+          "INSERT INTO question_assets (id, question_id, kind, path) VALUES ('a', 'missing', 'page', 'x.png')",
+        )
+        .run(),
+    ).toThrow(/FOREIGN KEY/);
+  });
+
+  it("中文全文检索能搜到子串", () => {
+    d = openDatabase(":memory:");
+    migrate(d.sqlite);
+    d.sqlite
+      .prepare("INSERT INTO notes_fts (path, title, body) VALUES (?, ?, ?)")
+      .run("a.md", "二重积分", "极坐标换元的面积元素是 r dr dθ");
+    const rows = d.sqlite
+      .prepare("SELECT path FROM notes_fts WHERE notes_fts MATCH ?")
+      .all('"面积元素"') as { path: string }[];
+    expect(rows.map((r) => r.path)).toEqual(["a.md"]);
+  });
+});
+
+describe("SettingsRepo", () => {
+  it("读写、覆盖、删除", async () => {
+    d = openDatabase(":memory:");
+    migrate(d.sqlite);
+    const s = new SettingsRepo(d.db);
+    expect(await s.get("theme")).toBeUndefined();
+    expect(await s.get("theme", { name: "guance" })).toEqual({ name: "guance" });
+    await s.set("theme", { name: "xizhao", mode: "dark" });
+    await s.set("theme", { name: "xizhao", mode: "light" });
+    expect(await s.get("theme")).toEqual({ name: "xizhao", mode: "light" });
+    expect(await s.all()).toEqual({ theme: { name: "xizhao", mode: "light" } });
+    await s.delete("theme");
+    expect(await s.get("theme")).toBeUndefined();
+  });
+});

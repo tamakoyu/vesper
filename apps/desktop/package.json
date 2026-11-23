@@ -14,5 +14,8 @@
   },
   "dependencies": {
     "@vesper/server": "workspace:*"
+  },
+  "devDependencies": {
+    "electron": "45.4.1"
   }
 }

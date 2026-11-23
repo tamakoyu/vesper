@@ -12,5 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests"
   },
-  "dependencies": {}
+  "dependencies": {
+    "@earendil-works/pi-ai": "1.6.0"
+  }
 }
