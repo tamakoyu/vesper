@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { type Appearance, THEMES } from "@vesper/core";
 import type { ConnectionTest, ProviderInfo, SlotId } from "@vesper/models";
 import { useEffect, useRef, useState } from "react";
@@ -20,7 +21,89 @@ export function SettingsPage() {
       <h1 className="ptitle">设置</h1>
       <AppearanceSection />
       <ModelsSection />
+      <NotesSection />
     </div>
+  );
+}
+
+/* ───────────── 笔记库 ───────────── */
+
+interface VaultInfo {
+  vaultPath: string;
+  ok: boolean;
+  error?: string;
+  notes: number;
+  hasSpec: boolean;
+}
+
+/** 笔记库：先支持指向 Obsidian 仓库。「整理到笔记」写到这里，按里面的《笔记格式规范》写。 */
+function NotesSection() {
+  const { data } = useQuery({
+    queryKey: ["notes-settings"],
+    queryFn: () => api<VaultInfo>("/api/notes/settings"),
+  });
+  const [path, setPath] = useState<string | null>(null);
+  const [err, setErr] = useState("");
+  const [saving, setSaving] = useState(false);
+  const value = path ?? data?.vaultPath ?? "";
+  const dirty = path != null && path.trim() !== (data?.vaultPath ?? "");
+
+  async function save() {
+    setSaving(true);
+    setErr("");
+    try {
+      const next = await api<VaultInfo>("/api/notes/settings", {
+        method: "PUT",
+        body: { vaultPath: value.trim() },
+      });
+      queryClient.setQueryData(["notes-settings"], next);
+      setPath(null);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="sec-block">
+      <div className="sec-h">
+        <h2>笔记库</h2>
+        <p>
+          指向你的 Obsidian 仓库。会话里的「整理到笔记」写到这里，按仓库里
+          「笔记规范/笔记格式规范」的规矩写；改已有笔记之前会先备份原文。
+        </p>
+      </div>
+      <form
+        className="keyform vault-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (dirty) save();
+        }}
+      >
+        <input
+          className="input"
+          aria-label="笔记库文件夹"
+          placeholder="/Users/你/Documents/Obsidian 仓库"
+          spellCheck={false}
+          value={value}
+          onChange={(e) => setPath(e.target.value)}
+        />
+        <button className="btn sec sm" type="submit" disabled={!dirty || saving}>
+          {saving ? "保存中…" : "保存"}
+        </button>
+      </form>
+      <p
+        className={`test ${err || (data && !data.ok && data.vaultPath) ? "bad" : data?.ok ? "ok" : ""}`}
+      >
+        {err ||
+          (data?.ok
+            ? `找到 ${data.notes} 篇笔记 · ${data.hasSpec ? "有《笔记格式规范》" : "没找到《笔记格式规范》，会按默认的写法整理"}`
+            : data?.vaultPath
+              ? data.error
+              : "还没设置")}
+      </p>
+    </section>
   );
 }
 

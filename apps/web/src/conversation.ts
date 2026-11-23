@@ -164,9 +164,12 @@ export function useConversation(
     return true;
   }
 
-  /** 点了会话页上的按钮（「结算」）：和发消息一样走一回合，但不显示学生气泡 */
-  function command(name: "settle"): boolean {
-    if (!id || isBusy() || readOnly) return false;
+  /**
+   * 点了会话页上的按钮（「结算」「整理到笔记」）：和发消息一样走一回合，但不显示学生气泡。
+   * 存档会话不能结算，但可以整理到笔记（整理的是对话，不改会话）。
+   */
+  function command(name: "settle" | "note"): boolean {
+    if (!id || isBusy() || (readOnly && name !== "note")) return false;
     const requestId = `${id}:${name}:${Date.now()}`;
     const l = startLive(requestId, id, lastSeq(viewRef.current));
     liveRef.current = l;
@@ -244,6 +247,32 @@ export function useConversation(
         method: "POST",
         body: { results },
       }),
+    noteAction: async (w, a) => {
+      try {
+        const next = await api<WidgetView>(`/api/widgets/${w.id}/note`, {
+          method: "POST",
+          body: a,
+        });
+        patchWidget(id, next);
+        setLive((l) =>
+          l?.widgets[next.id] ? { ...l, widgets: { ...l.widgets, [next.id]: next } } : l,
+        );
+        return next;
+      } catch (e) {
+        return (e as Error).message;
+      }
+    },
+    openNote: (path) => {
+      api<{ url: string; opened: boolean }>("/api/notes/open", { method: "POST", body: { path } })
+        .then((r) => {
+          // 浏览器里打开时服务端开不了外部程序：交给浏览器
+          if (!r.opened) window.open(r.url, "_self");
+        })
+        .catch((e: Error) => toast(`打不开：${e.message}`));
+    },
+    organize: () => {
+      command("note");
+    },
     settleConfirm: async (w, results) => {
       try {
         const next = await api<WidgetView>(`/api/widgets/${w.id}/settle`, {

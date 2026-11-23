@@ -13,7 +13,33 @@ export const PHASE_NAMES: Record<Phase, string> = {
   settle: "结算",
 };
 
-export type WidgetKind = "choice" | "multi" | "blank" | "essay" | "confirm" | "grading" | "settle";
+export type WidgetKind =
+  | "choice"
+  | "multi"
+  | "blank"
+  | "essay"
+  | "confirm"
+  | "grading"
+  | "settle"
+  | "note";
+
+/** 「整理到笔记」的一篇草稿 */
+export interface NoteDraft {
+  /** 笔记库里的相对路径（带 .md） */
+  path: string;
+  /** 章节 / 题型 / 速查 / 总览 */
+  kind: string;
+  /** 一句话：写进去什么 */
+  reason: string;
+  /** 新建，还是修改已有的 */
+  action: "create" | "update";
+  /** 写进去的完整内容 */
+  content: string;
+  /** 修改时起草那一刻原文的指纹：写入前对一下，Obsidian 里改过就不覆盖 */
+  originalHash: string | null;
+  /** 比原文短了很多之类的提醒 */
+  warn: string;
+}
 
 /** 结算的评估档：讲解只有前三档（没作答就判断不了熟练） */
 export const SETTLE_LEVELS = ["没懂", "勉强", "基本会", "熟练"] as const;
@@ -83,6 +109,8 @@ export interface WidgetPayload {
   rows?: GradingRow[];
   /** 结算表 */
   settle?: { items: SettleItem[]; coversUpTo: number };
+  /** 笔记草稿 */
+  notes?: NoteDraft[];
 }
 
 export interface WidgetState {
@@ -110,6 +138,12 @@ export interface WidgetState {
     results: SettleLevel[];
     preview: SettlePreview;
     settledAt?: number;
+  };
+  /** 笔记草稿：放弃了 / 写进去的结果 */
+  note?: {
+    discarded?: boolean;
+    written?: { path: string; ok: boolean; error?: string }[];
+    writtenAt?: number;
   };
 }
 

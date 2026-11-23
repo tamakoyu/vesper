@@ -6,8 +6,10 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useConversation } from "../conversation.ts";
+import { PanelIcon } from "../icons.tsx";
 import { type ImageRef, uploadImage } from "../images.ts";
 import { prefersReduced, Tabs, toast } from "../motion.tsx";
+import { useStoredFlag } from "../prefs.ts";
 import { useModels, useSessions } from "../queries.ts";
 import { lastContentAt, MAIN_PHASES, PHASE_NAMES, visitedPhases } from "../session-model.ts";
 import { AskPopup, BranchPane, type BranchTarget } from "./branches.tsx";
@@ -24,6 +26,8 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const [pics, setPics] = useState<{ file: File; url: string }[]>([]);
   const [uploading, setUploading] = useState(false);
   const [sideOpen, setSideOpen] = useState(false);
+  // 宽窗口时右栏可以收起，记住上次的状态；窄窗口时右栏是抽屉，用 sideOpen
+  const [sideOff, setSideOff] = useStoredFlag("vesper-side-off");
   const [sideTab, setSideTab] = useState<SideTab>("plan");
   const [branch, setBranch] = useState<BranchTarget>({ kind: "list" });
   const sideBtn = useRef<HTMLButtonElement>(null);
@@ -96,19 +100,22 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     },
   };
 
-  // 窄窗口的右栏抽屉：打开时焦点移进去，关上时回到打开它的按钮
+  const narrow = () => matchMedia("(max-width: 1180px)").matches;
+  // 右栏：窄窗口是抽屉，宽窗口可以收起。打开时（抽屉）焦点移进去，关上时回到打开它的按钮
   function openSide(tab?: SideTab) {
     if (tab) setSideTab(tab);
+    setSideOff(false);
     setSideOpen(true);
-    if (matchMedia("(max-width: 1180px)").matches)
+    if (narrow())
       requestAnimationFrame(() =>
         sideFirst.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus(),
       );
   }
   function closeSide() {
     const inside = document.activeElement?.closest("#rside");
-    setSideOpen(false);
-    if (inside) sideBtn.current?.focus();
+    if (narrow()) setSideOpen(false);
+    else setSideOff(true);
+    if (inside) requestAnimationFrame(() => sideBtn.current?.focus());
   }
 
   function openBranch(target: BranchTarget) {
@@ -145,12 +152,24 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const curMain = phase ? MAIN_PHASES.indexOf(phase) : -1;
 
   return (
-    <div className={`sess${id ? "" : " no-side"}`}>
+    <div className={`sess${id ? "" : " no-side"}${sideOff ? " side-off" : ""}`}>
       <div className="conv">
         <header className="chead">
           <div className="r1">
             <h1>{notFound ? "会话不存在" : title}</h1>
             <span className="sp" />
+            {!!id && !!view && !view.parentId && view.messages.length > 0 && (
+              <button
+                className="btn txt sm"
+                type="button"
+                aria-disabled={conv.busy || undefined}
+                onClick={() => {
+                  if (!conv.busy) conv.command("note");
+                }}
+              >
+                整理到笔记
+              </button>
+            )}
             {canSettle &&
               (fresh ? (
                 <button
@@ -169,13 +188,15 @@ export function SessionPage({ id }: { id?: string | undefined }) {
               ))}
             {id && (
               <button
-                className="btn txt sm only-narrow"
+                className="btn txt sm side-toggle"
                 type="button"
                 aria-expanded={sideOpen}
                 aria-controls="rside"
                 ref={sideBtn}
+                title="展开右栏"
                 onClick={() => openSide()}
               >
+                <PanelIcon side="right" />
                 {branches.length ? "计划图 · 支线" : "计划图"}
               </button>
             )}
@@ -294,12 +315,13 @@ export function SessionPage({ id }: { id?: string | undefined }) {
               ]}
               end={
                 <button
-                  className="btn txt sm only-narrow"
+                  className="icon-btn"
                   type="button"
                   aria-label="收起右栏"
+                  title="收起右栏"
                   onClick={closeSide}
                 >
-                  收起
+                  <PanelIcon side="right" />
                 </button>
               }
             />

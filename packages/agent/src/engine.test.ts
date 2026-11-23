@@ -2,7 +2,15 @@
  * 会话引擎的端到端测试：用 pi-ai 的假模型按剧本回复（不联网、不花钱），走一遍
  * 测底出题 → 答错自动记录 → 补错因讲解 → 画计划图 → 自编填空题 → 模型判分 → 学生纠正。
  */
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -726,6 +734,295 @@ describe("学习会话引擎（假模型）", () => {
       ["impdef", []],
       ["split", ["impdef"]],
     ]);
+  });
+  it("整理到笔记：按规范起草（规划 → 写）→ 换位置 → 写进笔记库（先备份）→ Obsidian 里改过的不覆盖", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vesper-notes-"));
+    const vault = join(dir, "vault");
+    try {
+      const { engine, models } = await setup(join(dir, "files"));
+      const settings = new SettingsRepo(d.db);
+      // 没设笔记库：直接说清楚
+      models.scriptFaux([
+        fauxAssistantMessage([fauxText(`极坐标换元：${"面积元素多一个 r。".repeat(30)}`)]),
+      ]);
+      const ev0 = await drain(engine.send({ text: "讲讲二重积分的极坐标换元" }));
+      const sid = (ev0[0] as { sessionId: string }).sessionId;
+      expect(await drain(engine.command({ sessionId: sid, name: "note" }))).toEqual([
+        { type: "error", message: "还没设置笔记库位置。去「设置 → 笔记库」选你的 Obsidian 仓库。" },
+      ]);
+
+      mkdirSync(join(vault, "笔记规范"), { recursive: true });
+      mkdirSync(join(vault, "数学/高数"), { recursive: true });
+      writeFileSync(
+        join(vault, "笔记规范/笔记格式规范.md"),
+        "# 笔记格式规范\n\n章节笔记写 ## 小节。\n",
+      );
+      writeFileSync(
+        join(vault, "数学/高数/09-二重积分.md"),
+        "# 二重积分\n\n## 直角坐标\n原来的内容\n",
+      );
+      await settings.set("notes.vaultPath", vault);
+
+      // ① 起草：第一次调模型规划（看得到规范和已有笔记），第二次按 FILE 格式写
+      models.scriptFaux([
+        (context) => {
+          expect(getCurrentSystemPrompt(context.messages)).toContain("章节笔记写 ## 小节");
+          const user = JSON.stringify(context.messages.at(-1));
+          expect(user).toContain("数学/高数/09-二重积分");
+          expect(user).toContain("面积元素多一个 r");
+          return fauxAssistantMessage([
+            fauxText(
+              '```json\n{"targets":[{"path":"数学/高数/09-二重积分","kind":"章节","reason":"补极坐标"},{"path":"数学/高数/题型/极坐标换元","kind":"题型","reason":"新建题型"},{"path":"笔记规范/乱写","kind":"章节","reason":"不在科目下，丢掉"}]}\n```',
+            ),
+          ]);
+        },
+        (context) => {
+          expect(JSON.stringify(context.messages.at(-1))).toContain("原来的内容");
+          return fauxAssistantMessage([
+            fauxText(
+              "=== FILE: 数学/高数/09-二重积分 ===\n# 二重积分\n\n## 直角坐标\n原来的内容\n\n## 极坐标\n$\\mathrm{d}\\sigma=r\\,\\mathrm{d}r\\,\\mathrm{d}\\theta$\n=== END ===\n=== FILE: 数学/高数/题型/极坐标换元 ===\n# 极坐标换元\n=== END ===",
+            ),
+          ]);
+        },
+      ]);
+      const ev = await drain(engine.command({ sessionId: sid, name: "note" }));
+      expect(
+        ev.filter((e) => e.type === "tool").map((e) => (e as { status: string }).status),
+      ).toEqual(["running", "done", "running", "done"]);
+      expect(ev.at(-1)?.type).toBe("done");
+      const w = (ev.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
+      expect(w.kind).toBe("note");
+      expect(w.payload.notes?.map((n) => [n.path, n.action])).toEqual([
+        ["数学/高数/09-二重积分.md", "update"],
+        ["数学/高数/题型/极坐标换元.md", "create"],
+      ]);
+      expect(w.payload.notes?.[0]?.content).toContain("\\mathrm{d}\\sigma"); // LaTeX 反斜杠原样
+      // 起草只是草稿：还没写
+      expect(readFileSync(join(vault, "数学/高数/09-二重积分.md"), "utf8")).not.toContain("极坐标");
+
+      // ② 换位置：只有新建的能换；不能出科目文件夹
+      await expect(
+        engine.noteAction(w.id, { action: "move", from: "数学/高数/09-二重积分.md", to: "数学/x" }),
+      ).rejects.toThrow("不能换位置");
+      await expect(
+        engine.noteAction(w.id, {
+          action: "move",
+          from: "数学/高数/题型/极坐标换元.md",
+          to: "随便/x",
+        }),
+      ).rejects.toThrow("这几个文件夹下面");
+      const moved = await engine.noteAction(w.id, {
+        action: "move",
+        from: "数学/高数/题型/极坐标换元.md",
+        to: "数学/高数/题型/极坐标",
+      });
+      expect(moved.payload.notes?.[1]?.path).toBe("数学/高数/题型/极坐标.md");
+
+      // ③ 放弃 / 恢复
+      expect((await engine.noteAction(w.id, { action: "discard" })).state?.note?.discarded).toBe(
+        true,
+      );
+      await expect(engine.noteAction(w.id, { action: "write" })).rejects.toThrow("已经放弃");
+      await engine.noteAction(w.id, { action: "restore" });
+
+      // ④ 起草之后在 Obsidian 里改了已有的那篇：那篇不覆盖，新建的照写；改回来以后重试，只写剩下的
+      writeFileSync(
+        join(vault, "数学/高数/09-二重积分.md"),
+        "# 二重积分\n\n## 直角坐标\n原来的内容\n手改了一行\n",
+      );
+      const partial = await engine.noteAction(w.id, { action: "write" });
+      expect(partial.state?.note?.written).toEqual([
+        {
+          path: "数学/高数/09-二重积分.md",
+          ok: false,
+          error: expect.stringContaining("Obsidian 里改过"),
+        },
+        { path: "数学/高数/题型/极坐标.md", ok: true },
+      ]);
+      expect(partial.status).toBe("open");
+      expect(readFileSync(join(vault, "数学/高数/题型/极坐标.md"), "utf8")).toBe("# 极坐标换元\n");
+      writeFileSync(
+        join(vault, "数学/高数/09-二重积分.md"),
+        "# 二重积分\n\n## 直角坐标\n原来的内容\n",
+      );
+      const done = await engine.noteAction(w.id, { action: "write" });
+      expect(done.status).toBe("answered");
+      expect(done.state?.note?.written?.map((x) => [x.path, x.ok])).toEqual([
+        ["数学/高数/题型/极坐标.md", true],
+        ["数学/高数/09-二重积分.md", true],
+      ]);
+      expect(readFileSync(join(vault, "数学/高数/09-二重积分.md"), "utf8")).toContain("## 极坐标");
+      // 覆盖前备份了原文
+      const backups = readdirSync(join(dir, "files/note-backups"));
+      expect(
+        readFileSync(
+          join(dir, "files/note-backups", backups[0] as string, "数学/高数/09-二重积分.md"),
+          "utf8",
+        ),
+      ).toBe("# 二重积分\n\n## 直角坐标\n原来的内容\n");
+      // 模型下一回合知道写了什么
+      expect(JSON.stringify((await engine.getSession(sid))?.messages.at(-1)?.parts)).toContain(
+        "已经写进笔记库：数学/高数/09-二重积分.md",
+      );
+      await expect(engine.noteAction(w.id, { action: "write" })).rejects.toThrow("已经写进笔记库");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("考点和笔记工具：exam_focus / coverage / mark_taught / notes_search / notes_read", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vesper-vault-"));
+    try {
+      const { engine, models } = await setup();
+      mkdirSync(join(dir, "数学/高数"), { recursive: true });
+      writeFileSync(
+        join(dir, "数学/高数/09-二重积分.md"),
+        "# 二重积分\n极坐标换元时面积元素是 r dr dθ\n",
+      );
+      await new SettingsRepo(d.db).set("notes.vaultPath", dir);
+      models.scriptFaux([
+        fauxAssistantMessage(
+          [
+            fauxToolCall("exam_focus", { point: "二重积分", subject: "数学" }),
+            fauxToolCall("exam_focus", { subject: "数学" }),
+            fauxToolCall("mark_taught", { point: "二重积分", status: "taught", note: "极坐标" }),
+            fauxToolCall("notes_search", { query: "极坐标 面积元素" }),
+            fauxToolCall("notes_read", { path: "数学/高数/09-二重积分" }),
+            fauxToolCall("notes_read", { path: "../../etc/passwd" }),
+            fauxToolCall("coverage", { point: "没有这个考点" }),
+          ],
+          { stopReason: "toolUse" },
+        ),
+        (context) => {
+          const results = context.messages.filter((m) => m.role === "toolResult");
+          const text = (i: number) => JSON.stringify(results[i]);
+          expect(text(0)).toContain("细知识点");
+          expect(text(1)).toContain("建议先学");
+          expect(text(2)).toContain("已记下：二重积分");
+          expect(text(3)).toContain("数学/高数/09-二重积分.md");
+          expect(text(4)).toContain("r dr dθ");
+          expect(results[5]?.role === "toolResult" && results[5].isError).toBe(true);
+          expect(results[6]?.role === "toolResult" && results[6].isError).toBe(true);
+          return fauxAssistantMessage([fauxToolCall("coverage", { point: "二重积分" })], {
+            stopReason: "toolUse",
+          });
+        },
+        (context) => {
+          expect(JSON.stringify(context.messages.at(-1))).toContain("taught 1 次");
+          return fauxAssistantMessage([fauxText("好。")]);
+        },
+      ]);
+      const ev = await drain(engine.send({ text: "讲二重积分", subject: "数学" }));
+      expect(ev.at(-1)?.type).toBe("done");
+      expect(one("SELECT count(*) AS n FROM coverage WHERE status = 'taught'").n).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("完整流程（M3 完成标准）：测底 → 计划 → 讲解 → 练习 → 结算", async () => {
+    const { engine, models } = await setup();
+    // 测底：搜题库、出原题
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          fauxText("先摸个底。"),
+          fauxToolCall("set_phase", { phase: "diagnose", reason: "看看会不会极坐标" }),
+          fauxToolCall("open_question", { id: "q-polar" }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+    ]);
+    const e1 = await drain(engine.send({ text: "我想学二重积分", subject: "数学" }));
+    const sid = (e1[0] as { sessionId: string }).sessionId;
+    const q1 = (e1.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
+    // 答对 → 计划 → 讲解
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          fauxText("对的。排个计划。"),
+          fauxToolCall("set_phase", { phase: "plan", reason: "摸完底" }),
+          fauxToolCall("plan_init", {
+            title: "二重积分",
+            nodes: [
+              { id: "n1", label: "极坐标换元", status: "doing" },
+              { id: "n2", label: "对称性", after: ["n1"] },
+            ],
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage(
+        [
+          fauxText("面积元素是 $r\\,dr\\,d\\theta$。"),
+          fauxToolCall("set_phase", { phase: "teach", reason: "按计划讲" }),
+          fauxToolCall("mark_taught", { point: "二重积分", status: "taught" }),
+          fauxToolCall("ask_confirm", { question: "看懂了吗？", options: ["懂了", "没懂"] }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+    ]);
+    const e2 = await drain(engine.answer(q1.id, { choice: ["B"] }));
+    const confirm = (e2.filter((e) => e.type === "widget").at(-1) as { widget: WidgetView }).widget;
+    expect(confirm.kind).toBe("confirm");
+    // 看懂了 → 练习：自己出一道填空 → 判对
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("set_phase", { phase: "practice", reason: "做题" }),
+          fauxToolCall("plan_update", { nodeId: "n1", status: "done" }),
+          fauxToolCall("ask_question", {
+            type: "填空",
+            subject: "数学",
+            stem: "面积元素 $d\\sigma=$ ___",
+            answer: "r dr dθ",
+            difficulty: 2,
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+    ]);
+    const e3 = await drain(engine.answer(confirm.id, { choice: ["懂了"] }));
+    const blank = (e3.filter((e) => e.type === "widget").at(-1) as { widget: WidgetView }).widget;
+    models.scriptFaux([fauxAssistantMessage([fauxText("一字不差，对。")])]);
+    const e4 = await drain(engine.answer(blank.id, { text: "r dr dθ" }));
+    expect(
+      (e4.find((e) => e.type === "widget") as { widget: WidgetView }).widget.state?.result,
+    ).toBe("correct");
+    // 结算
+    models.scriptFaux([
+      (context) => {
+        const k =
+          /^(K\d+) 数学·[^\n]*·二重积分$/m.exec(getCurrentSystemPrompt(context.messages))?.[1] ??
+          "";
+        return fauxAssistantMessage(
+          [
+            fauxToolCall("settle", {
+              summary: "极坐标换元会了",
+              items: [{ point: k, kind: "taught", result: "基本会", note: "面积元素会了" }],
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      },
+    ]);
+    const e5 = await drain(engine.command({ sessionId: sid, name: "settle" }));
+    const st = (e5.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
+    await engine.confirmSettle(st.id, ["基本会"]);
+
+    // 走过的阶段、计划图、作答记录、讲过的考点、结算都在
+    const phases = d.sqlite
+      .prepare("SELECT phase FROM session_phases WHERE session_id = ? ORDER BY at")
+      .all(sid)
+      .map((r) => (r as { phase: string }).phase);
+    expect(phases).toEqual(["diagnose", "plan", "teach", "practice", "settle"]);
+    expect((await engine.getSession(sid))?.plan?.nodes.map((n) => n.status)).toEqual([
+      "done",
+      "todo",
+    ]);
+    expect(one("SELECT count(*) AS n FROM answer_events WHERE session_id = ?", sid).n).toBe(2);
+    expect(one("SELECT count(*) AS n FROM coverage WHERE session_id = ?", sid).n).toBe(1);
+    expect(one("SELECT count(*) AS n FROM settlements WHERE session_id = ?", sid).n).toBe(1);
   });
 });
 

@@ -1,8 +1,16 @@
 import { createReadStream, existsSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import fastifyStatic from "@fastify/static";
 import fastifyWebsocket from "@fastify/websocket";
-import { IMAGE_TYPES, MAX_IMAGE_BYTES, resolveFile, SessionEngine, saveImage } from "@vesper/agent";
+import {
+  checkVault,
+  IMAGE_TYPES,
+  listNotes,
+  MAX_IMAGE_BYTES,
+  resolveFile,
+  SessionEngine,
+  saveImage,
+} from "@vesper/agent";
 import { ANSWER_RESULTS, type AnswerResult, normalizeAppearance } from "@vesper/core";
 import { type Database, SettingsRepo } from "@vesper/db";
 import {
@@ -317,6 +325,68 @@ export async function createApp(opts: AppOptions): Promise<App> {
       }
     },
   );
+
+  // 整理到笔记：草稿上的操作（换位置 / 放弃 / 恢复 / 写入）
+  app.post<{ Params: { id: string }; Body: { action?: string; from?: string; to?: string } }>(
+    "/api/widgets/:id/note",
+    async (req, reply) => {
+      const action = req.body?.action;
+      if (action !== "move" && action !== "discard" && action !== "restore" && action !== "write")
+        return reply.code(400).send({ error: "不认识的操作" });
+      try {
+        return await engine.noteAction(req.params.id, {
+          action,
+          ...(req.body?.from ? { from: req.body.from } : {}),
+          ...(req.body?.to ? { to: req.body.to } : {}),
+        });
+      } catch (err) {
+        return reply.code(400).send({ error: (err as Error).message });
+      }
+    },
+  );
+
+  // 笔记库：位置（Obsidian 仓库）、里面有几篇笔记、有没有《笔记格式规范》、在 Obsidian 里打开
+  const vaultInfo = async () => {
+    const vaultPath = (await settings.get<string>("notes.vaultPath")) ?? "";
+    if (!vaultPath) return { vaultPath, ok: false, error: "还没设置", notes: 0, hasSpec: false };
+    try {
+      const root = checkVault(vaultPath);
+      return {
+        vaultPath,
+        ok: true,
+        notes: listNotes(root).length,
+        hasSpec: existsSync(join(root, "笔记规范/笔记格式规范.md")),
+      };
+    } catch (err) {
+      return { vaultPath, ok: false, error: (err as Error).message, notes: 0, hasSpec: false };
+    }
+  };
+  app.get("/api/notes/settings", vaultInfo);
+  app.put<{ Body: { vaultPath?: string } }>("/api/notes/settings", async (req, reply) => {
+    const p = String(req.body?.vaultPath ?? "").trim();
+    try {
+      if (p) checkVault(p);
+    } catch (err) {
+      return reply.code(400).send({ error: (err as Error).message });
+    }
+    await settings.set("notes.vaultPath", p);
+    return vaultInfo();
+  });
+  app.get("/api/notes/list", async (_req, reply) => {
+    try {
+      return listNotes(checkVault(await settings.get<string>("notes.vaultPath")));
+    } catch (err) {
+      return reply.code(400).send({ error: (err as Error).message });
+    }
+  });
+  app.post<{ Body: { path?: string } }>("/api/notes/open", async (req, reply) => {
+    const vaultPath = await settings.get<string>("notes.vaultPath");
+    if (!vaultPath) return reply.code(400).send({ error: "还没设置笔记库" });
+    const file = String(req.body?.path ?? "").replace(/\.md$/i, "");
+    const url = `obsidian://open?vault=${encodeURIComponent(basename(vaultPath))}&file=${encodeURIComponent(file)}`;
+    opts.openExternal?.(url);
+    return { url, opened: !!opts.openExternal };
+  });
 
   // 划词追问：把支线的结论并入主线（插一条引用消息，不触发回复）；撤销时删掉那条
   app.post<{ Params: { id: string } }>("/api/sessions/:id/merge", async (req, reply) => {

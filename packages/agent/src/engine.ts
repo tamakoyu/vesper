@@ -4,6 +4,8 @@
  * 一回合 = 学生说一句话（或在控件里作答）→ 模型回复 → 有工具调用就并行执行、把结果交回模型 → 直到模型不再调工具，
  * 或者出了控件（终止工具）要等学生作答。所有消息按块存进 messages，助手消息另存模型原样返回的消息，下一回合原样交回。
  */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { AssistantMessage, Context, Message, Tool, ToolCall } from "@earendil-works/pi-ai";
 import { type AnswerResult, classifySubject, localDay, newId } from "@vesper/core";
 import {
@@ -20,19 +22,36 @@ import {
 import type { ModelService, SlotConfig } from "@vesper/models";
 import { and, asc, desc, eq, max } from "drizzle-orm";
 import { checkImages, type ImageRef, readImageBase64 } from "./files.ts";
+import {
+  checkVault,
+  cleanNotePath,
+  draftNotes,
+  NOTE_SUBJECTS,
+  notePath,
+  writeNotes,
+} from "./notes.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import { checkResults, leafCatalog, previewSettlement, saveSettlement } from "./settle.ts";
 import { buildTools, loadPlan } from "./tools.ts";
 import type {
+  NoteDraft,
   Phase,
   PlanView,
   SessionEvent,
   ToolContext,
   ToolDef,
   ToolResult,
+  WidgetState,
   WidgetView,
 } from "./types.ts";
-import { answerWidget, correctWidget, listWidgets, toView, type WidgetAnswer } from "./widgets.ts";
+import {
+  answerWidget,
+  correctWidget,
+  createWidget,
+  listWidgets,
+  toView,
+  type WidgetAnswer,
+} from "./widgets.ts";
 
 /** 用第一句话当会话标题：最多 24 个字，不留半截公式。 */
 export function sessionTitle(text: string): string {
@@ -323,6 +342,7 @@ export class SessionEngine {
     input: { sessionId: string; name: string },
     opts: RunOptions = {},
   ): AsyncGenerator<SessionEvent> {
+    if (input.name === "note") return yield* this.noteCommand(input.sessionId, opts);
     if (input.name !== "settle")
       return yield { type: "error", message: `不认识的操作：${input.name}` };
     const s = await this.db.select().from(sessions).where(eq(sessions.id, input.sessionId)).get();
@@ -351,6 +371,151 @@ export class SessionEngine {
       .run();
     yield { type: "phase", phase: "settle", reason };
     yield* this.run(s.id, opts);
+  }
+
+  /**
+   * 「整理到笔记」：按笔记库里的规范起草（规划写哪几篇 → 写出来），进度显示成工具调用那样的行，
+   * 最后给一张笔记草稿控件。存档会话也能整理（只读的是对话，不是笔记）。不进模型的对话上下文。
+   */
+  private async *noteCommand(sessionId: string, opts: RunOptions): AsyncGenerator<SessionEvent> {
+    const s = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
+    if (!s) return yield { type: "error", message: "会话不存在" };
+    if (s.parentId) return yield { type: "error", message: "支线不单独整理，在主线里整理" };
+    let root: string;
+    try {
+      root = checkVault(await this.deps.settings.get<string>("notes.vaultPath"));
+    } catch (err) {
+      return yield { type: "error", message: (err as Error).message };
+    }
+    const slots = await this.deps.settings.get<SlotConfig>("models.slots", {});
+    const ref = slots.notes ?? slots.main;
+    if (!ref || !this.deps.models.getModel(ref))
+      return yield {
+        type: "error",
+        message: "还没选笔记整理模型（也没有主模型）。去「设置 → 模型」选一个。",
+      };
+    // 起草要一两分钟：进度先攒着，边等边推出去
+    const steps: SessionEvent[] = [];
+    let result: { notes?: NoteDraft[]; error?: Error } | null = null;
+    draftNotes({
+      database: this.deps.database,
+      models: this.deps.models,
+      ref,
+      root,
+      sessionId,
+      widgetsOf: (id) => listWidgets(this.deps.database, id),
+      now: this.now(),
+      ...(opts.signal ? { signal: opts.signal } : {}),
+      step: (id, summary, status) =>
+        steps.push({ type: "tool", id, name: "notes", summary, status }),
+    }).then(
+      (notes) => {
+        result = { notes };
+      },
+      (error: Error) => {
+        result = { error };
+      },
+    );
+    while (!result || steps.length) {
+      while (steps.length) yield steps.shift() as SessionEvent;
+      if (!result) await new Promise((r) => setTimeout(r, 100));
+    }
+    const { notes, error } = result as { notes?: NoteDraft[]; error?: Error };
+    if (error || !notes) return yield { type: "error", message: error?.message ?? "没整理出来" };
+    const messageId = await this.append(sessionId, "assistant", [
+      {
+        type: "text",
+        text: `整理好了 ${notes.length} 篇笔记草稿，看过再写进笔记库：${notes.map((n) => n.path.replace(/\.md$/, "")).join("、")}。`,
+      },
+    ]);
+    const widget = await createWidget(
+      this.deps.database,
+      {
+        sessionId,
+        messageId,
+        kind: "note",
+        questionId: null,
+        payload: { stem: s.title, notes },
+      },
+      this.now(),
+    );
+    yield { type: "widget", widget };
+    yield { type: "done", usage: { input: 0, output: 0 } };
+  }
+
+  /**
+   * 笔记草稿上的操作：换位置（只有新建的能换）、放弃 / 恢复、写入笔记库。
+   * 写入后给模型留一句话（下一回合知道笔记已经写了）。
+   */
+  async noteAction(
+    widgetId: string,
+    a: { action: "move" | "discard" | "restore" | "write"; from?: string; to?: string },
+  ): Promise<WidgetView> {
+    const r = await this.db.select().from(widgets).where(eq(widgets.id, widgetId)).get();
+    if (!r || r.kind !== "note") throw new Error("找不到这份笔记草稿");
+    const w = toView(r);
+    const notes = w.payload.notes ?? [];
+    const st = w.state?.note ?? {};
+    if (st.writtenAt) throw new Error("这份草稿已经写进笔记库了");
+    const root = checkVault(await this.deps.settings.get<string>("notes.vaultPath"));
+    let payload = w.payload;
+    let state: WidgetState = w.state ?? {};
+    if (a.action === "move") {
+      const i = notes.findIndex((n) => n.path === a.from);
+      const n = notes[i];
+      if (!n) throw new Error("草稿里没有这篇");
+      if (n.action !== "create") throw new Error("修改已有笔记的草稿不能换位置");
+      const to = cleanNotePath(a.to ?? "");
+      if (!NOTE_SUBJECTS.includes(to.split("/")[0] ?? ""))
+        throw new Error(`要放在 ${NOTE_SUBJECTS.join(" / ")} 这几个文件夹下面`);
+      if (notes.some((x, k) => k !== i && x.path === to))
+        throw new Error("草稿里已经有一篇在这个位置");
+      if (existsSync(notePath(root, to))) throw new Error("那里已经有一篇笔记了，换个名字");
+      payload = { ...payload, notes: notes.map((x, k) => (k === i ? { ...x, path: to } : x)) };
+    } else if (a.action === "discard" || a.action === "restore") {
+      state = { ...state, note: { ...st, discarded: a.action === "discard" } };
+    } else {
+      if (st.discarded) throw new Error("这份草稿已经放弃了");
+      const results = writeNotes(
+        root,
+        this.deps.filesDir ? join(this.deps.filesDir, "note-backups") : null,
+        notes,
+        this.now(),
+      );
+      // 全写成了才算定稿；有没写成的（Obsidian 里改过）留着能再试
+      const allOk = results.every((x) => x.ok);
+      state = {
+        ...state,
+        note: {
+          ...st,
+          // 上次已经写成的也留着（重试只写剩下的）
+          written: [...(st.written ?? []).filter((x) => x.ok), ...results],
+          ...(allOk ? { writtenAt: this.now() } : {}),
+        },
+      };
+      const ok = results.filter((x) => x.ok).map((x) => x.path);
+      if (ok.length)
+        await this.append(r.sessionId, "user", [
+          {
+            type: "command",
+            name: "notes-written",
+            text: `【整理到笔记】已经写进笔记库：${ok.join("、")}。`,
+          },
+        ]);
+      // 写成了的那几篇下次不再写（不会重复覆盖）
+      if (!allOk) payload = { ...payload, notes: notes.filter((n) => !ok.includes(n.path)) };
+    }
+    const done = !!state.note?.writtenAt;
+    await this.db
+      .update(widgets)
+      .set({
+        payload,
+        state,
+        ...(done ? { status: "answered" as const, answeredAt: new Date(this.now()) } : {}),
+      })
+      .where(eq(widgets.id, widgetId))
+      .run();
+    return { ...w, payload, state, ...(done ? { status: "answered" as const } : {}) };
   }
 
   /** 学生在结算表里改了评估：按真实数据重算拾星，存下改过的评估（关掉再打开还在）。 */

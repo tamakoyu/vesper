@@ -2,9 +2,16 @@
  * 会话引擎的工具（plan.md 5.3，名字去掉了插件里的 kaoyan_ 前缀）。
  * 出控件的工具（open_question / ask_question / ask_confirm）是「终止」工具：调用后这一回合结束，等学生作答。
  */
-import { ANSWER_RESULTS, type AnswerResult, newId, validPointIds } from "@vesper/core";
+import {
+  ANSWER_RESULTS,
+  type AnswerResult,
+  newId,
+  POINTS_BY_LEAF,
+  validPointIds,
+} from "@vesper/core";
 import {
   AnswersRepo,
+  coverage,
   type Database,
   mistakes,
   planEdges,
@@ -13,10 +20,13 @@ import {
   questionDifficulty,
   questionPoints,
   questions,
+  ScoreRepo,
+  SettingsRepo,
   sessionPhases,
   sessions,
 } from "@vesper/db";
 import { and, asc, eq } from "drizzle-orm";
+import { checkVault, readNote, searchNotes } from "./notes.ts";
 import { lastMessageAt, leafCatalog, levelsOf, previewSettlement, resolveLeaf } from "./settle.ts";
 import {
   type GradingRow,
@@ -27,6 +37,7 @@ import {
   SETTLE_LEVELS,
   type SettleItem,
   type SettleLevel,
+  type ToolContext,
   type ToolDef,
   type WidgetKind,
 } from "./types.ts";
@@ -36,6 +47,36 @@ const PHASE_IDS = Object.keys(PHASE_NAMES) as Phase[];
 const ERROR_TYPES = ["概念不清", "方法选择", "计算失误", "审题错误", "知识盲区", "其他"] as const;
 const SUBJECTS = ["数学", "408", "英语", "政治"] as const;
 const str = (v: unknown) => (typeof v === "string" ? v : "");
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+/** 这次会话的科目（考点目录按它筛） */
+async function sessionSubject(ctx: ToolContext) {
+  const s = await ctx.database.db
+    .select({ subject: sessions.subject })
+    .from(sessions)
+    .where(eq(sessions.id, ctx.sessionId))
+    .get();
+  return s?.subject ?? null;
+}
+
+/** 学生的笔记库位置（设置 notes.vaultPath），没设或不存在返回 null */
+async function vaultOf(ctx: ToolContext) {
+  try {
+    return checkVault(await new SettingsRepo(ctx.database.db).get<string>("notes.vaultPath"));
+  } catch {
+    return null;
+  }
+}
+
+/** 某个考点现在的拾星视图（分值、得分、掌握度……） */
+function leafViews(ctx: ToolContext) {
+  const engine = new ScoreRepo(ctx.database).engine(ctx.now);
+  const ev = engine.evaluate(ctx.now(), { detail: false });
+  const all = ev.subjects.flatMap((s) =>
+    s.modules.flatMap((m) => m.chapters.flatMap((c) => c.leaves)),
+  );
+  return { engine, get: (id: string) => all.find((l) => l.id === id) };
+}
 const clampD = (v: unknown) => Math.max(1, Math.min(5, Math.round(Number(v) || 3)));
 
 const kindOfType = (type: string): WidgetKind =>
@@ -598,6 +639,182 @@ export function buildTools(): ToolDef[] {
         const wrong = rows.filter((r) => r.result !== "correct").map((r) => r.no);
         return {
           output: `批改表已给学生（控件 ${widget.id}）：对 ${count((x) => x === "correct")} 道，部分对 ${count((x) => x === "partial" || x === "hinted")} 道，错 ${count((x) => x === "wrong" || x === "careless")} 道；已逐题记作答，错题已进错题本。没全对的：${wrong.join("、") || "无"}。接下来简短说结果，提醒判得不对可以直接在表里纠正，问从哪道讲起（学生点「讲这道」会发来「【讲题】」消息）。`,
+        };
+      },
+    },
+
+    /* ── 考点：考得多不多、学得怎样、讲过没有 ── */
+    {
+      name: "exam_focus",
+      description:
+        "看考研怎么考这个考点：分值、真题题数、近年真题考到的细知识点和次数。不给考点时列出这个科目「分值高、还能拿的分多」最该先学的考点。",
+      parameters: {
+        type: "object",
+        properties: {
+          point: { type: "string", description: "考点名或考点 id；不填就看整个科目" },
+          subject: { type: "string", enum: SUBJECTS, description: "不填用这次会话的科目" },
+        },
+      },
+      summary: (a: { point?: string }) =>
+        a.point ? `看了考法 · ${a.point}` : "看了该先学哪些考点",
+      run: async (ctx, a: { point?: string; subject?: string }) => {
+        const subject = str(a.subject) || (await sessionSubject(ctx));
+        const cat = leafCatalog(ctx.database, subject);
+        const { engine, get } = leafViews(ctx);
+        if (a.point) {
+          const leaf = resolveLeaf(cat, str(a.point));
+          if (!leaf)
+            return { output: `找不到考点「${a.point}」，换个说法或写考点 id`, isError: true };
+          const v = get(leaf.id);
+          const freq = engine.pointFreq();
+          const pts = (POINTS_BY_LEAF.get(leaf.id) ?? [])
+            .map((p) => ({ 细知识点: p.name, 近年真题考到: freq.get(p.id) ?? 0 }))
+            .sort((x, y) => y.近年真题考到 - x.近年真题考到)
+            .slice(0, 12);
+          return {
+            output: {
+              考点: `${leaf.chapter} · ${leaf.name}`,
+              id: leaf.id,
+              分值: v ? round1(v.points) : null,
+              真题题数: v?.realCount ?? null,
+              细知识点: pts,
+            },
+          };
+        }
+        const rows = cat.leaves
+          .map((l) => ({ l, v: get(l.id) }))
+          .filter((x) => (x.v?.points ?? 0) > 0)
+          .map((x) => ({
+            考点: `${x.l.chapter} · ${x.l.name}`,
+            id: x.l.id,
+            分值: round1(x.v?.points ?? 0),
+            现在得分: round1(x.v?.score ?? 0),
+            还能拿: round1((x.v?.points ?? 0) - (x.v?.score ?? 0)),
+          }))
+          .sort((x, y) => y.还能拿 - x.还能拿)
+          .slice(0, 12);
+        return { output: { 科目: subject ?? "全部", 建议先学: rows } };
+      },
+    },
+    {
+      name: "coverage",
+      description:
+        "看学生在某个考点上的情况：拾星得分 / 分值、掌握度、作答记录有多少、该不该复习、讲过几次（mark_taught 记的）。出题、决定讲多深之前用。",
+      parameters: {
+        type: "object",
+        properties: { point: { type: "string", description: "考点名或考点 id" } },
+        required: ["point"],
+      },
+      summary: (a: { point: string }) => `看了掌握情况 · ${a.point}`,
+      run: async (ctx, a: { point: string }) => {
+        const cat = leafCatalog(ctx.database, await sessionSubject(ctx));
+        const leaf = resolveLeaf(cat, str(a.point));
+        if (!leaf)
+          return { output: `找不到考点「${a.point}」，换个说法或写考点 id`, isError: true };
+        const v = leafViews(ctx).get(leaf.id);
+        const taught = ctx.database.sqlite
+          .prepare(
+            "SELECT status, count(*) AS n, max(at) AS last FROM coverage WHERE point_id = ? GROUP BY status",
+          )
+          .all(leaf.id) as { status: string; n: number; last: number }[];
+        return {
+          output: {
+            考点: `${leaf.chapter} · ${leaf.name}`,
+            id: leaf.id,
+            得分: v ? `${round1(v.score)} / ${round1(v.points)}` : "没有分值",
+            掌握度: v ? `${Math.round(v.m * 100)}%` : null,
+            作答记录: v?.n ?? 0,
+            该复习: !!v?.due,
+            最近一次: v?.last ?? null,
+            讲过: taught.map(
+              (t) =>
+                `${t.status} ${t.n} 次（最近 ${new Date(t.last).toLocaleDateString("zh-CN")}）`,
+            ),
+          },
+        };
+      },
+    },
+    {
+      name: "mark_taught",
+      description:
+        "记下这次会话讲到了某个考点（讲完一个考点时调用；练过写 practiced，决定跳过写 skipped）。下次会话和今日页据此知道讲到哪了。",
+      parameters: {
+        type: "object",
+        properties: {
+          point: { type: "string", description: "考点名或考点 id" },
+          status: { type: "string", enum: ["taught", "practiced", "skipped"] },
+          note: { type: "string", description: "一句话：讲了什么" },
+        },
+        required: ["point", "status"],
+      },
+      summary: (a: { point: string; status: string }) =>
+        `记下${{ taught: "讲过", practiced: "练过", skipped: "跳过" }[a.status] ?? "讲过"} · ${a.point}`,
+      run: async (ctx, a: { point: string; status: string; note?: string }) => {
+        const cat = leafCatalog(ctx.database, await sessionSubject(ctx));
+        const leaf = resolveLeaf(cat, str(a.point));
+        if (!leaf)
+          return { output: `找不到考点「${a.point}」，换个说法或写考点 id`, isError: true };
+        const status = ["taught", "practiced", "skipped"].includes(a.status) ? a.status : "taught";
+        await ctx.database.db
+          .insert(coverage)
+          .values({
+            id: newId(ctx.now()),
+            pointId: leaf.id,
+            status,
+            question: str(a.note) || null,
+            sessionId: ctx.sessionId,
+            at: new Date(ctx.now()),
+          })
+          .run();
+        return { output: `已记下：${leaf.name}（${status}）` };
+      },
+    },
+
+    /* ── 笔记库（学生的 Obsidian 仓库） ── */
+    {
+      name: "notes_search",
+      description:
+        "在学生的笔记库里按关键词找笔记，返回路径和一小段上下文。讲之前看看学生自己记过什么。",
+      parameters: {
+        type: "object",
+        properties: { query: { type: "string", description: "关键词，空格分开" } },
+        required: ["query"],
+      },
+      summary: (a: { query: string }) => `在笔记里找「${a.query}」`,
+      run: async (ctx, a: { query: string }) => {
+        const root = await vaultOf(ctx);
+        if (!root) return { output: "学生还没设置笔记库", isError: true };
+        const hits = searchNotes(root, str(a.query), 10);
+        return {
+          output: hits.length ? hits.map(({ path, snippet }) => ({ path, snippet })) : "没找到",
+        };
+      },
+    },
+    {
+      name: "notes_read",
+      description:
+        "读学生笔记库里的一篇笔记（路径用 notes_search 找到的）。很长的只给前 12000 字。",
+      parameters: {
+        type: "object",
+        properties: { path: { type: "string" } },
+        required: ["path"],
+      },
+      summary: (a: { path: string }) => `读了笔记 · ${str(a.path).replace(/\.md$/, "")}`,
+      run: async (ctx, a: { path: string }) => {
+        const root = await vaultOf(ctx);
+        if (!root) return { output: "学生还没设置笔记库", isError: true };
+        let text: string | null;
+        try {
+          text = readNote(root, str(a.path).endsWith(".md") ? str(a.path) : `${str(a.path)}.md`);
+        } catch (err) {
+          return { output: (err as Error).message, isError: true };
+        }
+        if (text == null) return { output: "没有这篇笔记", isError: true };
+        return {
+          output:
+            text.length > 12000
+              ? `${text.slice(0, 12000)}\n…（后面还有 ${text.length - 12000} 字）`
+              : text,
         };
       },
     },

@@ -410,7 +410,18 @@ export const widgets = sqliteTable(
       .references(() => sessions.id, { onDelete: "cascade" }),
     messageId: text("message_id").notNull(),
     kind: text("kind", {
-      enum: ["choice", "multi", "blank", "essay", "code", "confirm", "plan", "grading", "settle"],
+      enum: [
+        "choice",
+        "multi",
+        "blank",
+        "essay",
+        "code",
+        "confirm",
+        "plan",
+        "grading",
+        "settle",
+        "note",
+      ],
     }).notNull(),
     questionId: text("question_id").references(() => questions.id),
     payload: json<unknown>("payload").notNull(), // 渲染需要的东西

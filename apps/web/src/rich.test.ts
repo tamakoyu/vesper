@@ -61,6 +61,18 @@ describe("blocks", () => {
   });
 });
 
+describe("Obsidian 写法", () => {
+  it("色块、高亮、双链", () => {
+    expect(blocks("> [!example] 例（2024 数一）\n> 求极限")).toBe(
+      '<blockquote class="callout callout-example"><div class="callout-t">例（2024 数一）</div><p>求极限</p></blockquote>',
+    );
+    expect(blocks("> [!warning]\n> 别漏 r")).toContain('<div class="callout-t">注意</div>');
+    expect(inline("这里 ==不会== 看 [[数学/高数/05-定积分]] 和 [[a|别名]]")).toBe(
+      '这里 <mark>不会</mark> 看 <span class="wikilink">05-定积分</span> 和 <span class="wikilink">别名</span>',
+    );
+  });
+});
+
 describe("richHtml", () => {
   it("公式里的 * 和 _ 不会被当成 Markdown", () => {
     const { html, math } = richHtml("**注意** $a_1 * b_2$");

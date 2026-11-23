@@ -14,6 +14,7 @@ export {
   resolveFile,
   saveImage,
 } from "./files.ts";
+export { checkVault, listNotes, loadSpec } from "./notes.ts";
 export { buildSystemPrompt, RULES } from "./prompt.ts";
 export { PROMPTS } from "./prompts.gen.ts";
 export { buildTools, loadPlan } from "./tools.ts";

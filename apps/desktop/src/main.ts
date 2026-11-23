@@ -38,8 +38,9 @@ let server: UtilityProcess | undefined;
 let serverPort: number | undefined;
 let win: BrowserWindow | undefined;
 
+/** 只放行网页和 Obsidian（「整理到笔记」写完后在 Obsidian 里打开） */
 function isSafeExternal(url: string) {
-  return /^https?:\/\//.test(url);
+  return /^https?:\/\//.test(url) || /^obsidian:\/\/open\?/.test(url);
 }
 
 function startServer(): Promise<number> {

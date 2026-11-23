@@ -76,6 +76,12 @@ export function inline(s: string): string {
     return `\uf8f0${codes.length - 1}\uf8f1`;
   });
   t = esc(t)
+    // Obsidian：[[路径|显示名]] / [[路径]]（显示最后一段）、==高亮==
+    .replace(/\[\[([^\]|]+?)(?:\|([^\]]+?))?\]\]/g, (_m, path: string, label?: string) => {
+      const name = label ?? path.split("/").pop()?.replace(/#.*/, "") ?? path;
+      return `<span class="wikilink">${name}</span>`;
+    })
+    .replace(/==([^=\n]+?)==/g, "<mark>$1</mark>")
     .replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>")
     .replace(/__([^_\n]+?)__/g, "<strong>$1</strong>")
     .replace(/(^|[^*\w])\*([^*\s][^*\n]*?)\*(?!\*)/g, "$1<em>$2</em>")
@@ -86,6 +92,15 @@ export function inline(s: string): string {
     (_m, k: string) => `<code>${esc(codes[Number(k)] ?? "")}</code>`,
   );
 }
+
+const CALLOUT_NAME: Record<string, string> = {
+  example: "例",
+  important: "重点",
+  warning: "注意",
+  note: "注",
+  tip: "提示",
+  info: "说明",
+};
 
 const LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
@@ -139,7 +154,15 @@ export function blocks(text: string): string {
       for (; i < lines.length && /^\s*>/.test(lines[i] as string); i++)
         q.push((lines[i] as string).replace(/^\s*>\s?/, ""));
       i--;
-      out.push(`<blockquote>${blocks(q.join("\n"))}</blockquote>`);
+      // Obsidian 的色块：> [!example] 标题
+      const callout = /^\[!(\w+)\][+-]?\s*(.*)$/.exec(q[0] ?? "");
+      if (callout) {
+        const type = (callout[1] ?? "note").toLowerCase();
+        const title = callout[2]?.trim() || CALLOUT_NAME[type] || type;
+        out.push(
+          `<blockquote class="callout callout-${esc(type)}"><div class="callout-t">${inline(title)}</div>${blocks(q.slice(1).join("\n"))}</blockquote>`,
+        );
+      } else out.push(`<blockquote>${blocks(q.join("\n"))}</blockquote>`);
       continue;
     }
     if (line.includes("|") && TABLE_SEP.test(lines[i + 1] ?? "")) {

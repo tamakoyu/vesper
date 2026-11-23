@@ -155,6 +155,9 @@
 /* ───────────────────────── 基础 ───────────────────────── */
 * {
   box-sizing: border-box;
+  /* 滚动条：细、轨道透明，滑块和细线同一档颜色（系统默认的白色轨道在暖色底上很突兀） */
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule2) transparent;
 }
 html,
 body {

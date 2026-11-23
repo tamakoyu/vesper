@@ -1,0 +1,80 @@
+/** 笔记库：路径不能跑出去、FILE 格式解析、按规范起草时同名笔记不张冠李戴 */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
+import { migrate, openDatabase, SettingsRepo } from "@vesper/db";
+import { MemorySecretStore, ModelService } from "@vesper/models";
+import { describe, expect, it } from "vitest";
+import { SessionEngine } from "./engine.ts";
+import { notePath, parseFiles, searchNotes } from "./notes.ts";
+import type { SessionEvent, WidgetView } from "./types.ts";
+
+const drain = async (it: AsyncGenerator<SessionEvent>) => {
+  const out: SessionEvent[] = [];
+  for await (const e of it) out.push(e);
+  return out;
+};
+
+describe("笔记库", () => {
+  it("路径不能跑出笔记库、只能是 .md", () => {
+    expect(() => notePath("/v", "../x.md")).toThrow("跑出了笔记库");
+    expect(() => notePath("/v", "数学/a.txt")).toThrow("只能写 .md");
+    expect(notePath("/v", "数学/a.md")).toBe("/v/数学/a.md");
+  });
+
+  it("FILE 格式：LaTeX 反斜杠原样，路径补 .md", () => {
+    expect(parseFiles("=== FILE: 数学/a ===\n$\\int$ x\n=== END ===")).toEqual([
+      { path: "数学/a.md", content: "$\\int$ x\n" },
+    ]);
+  });
+
+  it("按关键词找：文件名命中排前面", () => {
+    const dir = mkdtempSync(join(tmpdir(), "vesper-search-"));
+    try {
+      mkdirSync(join(dir, "数学"));
+      writeFileSync(join(dir, "数学/极限.md"), "等价无穷小");
+      writeFileSync(join(dir, "数学/其他.md"), "这里提到极限两次：极限");
+      expect(searchNotes(dir, "极限").map((h) => h.path)).toEqual(["数学/极限.md", "数学/其他.md"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("起草：模型漏写了公式速查，不会把同名章节笔记的内容配给它", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vesper-draft-"));
+    try {
+      const d = openDatabase(":memory:");
+      migrate(d.sqlite);
+      const settings = new SettingsRepo(d.db);
+      await settings.set("models.slots", { main: { provider: "faux", model: "faux-echo" } });
+      mkdirSync(join(dir, "数学/高数"), { recursive: true });
+      await settings.set("notes.vaultPath", dir);
+      const models = new ModelService({
+        secrets: new MemorySecretStore(),
+        withFaux: { tokensPerSecond: 0 },
+      });
+      const engine = new SessionEngine({ database: d, models, settings });
+      models.scriptFaux([fauxAssistantMessage([fauxText("讲了很多 ".repeat(80))])]);
+      const ev0 = await drain(engine.send({ text: "讲定积分" }));
+      const sid = (ev0[0] as { sessionId: string }).sessionId;
+      models.scriptFaux([
+        fauxAssistantMessage([
+          fauxText(
+            '{"targets":[{"path":"数学/高数/05-定积分","kind":"章节","reason":"a"},{"path":"数学/高数/公式速查/05-定积分","kind":"速查","reason":"b"}]}',
+          ),
+        ]),
+        // 只写了章节笔记，而且路径写成了别的样子（只有文件名对得上）
+        fauxAssistantMessage([fauxText("=== FILE: 高数/05-定积分 ===\n# 定积分\n=== END ===")]),
+      ]);
+      const ev = await drain(engine.command({ sessionId: sid, name: "note" }));
+      const w = (ev.find((e) => e.type === "widget") as { widget: WidgetView } | undefined)?.widget;
+      // 两篇同名：都不能靠文件名兜底，对不上就说清楚
+      expect(w).toBeUndefined();
+      expect(ev.at(-1)).toEqual({ type: "error", message: "模型输出的笔记和规划对不上，再试一次" });
+      d.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

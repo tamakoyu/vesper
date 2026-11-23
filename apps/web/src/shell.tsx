@@ -2,8 +2,10 @@ import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-route
 import type { SessionSummary } from "@vesper/server";
 import { applyAppearance } from "@vesper/ui";
 import { useEffect, useMemo, useState } from "react";
+import { PanelIcon } from "./icons.tsx";
 import { Lightbox } from "./lightbox.tsx";
 import { Toasts } from "./motion.tsx";
+import { useStoredFlag } from "./prefs.ts";
 import { useAppearance, useSessions } from "./queries.ts";
 
 const MENU = [
@@ -51,6 +53,8 @@ export function Shell() {
     (window.vesper?.platform ?? navigator.platform).toLowerCase().startsWith("darwin") ||
     /mac/i.test(navigator.platform);
   const newSession = () => navigate({ to: "/session/{-$id}", params: {} });
+  // 左栏可以收起（⌘\ / Ctrl \），记住上次的状态
+  const [navOff, setNavOff] = useStoredFlag("vesper-nav-off");
   // ⌘N / Ctrl+N 开新会话（浏览器里 ⌘N 会被浏览器自己拦走，桌面版里有效）
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -58,22 +62,47 @@ export function Shell() {
         e.preventDefault();
         navigate({ to: "/session/{-$id}", params: {} });
       }
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "\\") {
+        e.preventDefault();
+        setNavOff((v) => !v);
+      }
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [navigate]);
+  }, [navigate, setNavOff]);
   const groups = useMemo(
     () => groupSessions(q ? sessions.filter((s) => s.title.includes(q)) : sessions),
     [sessions, q],
   );
 
+  const key = mac ? "⌘\\" : "Ctrl \\";
   return (
-    <div className="app">
-      <nav className="nav" aria-label="主导航">
+    <div className={`app${navOff ? " nav-off" : ""}`}>
+      {navOff && (
+        <button
+          className="icon-btn nav-show"
+          type="button"
+          aria-label={`展开左栏（${key}）`}
+          title={`展开左栏（${key}）`}
+          onClick={() => setNavOff(false)}
+        >
+          <PanelIcon side="left" />
+        </button>
+      )}
+      <nav className="nav" aria-label="主导航" hidden={navOff}>
         <div className="brand">
           <i aria-hidden="true" />
           <b>夕星</b>
           <span>Vesper</span>
+          <button
+            className="icon-btn"
+            type="button"
+            aria-label={`收起左栏（${key}）`}
+            title={`收起左栏（${key}）`}
+            onClick={() => setNavOff(true)}
+          >
+            <PanelIcon side="left" />
+          </button>
         </div>
         {/* 新会话放在最顶上（和 Claude、Codex 一样）：最常用的动作，不用先找会话列表 */}
         <button className="new-sess" type="button" onClick={newSession}>

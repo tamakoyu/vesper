@@ -242,7 +242,11 @@ export function applyEvent(live: Live, ev: SessionEvent, phase: Phase | null): L
       const at = live.items.findIndex((x) => x.k === "tool" && x.id === ev.id);
       if (at >= 0) {
         const items = [...live.items];
-        items[at] = { ...(items[at] as Extract<Item, { k: "tool" }>), status: ev.status };
+        items[at] = {
+          ...(items[at] as Extract<Item, { k: "tool" }>),
+          status: ev.status,
+          summary: ev.summary,
+        };
         return { ...live, items };
       }
       return {
