@@ -4,7 +4,7 @@
 
 > 夕星是傍晚最先亮起的那颗星。
 
-**状态：** M0 完成（脚手架、界面样板、表结构），M1 开发中，还不能用。界面样板见 [docs/ui-sample.html](docs/ui-sample.html)。
+**状态：** M1 基座完成：桌面应用能启动，能登录模型、流式对话、切换配色。今日、题库、错题本这些页面还没做（M4）。界面样板见 [docs/ui-sample.html](docs/ui-sample.html)。
 
 ## 计划要点
 
@@ -14,6 +14,23 @@
 - 数据全部存在本地 SQLite；笔记库可以是内置文件夹，也可以直接指向 Obsidian 仓库
 
 完整计划见 [docs/plan.md](docs/plan.md)。
+
+## 开发
+
+需要 Node 22 以上和 pnpm（版本见 `package.json` 的 `packageManager`）。
+
+```bash
+pnpm install
+pnpm dev          # 浏览器里开发：本地服务（4321）+ Vite（5173），打开 http://localhost:5173
+pnpm test         # 单元测试
+pnpm lint && pnpm typecheck
+pnpm --filter @vesper/desktop start      # 构建并启动桌面版
+pnpm --filter @vesper/desktop dist:mac   # 打 macOS 安装包（不签名）
+```
+
+- `pnpm dev` 的数据在 `data/dev/`，里面的密钥是明文，只用于开发；带一个不联网的「假模型」方便试界面。
+- 桌面版的数据在 `~/Library/Application Support/Vesper/`（Windows 是 `%APPDATA%\Vesper\`），密钥用系统钥匙串加密。
+- 安装包由 GitHub Actions 的「打包」工作流手动触发；每次推送只跑检查。
 
 ## 目录
 

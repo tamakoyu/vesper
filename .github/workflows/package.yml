@@ -1,0 +1,41 @@
+# 打安装包：只在手动点按钮（Actions → 打包 → Run workflow）或推送 v* 标签时运行。
+# macOS 机器按 10 倍计费，所以不跟着每次推送跑。产物在这次运行的 Artifacts 里下载。
+name: 打包
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            script: dist:mac
+            files: apps/desktop/release/*.dmg
+          - os: windows-latest
+            script: dist:win
+            files: apps/desktop/release/*.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @vesper/desktop ${{ matrix.script }}
+        env:
+          # 不签名；也不让 electron-builder 去找证书
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vesper-${{ matrix.os }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          retention-days: 14
