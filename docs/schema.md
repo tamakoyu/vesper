@@ -63,7 +63,26 @@
 
 **作答结果怎么映射**（qlog 的中文结果 → `result`）：独立做对 → `correct`，提示后做对 → `hinted`，部分对 → `partial`，粗心错 → `careless`，其他错 → `wrong`。迁移时遇到没见过的写法，记进 `import_runs` 的跳过数，不猜。
 
-## 5. 还没定、M1 再定的
+## 5. M2 加的列（迁移 0002）
+
+| 表.列 | 为什么 |
+|---|---|
+| `questions.points_empty` | AI 看过、判断没有可归的细知识点（原 scoreMap.points 的 `empty`），不再排进待归类 |
+| `answer_events.point_ids` | 这次作答实际考到的细知识点（会话里 AI 判的，原 bankLog / qlog 的 `pointIds`），计分优先用它 |
+| `answer_events.source_label` | 来源说明（快练 / 模考 / 教学会话 / 错题重做 …），只用于显示 |
+| `mistakes.topic`、`mistakes.source` | 错题本里显示的考点名、在哪里记下的 |
+| `practice_sets.result` | 交卷结果：总分、得分、用时、英语复盘（错因、讲解、生词、下一篇） |
+| `settlements.version` | 1 = 旧版结算：练习评估里已经包含那次会话的错题，计分时那些错题不再单算 |
+
+**迁移时的对应**（实现在 `tools/src/learnharness/import.ts`，验收 `pnpm --filter @vesper/tools lh:verify`）：
+
+- 作答事件按插件 `progress.events()` 的顺序写：先题库题（快练 / 模考 → bankLog → 错题本身 → 重做），再会话题。同一时刻的几条证据先后会影响能力模型的起点，所以计分读库时按 rowid。
+- 错题指向一次作答（`first_event_id`）：同一会话已有 bankLog、或快练交卷时顺带进错题本的，指向那一条；否则新建一条「做错」（错因是计算失误 / 审题错误的记作 `careless`）。
+- 快练 / 模考里没作答的题不算做过；会话文件已经删掉的会话建一个空壳（`archived_from = learnharness`），作答和结算仍然归在它下面。
+- 墨墨 token 交给钥匙串（命令行导入时跳过，到设置里重新填）；模型配置不迁。
+- **暂不迁**：`pages.json` 的整卷页图（题目自己的图已迁，M4 看原卷时补表）、`reviews.json` 讲题批改（现在没有数据，M3 讲题做完后补）、`exportDrafts`。
+
+## 6. 还没定、M1 再定的
 
 - 原生模块：better-sqlite3（计划里写的）还是 Node 自带的 `node:sqlite`。后者不用 electron-rebuild，但 Electron 自带的 Node 版本里它是否稳定，要在 M1 打包时验证。
 - 旧会话的完整格式要读 LearnHarness 的 `chats/` 才知道，M2 写迁移工具时再细化 `messages.parts` 的转换。
