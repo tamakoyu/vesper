@@ -824,8 +824,12 @@ function Grading({ w, act }: { w: WidgetView; act: WidgetActions }) {
                       <>
                         <td className="n">{r.no}</td>
                         <td>
-                          {r.point}
-                          {r.note && <small>{r.note}</small>}
+                          <InlineRich text={r.point} />
+                          {r.note && (
+                            <small>
+                              <InlineRich text={r.note} />
+                            </small>
+                          )}
                         </td>
                         <td>
                           {r.answer ? (
@@ -940,10 +944,12 @@ function settleSide(w: WidgetView) {
 }
 
 /** 拾星变化：一位小数；不到 0.1 的写两位，免得看着像没变 */
+/** 拾星的变化：很小的也写出来（总分按分值折算，讲一个考点常常只动千分位），完全没变写「不变」 */
 const fmtDelta = (d: number) => {
   const a = Math.abs(d);
-  const t = a >= 0.095 ? a.toFixed(1) : a >= 0.005 ? a.toFixed(2) : "0.0";
-  return t === "0.0" ? "0.0" : `${d > 0 ? "+" : "−"}${t}`;
+  if (a < 0.0005) return "不变";
+  const t = a >= 0.095 ? a.toFixed(1) : a >= 0.005 ? a.toFixed(2) : a.toFixed(3);
+  return `${d > 0 ? "+" : "−"}${t}`;
 };
 
 function Settle({ w, act }: { w: WidgetView; act: WidgetActions }) {
@@ -993,7 +999,9 @@ function Settle({ w, act }: { w: WidgetView; act: WidgetActions }) {
             {preview &&
               (settled || rolled
                 ? `${fmtDelta(delta)} · 已计入`
-                : `确认后 ${fmtDelta(delta)} → ${preview.after.toFixed(1)}`)}
+                : fmtDelta(delta) === "不变"
+                  ? "确认后不变"
+                  : `确认后 ${fmtDelta(delta)} → ${preview.after.toFixed(1)}`)}
           </span>
         </div>
         {items.map((it, i) => {

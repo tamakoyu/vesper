@@ -1346,6 +1346,17 @@ fieldset.chips {
 .merged .rich p:last-child {
   margin-bottom: 0;
 }
+/* 支线结论默认只露前几行，底部淡出 */
+.merged .fold:not(.open) {
+  max-height: 11.5em;
+  overflow: hidden;
+}
+.merged .fold.long:not(.open) {
+  mask-image: linear-gradient(to bottom, #000 70%, transparent);
+}
+.merged .fold-btn {
+  margin: 2px 0 0 -8px;
+}
 
 /* 划词追问的浮动按钮：唯一浮起来的面，实色 + 细线 */
 .ask {
@@ -1833,7 +1844,7 @@ fieldset.chips {
   max-width: 720px;
   margin: 0 auto 8px;
 }
-.lb {
+.lightbox {
   position: fixed;
   inset: 0;
   z-index: 40;
@@ -1875,10 +1886,10 @@ fieldset.chips {
 .lb-bar .sp {
   flex: 1;
 }
-.lb[data-closing] .lb-scrim {
+.lightbox[data-closing] .lb-scrim {
   animation: fade-out 150ms var(--e-exit) both;
 }
-.lb[data-closing] .lb-panel {
+.lightbox[data-closing] .lb-panel {
   animation: lb-out 150ms var(--e-exit) both;
 }
 @keyframes lb-in {

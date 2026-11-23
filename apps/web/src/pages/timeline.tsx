@@ -2,7 +2,14 @@
  * 会话的消息流（主线和支线共用）：AI 回复、学生气泡、阶段切换、工具调用、控件、并入的支线结论。
  */
 import { Link } from "@tanstack/react-router";
-import { Component, type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
+import {
+  Component,
+  type ReactNode,
+  type RefObject,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { Conversation } from "../conversation.ts";
 import { FileIcon, PlusIcon } from "../icons.tsx";
 import { ATTACH_ACCEPT, attachmentsFrom } from "../images.ts";
@@ -193,7 +200,7 @@ function ItemBody({
             )}
           </div>
           {it.quote && <Quote text={it.quote} max={160} />}
-          <RichText text={it.text} />
+          <Folded text={it.text} />
         </section>
       );
     case "tool":
@@ -433,6 +440,39 @@ export function Composer({
         )}
       </div>
       {note && <div className="note">{note}</div>}
+    </>
+  );
+}
+
+/**
+ * 并入主线的支线结论：支线回复常常很长，主线里默认只露前几行，点「展开」看全文。
+ * 本来就短的不折叠，也不出按钮。
+ */
+function Folded({ text }: { text: string }) {
+  const body = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  // 文字变了（流式回复写完、换了结论）重新量一次
+  useLayoutEffect(() => {
+    void text;
+    const el = body.current;
+    if (el) setLong(el.scrollHeight > el.clientHeight + 4);
+  }, [text]);
+  return (
+    <>
+      <div ref={body} className={`fold${open ? " open" : ""}${long ? " long" : ""}`}>
+        <RichText text={text} />
+      </div>
+      {(long || open) && (
+        <button
+          type="button"
+          className="btn txt sm fold-btn"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          {open ? "收起" : "展开全文"}
+        </button>
+      )}
     </>
   );
 }

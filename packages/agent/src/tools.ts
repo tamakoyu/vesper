@@ -85,6 +85,54 @@ const kindOfType = (type: string): WidgetKind =>
 type Row = Record<string, unknown>;
 
 /** 一回合里的所有工具。 */
+/** 切换阶段：改会话、记一条阶段记录、推给界面（消息流里的「进入 X · 理由」） */
+async function enterPhase(ctx: ToolContext, phase: Phase, reason: string) {
+  const at = new Date(ctx.now());
+  await ctx.database.db
+    .update(sessions)
+    .set({ phase, updatedAt: at })
+    .where(eq(sessions.id, ctx.sessionId))
+    .run();
+  await ctx.database.db
+    .insert(sessionPhases)
+    .values({
+      id: newId(ctx.now()),
+      sessionId: ctx.sessionId,
+      phase,
+      messageId: ctx.messageId,
+      reason,
+      at,
+    })
+    .run();
+  ctx.emit({ type: "phase", phase, reason });
+}
+
+/** 选择题答案（只有 A–E 字母时）规范成「AC」这样；不是选择题答案返回空 */
+function choiceKey(v: unknown): string {
+  const t = String(v ?? "")
+    .replace(/[\s,，、]/g, "")
+    .toUpperCase();
+  return /^[A-E]{1,5}$/.test(t) ? [...new Set(t)].sort().join("") : "";
+}
+
+/** 两个答案写法不同但其实一样（空格、$、\pi 和 π、\frac 的大括号这类差别） */
+export function sameAnswer(a: string, b: string): boolean {
+  const norm = (s: string) =>
+    s
+      .replace(/\\pi/g, "π")
+      .replace(/\\(cdot|times)/g, "·")
+      .replace(/\\(left|right|displaystyle|,|;|!)/g, "")
+      .replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, "($1)/($2)")
+      .replace(/[−–]/g, "-")
+      .replace(/[\s${}]/g, "")
+      .replace(/[（(]([^()（）]*)[)）]/g, "$1")
+      .toLowerCase();
+  // 学生答案常带着过程（「…=2π·4=8π」）：也拿最后一个等号后面的结果比
+  const last = (s: string) => s.split("=").at(-1) ?? s;
+  const y = norm(last(b));
+  return !!y && (norm(a) === norm(b) || norm(last(a)) === y);
+}
+
 export function buildTools(): ToolDef[] {
   // biome-ignore lint/suspicious/noExplicitAny: 每个工具的参数类型不同，这里只是把它们放进同一个列表
   const tools: ToolDef<any>[] = [
@@ -112,24 +160,7 @@ export function buildTools(): ToolDef[] {
       run: async (ctx, a: { phase: Phase; reason: string }) => {
         if (!PHASE_IDS.includes(a.phase))
           return { output: `没有这个阶段：${a.phase}`, isError: true };
-        const at = new Date(ctx.now());
-        await ctx.database.db
-          .update(sessions)
-          .set({ phase: a.phase, updatedAt: at })
-          .where(eq(sessions.id, ctx.sessionId))
-          .run();
-        await ctx.database.db
-          .insert(sessionPhases)
-          .values({
-            id: newId(ctx.now()),
-            sessionId: ctx.sessionId,
-            phase: a.phase,
-            messageId: ctx.messageId,
-            reason: str(a.reason),
-            at,
-          })
-          .run();
-        ctx.emit({ type: "phase", phase: a.phase, reason: str(a.reason) });
+        await enterPhase(ctx, a.phase, str(a.reason));
         return { output: `已进入${PHASE_NAMES[a.phase]}阶段` };
       },
     },
@@ -527,6 +558,35 @@ export function buildTools(): ToolDef[] {
           };
         const nos = rows.map((r) => str(r.no));
         if (new Set(nos).size !== nos.length) return { output: "题号有重复", isError: true };
+        // 判卷前先自查两种明显的错（真模型试讲时都出现过），有就退回重判，什么都不写
+        const problems: string[] = [];
+        for (const r of rows) {
+          const qid = str(r.questionId);
+          const bank = qid
+            ? await ctx.database.db
+                .select({ answer: questions.answer })
+                .from(questions)
+                .where(eq(questions.id, qid))
+                .get()
+            : undefined;
+          const key = choiceKey(bank?.answer);
+          const mine = choiceKey(r.correct);
+          if (key && mine && key !== mine)
+            problems.push(`第 ${str(r.no)} 题：题库里这道题的答案是 ${key}，你写的是 ${mine}`);
+          if (
+            (r.result === "wrong" || r.result === "careless") &&
+            str(r.answer) &&
+            sameAnswer(str(r.answer), str(r.correct))
+          )
+            problems.push(
+              `第 ${str(r.no)} 题：学生的答案和你写的正确答案一样，却判了错。重新核对；结果对但过程有错判 partial`,
+            );
+        }
+        if (problems.length)
+          return {
+            output: `没记下，先改这些再调用 log_paper：\n${problems.join("\n")}`,
+            isError: true,
+          };
         const subject = str(a.subject) || "其他";
         const paper = str(a.paper) || null;
         const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -857,7 +917,8 @@ export function buildTools(): ToolDef[] {
         },
         required: ["summary", "items"],
       },
-      summary: (a: { items: unknown[] }) => `给出结算 · ${a.items?.length ?? 0} 个考点`,
+      summary: (a: { items?: { point?: unknown }[] }) =>
+        `给出结算 · ${new Set((a.items ?? []).map((x) => String(x?.point ?? ""))).size} 个考点`,
       run: async (
         ctx,
         a: {
@@ -882,13 +943,17 @@ export function buildTools(): ToolDef[] {
         const items: SettleItem[] = [];
         const ai: SettleLevel[] = [];
         const unknown: string[] = [];
+        const dup: string[] = [];
         for (const it of a.items ?? []) {
           const leaf = resolveLeaf(cat, str(it.point));
           if (!leaf) {
             unknown.push(str(it.point));
             continue;
           }
-          if (items.some((x) => x.leaf === leaf.id)) continue;
+          if (items.some((x) => x.leaf === leaf.id)) {
+            dup.push(leaf.name);
+            continue;
+          }
           const kind = it.kind === "practice" ? "practice" : "taught";
           const levels = levelsOf(kind);
           const r = levels.includes(it.result as SettleLevel)
@@ -915,6 +980,8 @@ export function buildTools(): ToolDef[] {
           };
         if (!items.length)
           return { output: "至少一个考点；这次会话没有可结算的内容就直接告诉学生", isError: true };
+        // 模型计划走完直接给结算表、没先 set_phase 时，阶段条也要走到「结算」
+        if (s.phase !== "settle") await enterPhase(ctx, "settle", "这次的内容走完了，结算一下");
         const coversUpTo = await lastMessageAt(ctx.database, ctx.sessionId, ctx.now());
         const preview = previewSettlement(
           ctx.database,
@@ -938,7 +1005,7 @@ export function buildTools(): ToolDef[] {
         );
         ctx.emit({ type: "widget", widget });
         return {
-          output: `结算表已给学生（控件 ${widget.id}）：${items.length} 个考点，确认后拾星 ${preview.before} → ${preview.after}。学生确认前可以改评估，以学生改的为准；等学生确认。`,
+          output: `结算表已给学生（控件 ${widget.id}）：${items.length} 个考点，确认后拾星 ${preview.before} → ${preview.after}。${dup.length ? `同一个考点写了多条的只保留第一条（${[...new Set(dup)].join("、")}）。` : ""}学生确认前可以改评估，以学生改的为准；等学生确认。`,
           terminal: true,
         };
       },

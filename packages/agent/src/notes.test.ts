@@ -7,7 +7,7 @@ import { migrate, openDatabase, SettingsRepo } from "@vesper/db";
 import { MemorySecretStore, ModelService } from "@vesper/models";
 import { describe, expect, it } from "vitest";
 import { SessionEngine } from "./engine.ts";
-import { notePath, parseFiles, searchNotes } from "./notes.ts";
+import { fixChapterNumber, notePath, parseFiles, searchNotes } from "./notes.ts";
 import type { SessionEvent, WidgetView } from "./types.ts";
 
 const drain = async (it: AsyncGenerator<SessionEvent>) => {
@@ -76,5 +76,26 @@ describe("笔记库", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("fixChapterNumber：新建章节的编号以总览为准", () => {
+  it("模型数错的章号改成总览里的", () => {
+    const root = mkdtempSync(join(tmpdir(), "vesper-notes-"));
+    mkdirSync(join(root, "数学/高数"), { recursive: true });
+    writeFileSync(
+      join(root, "数学/高数/00-高数总览.md"),
+      "| 章 | 笔记 |\n|---|---|\n| 09 多元函数微分法及其应用 |  |\n| 10 重积分 |  |\n",
+    );
+    writeFileSync(join(root, "数学/高数/01-函数与极限.md"), "# 01\n");
+    expect(fixChapterNumber(root, "数学/高数/09-重积分.md")).toBe("数学/高数/10-重积分.md");
+    expect(fixChapterNumber(root, "数学/高数/公式速查/09-重积分.md")).toBe(
+      "数学/高数/公式速查/10-重积分.md",
+    );
+    // 已有的、总览里没有的、总览本身：不动
+    expect(fixChapterNumber(root, "数学/高数/01-函数与极限.md")).toBe("数学/高数/01-函数与极限.md");
+    expect(fixChapterNumber(root, "数学/高数/13-不存在.md")).toBe("数学/高数/13-不存在.md");
+    expect(fixChapterNumber(root, "数学/高数/00-高数总览.md")).toBe("数学/高数/00-高数总览.md");
+    rmSync(root, { recursive: true, force: true });
   });
 });

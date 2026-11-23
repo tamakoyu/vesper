@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blocks, extractMath, inline, richHtml } from "./rich.ts";
+import { blocks, extractMath, inline, richHtml, unescapeTex } from "./rich.ts";
 
 describe("extractMath", () => {
   it("行内和独立公式都换成占位符", () => {
@@ -71,6 +71,13 @@ describe("Obsidian 写法", () => {
       '这里 <mark>不会</mark> 看 <span class="wikilink">05-定积分</span> 和 <span class="wikilink">别名</span>',
     );
   });
+  it("表格里转义的竖线不拆单元格", () => {
+    const html = blocks(
+      "| 公式 | 条件 |\n|---|---|\n| [[速查/09-重积分#极坐标\\|面积元素]] | r≥0 |",
+    );
+    expect(html).toContain('<td><span class="wikilink">面积元素</span></td>');
+    expect(html).toContain("<td>r≥0</td>");
+  });
 });
 
 describe("richHtml", () => {
@@ -78,5 +85,23 @@ describe("richHtml", () => {
     const { html, math } = richHtml("**注意** $a_1 * b_2$");
     expect(html).toBe("<p><strong>注意</strong> </p>");
     expect(math[0]?.tex).toBe("a_1 * b_2");
+  });
+});
+
+describe("unescapeTex：模型多转义的公式", () => {
+  it("全是双反斜杠：还原", () => {
+    expect(unescapeTex(String.raw`\\iint_D f\\,dxdy`)).toBe(String.raw`\iint_D f\,dxdy`);
+    expect(unescapeTex(String.raw`D=\\{0\\le\\theta\\le\\tfrac\\pi2\\}`)).toBe(
+      String.raw`D=\{0\le\theta\le\tfrac\pi2\}`,
+    );
+  });
+  it("正常写法、带真换行的不动", () => {
+    expect(unescapeTex(String.raw`\frac12`)).toBe(String.raw`\frac12`);
+    expect(unescapeTex(String.raw`\begin{cases}a\\b\end{cases}`)).toBe(
+      String.raw`\begin{cases}a\\b\end{cases}`,
+    );
+  });
+  it("抽公式时就还原", () => {
+    expect(extractMath(String.raw`设 $\\frac{1}{2}$`).math[0]?.tex).toBe(String.raw`\frac{1}{2}`);
   });
 });

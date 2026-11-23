@@ -331,9 +331,18 @@ export async function answerWidget(
       { choice: pick, result, correct: key },
       { status: "answered", eventId, at: now },
     );
+    // 选项原文也带上：只给字母时模型讲评容易对错选项（真模型试讲时出现过）
+    const opts = w.payload.options ?? [];
+    const spell = (ks: string[]) =>
+      ks
+        .map((k) => {
+          const t = opts.find((o) => o.key === k)?.text;
+          return t ? `${k}「${t}」` : k;
+        })
+        .join("、");
     return {
       widget,
-      note: `【作答】${w.kind === "multi" ? "多选题" : "选择题"}：选了 ${pick.join("")}，正确答案 ${key.join("")}，${result === "correct" ? "答对" : "答错"}（服务端已判分并记录${result === "correct" ? "" : "，已进错题本"}）。`,
+      note: `【作答】${w.kind === "multi" ? "多选题" : "选择题"}：选了 ${spell(pick)}，正确答案 ${spell(key)}，${result === "correct" ? "答对" : "答错"}（服务端已判分并记录${result === "correct" ? "" : "，已进错题本"}）。`,
     };
   }
 

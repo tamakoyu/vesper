@@ -59,7 +59,7 @@ export function Lightbox() {
     set({ ...cur, index: (cur.index + d + cur.images.length) % cur.images.length });
 
   return (
-    <div className="lb" data-closing={closing || undefined}>
+    <div className="lightbox" data-closing={closing || undefined}>
       <button
         className="lb-scrim"
         type="button"

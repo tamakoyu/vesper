@@ -267,6 +267,30 @@ const parseJson = (raw: string) => {
 };
 
 /** 解析「=== FILE: 路径 === … === END ===」：比 JSON 稳，长 Markdown 里的 LaTeX 反斜杠不用转义 */
+/**
+ * 新建的「NN-章名」笔记（章节笔记或公式速查）：课程总览（00-…总览）的章节表里有同名的章，就用那里的编号。
+ * 已有的文件、总览里找不到这一章的，原样返回。
+ */
+export function fixChapterNumber(root: string, rel: string): string {
+  const m = /^(.+?)(\/公式速查)?\/(\d{2})-([^/]+?)(\.md)?$/.exec(rel);
+  if (!m || m[3] === "00" || readNote(root, rel) != null) return rel;
+  const course = m[1] as string;
+  const overview = listNotes(root).find((p) =>
+    new RegExp(`^${course.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/00-[^/]*总览\\.md$`).test(p),
+  );
+  const text = overview ? readNote(root, overview) : null;
+  if (!text) return rel;
+  const name = m[4] as string;
+  for (const line of text.split("\n")) {
+    const row = /^\|\s*(\d{1,2})\s+([^|]+?)\s*\|/.exec(line);
+    if (row && row[2] === name) {
+      const nn = (row[1] as string).padStart(2, "0");
+      return `${course}${m[2] ?? ""}/${nn}-${name}${m[5] ?? ""}`;
+    }
+  }
+  return rel;
+}
+
 export function parseFiles(raw: string) {
   const out: { path: string; content: string }[] = [];
   const re = /^=== FILE:\s*(.+?)\s*===\s*\n([\s\S]*?)\n=== END ===/gm;
@@ -314,7 +338,7 @@ export async function draftNotes(input: {
 ${existing.map((t) => t.replace(/\.md$/, "")).join("\n") || "（还没有）"}
 
 规则：
-- 知识点优先补进对应的章节笔记（已有就 update，没有就按教材章节编号 create，如 数学/高数/02-导数与微分）。
+- 知识点优先补进对应的章节笔记（已有就 update，没有就按教材章节编号 create，如 数学/高数/02-导数与微分）。编号和章名照该课程总览里的章节表，不要自己数。
 - 只有方法跨章节、或步骤和例题多到值得单独复习时，才 create/update 题型笔记（<科目>/<课程>/题型/题型名）。
 - 会话里讲过、用到或学习者写错过的公式 / 定义 / 结论，update 或 create 该章的公式速查（<科目>/<课程>/公式速查/NN-章名，文件名与章节笔记相同）。
 - 该课程有总览（00-…总览）时，新建章节笔记、或这次暴露了新的薄弱点，把总览也列为 update。
@@ -354,6 +378,8 @@ ${transcript.length > 24000 ? `${transcript.slice(0, 12000)}\n…\n${transcript.
             "把本次会话讲到、用到和学习者写错过的公式与结论补进速查表（已有的不重复，写错过的标 ★）",
         });
     }
+  // 新建的章节笔记 / 速查，编号以总览章节表为准（模型会自己数错，真模型试讲时把第 10 章写成了 09）
+  for (const t of targets) t.path = fixChapterNumber(root, t.path);
   const full = targets.map((t) => {
     const original = readNote(root, t.path);
     return { ...t, original, appendOnly: original != null && original.length > MAX_FULL };

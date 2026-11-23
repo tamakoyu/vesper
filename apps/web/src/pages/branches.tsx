@@ -9,7 +9,7 @@ import { useConversation } from "../conversation.ts";
 import { toast } from "../motion.tsx";
 import { queryClient } from "../queries.ts";
 import { InlineRich } from "../rich-text.tsx";
-import type { BranchSummary } from "../session-model.ts";
+import { type BranchSummary, lastContentAt } from "../session-model.ts";
 import { Composer, clipTex, Quote, Thread, useStickToBottom } from "./timeline.tsx";
 
 /** 右栏支线那一页在看什么：支线列表 / 刚选了一段、还没发出去的新支线 / 某条支线 */
@@ -289,9 +289,12 @@ function BranchThread({
         <Thread conv={conv} />
         {target.kind === "open" && hasReply && !conv.busy && (
           <div className="branch-acts">
-            <button className="btn sec sm" type="button" onClick={merge} aria-busy={merging}>
-              并入主线
-            </button>
+            {/* 并过的支线，之后又接着问了才能再并一次（并的是最新的回复） */}
+            {(!branch?.mergedAt || lastContentAt(conv.view) > branch.mergedAt) && (
+              <button className="btn sec sm" type="button" onClick={merge} aria-busy={merging}>
+                {branch?.mergedAt ? "把新回复并入主线" : "并入主线"}
+              </button>
+            )}
             <button
               className="btn txt sm"
               type="button"

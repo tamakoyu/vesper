@@ -1,5 +1,6 @@
 /** 从 LearnHarness 导入的控件（插件的格式）读出来时换成现在的格式。样例的结构照真实导入的数据。 */
 import { describe, expect, it } from "vitest";
+import { sameAnswer } from "./tools.ts";
 import { fromLearnHarness } from "./widgets.ts";
 
 const quiz = (output: unknown, details: Record<string, unknown> = {}) => ({
@@ -108,5 +109,16 @@ describe("LearnHarness 导入的控件", () => {
     expect(
       fromLearnHarness({ kind: "choice", status: "open", payload: { stem: "题" }, state: null }),
     ).toBeNull();
+  });
+});
+
+describe("sameAnswer：批卷前查「答案一样却判错」", () => {
+  it("写法不同的同一个结果", () => {
+    expect(sameAnswer("8π", "8\\pi")).toBe(true);
+    expect(sameAnswer("$\\frac{3\\pi}{8}$", "3π/8")).toBe(true);
+    expect(sameAnswer("∫_0^{2π}dθ∫_0^2 r^2·r dr = 2π·4 = 8π", "8\\pi")).toBe(true);
+    expect(sameAnswer("π(1−e^{−1})", "\\pi(1-e^{-1})")).toBe(true);
+    expect(sameAnswer("4π", "8π")).toBe(false);
+    expect(sameAnswer("", "")).toBe(false);
   });
 });

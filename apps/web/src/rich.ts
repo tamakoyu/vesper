@@ -19,6 +19,16 @@ export const isPlaceholder = (ch: string) => {
 };
 
 /**
+ * 模型有时在工具参数里多转义一层，把 \frac 写成 \\frac（KaTeX 会当成换行 + 普通字母）。
+ * 一段公式里的命令如果全是这种双反斜杠写法，就整段还原成单反斜杠；混着正常写法的不动（\\ 可能是真的换行）。
+ */
+export function unescapeTex(tex: string): string {
+  if (!/\\\\[a-zA-Z{}]/.test(tex)) return tex;
+  if (/(^|[^\\])\\[a-zA-Z]/.test(tex)) return tex;
+  return tex.replace(/\\\\/g, "\\");
+}
+
+/**
  * 把公式抽出来。`streaming` 时结尾没闭合的公式截掉不显示。
  * 认 $$…$$、\[…\]（独立成行）和 $…$、\(…\)（行内）；\$ 是普通的美元符号。
  */
@@ -28,7 +38,7 @@ export function extractMath(src: string, streaming = false): { text: string; mat
   let i = 0;
   const push = (tex: string, display: boolean) => {
     out += String.fromCharCode(PH0 + math.length);
-    math.push({ tex: tex.trim(), display });
+    math.push({ tex: unescapeTex(tex.trim()), display });
   };
   while (i < src.length) {
     const ch = src[i] as string;
@@ -77,7 +87,7 @@ export function inline(s: string): string {
   });
   t = esc(t)
     // Obsidian：[[路径|显示名]] / [[路径]]（显示最后一段）、==高亮==
-    .replace(/\[\[([^\]|]+?)(?:\|([^\]]+?))?\]\]/g, (_m, path: string, label?: string) => {
+    .replace(/\[\[([^\]|]+?)\\?(?:\|([^\]]+?))?\]\]/g, (_m, path: string, label?: string) => {
       const name = label ?? path.split("/").pop()?.replace(/#.*/, "") ?? path;
       return `<span class="wikilink">${name}</span>`;
     })
@@ -104,12 +114,13 @@ const CALLOUT_NAME: Record<string, string> = {
 
 const LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+/** 一行表格拆成单元格。\| 是单元格里的竖线（Obsidian 在表格里写 [[路径\|别名]] 就这样转义），不拆 */
 const cells = (row: string) =>
   row
     .trim()
-    .replace(/^\||\|$/g, "")
-    .split("|")
-    .map((c) => c.trim());
+    .replace(/^\||(?<!\\)\|$/g, "")
+    .split(/(?<!\\)\|/)
+    .map((c) => c.replace(/\\\|/g, "|").trim());
 
 /** Markdown（已经换掉公式的文本）→ HTML。只认常用的几种块，其余按段落处理。 */
 export function blocks(text: string): string {
