@@ -1,0 +1,31 @@
+# 打安装包：pnpm --filter @vesper/desktop dist:mac / dist:win
+# 没有签名：macOS 第一次打开要在「系统设置 → 隐私与安全性」里放行；Windows 会提示未知发布者。
+appId: io.github.tamakoyu.vesper
+productName: 夕星
+copyright: Copyright © 2026 tamakoyu
+artifactName: Vesper-${version}-${os}-${arch}.${ext}
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - web/**/*
+  - package.json
+  - "!**/*.map"
+npmRebuild: false
+nodeGypRebuild: false
+asar: true
+mac:
+  category: public.app-category.education
+  identity: null
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  shortcutName: 夕星

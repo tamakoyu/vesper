@@ -1,0 +1,61 @@
+/**
+ * 在 Electron 的 utilityProcess 里跑本地服务。
+ * 密钥读写转给主进程（只有主进程能用 safeStorage / 系统钥匙串）。
+ */
+import type { SecretStore } from "@vesper/models";
+import { startServer } from "@vesper/server";
+import type { ToMain, ToServer } from "./protocol.ts";
+
+// utilityProcess 里 process.parentPort 是和主进程通信的端口
+const port = (process as unknown as { parentPort: Electron.ParentPort }).parentPort;
+const post = (m: ToMain) => port.postMessage(m);
+
+let seq = 0;
+const pending = new Map<
+  number,
+  { resolve: (v: string | undefined) => void; reject: (e: Error) => void }
+>();
+
+function secretCall(op: "get" | "set" | "delete", key: string, value?: string) {
+  const id = ++seq;
+  return new Promise<string | undefined>((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    post({ type: "secret", id, op, key, ...(value !== undefined ? { value } : {}) });
+  });
+}
+
+const secrets: SecretStore = {
+  get: (key) => secretCall("get", key),
+  set: async (key, value) => {
+    await secretCall("set", key, value);
+  },
+  delete: async (key) => {
+    await secretCall("delete", key);
+  },
+};
+
+port.on("message", async (e: { data: ToServer }) => {
+  const msg = e.data;
+  if (msg.type === "secret-result") {
+    const p = pending.get(msg.id);
+    pending.delete(msg.id);
+    if (msg.error) p?.reject(new Error(msg.error));
+    else p?.resolve(msg.value);
+    return;
+  }
+  if (msg.type === "init") {
+    try {
+      const server = await startServer({
+        dataDir: msg.dataDir,
+        token: msg.token,
+        webRoot: msg.webRoot,
+        dev: msg.dev,
+        secrets,
+        openExternal: (url) => post({ type: "open-external", url }),
+      });
+      post({ type: "ready", port: server.port });
+    } catch (err) {
+      post({ type: "fatal", message: (err as Error).stack ?? String(err) });
+    }
+  }
+});

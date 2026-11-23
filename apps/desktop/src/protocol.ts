@@ -1,0 +1,19 @@
+/** 主进程和本地服务进程（utilityProcess）之间的消息。 */
+
+export interface InitMessage {
+  type: "init";
+  dataDir: string;
+  token: string;
+  webRoot: string;
+  dev: boolean;
+}
+
+export type ToMain =
+  | { type: "ready"; port: number }
+  | { type: "fatal"; message: string }
+  | { type: "open-external"; url: string }
+  | { type: "secret"; id: number; op: "get" | "set" | "delete"; key: string; value?: string };
+
+export type ToServer =
+  | InitMessage
+  | { type: "secret-result"; id: number; value?: string; error?: string };

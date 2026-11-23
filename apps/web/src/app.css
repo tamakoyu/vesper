@@ -208,6 +208,28 @@ a {
   min-height: 0;
 }
 
+/* macOS 桌面窗口：隐藏标题栏，左栏顶部给红绿灯留位置；左栏顶部和会话标题栏可以拖动窗口 */
+[data-platform="darwin"] .nav {
+  padding-top: 46px;
+}
+[data-platform="darwin"] .nav::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 240px;
+  height: 46px;
+  -webkit-app-region: drag;
+}
+[data-platform="darwin"] .brand,
+[data-platform="darwin"] .chead {
+  -webkit-app-region: drag;
+}
+[data-platform="darwin"] .chead a,
+[data-platform="darwin"] .chead button {
+  -webkit-app-region: no-drag;
+}
+
 /* ───────────── 占位页 ───────────── */
 .stub {
   max-width: 560px;

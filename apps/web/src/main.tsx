@@ -19,6 +19,8 @@ import { Shell } from "./shell.tsx";
 
 // 先用上次的配色，避免启动时闪一下默认色
 applyAppearance(cachedAppearance());
+// macOS 桌面窗口用了隐藏标题栏，左上角要给红绿灯留位置（见 app.css）
+if (window.vesper) document.documentElement.dataset.platform = window.vesper.platform;
 
 const root = createRootRoute({ component: Shell });
 

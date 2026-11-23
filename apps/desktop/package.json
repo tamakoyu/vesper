@@ -1,21 +1,26 @@
 {
   "name": "@vesper/desktop",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
-  "description": "Electron 主进程与打包",
+  "description": "夕星：考研学习应用",
   "license": "MIT",
   "type": "module",
-  "exports": {
-    ".": "./src/index.ts"
-  },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "build": "pnpm --filter @vesper/web build && node build.mjs",
+    "start": "pnpm build && electron .",
+    "dist:mac": "pnpm build && electron-builder --mac --publish never",
+    "dist:win": "pnpm build && electron-builder --win --publish never"
   },
-  "dependencies": {
-    "@vesper/server": "workspace:*"
-  },
+  "dependencies": {},
   "devDependencies": {
-    "electron": "45.4.1"
-  }
+    "electron": "45.4.1",
+    "electron-builder": "26.18.0",
+    "esbuild": "^0.28.2",
+    "@vesper/server": "workspace:*",
+    "@vesper/models": "workspace:*"
+  },
+  "main": "dist/main.mjs",
+  "author": "tamakoyu"
 }
