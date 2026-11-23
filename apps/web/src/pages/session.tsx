@@ -38,34 +38,34 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     setLive((l) => (l && l.sessionId === id ? l : undefined));
   }, [id]);
 
-  useEffect(
-    () =>
-      socket.on((m) => {
-        const cur = liveRef.current;
-        if (!cur || !("requestId" in m) || m.requestId !== cur.requestId) return;
-        if (m.type === "chat.session") {
-          const next = { ...cur, sessionId: m.sessionId };
-          liveRef.current = next;
-          setLive(next);
-          navigate({ to: "/session/{-$id}", params: { id: m.sessionId }, replace: true });
-          return;
-        }
-        if (m.type !== "chat.event") return;
-        const ev: ChatEvent = m.event;
-        if (ev.type === "text") setLive((l) => (l ? { ...l, reply: l.reply + ev.delta } : l));
-        else if (ev.type === "error") setLive((l) => (l ? { ...l, error: ev.message } : l));
-        else if (ev.type === "done") finish();
-      }),
-    [navigate],
-  );
+  useEffect(() => {
+    // 回复写完：重新拉一次这个会话的消息，拉到之后再收起流式显示，避免闪一下
+    async function finish() {
+      const cur = liveRef.current;
+      const sid = cur?.sessionId;
+      if (sid) await queryClient.invalidateQueries({ queryKey: ["messages", sid] });
+      if (liveRef.current === cur) setLive(undefined);
+    }
+    return socket.on((m) => {
+      const cur = liveRef.current;
+      if (!cur || !("requestId" in m) || m.requestId !== cur.requestId) return;
+      if (m.type === "chat.session") {
+        const next = { ...cur, sessionId: m.sessionId };
+        liveRef.current = next;
+        setLive(next);
+        navigate({ to: "/session/{-$id}", params: { id: m.sessionId }, replace: true });
+        return;
+      }
+      if (m.type !== "chat.event") return;
+      const ev: ChatEvent = m.event;
+      if (ev.type === "text") setLive((l) => (l ? { ...l, reply: l.reply + ev.delta } : l));
+      else if (ev.type === "error") setLive((l) => (l ? { ...l, error: ev.message } : l));
+      else if (ev.type === "done") finish();
+    });
+  }, [navigate]);
 
-  async function finish() {
-    const cur = liveRef.current;
-    const sid = cur?.sessionId;
-    if (sid) await queryClient.invalidateQueries({ queryKey: ["messages", sid] });
-    if (liveRef.current === cur) setLive(undefined);
-  }
-
+  // 有新消息或流式内容变长时滚到底；依赖项就是触发条件，函数体里不用它们
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 依赖项是滚动的触发条件
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
@@ -137,7 +137,9 @@ export function SessionPage({ id }: { id?: string | undefined }) {
               <div className="m ai">
                 <div className="who">夕星</div>
                 {live.reply && <MathText text={live.reply} />}
-                {!live.reply && !live.error && <span className="caret" aria-label="正在回复" />}
+                {!live.reply && !live.error && (
+                  <span className="caret" role="status" aria-label="正在回复" />
+                )}
                 {live.reply && !live.error && <span className="caret" aria-hidden="true" />}
                 {live.error && (
                   <p className="err">
