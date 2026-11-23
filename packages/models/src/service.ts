@@ -1,0 +1,324 @@
+import {
+  type AssistantMessage,
+  type AuthInteraction,
+  type Context,
+  createModels,
+  createProvider,
+  envApiKeyAuth,
+  type FauxProviderHandle,
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxText,
+  type Model,
+  type MutableModels,
+} from "@earendil-works/pi-ai";
+import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";
+import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
+import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
+import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
+import { SecretCredentialStore } from "./credentials.ts";
+import type { SecretStore } from "./secrets.ts";
+import type {
+  ChatEvent,
+  CompatibleProviderConfig,
+  ConnectionTest,
+  ModelRef,
+  ProviderInfo,
+} from "./types.ts";
+
+export const FAUX_PROVIDER = "faux";
+const DEVICE_ID_KEY = "device.id";
+
+// pi-ai 默认按「相对自己文件的路径」动态加载 OAuth 登录模块，桌面版用 esbuild 打成一个包以后那个路径就不存在了，
+// ChatGPT 登录会报找不到模块。这里改成静态注册（pi-ai 给单文件程序留的入口），打包工具能把登录代码一起带上。
+registerBunOAuthFlows();
+
+/**
+ * 用 ChatGPT 订阅登录时，OpenAI 只让用 Codex 目录里的模型（gpt-5.6 / gpt-6 系列），
+ * 别的模型会报 model_not_found。用 API Key 时整个 OpenAI 目录都能用。
+ */
+const CHATGPT_MODELS: ReadonlySet<string> = new Set(
+  Object.values(OPENAI_CODEX_MODELS).map((m) => m.id),
+);
+
+/** 测试连接时默认用哪个模型（便宜、这种登录方式一定能用的） */
+const TEST_MODEL: Record<string, string> = {
+  openai: "gpt-5.4-mini",
+  "openai:chatgpt": "gpt-5.6-luna",
+};
+
+/** 把常见的接口错误翻成能照着做的话 */
+export function explainError(message: string): string {
+  if (/401|unauthori[sz]ed|invalid.*(api.?key|token)|incorrect api key/i.test(message))
+    return `Key 不对或已失效（${message}）`;
+  if (/402|insufficient|balance|quota|billing/i.test(message))
+    return `账户余额或额度不够（${message}）`;
+  if (/429|rate.?limit|too many/i.test(message)) return `请求太频繁，稍后再试（${message}）`;
+  if (/404|not.?found|does not exist|model/i.test(message) && /model/i.test(message))
+    return `这个账号用不了这个模型（${message}）`;
+  if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|fetch failed|network|timeout|aborted/i.test(message))
+    return `连不上接口，检查网络或接口地址（${message}）`;
+  return message;
+}
+
+export interface ModelServiceOptions {
+  secrets: SecretStore;
+  compatible?: CompatibleProviderConfig[];
+  /** 加一个不联网的假模型，开发和测试用 */
+  withFaux?: boolean;
+}
+
+/**
+ * 模型层的唯一入口：列出提供商、存 API Key、ChatGPT 登录、按槽位流式调用。
+ * 凭据全部存在 SecretStore（钥匙串）里，不读环境变量，避免电脑上碰巧有的 OPENAI_API_KEY 被悄悄用掉。
+ */
+export class ModelService {
+  private models!: MutableModels;
+  private faux: FauxProviderHandle | undefined;
+  private readonly credentials: SecretCredentialStore;
+  private compatible: CompatibleProviderConfig[];
+
+  constructor(private readonly opts: ModelServiceOptions) {
+    this.credentials = new SecretCredentialStore(opts.secrets);
+    this.compatible = opts.compatible ?? [];
+    this.rebuild();
+  }
+
+  /** 用户改了自定义接口以后调用。凭据在 SecretStore 里，不受影响。 */
+  setCompatible(list: CompatibleProviderConfig[]) {
+    this.compatible = list;
+    this.rebuild();
+  }
+
+  private rebuild() {
+    const models = createModels({
+      credentials: this.credentials,
+      authContext: { env: async () => undefined, fileExists: async () => false },
+    });
+    models.setProvider(openaiProvider());
+    models.setProvider(deepseekProvider());
+    for (const c of this.compatible) models.setProvider(compatibleProvider(c));
+    if (this.opts.withFaux) {
+      this.faux = fauxProvider({
+        provider: FAUX_PROVIDER,
+        models: [{ id: "faux-echo", name: "假模型（不联网）" }],
+        tokensPerSecond: 60,
+      });
+      models.setProvider(this.faux.provider);
+    }
+    this.models = models;
+  }
+
+  async listProviders(): Promise<ProviderInfo[]> {
+    const stored = new Map((await this.credentials.list()).map((c) => [c.providerId, c.type]));
+    return this.models.getProviders().map((p) => {
+      const methods: ProviderInfo["methods"] = [];
+      if (p.auth?.oauth && p.id === "openai") methods.push("chatgpt");
+      if (p.auth?.apiKey && p.id !== FAUX_PROVIDER) methods.push("api_key");
+      const type = stored.get(p.id);
+      const configured =
+        p.id === FAUX_PROVIDER
+          ? ("api_key" as const)
+          : type === "oauth"
+            ? ("chatgpt" as const)
+            : type === "api_key"
+              ? ("api_key" as const)
+              : undefined;
+      return {
+        id: p.id,
+        name:
+          p.id === "openai"
+            ? "OpenAI / ChatGPT"
+            : p.id === FAUX_PROVIDER
+              ? "假模型"
+              : (p.name ?? p.id),
+        methods,
+        ...(configured ? { configured } : {}),
+        custom: p.id.startsWith("custom-"),
+        models: this.usableModels(p.id, type).map((m) => ({
+          id: m.id,
+          name: m.name ?? m.id,
+          vision: m.input.includes("image"),
+        })),
+      };
+    });
+  }
+
+  /** 这个提供商在当前登录方式下真正能用的模型 */
+  private usableModels(providerId: string, credentialType: string | undefined) {
+    const all = this.models.getModels(providerId);
+    if (providerId === "openai" && credentialType === "oauth")
+      return all.filter((m) => CHATGPT_MODELS.has(m.id));
+    return all;
+  }
+
+  /** 槽位要用的模型在当前登录方式下能不能用（比如 ChatGPT 账号用不了 gpt-5.4-mini） */
+  async isUsable(ref: ModelRef): Promise<boolean> {
+    if (!this.getModel(ref)) return false;
+    const cred = await this.credentials.read(ref.provider);
+    return this.usableModels(ref.provider, cred?.type).some((m) => m.id === ref.model);
+  }
+
+  async setApiKey(providerId: string, key: string) {
+    if (!this.models.getProvider(providerId)) throw new Error(`没有这个提供商：${providerId}`);
+    const trimmed = key.trim();
+    if (!trimmed) throw new Error("API Key 不能为空");
+    await this.credentials.modify(providerId, async () => ({ type: "api_key", key: trimmed }));
+  }
+
+  async logout(providerId: string) {
+    await this.models.logout(providerId);
+  }
+
+  /**
+   * ChatGPT 订阅登录（OAuth）。interaction.notify 会收到 auth_url，调用方负责在系统浏览器里打开；
+   * 浏览器登录完会回调本机端口，也可能要求用户手动粘贴回调地址（prompt 的 manual_code）。
+   */
+  async loginChatGPT(interaction: AuthInteraction) {
+    // OpenAI 要一个「这台电脑上这份安装」的固定 ID；第一次登录时生成，以后一直用同一个
+    let deviceId = await this.opts.secrets.get(DEVICE_ID_KEY);
+    if (!deviceId) {
+      deviceId = crypto.randomUUID();
+      await this.opts.secrets.set(DEVICE_ID_KEY, deviceId);
+    }
+    const id = deviceId;
+    await this.models.login("openai", "oauth", interaction, {
+      getDeviceId: () => id,
+      agentName: "Vesper",
+    });
+  }
+
+  getModel(ref: ModelRef): Model<string> | undefined {
+    return this.models.getModel(ref.provider, ref.model);
+  }
+
+  /**
+   * 测试连接：用一个很短的请求问一句，看能不能拿到回复。
+   * prefer 是槽位里正在用的模型，优先测它；没有就用这个提供商默认的便宜模型。
+   */
+  async testConnection(providerId: string, prefer?: string): Promise<ConnectionTest> {
+    const cred = await this.credentials.read(providerId);
+    const list = this.usableModels(providerId, cred?.type);
+    const testKey = cred?.type === "oauth" ? `${providerId}:chatgpt` : providerId;
+    const pick =
+      list.find((m) => m.id === prefer) ??
+      list.find((m) => m.id === TEST_MODEL[testKey]) ??
+      list[0];
+    if (!pick) return { ok: false, error: "这个提供商没有可用的模型" };
+    if (providerId === FAUX_PROVIDER) this.queueFauxReply({ messages: [] });
+    const started = Date.now();
+    try {
+      const reply = await this.models.complete(
+        pick,
+        {
+          systemPrompt: "只回复两个字：收到",
+          messages: [{ role: "user", content: "测试连接", timestamp: started }],
+        },
+        { signal: AbortSignal.timeout(30_000), maxTokens: 32 },
+      );
+      const ms = Date.now() - started;
+      if (reply.stopReason === "error" || reply.stopReason === "aborted") {
+        return {
+          ok: false,
+          model: pick.id,
+          ms,
+          error: explainError(
+            reply.errorMessage ?? (reply.stopReason === "aborted" ? "超时" : "未知错误"),
+          ),
+        };
+      }
+      return { ok: true, model: pick.id, ms };
+    } catch (err) {
+      return {
+        ok: false,
+        model: pick.id,
+        ms: Date.now() - started,
+        error: explainError((err as Error).message),
+      };
+    }
+  }
+
+  /**
+   * 流式调用。逐个产出文字 / 思考片段，最后产出 done 或 error。
+   * 完整的助手消息通过 onMessage 交回，调用方把它放进下一轮的上下文。
+   */
+  async *stream(
+    ref: ModelRef,
+    context: Context,
+    opts: { signal?: AbortSignal; onMessage?: (m: AssistantMessage) => void } = {},
+  ): AsyncGenerator<ChatEvent> {
+    const model = this.getModel(ref);
+    if (!model) {
+      yield { type: "error", message: `找不到模型 ${ref.provider} / ${ref.model}` };
+      return;
+    }
+    if (ref.provider === FAUX_PROVIDER) this.queueFauxReply(context);
+    const s = this.models.stream(model, context, opts.signal ? { signal: opts.signal } : {});
+    for await (const ev of s) {
+      if (ev.type === "text_delta") yield { type: "text", delta: ev.delta };
+      else if (ev.type === "thinking_delta") yield { type: "thinking", delta: ev.delta };
+      else if (ev.type === "error") {
+        yield { type: "error", message: explainError(ev.error.errorMessage ?? "模型返回了错误") };
+        return;
+      }
+    }
+    const final = await s.result();
+    opts.onMessage?.(final);
+    if (final.stopReason === "error" || final.stopReason === "aborted") {
+      yield {
+        type: "error",
+        message:
+          final.stopReason === "aborted"
+            ? "已停止"
+            : explainError(final.errorMessage ?? "模型返回了错误"),
+      };
+      return;
+    }
+    yield { type: "done", usage: { input: final.usage.input, output: final.usage.output } };
+  }
+
+  /** 假模型每次都按最后一句用户消息回一段固定格式的话，方便看流式效果。 */
+  private queueFauxReply(context: Context) {
+    if (!this.faux || this.faux.getPendingResponseCount() > 0) return;
+    const last = [...context.messages].reverse().find((m) => m.role === "user");
+    const said =
+      typeof last?.content === "string"
+        ? last.content
+        : (last?.content
+            .map((c) => (c.type === "text" ? c.text : ""))
+            .join("")
+            .trim() ?? "");
+    this.faux.appendResponses([
+      fauxAssistantMessage([
+        fauxText(
+          `（假模型，不联网）收到：「${said}」。\n\n这条回复是本地生成的，用来检查流式输出、主题和界面是否正常。去「设置 → 模型」登录 ChatGPT 或填 API Key 之后，把主模型换掉就能真正对话。`,
+        ),
+      ]),
+    ]);
+  }
+}
+
+function compatibleProvider(c: CompatibleProviderConfig) {
+  return createProvider({
+    id: c.id,
+    name: c.name,
+    baseUrl: c.baseUrl,
+    auth: { apiKey: envApiKeyAuth(`${c.name} API Key`, []) },
+    models: c.models.map(
+      (m): Model<"openai-completions"> => ({
+        id: m.id,
+        name: m.name ?? m.id,
+        api: "openai-completions",
+        provider: c.id,
+        baseUrl: c.baseUrl,
+        reasoning: m.reasoning ?? false,
+        input: m.vision ? ["text", "image"] : ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 128000,
+        maxTokens: 8192,
+      }),
+    ),
+    api: openAICompletionsApi(),
+  });
+}

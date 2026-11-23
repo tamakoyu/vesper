@@ -57,7 +57,7 @@
 │  ├ 领域层 packages/core（移植自插件）      │
 │  ├ 会话引擎 packages/agent                │
 │  ├ 模型层 packages/models（pi-ai）         │
-│  ├ 存储 SQLite（better-sqlite3 + Drizzle） │
+│  ├ 存储 SQLite（node:sqlite + Drizzle）    │
 │  └ 后台任务（归类、评难度、墨墨同步）       │
 └──────┬──────────────────────┬───────────┘
        │127.0.0.1              │局域网（手动开启 + 扫码配对）
@@ -93,7 +93,7 @@ tools/            迁移脚本、校验脚本（check-knowledge 等）
 |---|---|---|
 | 模型调用 | `@earendil-works/pi-ai`（MIT） | LearnHarness 用的同一个库，自带 `openai-codex`（ChatGPT 订阅）和 OpenAI 兼容等提供商，还带一个 `faux` 假模型方便测试 |
 | 智能体循环 | `@earendil-works/pi-agent-core`（MIT）或自己写 | 先评估 pi-agent-core 是否够用；不够就自己写，循环本身不到 500 行 |
-| 数据库 | better-sqlite3 + Drizzle ORM | 原生模块要配合 electron-rebuild；全文检索用 SQLite FTS5 |
+| 数据库 | Node 自带的 `node:sqlite` + Drizzle ORM（sqlite-proxy） | M1 改的：Electron 45 的 Node 24 已带 SQLite 3.54 和 FTS5，不用原生模块，也就不用 electron-rebuild |
 | 前端 | React 19 + Vite + TanStack Router/Query | 状态以服务端为准，前端少存东西 |
 | 数学渲染 | KaTeX | 和 Obsidian 笔记一致 |
 | 编辑器 | CodeMirror 6 | 笔记编辑（实时预览 + `[[链接]]`）和编程题共用 |
@@ -291,7 +291,7 @@ tools/            迁移脚本、校验脚本（check-knowledge 等）
 | 阶段 | 内容 | 预计 | 完成标准 |
 |---|---|---|---|
 | **M0 准备** | ~~定名字~~（已定：夕星）；~~建仓库~~（已建）；~~monorepo 脚手架~~（已搭）；~~界面样板~~（[ui-sample.html](ui-sample.html)，已确认）；~~表结构设计评审~~（[schema.md](schema.md)，按草案定稿） | 3–5 天 | 样板你确认；schema 定稿 |
-| **M1 基座** | Electron 外壳、核心服务、SQLite 和迁移机制、设置、钥匙串、模型层（ChatGPT 登录 + API Key + 槽位 + 假模型）、主题系统、导航 | 1–2 周 | 能登录模型、发一条消息收到流式回复；主题能切换 |
+| **M1 基座** | ~~Electron 外壳、核心服务、SQLite 和迁移机制、设置、钥匙串、模型层（ChatGPT 登录 + API Key + 槽位 + 假模型）、主题系统、导航~~（已完成；CI 检查常跑，安装包手动触发） | 1–2 周 | 能登录模型、发一条消息收到流式回复；主题能切换（假模型已验证，真模型等你登录） |
 | **M2 领域核心** | 领域模块移植成 TS + 单元测试；仓储层；**LearnHarness 迁移工具**（提前做，后面开发直接用真实数据） | 1–2 周 | 迁移后拾星总分一致；计分回放测试通过 |
 | **M3 学习会话** | 会话引擎、阶段切换、提示词组装、全部控件（编程题除外）、工具、作答自动记录、计划图、划词追问、拍卷子讲题、结算、整理到笔记（先支持指向 Obsidian 的笔记库） | 2–3 周 | 用假模型跑通「测底→计划→讲解→练习→结算」和「讲题」两条端到端测试；你用真模型试讲一章 |
 | **M4 页面** | 今日、题库、快练/模考、错题本（含拍照录入）、拾星 3D、英语专项、墨墨 | 2–3 周 | **v0.1：可以替代 LearnHarness 日常使用** |
@@ -319,7 +319,7 @@ tools/            迁移脚本、校验脚本（check-knowledge 等）
 | ChatGPT 订阅接口不是官方开放的，可能失效或限流 | API Key 方式始终可用；模型层做成可插拔 |
 | macOS 不签名 → 别人第一次打开要手动放行，而且**没法自动更新**（Squirrel.Mac 要求签名） | 先只在应用里提示有新版本、手动下载；以后再考虑 Apple 开发者账号（每年 99 美元） |
 | Windows SmartScreen 会提示未知发布者 | README 说明；以后再考虑代码签名证书 |
-| better-sqlite3、sharp 是原生模块，跨平台打包容易出问题 | M1 就在 CI 里打两个平台的包，尽早暴露 |
+| sharp 是原生模块，跨平台打包容易出问题（数据库已改用 node:sqlite，没有这个问题了） | 用到 sharp 时（M3 拍卷子讲题）在 CI 里打两个平台的包验证 |
 | WASM clang 在 iPad 上内存不够 | M8 开工前先做验证；不行就让 iPad 把代码交给电脑运行 |
 | 数学/408 专项需要的新数据（母题、方法卡片、概念辨析）工作量大 | AI 生成草稿 + 你审；先覆盖高频章节 |
 | 题库包版权 | 不进公开仓库，只私下分发 |
@@ -339,4 +339,7 @@ tools/            迁移脚本、校验脚本（check-knowledge 等）
 | 2026-11-22 | 夕照改成偏 Claude 的暖色 |
 | 2026-11-22 | 左栏：功能在上、会话列表在下；三个专项合并成一个入口 |
 | 2026-11-22 | 界面样板确认，表结构按草案定稿，M0 完成 |
+| 2026-11-23 | 数据库用 node:sqlite 代替 better-sqlite3（Electron 45 已带，免去原生模块） |
+| 2026-11-23 | CI：每次推送只在 Linux 上跑检查；Mac / Windows 安装包手动触发或打 v* 标签时才打 |
+| 2026-11-23 | ChatGPT 订阅登录走 pi-ai 的 OpenAI 提供商（Sign in with ChatGPT）；DeepSeek 用内置提供商，通义 / Kimi / 智谱走「OpenAI 兼容接口」 |
 | 2026-11-22 | 工具链：pnpm workspace + TypeScript + Vitest + Biome；M0 在 m0 分支分步提交 |

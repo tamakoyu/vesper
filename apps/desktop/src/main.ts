@@ -1,0 +1,178 @@
+/**
+ * Electron 主进程：开窗口、菜单、在 utilityProcess 里起本地服务、用系统钥匙串保管密钥、
+ * 在系统浏览器里打开外部链接（ChatGPT 登录页）。
+ */
+import { randomBytes } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  Menu,
+  type MenuItemConstructorOptions,
+  nativeTheme,
+  shell,
+  type UtilityProcess,
+  utilityProcess,
+} from "electron";
+import type { ToMain, ToServer } from "./protocol.ts";
+import { SafeSecretFile } from "./secrets.ts";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const dev = !app.isPackaged;
+
+// 数据目录固定叫 Vesper（显示名是「夕星」），见 docs/plan.md 第 1 节
+app.setName("夕星");
+// VESPER_DATA_DIR 用来在开发和测试时换一个目录，不碰真正的数据
+app.setPath("userData", process.env.VESPER_DATA_DIR ?? join(app.getPath("appData"), "Vesper"));
+const dataDir = app.getPath("userData");
+mkdirSync(dataDir, { recursive: true });
+
+if (!app.requestSingleInstanceLock()) app.quit();
+
+const token = randomBytes(24).toString("base64url");
+const secrets = new SafeSecretFile(join(dataDir, "secrets.json"));
+let server: UtilityProcess | undefined;
+let serverPort: number | undefined;
+let win: BrowserWindow | undefined;
+
+function isSafeExternal(url: string) {
+  return /^https?:\/\//.test(url);
+}
+
+function startServer(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const child = utilityProcess.fork(join(here, "server.mjs"), [], {
+      serviceName: "夕星本地服务",
+      stdio: "inherit",
+    });
+    server = child;
+    const send = (m: ToServer) => child.postMessage(m);
+    child.on("message", (m: ToMain) => {
+      if (m.type === "ready") resolve(m.port);
+      else if (m.type === "fatal") reject(new Error(m.message));
+      else if (m.type === "open-external") {
+        if (isSafeExternal(m.url)) shell.openExternal(m.url);
+      } else if (m.type === "secret") {
+        const op =
+          m.op === "get"
+            ? secrets.get(m.key)
+            : m.op === "set"
+              ? secrets.set(m.key, m.value ?? "").then(() => undefined)
+              : secrets.delete(m.key).then(() => undefined);
+        op.then(
+          (value) =>
+            send({ type: "secret-result", id: m.id, ...(value !== undefined ? { value } : {}) }),
+          (err: Error) => send({ type: "secret-result", id: m.id, error: err.message }),
+        );
+      }
+    });
+    child.on("exit", (code) => {
+      server = undefined;
+      if (serverPort === undefined) reject(new Error(`本地服务启动失败（退出码 ${code}）`));
+      else if (!quitting) {
+        dialog.showErrorBox("夕星", `本地服务意外退出（退出码 ${code}），请重新打开夕星。`);
+        app.quit();
+      }
+    });
+    send({ type: "init", dataDir, token, webRoot: join(here, "..", "web"), dev });
+  });
+}
+
+function createWindow(port: number) {
+  const mac = process.platform === "darwin";
+  win = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 960,
+    minHeight: 600,
+    title: "夕星",
+    show: false,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#0d0e11" : "#f6f5f1",
+    ...(mac
+      ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 16, y: 16 } }
+      : {}),
+    webPreferences: {
+      preload: join(here, "preload.cjs"),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      additionalArguments: [`--vesper-token=${token}`],
+    },
+  });
+  const origin = `http://127.0.0.1:${port}`;
+  win.once("ready-to-show", () => win?.show());
+  // 外部链接一律交给系统浏览器，窗口本身只显示本地服务的页面
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (isSafeExternal(url)) shell.openExternal(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (e, url) => {
+    if (!url.startsWith(origin)) {
+      e.preventDefault();
+      if (isSafeExternal(url)) shell.openExternal(url);
+    }
+  });
+  win.on("closed", () => {
+    win = undefined;
+  });
+  win.loadURL(`${origin}/`);
+}
+
+function buildMenu() {
+  const mac = process.platform === "darwin";
+  const template: MenuItemConstructorOptions[] = [
+    ...(mac ? [{ role: "appMenu" as const }] : []),
+    { role: "fileMenu" },
+    { role: "editMenu" },
+    {
+      label: "显示",
+      submenu: [
+        { role: "reload", label: "重新载入" },
+        ...(dev ? [{ role: "toggleDevTools" as const, label: "开发者工具" }] : []),
+        { type: "separator" },
+        { role: "resetZoom", label: "实际大小" },
+        { role: "zoomIn", label: "放大" },
+        { role: "zoomOut", label: "缩小" },
+        { type: "separator" },
+        { role: "togglefullscreen", label: "全屏" },
+      ],
+    },
+    { role: "windowMenu" },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+let quitting = false;
+app.on("before-quit", () => {
+  quitting = true;
+  server?.kill();
+});
+
+app.on("second-instance", () => {
+  if (win) {
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  }
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});
+
+app.on("activate", () => {
+  if (!win && serverPort) createWindow(serverPort);
+});
+
+app.whenReady().then(async () => {
+  buildMenu();
+  try {
+    serverPort = await startServer();
+    createWindow(serverPort);
+  } catch (err) {
+    dialog.showErrorBox("夕星启动失败", (err as Error).message);
+    app.quit();
+  }
+});

@@ -11,7 +11,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
-    "generate": "drizzle-kit generate"
+    "generate": "drizzle-kit generate && node scripts/gen-migrations.mjs",
+    "gen:migrations": "node scripts/gen-migrations.mjs"
   },
   "dependencies": {
     "@vesper/core": "workspace:*",

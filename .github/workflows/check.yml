@@ -1,0 +1,29 @@
+# 每次推送和 PR：代码检查、类型检查、测试、前端构建。只用 Linux，便宜。
+name: 检查
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm --filter @vesper/web build
+      - name: 桌面版打包脚本能跑通（不出安装包）
+        run: node apps/desktop/build.mjs

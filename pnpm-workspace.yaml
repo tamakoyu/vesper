@@ -5,3 +5,7 @@ packages:
 
 allowBuilds:
   esbuild: true
+  electron: true
+  protobufjs: false
+  "@google/genai": false
+  electron-winstaller: false

@@ -1,0 +1,79 @@
+import { QueryClient, useQuery } from "@tanstack/react-query";
+import { type Appearance, DEFAULT_APPEARANCE } from "@vesper/core";
+import type {
+  CompatibleProviderConfig,
+  ModelRef,
+  ProviderInfo,
+  SLOTS,
+  SlotConfig,
+} from "@vesper/models";
+import type { ChatMessage, SessionSummary } from "@vesper/server";
+import { api, socket } from "./api.ts";
+
+export const queryClient = new QueryClient({
+  defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: 1 } },
+});
+
+// 服务端广播变化时，让对应的数据重新拉一次
+socket.on((m) => {
+  if (m.type === "sessions.changed") queryClient.invalidateQueries({ queryKey: ["sessions"] });
+  if (m.type === "models.changed") queryClient.invalidateQueries({ queryKey: ["models"] });
+  if (m.type === "appearance.changed") queryClient.invalidateQueries({ queryKey: ["appearance"] });
+});
+
+export interface ModelsInfo {
+  slotDefs: typeof SLOTS;
+  slots: SlotConfig;
+  providers: ProviderInfo[];
+  presets: readonly { name: string; baseUrl: string }[];
+}
+
+export const useModels = () =>
+  useQuery({ queryKey: ["models"], queryFn: () => api<ModelsInfo>("/api/models") });
+
+export const useSessions = () =>
+  useQuery({ queryKey: ["sessions"], queryFn: () => api<SessionSummary[]>("/api/sessions") });
+
+export const useMessages = (id: string | undefined) =>
+  useQuery({
+    queryKey: ["messages", id],
+    queryFn: () => api<ChatMessage[]>(`/api/sessions/${id}/messages`),
+    enabled: !!id,
+  });
+
+const APPEARANCE_CACHE = "vesper-appearance";
+
+/** 上次的外观存一份在本地，启动时先用它，避免闪一下默认配色 */
+export function cachedAppearance(): Appearance {
+  try {
+    const raw = localStorage.getItem(APPEARANCE_CACHE);
+    if (raw) return { ...DEFAULT_APPEARANCE, ...JSON.parse(raw) };
+  } catch {}
+  return DEFAULT_APPEARANCE;
+}
+
+export const useAppearance = () =>
+  useQuery({
+    queryKey: ["appearance"],
+    queryFn: async () => {
+      const a = await api<Appearance>("/api/appearance");
+      try {
+        localStorage.setItem(APPEARANCE_CACHE, JSON.stringify(a));
+      } catch {}
+      return a;
+    },
+    placeholderData: cachedAppearance,
+  });
+
+export const saveAppearance = (a: Appearance) =>
+  api<Appearance>("/api/appearance", { method: "PUT", body: a });
+export const saveSlots = (slots: Record<string, ModelRef | null>) =>
+  api<SlotConfig>("/api/models/slots", { method: "PUT", body: slots });
+export const saveApiKey = (provider: string, key: string) =>
+  api(`/api/models/providers/${provider}/key`, { method: "PUT", body: { key } });
+export const removeCredential = (provider: string) =>
+  api(`/api/models/providers/${provider}/credential`, { method: "DELETE" });
+export const addCompatible = (cfg: Omit<CompatibleProviderConfig, "id">) =>
+  api<CompatibleProviderConfig>("/api/models/compatible", { method: "POST", body: cfg });
+export const removeCompatible = (id: string) =>
+  api(`/api/models/compatible/${id}`, { method: "DELETE" });
