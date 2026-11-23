@@ -69,6 +69,20 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     scroll.stick.current = true;
   }, [id, scroll.stick]);
 
+  // 换了会话：清掉输入框和待发附件，不把上一个会话没发的话带过去。
+  // 新会话刚建好（id 从空变成新 id）是同一个会话，不清，正在打的字留着。
+  const prevId = useRef(id);
+  useEffect(() => {
+    const was = prevId.current;
+    prevId.current = id;
+    if (was === id || (was === undefined && id !== undefined)) return;
+    setDraft("");
+    setItems((cur) => {
+      for (const x of cur) if (x.url) URL.revokeObjectURL(x.url);
+      return [];
+    });
+  }, [id]);
+
   async function send() {
     if (uploading || conv.isBusy()) return;
     if (!draft.trim() && !items.length) return;

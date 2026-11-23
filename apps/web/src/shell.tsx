@@ -52,7 +52,7 @@ export function Shell() {
   const mac =
     (window.vesper?.platform ?? navigator.platform).toLowerCase().startsWith("darwin") ||
     /mac/i.test(navigator.platform);
-  const newSession = () => navigate({ to: "/session/{-$id}", params: {} });
+  const newSession = () => navigate({ to: "/session/{-$id}", params: { id: undefined } });
   // 左栏可以收起（⌘\ / Ctrl \），记住上次的状态
   const [navOff, setNavOff] = useStoredFlag("vesper-nav-off");
   // ⌘N / Ctrl+N 开新会话（浏览器里 ⌘N 会被浏览器自己拦走，桌面版里有效）
@@ -60,7 +60,7 @@ export function Shell() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
         e.preventDefault();
-        navigate({ to: "/session/{-$id}", params: {} });
+        navigate({ to: "/session/{-$id}", params: { id: undefined } });
       }
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "\\") {
         e.preventDefault();
