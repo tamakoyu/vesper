@@ -153,6 +153,8 @@ export interface WidgetState {
   route?: { part: string; index: number; signal: string; methods: string[]; skipped: string[] };
   /** 解答题手写 / 拍照作答的图片 */
   images?: { path: string; mime: string }[];
+  /** 手写作答的笔迹（ink 表 id） */
+  inkId?: string;
   /** 批改表每一行的结果（和 payload.rows 一一对应） */
   rows?: GradingRowState[];
   /** 结算：AI 给的评估、学生改过的评估、预览的分数变化；确认后记下时间和最终分数 */

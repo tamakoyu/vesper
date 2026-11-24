@@ -86,6 +86,24 @@ export interface RunOptions {
   signal?: AbortSignal;
 }
 
+/** 导入的 LearnHarness 旧工具（现在没有同名工具的）在时间线上的说明 */
+const LEGACY_TOOL_SUMMARY: Record<string, string> = {
+  quiz: "出了一道题",
+  probe: "摸底提问",
+  probe_done: "摸底小结",
+  ask_user_question: "问了一个问题",
+  plan_init: "画了计划图",
+  demo: "做了一个演示页",
+  list_sessions: "查了以前的会话",
+  list_propositions: "查了命题记录",
+  read: "读了文件",
+  kaoyan_bank_record: "记了一道题",
+  kaoyan_vault_search: "搜了笔记",
+  kaoyan_vault_read: "读了笔记",
+  kaoyan_settle_study: "结算",
+  kaoyan_coverage: "看了掌握情况",
+};
+
 type ViewPart = Exclude<MessagePart, { type: "provider_message" | "tool_call" }>;
 
 export interface SessionMessageView {
@@ -459,7 +477,11 @@ export class SessionEngine {
       };
     // 起草要一两分钟：进度先攒着，边等边推出去
     const steps: SessionEvent[] = [];
-    let result: { notes?: NoteDraft[]; error?: Error } | null = null;
+    let result: {
+      notes?: NoteDraft[];
+      missed?: { path: string; reason: string }[];
+      error?: Error;
+    } | null = null;
     draftNotes({
       database: this.deps.database,
       models: this.deps.models,
@@ -472,8 +494,8 @@ export class SessionEngine {
       step: (id, summary, status) =>
         steps.push({ type: "tool", id, name: "notes", summary, status }),
     }).then(
-      (notes) => {
-        result = { notes };
+      (r) => {
+        result = r;
       },
       (error: Error) => {
         result = { error };
@@ -483,12 +505,24 @@ export class SessionEngine {
       while (steps.length) yield steps.shift() as SessionEvent;
       if (!result) await new Promise((r) => setTimeout(r, 100));
     }
-    const { notes, error } = result as { notes?: NoteDraft[]; error?: Error };
+    const {
+      notes,
+      missed = [],
+      error,
+    } = result as {
+      notes?: NoteDraft[];
+      missed?: { path: string; reason: string }[];
+      error?: Error;
+    };
     if (error || !notes) return yield { type: "error", message: error?.message ?? "没整理出来" };
     const messageId = await this.append(sessionId, "assistant", [
       {
         type: "text",
-        text: `整理好了 ${notes.length} 篇笔记草稿，看过再写进笔记库：${notes.map((n) => n.path.replace(/\.md$/, "")).join("、")}。`,
+        text: `整理好了 ${notes.length} 篇笔记草稿，看过再写进笔记库：${notes.map((n) => n.path.replace(/\.md$/, "")).join("、")}。${
+          missed.length
+            ? `\n\n原本还要写 ${missed.length} 篇，模型两次都没写出来：${missed.map((m) => `${m.path.replace(/\.md$/, "")}（${m.reason}）`).join("、")}。需要的话再点一次「整理到笔记」。`
+            : ""
+        }`,
       },
     ]);
     const widget = await createWidget(
@@ -881,11 +915,16 @@ export class SessionEngine {
   }
 
   private summary(c: ToolCall) {
-    const t = this.byName.get(c.name);
+    // LearnHarness 导入的旧会话：kaoyan_ 前缀的工具按同名的新工具写摘要，其余旧工具用中文说明
+    const legacy = LEGACY_TOOL_SUMMARY[c.name] ?? c.name;
+    // 旧的 plan_init 参数是 mermaid 文本，和现在的不一样
+    if (c.name === "plan_init" && "mermaid" in (c.arguments ?? {})) return legacy;
+    const t = this.byName.get(c.name) ?? this.byName.get(c.name.replace(/^kaoyan_/, ""));
     try {
-      return t ? t.summary(c.arguments as never) : c.name;
+      const text = t ? t.summary(c.arguments as never) : "";
+      return text && !text.includes("undefined") ? text : legacy;
     } catch {
-      return c.name;
+      return legacy;
     }
   }
 

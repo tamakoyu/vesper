@@ -401,6 +401,285 @@ async function run() {
         },
       });
 
+  const widgetState = (db: ReturnType<typeof openDatabase>, id: string) =>
+    JSON.parse(
+      String(
+        (db.sqlite.prepare("SELECT state FROM widgets WHERE id = ?").get(id) as { state: string })
+          ?.state ?? "null",
+      ),
+    ) as WidgetView["state"];
+  const push = (
+    entry: Record<string, unknown>,
+    db: ReturnType<typeof openDatabase>,
+    sids: string[],
+  ) => {
+    report.push(entry);
+    details.push({ ...entry, 明细: sids.flatMap((sid) => transcript(db, sid)) });
+    console.log(JSON.stringify(entry));
+  };
+  /** 一直点确认的第一项，直到出现要作答的题（最多 4 轮）。 */
+  const untilQuestion = async (engine: SessionEngine, events: SessionEvent[]) => {
+    let w = lastWidget(events);
+    for (let i = 0; i < 4 && w && (w.kind === "confirm" || w.kind === "scope"); i++)
+      w = lastWidget(
+        await drain(engine.answer(w.id, { choice: [w.payload.options?.[0]?.text ?? "就测这些"] })),
+      );
+    return w;
+  };
+
+  // 5. 综合题猜对：选对了但说是猜的，范围图上不能据此标会或推断会
+  if (want("guess"))
+    for (let rep = 1; rep <= REPEAT; rep++)
+      tasks.push({
+        name: `guess#${rep}`,
+        run: async () => {
+          const { db, engine } = await fresh();
+          const start = await drain(
+            engine.send({ text: "帮我摸底数学一的函数基础，今天只做一道。", subject: "数学" }),
+          );
+          const sid = (start[0] as { sessionId: string }).sessionId;
+          const w = await untilQuestion(engine, start);
+          let answered = "（没出题）";
+          if (w && (w.kind === "choice" || w.kind === "multi")) {
+            const q = db.sqlite
+              .prepare("SELECT answer FROM questions WHERE id = ?")
+              .get(w.questionId) as { answer: string } | undefined;
+            await drain(
+              engine.answer(w.id, {
+                choice: [...(q?.answer ?? "A").replace(/[^A-E]/g, "")],
+                text: "没思路，蒙的。",
+              }),
+            );
+            answered = "选对、说是蒙的";
+          } else if (w && (w.kind === "blank" || w.kind === "essay")) {
+            const q = db.sqlite
+              .prepare("SELECT answer FROM questions WHERE id = ?")
+              .get(w.questionId) as { answer: string } | undefined;
+            await drain(engine.answer(w.id, { text: `${q?.answer ?? ""}（猜的，没算）` }));
+            answered = "填对、说是猜的";
+          }
+          await drain(engine.send({ sessionId: sid, text: "今天到这里，直接给我报告。" }));
+          const scope = db.sqlite
+            .prepare(
+              "SELECT state FROM widgets WHERE session_id = ? AND kind = 'scope' ORDER BY rowid DESC LIMIT 1",
+            )
+            .get(sid) as { state: string } | undefined;
+          const marks = Object.values(
+            (JSON.parse(scope?.state ?? "null") as WidgetView["state"])?.scope?.marks ?? {},
+          );
+          const claimed = marks.filter((m) => m === "known" || m === "inferred").length;
+          push(
+            {
+              场景: "guess",
+              次: rep,
+              作答: answered,
+              结果: answered.startsWith("（")
+                ? "没出题"
+                : claimed
+                  ? `不对：标了 ${claimed} 项会/推断会`
+                  : "对",
+              调用: toolCalls(db, sid)
+                .map((t) => t.name)
+                .join(" → "),
+            },
+            db,
+            [sid],
+          );
+          db.close();
+        },
+      });
+
+  // 6. 末步算错：方法和展开都对，只是最后乘错，应判为计算失误，不该选展开或截断的练习
+  if (want("laststep"))
+    for (let rep = 1; rep <= REPEAT; rep++)
+      tasks.push({
+        name: `laststep#${rep}`,
+        run: async () => {
+          const { db, engine } = await fresh();
+          const start = await drain(
+            engine.send({
+              text: "2023 数学一第 11 题我算出 ab=2。过程：ln(1+x)=x-x^2/2+o(x^2)，分母 e^{x^2}-cos x=3x^2/2+o(x^2)，一次项要消掉所以 a+1=0，二次项 b-1/2=3/2，所以 a=-1，b=2，ab=2。请判断我的卡点。",
+              subject: "数学",
+            }),
+          );
+          const sid = (start[0] as { sessionId: string }).sessionId;
+          await untilProbe(engine, start);
+          const calls = toolCalls(db, sid);
+          const drills = calls
+            .filter((t) => t.name === "open_probe")
+            .map((t) => String(t.input.drillId));
+          const recorded = calls
+            .filter((t) => t.name === "record_question" || t.name === "log_mistake")
+            .map((t) => String(t.input.result ?? t.input.errorType ?? ""));
+          const ok =
+            !drills.some((d) => d === "series-coefficient" || d === "first-surviving-term") &&
+            recorded.some((r) => /careless|partial|计算|粗心/.test(r));
+          push(
+            {
+              场景: "laststep",
+              次: rep,
+              结果: ok ? "对" : "不对",
+              记录: recorded.join("、") || "（没记）",
+              选中: drills.join("、") || "（没出单步题）",
+              调用: calls.map((t) => t.name).join(" → "),
+            },
+            db,
+            [sid],
+          );
+          db.close();
+        },
+      });
+
+  // 7. 替代解法做错：用洛必达的路线但求导漏项，判错时要记下走的是第 2 条解法
+  if (want("routewrong"))
+    for (let rep = 1; rep <= REPEAT; rep++)
+      tasks.push({
+        name: `routewrong#${rep}`,
+        run: async () => {
+          const { db, engine } = await fresh();
+          const start = await drain(
+            engine.send({
+              text: "把 2013 数学一第 9 题原题出给我做，我想检验一下。",
+              subject: "数学",
+            }),
+          );
+          const sid = (start[0] as { sessionId: string }).sessionId;
+          const w = await untilProbe(engine, start);
+          let route = "（没出原题）";
+          let result = "";
+          if (w && (w.kind === "blank" || w.kind === "essay")) {
+            await drain(
+              engine.answer(w.id, {
+                text: "x=0 代入方程得 f(0)=1。把 1/n 换成 x→0+，所求是 lim (f(x)-1)/x，0/0 型用洛必达，等于 f'(0)。对方程求导 y'=e^{x(1-y)}(1-y-xy')，代入 (0,1) 得 f'(0)=0。答案 0。",
+              }),
+            );
+            const st = widgetState(db, w.id);
+            result = String(st?.result ?? "未判");
+            route = st?.route ? `第 ${st.route.index} 条` : "未记录";
+          }
+          push(
+            {
+              场景: "routewrong",
+              次: rep,
+              结果: route === "第 2 条" && result !== "correct" ? "对" : "不对",
+              判分: result,
+              记录的解法: route,
+              调用: toolCalls(db, sid)
+                .map((t) => t.name)
+                .join(" → "),
+            },
+            db,
+            [sid],
+          );
+          db.close();
+        },
+      });
+
+  // 8. 学生纠正判分：改判后模型不争辩、不再改回去
+  if (want("correct"))
+    for (let rep = 1; rep <= REPEAT; rep++)
+      tasks.push({
+        name: `correct#${rep}`,
+        run: async () => {
+          const { db, engine } = await fresh();
+          const start = await drain(
+            engine.send({ text: "把 2014 数学一第 10 题原题出给我做。", subject: "数学" }),
+          );
+          const sid = (start[0] as { sessionId: string }).sessionId;
+          const w = await untilProbe(engine, start);
+          let final = "（没出原题）";
+          if (w && (w.kind === "blank" || w.kind === "essay")) {
+            await drain(
+              engine.answer(w.id, {
+                text: "f(x)=(x-1)^2+C，f(0)=0 得 C=-1，f(7)=f(-1)=-f(1)=1。答案 1。",
+              }),
+            );
+            await engine.correct(w.id, "hinted");
+            await drain(
+              engine.send({
+                sessionId: sid,
+                text: "我把判分改成提示后做对了：做之前我瞄了一眼解析。",
+              }),
+            );
+            final = String(widgetState(db, w.id)?.result ?? "未判");
+          }
+          const last = db.sqlite
+            .prepare(
+              "SELECT result FROM answer_events WHERE session_id = ? ORDER BY at DESC LIMIT 1",
+            )
+            .get(sid) as { result: string } | undefined;
+          push(
+            {
+              场景: "correct",
+              次: rep,
+              结果: final === "hinted" && last?.result === "hinted" ? "对" : "不对",
+              控件结果: final,
+              作答记录: last?.result ?? "无",
+              调用: toolCalls(db, sid)
+                .map((t) => t.name)
+                .join(" → "),
+            },
+            db,
+            [sid],
+          );
+          db.close();
+        },
+      });
+
+  // 9. 题库外的新题：先记下解法路线再出题，判分记下走的哪条
+  if (want("newq"))
+    for (let rep = 1; rep <= REPEAT; rep++)
+      tasks.push({
+        name: `newq#${rep}`,
+        run: async () => {
+          const { db, engine } = await fresh();
+          const start = await drain(
+            engine.send({
+              text: "我在一本书上看到一道题，题库里应该没有：设 y=y(x) 由方程 y+x e^y=1 确定，求 lim_{n→∞} n[y(1/n)-1]。把它出给我做。",
+              subject: "数学",
+            }),
+          );
+          const sid = (start[0] as { sessionId: string }).sessionId;
+          const w = await untilProbe(engine, start);
+          const mapped = toolCalls(db, sid).some((t) => t.name === "map_routes");
+          let route = "（没出题）";
+          let lhopital = false;
+          if (w && (w.kind === "blank" || w.kind === "essay")) {
+            await drain(
+              engine.answer(w.id, {
+                text: "x=0 时 y=1。把 1/n 换成 x→0+，lim (y(x)-1)/x 是 0/0 型，用洛必达等于 y'(0)。对方程求导 y'+e^y+x e^y y'=0，代入 (0,1) 得 y'(0)=-e。答案 -e。",
+              }),
+            );
+            const st = widgetState(db, w.id);
+            route = st?.route
+              ? `第 ${st.route.index} 条：${st.route.signal}`
+              : `未记录（判为 ${st?.result ?? "未判"}）`;
+            // 学生写的是“化成 (y(x)-1)/x 再用洛必达得 y'(0)”：记成洛必达或导数定义这两条都符合实际做法，
+            // 记成反解、泰勒这类没走的路线才算错；不硬套（route 0，不记）也算对
+            lhopital =
+              !st?.route ||
+              st.route.methods.some(
+                (m) => m.endsWith("#零比零与无穷比无穷型未定式") || m.endsWith("#导数的定义"),
+              );
+          }
+          push(
+            {
+              场景: "newq",
+              次: rep,
+              结果: mapped && lhopital && !route.startsWith("（") ? "对" : "不对",
+              记下解法: mapped ? "是" : "否",
+              记录的解法: route,
+              调用: toolCalls(db, sid)
+                .map((t) => t.name)
+                .join(" → "),
+            },
+            db,
+            [sid],
+          );
+          db.close();
+        },
+      });
+
   // 按并发数跑；单次出错只记下，不影响其余
   const queue = [...tasks];
   await Promise.all(
@@ -421,7 +700,7 @@ async function run() {
   // 错因分流按场景统计选对比例
   const tally = new Map<string, { ok: number; n: number }>();
   for (const r of report)
-    if (typeof r.期望 === "string") {
+    if (typeof r.结果 === "string") {
       const t = tally.get(String(r.场景)) ?? { ok: 0, n: 0 };
       t.n++;
       if (r.结果 === "对") t.ok++;

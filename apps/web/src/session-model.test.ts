@@ -133,6 +133,40 @@ describe("buildTimeline", () => {
     });
   });
 
+  it("LearnHarness 导入的旧工具行：出题类不单独显示，其余换成中文说明", () => {
+    const call = (id: string, name: string) => ({
+      type: "tool_call" as const,
+      id,
+      name,
+      input: {},
+      summary: "",
+    });
+    const v: SessionView = {
+      ...view,
+      messages: [
+        {
+          id: "o1",
+          seq: 0,
+          role: "assistant",
+          phase: null,
+          createdAt: 0,
+          parts: [
+            call("a", "quiz"),
+            call("b", "kaoyan_bank_get"),
+            call("c", "probe_done"),
+            call("d", "mystery"),
+          ],
+        },
+      ],
+      widgets: [],
+    };
+    expect(
+      buildTimeline(v)
+        .filter((i) => i.k === "tool")
+        .map((i) => (i as { summary: string }).summary),
+    ).toEqual(["看了题目详情", "摸底小结", "mystery"]);
+  });
+
   it("只发了照片也是一条学生消息", () => {
     const v: SessionView = {
       ...view,

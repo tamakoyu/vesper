@@ -190,7 +190,7 @@ export const questionTags = sqliteTable(
     questionId: text("question_id")
       .notNull()
       .references(() => questions.id, { onDelete: "cascade" }),
-    kind: text("kind", { enum: ["method", "pattern"] }).notNull(),
+    kind: text("kind", { enum: ["method", "pattern", "routes"] }).notNull(), // routes：题库外的题由模型解题后记下的解法路线（JSON）
     value: text("value").notNull(),
   },
   (t) => [

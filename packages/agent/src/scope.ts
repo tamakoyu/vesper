@@ -1,5 +1,6 @@
 import {
   type AnswerResult,
+  GAP_PATTERN,
   gapReview,
   guessPoints,
   POINT_BY_ID,
@@ -93,7 +94,17 @@ export function pointDiagnostics(
 ) {
   const use = teachingUse(pointId);
   const review = gapReview(pointId);
-  const drills = use.drills.flatMap((d) => {
+  type Diagnostic = { drillId: string; originalId: string | null; 原题: string; 针对: string };
+  const drills = use.drills.flatMap((d): Diagnostic[] => {
+    if (d.patternId === GAP_PATTERN)
+      return [
+        {
+          drillId: d.id,
+          originalId: null,
+          原题: "自编（题库里没有考它的题）",
+          针对: d.observation,
+        },
+      ];
     const original = bank.find((q) => q.teaching?.id === d.patternId);
     return original
       ? [

@@ -6,7 +6,8 @@ import { dirname, extname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { app } from "electron";
-import { POINT_BY_ID, SYLLABUS_LEAVES } from "../../../packages/core/src/index.ts";
+import { POINT_BY_ID, POINTS, SYLLABUS_LEAVES } from "../../../packages/core/src/index.ts";
+import { readQuestionKnowledge } from "../../../packages/db/src/index.ts";
 import {
   type CompatibleProviderConfig,
   ModelService,
@@ -24,10 +25,10 @@ import {
   parseFeatures,
 } from "../../../tools/src/relabel/boundaries.ts";
 import {
-  CARD_SYSTEM,
+  cardSystem,
   MORE_DRILLS_SYSTEM,
   REWRITE_TRANSFER_SYSTEM,
-  SOLVE_SYSTEM,
+  solveSystem,
   stemSimilarity,
   verifyDrill,
 } from "../../../tools/src/relabel/cards.ts";
@@ -46,12 +47,23 @@ import {
   validateBatch,
 } from "../../../tools/src/relabel/core.ts";
 import {
+  combineGap,
+  ensureGapTable,
+  GAP_SYSTEM,
+  type GapCandidate,
+  gapDrillPrompt,
+  gapDrillSystem,
+  gapPrompt,
+  parseGap,
+  readGapVotes,
+} from "../../../tools/src/relabel/gap-review.ts";
+import {
   candidatesOf,
   MODEL_REVIEW_SYSTEM_SUFFIX,
   parseVotes,
   type ReviewTask,
   reviewPrompt,
-  VOTE_PASSES,
+  VOTE_ROUNDS,
 } from "../../../tools/src/relabel/model-review.ts";
 import { compare } from "../../../tools/src/relabel/report.ts";
 import {
@@ -123,12 +135,17 @@ async function run() {
   mkdirSync(workDir, { recursive: true });
   const work = openWork(join(workDir, opt("work") ?? "relabel.db"));
 
-  const ask = async (system: string, text: string) => {
+  const ask = async (
+    system: string,
+    text: string,
+    images: { type: "image"; data: string; mimeType: string }[] = [],
+  ) => {
     let reply = "";
     let error = "";
+    const content = images.length ? [{ type: "text" as const, text }, ...images] : text;
     for await (const e of models.stream(
       ref,
-      { systemPrompt: system, messages: [{ role: "user", content: text, timestamp: Date.now() }] },
+      { systemPrompt: system, messages: [{ role: "user", content, timestamp: Date.now() }] },
       { signal: AbortSignal.timeout(300_000) },
     )) {
       if (e.type === "text") reply += e.delta;
@@ -175,7 +192,8 @@ async function run() {
       const q = info.get(r.question_id) as Record<string, string | number | null> | undefined;
       if (!q) continue;
       const s = stats.get(r.pattern_id) ?? { name: r.name, weight: 0, reals: [] };
-      const real = q.source === "真题" && /数学一/.test(String(q.paper));
+      const real =
+        q.source === "真题" && (subject === "数学" ? /数学一/ : /408/).test(String(q.paper));
       s.weight += real ? 2 : 1;
       if (real && r.part === "整题")
         s.reals.push({
@@ -218,7 +236,7 @@ async function run() {
             try {
               const card = parse(
                 await ask(
-                  `${CARD_SYSTEM}\n\n## 目录\n\n${cat.text}`,
+                  `${cardSystem(subject)}\n\n## 目录\n\n${cat.text}`,
                   `考法：${s.name}\n\n代表真题（${rep.label}）\n题干：${rep.stem}\n答案：${rep.answer}\n解析：${rep.analysis}`,
                 ),
               );
@@ -227,13 +245,14 @@ async function run() {
                 const results = [];
                 for (const stage of ["probe", "transfer"] as const) {
                   const item = d[stage];
-                  const again = parse(await ask(SOLVE_SYSTEM, item.stem)).answer;
+                  const again = parse(await ask(solveSystem(subject), item.stem)).answer;
                   results.push({ stage, ...verifyDrill(item, String(again)) });
                 }
                 if (results.every((r) => r.ok))
                   drills.push({
                     id: `${pid}.d${i + 1}`,
                     patternId: pid,
+                    ...(subject === "数学" ? {} : { subject }),
                     observation: String(d.observation),
                     point: name(d.point),
                     probe: {
@@ -263,6 +282,7 @@ async function run() {
               if (!drills.length) throw new Error("没有通过核对的练习");
               const out = {
                 id: pid,
+                ...(subject === "数学" ? {} : { subject }),
                 name: s.name,
                 papers: [rep.label],
                 status: "模型草稿",
@@ -309,7 +329,10 @@ async function run() {
       .prepare("SELECT card, drills FROM cards WHERE status = 'ok' ORDER BY pattern_id")
       .all() as { card: string; drills: string }[];
     writeFileSync(
-      join(repo, "packages/subject-packs/data/teaching-cards.json"),
+      join(
+        repo,
+        `packages/subject-packs/data/${subject === "数学" ? "teaching-cards" : `teaching-cards-${subject}`}.json`,
+      ),
       `${JSON.stringify(
         cards.map((c) => JSON.parse(c.card)),
         null,
@@ -317,7 +340,10 @@ async function run() {
       )}\n`,
     );
     writeFileSync(
-      join(repo, "packages/subject-packs/data/teaching-drills.json"),
+      join(
+        repo,
+        `packages/subject-packs/data/${subject === "数学" ? "teaching-drills" : `teaching-drills-${subject}`}.json`,
+      ),
       `${JSON.stringify(
         cards.flatMap((c) => JSON.parse(c.drills)),
         null,
@@ -325,6 +351,175 @@ async function run() {
       )}\n`,
     );
     console.log(`已导出 ${cards.length} 张教学卡`);
+    main.close();
+    work.close();
+    return;
+  }
+
+  // 缺题细点的自编练习：缺口核查判为“确实缺题”的细点，各写一组单步题和迁移题，独立重做核对通过才收
+  if (flag("gap-drills")) {
+    const repoDir = process.env.VESPER_REPO as string;
+    const file = join(repoDir, "packages/subject-packs/data/gap-drills.json");
+    const existing = JSON.parse(readFileSync(file, "utf8")) as { id: string; subject?: string }[];
+    const targets = [...readGapVotes(work)]
+      .filter(
+        ([id, e]) =>
+          POINT_BY_ID.get(id)?.subject === subject && combineGap(e.votes).verdict === "确实缺题",
+      )
+      .map(([id]) => id)
+      .filter(
+        (id) => !existing.some((d) => d.id === `gap.${subject}.${POINT_BY_ID.get(id)?.name}`),
+      );
+    if (limit) targets.splice(limit);
+    console.log(`自编缺题练习 ${subject}：待写 ${targets.length} 个细点`);
+    const made: Record<string, unknown>[] = [];
+    let next = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, targets.length) }, async () => {
+        while (next < targets.length) {
+          const pointId = targets[next++] as string;
+          const p = POINT_BY_ID.get(pointId);
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              const d = parse(await ask(gapDrillSystem(subject), gapDrillPrompt(pointId)));
+              const results = [];
+              for (const stage of ["probe", "transfer"] as const) {
+                const again = parse(await ask(solveSystem(subject), d[stage].stem)).answer;
+                results.push({ stage, ...verifyDrill(d[stage], String(again)) });
+              }
+              if (!results.every((r) => r.ok)) throw new Error("重做核对没通过");
+              const item = (x: { stem: string; answer: string; analysis: string }) => ({
+                stem: x.stem,
+                answer: x.answer,
+                analysis: x.analysis,
+                change: "自编：题库里没有考这个细点的题",
+              });
+              made.push({
+                id: `gap.${subject}.${p?.name}`,
+                patternId: "gap",
+                ...(subject === "数学" ? {} : { subject }),
+                observation: String(d.observation),
+                point: p?.name,
+                probe: item(d.probe),
+                transfer: item(d.transfer),
+                verified: results.map((r) =>
+                  r.ok && r.numeric ? `${r.stage} 重做一致、数值核对` : `${r.stage} 重做一致`,
+                ),
+              });
+              console.log(`  ＋ ${p?.name}`);
+              break;
+            } catch (err) {
+              if (attempt) console.log(`  ✗ ${p?.name}：${(err as Error).message}`);
+            }
+          }
+        }
+      }),
+    );
+    const merged = [...existing, ...made];
+    writeFileSync(file, `${JSON.stringify(merged, null, 2)}\n`);
+    console.log(`自编缺题练习：新写 ${made.length} 组，共 ${merged.length} 组`);
+    main.close();
+    work.close();
+    return;
+  }
+
+  // 主考缺口逐项核查：没有小问以它为主考点的细点，找候选题让模型判处境，每个细点独立判 2 次
+  if (flag("gap-review")) {
+    ensureGapTable(work);
+    const knowledge = readQuestionKnowledge(main, { subject });
+    const bank = new Map(loadBank(main, subject).map((q) => [q.id, q]));
+    const tested = new Set(knowledge.flatMap((q) => q.tested));
+    const gaps = POINTS.filter((p) => p.subject === subject && !tested.has(p.id));
+    const partsOf = (qid: string) => {
+      const k = knowledge.find((x) => x.id === qid);
+      if (!k) return [];
+      return k.parts.length
+        ? k.parts
+            .filter((x) => x.status !== "需复核")
+            .map((x) => ({ part: x.part, tested: x.tested, methods: x.methods }))
+        : [{ part: "整题", tested: k.tested, methods: k.methods }];
+    };
+    const done = new Set(
+      (
+        work.prepare("SELECT point_id, count(*) n FROM gap_votes GROUP BY point_id").all() as {
+          point_id: string;
+          n: number;
+        }[]
+      )
+        .filter((r) => r.n >= 2)
+        .map((r) => r.point_id),
+    );
+    const jobs: { pointId: string; vote: number; candidates: GapCandidate[] }[] = [];
+    for (const p of gaps) {
+      if (done.has(p.id)) continue;
+      const byMethod = knowledge.filter((q) => q.methods.includes(p.id)).map((q) => q.id);
+      // 去掉“的概念 / 的定义 / 的性质”之类后缀再搜题面，否则“隐函数的概念”这种全名几乎搜不到
+      const names = [
+        ...new Set(
+          [p.name, ...p.aliases].map((n) =>
+            n.replace(
+              /(的概念及表示法|的概念与性质|的概念|的定义及性质|的定义|及其性质|的性质)$/,
+              "",
+            ),
+          ),
+        ),
+      ].filter((n) => n.length >= 2);
+      const byText = [...bank.values()]
+        .filter(
+          (q) =>
+            !byMethod.includes(q.id) &&
+            names.some((n) => `${q.stem}${q.analysis ?? ""}`.includes(n)),
+        )
+        .map((q) => q.id);
+      const candidates: GapCandidate[] = [
+        ...byMethod.slice(0, 6).map((id) => ({ id, why: "方法" as const })),
+        ...byText
+          .slice(0, 8 - Math.min(6, byMethod.length))
+          .map((id) => ({ id, why: "文字" as const })),
+      ].flatMap(({ id, why }) => {
+        const q = bank.get(id);
+        return q ? [{ q: { ...q, figures: [] }, parts: partsOf(id), why }] : [];
+      });
+      for (const vote of [0, 1]) jobs.push({ pointId: p.id, vote, candidates });
+    }
+    if (limit) jobs.splice(limit * 2);
+    console.log(`缺口核查 ${subject}：${gaps.length} 个缺口细点，待做 ${jobs.length} 次判定`);
+    const save = work.prepare(
+      "INSERT OR REPLACE INTO gap_votes (point_id, vote, verdict, hits, why, candidates, at) VALUES (?,?,?,?,?,?,?)",
+    );
+    let next = 0;
+    let saved = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, jobs.length) }, async () => {
+        while (next < jobs.length) {
+          const job = jobs[next++] as (typeof jobs)[number];
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              const v = parseGap(
+                await ask(GAP_SYSTEM, gapPrompt(job.pointId, job.candidates, job.vote)),
+                job.candidates,
+                job.vote,
+              );
+              save.run(
+                job.pointId,
+                job.vote,
+                v.verdict,
+                JSON.stringify(v.hits),
+                v.why,
+                JSON.stringify(job.candidates.map((c) => ({ id: c.q.id, why: c.why }))),
+                Date.now(),
+              );
+              saved++;
+              break;
+            } catch (err) {
+              if (attempt)
+                console.log(`  ${POINT_BY_ID.get(job.pointId)?.name}：${(err as Error).message}`);
+            }
+          }
+        }
+      }),
+    );
+    console.log(`缺口核查结束：存下 ${saved} 次判定`);
     main.close();
     work.close();
     return;
@@ -366,7 +561,8 @@ async function run() {
         names.map((n, i) => [n, passMaps[i]?.get(r.question_id) ?? []]),
       );
       tasks.push({
-        q: { ...q, figures: [] },
+        // 能看图时把附图一起发
+        q: vision ? q : { ...q, figures: [] },
         part: r.part,
         reason: r.reason ?? "",
         candidates: candidatesOf(passes, r.part),
@@ -375,10 +571,13 @@ async function run() {
       });
     }
     if (limit) tasks.splice(limit);
+    // --round 2：第一轮没定下的再判 3 次（第 9–11 遍，看图时附图）
+    const passes = VOTE_ROUNDS[Number(opt("round") ?? 1) - 1];
+    if (!passes) throw new Error("--round 只能是 1 或 2");
     const runId = startRun(work, {
       subject,
-      scope: "模型复核",
-      pass: VOTE_PASSES[0],
+      scope: `模型复核第 ${opt("round") ?? 1} 轮`,
+      pass: passes[0],
       model: `${ref.provider}/${ref.model}`,
       standard: std.version,
     });
@@ -386,7 +585,7 @@ async function run() {
     const voted = (pass: number) =>
       new Set(readLabels(work, pass).map((p) => `${p.questionId}/${p.part}`));
     const jobs: { vote: number; pass: number; group: typeof tasks }[] = [];
-    for (const [vote, pass] of VOTE_PASSES.entries()) {
+    for (const [vote, pass] of passes.entries()) {
       const done = voted(pass);
       const left = tasks.filter((t) => !done.has(`${t.q.id}/${t.part}`));
       for (let i = 0; i < left.length; i += 6)
@@ -402,8 +601,24 @@ async function run() {
         while (next < jobs.length) {
           const job = jobs[next++] as (typeof jobs)[number];
           try {
+            const images = job.group.flatMap((t) =>
+              t.q.figures.flatMap((path) => {
+                try {
+                  const ext = extname(path).slice(1).toLowerCase();
+                  return [
+                    {
+                      type: "image" as const,
+                      data: readFileSync(join(dir, "files", path)).toString("base64"),
+                      mimeType: ext === "png" ? "image/png" : "image/jpeg",
+                    },
+                  ];
+                } catch {
+                  return [];
+                }
+              }),
+            );
             const votes = parseVotes(
-              await ask(reviewSystem, reviewPrompt(job.group, job.vote, cat.ids, nameOf)),
+              await ask(reviewSystem, reviewPrompt(job.group, job.vote, cat.ids, nameOf), images),
               job.group,
               job.vote,
               cat.codes,
@@ -461,7 +676,9 @@ async function run() {
       const other = second.get(`${p.questionId}/${p.part}`);
       if (!q || !other) continue;
       const family = familyOf(p.tested, other.tested);
-      if (family) todo.push({ family, q, part: p });
+      // --family <id>：只跑这一组（新加的组），其余组已定下的结果不动
+      if (family && (!opt("family") || family.id === opt("family")))
+        todo.push({ family, q, part: p });
     }
     console.log(`特征判定（第 ${out} 遍）：${todo.length} 个小问`);
     const groups: (typeof todo)[] = [];
@@ -550,7 +767,7 @@ async function run() {
       verified: string[];
     };
     const verifyStage = async (item: Stage) => {
-      const again = String(parse(await ask(SOLVE_SYSTEM, item.stem)).answer ?? "");
+      const again = String(parse(await ask(solveSystem(subject), item.stem)).answer ?? "");
       return verifyDrill(item, again);
     };
     const note = (stage: string, r: { ok: boolean; numeric?: boolean }) =>
@@ -603,7 +820,14 @@ async function run() {
                 .get(row.question_id) as Record<string, string>;
               const out = parse(
                 await ask(
-                  `${MORE_DRILLS_SYSTEM}\n\n## 目录\n\n${cat.text}`,
+                  `${
+                    subject === "数学"
+                      ? MORE_DRILLS_SYSTEM
+                      : MORE_DRILLS_SYSTEM.replace("考研数学", `考研 ${subject}`).replace(
+                          "答案最简，分数写 a/b，根号写 sqrt(…)，e 写 e，π 写 pi。",
+                          "练习答一个数（单位写在题面里）或不超过 15 个字的短词短句，不出选择题和写代码的题。",
+                        )
+                  }\n\n## 目录\n\n${cat.text}`,
                   `教学卡：${JSON.stringify(card)}\n\n代表真题：${q.stem}\n答案：${q.answer}\n解析：${q.analysis}\n\n已有练习：${drills.map((d) => `${d.probe.stem} / ${d.transfer.stem}`).join("；")}`,
                 ),
               );
@@ -625,6 +849,7 @@ async function run() {
                   {
                     id: `${row.pattern_id}.d${drills.length + 3}`,
                     patternId: row.pattern_id,
+                    ...(subject === "数学" ? {} : { subject }),
                     observation: d.observation,
                     point: name(d.point),
                     probe: {
@@ -660,7 +885,10 @@ async function run() {
       .prepare("SELECT card, drills FROM cards WHERE status = 'ok' ORDER BY pattern_id")
       .all() as { card: string; drills: string }[];
     writeFileSync(
-      join(repo, "packages/subject-packs/data/teaching-cards.json"),
+      join(
+        repo,
+        `packages/subject-packs/data/${subject === "数学" ? "teaching-cards" : `teaching-cards-${subject}`}.json`,
+      ),
       `${JSON.stringify(
         cards.map((c) => JSON.parse(c.card)),
         null,
@@ -668,7 +896,10 @@ async function run() {
       )}\n`,
     );
     writeFileSync(
-      join(repo, "packages/subject-packs/data/teaching-drills.json"),
+      join(
+        repo,
+        `packages/subject-packs/data/${subject === "数学" ? "teaching-drills" : `teaching-drills-${subject}`}.json`,
+      ),
       `${JSON.stringify(
         cards.flatMap((c) => JSON.parse(c.drills)),
         null,

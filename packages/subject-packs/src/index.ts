@@ -78,6 +78,8 @@ export const WORDLIST = wordlistJson as {
 
 /** 相邻细点的边界：冲突组的判定定义、是非特征和决策规则，近邻组。重标时使用。 */
 export { default as BOUNDARIES } from "../data/boundaries.json" with { type: "json" };
+/** 题库里确实没有考它的题的细点：自编单步诊断题和迁移题，不挂原题（patternId 为 gap） */
+export { default as GAP_DRILLS } from "../data/gap-drills.json" with { type: "json" };
 /** 试点专题主考缺口的逐项核查：候选题、依据步骤和处置结论。 */
 export { default as GAP_REVIEW } from "../data/gap-review.json" with { type: "json" };
 export { default as PILOT_DRILLS } from "../data/pilot-drills.json" with { type: "json" };
@@ -85,4 +87,10 @@ export { default as PILOT_DRILLS } from "../data/pilot-drills.json" with { type:
 export { default as PILOT_PATTERNS } from "../data/pilot-patterns.json" with { type: "json" };
 /** 整库重标阶段 3 生成的教学卡和练习：模型草稿，练习答案经独立重做（能算数的还数值核对）后才收。 */
 export { default as TEACHING_CARDS } from "../data/teaching-cards.json" with { type: "json" };
+export { default as TEACHING_CARDS_408 } from "../data/teaching-cards-408.json" with {
+  type: "json",
+};
 export { default as TEACHING_DRILLS } from "../data/teaching-drills.json" with { type: "json" };
+export { default as TEACHING_DRILLS_408 } from "../data/teaching-drills-408.json" with {
+  type: "json",
+};

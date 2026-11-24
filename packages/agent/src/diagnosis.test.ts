@@ -451,3 +451,89 @@ it("单步题本次会话没做对之前，不出迁移题", async () => {
   });
   expect(later.isError).toBeFalsy();
 });
+
+it("题库外的题：模型记下解法路线后出给学生，判分按路线记证据", async () => {
+  const bad = await call("map_routes", {
+    subject: "数学",
+    type: "填空",
+    stem: "合成题",
+    answer: "1",
+    analysis: "略",
+    parts: [
+      {
+        part: "整题",
+        targets: ["数学/不存在#x"],
+        routes: [{ signal: "s", methods: [], requires: [] }],
+      },
+    ],
+  });
+  expect(bad.isError).toBe(true);
+  const mapped = await call("map_routes", {
+    subject: "数学",
+    type: "填空",
+    stem: "合成题：设 y=y(x) 由 y+x e^y=1 确定，求 lim n[y(1/n)-1]。",
+    answer: "-1",
+    analysis: "x=0 得 y=1，所求为 y'(0)。",
+    parts: [
+      {
+        part: "整题",
+        targets: [id("导数的定义")],
+        routes: [
+          {
+            signal: "数列差商即导数定义",
+            methods: [id("隐函数求导")],
+            requires: [id("隐函数的概念")],
+          },
+          {
+            signal: "换成函数极限用洛必达",
+            methods: [id("零比零与无穷比无穷型未定式")],
+            requires: [id("隐函数的概念")],
+          },
+        ],
+      },
+    ],
+  });
+  const qid = (mapped.output as { 题目id: string }).题目id;
+  expect(qid).toBeTruthy();
+  const opened = (await call("open_question", { id: qid })).output as string;
+  const widgetId = /控件 ([\w-]+)/.exec(opened)?.[1] ?? "";
+  await answerWidget(database, widgetId, { text: "换成 x 用洛必达，得 -1" }, 1700000000003);
+  const missing = await call("grade_answer", { widgetId, result: "correct", feedback: "对" });
+  expect(String(missing.output)).toContain("换成函数极限用洛必达");
+  const graded = await call("grade_answer", {
+    widgetId,
+    result: "correct",
+    feedback: "对",
+    route: 2,
+  });
+  expect(String(graded.output)).toContain("隐函数求导");
+  // 学生走了没列出的路线：判分时补上，记为第 3 条
+  const again = (await call("open_question", { id: qid })).output as string;
+  const w2 = /控件 ([\w-]+)/.exec(again)?.[1] ?? "";
+  await answerWidget(database, w2, { text: "反解出 x 再求导" }, 1700000000004);
+  const added = await call("grade_answer", {
+    widgetId: w2,
+    result: "correct",
+    feedback: "对",
+    addRoute: { signal: "反解出 x=x(y) 再求导", methods: [id("反函数求导")], requires: [] },
+  });
+  expect(added.isError).toBeFalsy();
+  const st = JSON.parse(
+    String(database.sqlite.prepare("SELECT state FROM widgets WHERE id = ?").get(w2)?.state),
+  );
+  expect(st.route).toMatchObject({ index: 3, methods: [id("反函数求导")] });
+});
+
+it("题库里没有题的细点：自编练习不挂原题也能出，摸底诊断里列出来", async () => {
+  const { DIAGNOSTIC_DRILLS, GAP_PATTERN } = await import("@vesper/core");
+  const { pointDiagnostics } = await import("./scope.ts");
+  const drill = DIAGNOSTIC_DRILLS.find(
+    (d) => d.patternId === GAP_PATTERN && !("subject" in d && d.subject),
+  );
+  expect(drill).toBeTruthy();
+  const diag = pointDiagnostics([], drill?.pointId ?? "");
+  expect(diag.drills[0]).toMatchObject({ drillId: drill?.id, originalId: null });
+  const opened = await call("open_probe", { drillId: drill?.id, stage: "probe" });
+  expect(opened.isError).toBeFalsy();
+  expect((opened.output as { 题干: string }).题干).toBe(drill?.probe.stem);
+});

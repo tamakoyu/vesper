@@ -66,12 +66,72 @@ describe("笔记库", () => {
         ]),
         // 只写了章节笔记，而且路径写成了别的样子（只有文件名对得上）
         fauxAssistantMessage([fauxText("=== FILE: 高数/05-定积分 ===\n# 定积分\n=== END ===")]),
+        // 补写那一次也没对上
+        fauxAssistantMessage([fauxText("=== FILE: 高数/05-定积分 ===\n# 定积分\n=== END ===")]),
       ]);
       const ev = await drain(engine.command({ sessionId: sid, name: "note" }));
       const w = (ev.find((e) => e.type === "widget") as { widget: WidgetView } | undefined)?.widget;
       // 两篇同名：都不能靠文件名兜底，对不上就说清楚
       expect(w).toBeUndefined();
       expect(ev.at(-1)).toEqual({ type: "error", message: "模型输出的笔记和规划对不上，再试一次" });
+      d.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("起草：规划了的篇第一次漏写就补写一次，还漏就在回复里列出来", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vesper-draft-"));
+    try {
+      const d = openDatabase(":memory:");
+      migrate(d.sqlite);
+      const settings = new SettingsRepo(d.db);
+      await settings.set("models.slots", { main: { provider: "faux", model: "faux-echo" } });
+      mkdirSync(join(dir, "数学/高数"), { recursive: true });
+      await settings.set("notes.vaultPath", dir);
+      const models = new ModelService({
+        secrets: new MemorySecretStore(),
+        withFaux: { tokensPerSecond: 0 },
+      });
+      const engine = new SessionEngine({ database: d, models, settings });
+      models.scriptFaux([fauxAssistantMessage([fauxText("讲了很多 ".repeat(80))])]);
+      const ev0 = await drain(engine.send({ text: "讲定积分" }));
+      const sid = (ev0[0] as { sessionId: string }).sessionId;
+      const plan = (paths: string[]) =>
+        fauxAssistantMessage([
+          fauxText(
+            JSON.stringify({
+              targets: paths.map((path, i) => ({ path, kind: "章节", reason: `第${i}篇` })),
+            }),
+          ),
+        ]);
+      const file = (p: string) =>
+        fauxAssistantMessage([fauxText(`=== FILE: ${p} ===\n# ${p}\n=== END ===`)]);
+      // 第一次漏写 07，补写时写出来了
+      models.scriptFaux([
+        plan(["数学/高数/06-甲", "数学/高数/07-乙"]),
+        file("数学/高数/06-甲"),
+        file("数学/高数/07-乙"),
+      ]);
+      const ev = await drain(engine.command({ sessionId: sid, name: "note" }));
+      const w = (ev.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
+      expect((w.payload.notes ?? []).map((n) => n.path)).toEqual([
+        "数学/高数/06-甲.md",
+        "数学/高数/07-乙.md",
+      ]);
+      // 补写也没写出来：草稿只有一篇，回复里说清楚少了哪篇
+      models.scriptFaux([
+        plan(["数学/高数/06-甲", "数学/高数/07-乙"]),
+        file("数学/高数/06-甲"),
+        file("数学/高数/06-甲"),
+      ]);
+      await drain(engine.command({ sessionId: sid, name: "note" }));
+      const last = d.sqlite
+        .prepare(
+          "SELECT parts FROM messages WHERE session_id = ? AND role = 'assistant' ORDER BY seq DESC LIMIT 1",
+        )
+        .get(sid) as { parts: string };
+      expect(last.parts).toContain("两次都没写出来：数学/高数/07-乙（第1篇）");
       d.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });

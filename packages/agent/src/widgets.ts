@@ -9,6 +9,7 @@ import {
   AnswersRepo,
   answerEvents,
   type Database,
+  ink,
   MistakesRepo,
   mistakes,
   questionDifficulty,
@@ -218,6 +219,7 @@ export async function record(
     feedback?: string;
     difficulty: number | null;
     photoPath?: string | null;
+    inkId?: string | null;
     /** 进错题本时一起写上的错因（批改表） */
     mistake?: { errorType?: string | null; diagnosis?: string | null; topic?: string | null };
   },
@@ -237,6 +239,7 @@ export async function record(
     messageId: w.messageId,
     difficulty: r.difficulty,
     photoPath: r.photoPath ?? null,
+    inkId: r.inkId ?? null,
     sourceLabel: "学习会话",
   });
   if (r.result === "wrong" || r.result === "careless")
@@ -259,6 +262,8 @@ export interface WidgetAnswer {
   text?: string;
   /** 解答题手写 / 拍照的图片（已经上传、检查过） */
   images?: { path: string; mime: string }[];
+  /** 手写笔迹的矢量数据（第一张图是它渲染出来的） */
+  ink?: { strokes: number[][][]; width: number; height: number };
 }
 
 /**
@@ -380,10 +385,27 @@ export async function answerWidget(
         : `【作答】填空题：写了「${text}」，和标准答案一致，已判对并记录。${review}`,
     };
   }
+  // 手写的笔迹存进 ink 表，判分时作答记录指向它
+  let inkId: string | undefined;
+  if (answer.ink && images.length) {
+    inkId = newId(now);
+    await database.db
+      .insert(ink)
+      .values({
+        id: inkId,
+        strokes: answer.ink.strokes,
+        width: Math.round(answer.ink.width),
+        height: Math.round(answer.ink.height),
+        imagePath: images[0]?.path ?? null,
+        device: "desktop",
+        createdAt: new Date(now),
+      })
+      .run();
+  }
   const widget = await saveState(
     database,
     w,
-    { text, ...(images.length ? { images } : {}), pending: true },
+    { text, ...(images.length ? { images } : {}), ...(inkId ? { inkId } : {}), pending: true },
     { status: "answered", at: now },
   );
   const pics = images.length
@@ -440,6 +462,7 @@ export async function gradeWidget(
     at: now,
     text: w.state.text ?? "",
     photoPath: w.state.images?.[0]?.path ?? null,
+    inkId: w.state.inkId ?? null,
     score: g.score ?? null,
     maxScore: g.maxScore ?? null,
     feedback: g.feedback,

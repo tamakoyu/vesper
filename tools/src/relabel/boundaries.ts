@@ -18,8 +18,16 @@ export const FAMILIES = BOUNDARIES.families.map((f) => ({
     when: ("if" in r ? r.if : {}) as Record<string, boolean>,
     point: idOf(f.subject, r.then),
   })),
+  // 判例（复核过的题）接在对应细点的定义后面，一起进提示词
   definitionsById: new Map(
-    Object.entries(f.definitions).map(([n, d]) => [idOf(f.subject, n), d as string]),
+    Object.entries(f.definitions).map(([n, d]) => {
+      const cases = (
+        "cases" in f ? (f.cases as { question: string; point: string; why: string }[]) : []
+      )
+        .filter((c) => c.point === n)
+        .map((c) => `${c.question}：${c.why}`);
+      return [idOf(f.subject, n), cases.length ? `${d}判例：${cases.join("；")}。` : (d as string)];
+    }),
   ),
 }));
 export type Family = (typeof FAMILIES)[number];

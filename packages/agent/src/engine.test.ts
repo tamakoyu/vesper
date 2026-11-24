@@ -624,7 +624,15 @@ describe("学习会话引擎（假模型）", () => {
         },
         fauxAssistantMessage([fauxText("对。")]),
       ]);
-      const ev4 = await drain(engine.answer(essay.id, { images: [photo] }));
+      const strokes = [
+        [
+          [0, 0, 0.5],
+          [10, 12, 0.6],
+        ],
+      ];
+      const ev4 = await drain(
+        engine.answer(essay.id, { images: [photo], ink: { strokes, width: 10, height: 12 } }),
+      );
       expect(ev4.at(-1)?.type).toBe("done");
       const graded = (ev4.filter((e) => e.type === "widget").at(-1) as { widget: WidgetView })
         .widget;
@@ -633,6 +641,13 @@ describe("学习会话引擎（假模型）", () => {
         one("SELECT photo_path FROM answer_events WHERE id = ?", graded.eventId as string)
           .photo_path,
       ).toBe(photo.path);
+      // 手写笔迹存进 ink 表，作答记录指向它
+      const inkId = one("SELECT ink_id FROM answer_events WHERE id = ?", graded.eventId as string)
+        .ink_id as string;
+      expect(one("SELECT strokes, image_path FROM ink WHERE id = ?", inkId)).toMatchObject({
+        strokes: JSON.stringify(strokes),
+        image_path: photo.path,
+      });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

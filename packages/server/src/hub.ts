@@ -37,6 +37,8 @@ export type ClientMessage =
       text?: string;
       /** 解答题手写 / 拍照的图片（先上传） */
       images?: { path: string; mime: string }[];
+      /** 手写笔迹的矢量数据 */
+      ink?: { strokes: number[][][]; width: number; height: number };
     };
 
 export type LoginEvent =

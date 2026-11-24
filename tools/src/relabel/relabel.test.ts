@@ -359,4 +359,42 @@ it("模型复核：候选按主考点去重，投票按轮换后的字母还原�
     majority([v([id("隐函数求导")]), v([id("隐函数求导")], "low"), v([id("导数的定义")])]),
   ).toBeUndefined();
   expect(majority([v([id("隐函数求导")]), undefined, undefined])).toBeUndefined();
+  const { unanimous } = await import("./model-review.ts");
+  // 三次主考点相同，即使有低把握也算一致；少于 3 次或有不同则不算
+  expect(
+    unanimous([v([id("隐函数求导")], "low"), v([id("隐函数求导")]), v([id("隐函数求导")], "low")]),
+  ).toBeTruthy();
+  expect(unanimous([v([id("隐函数求导")]), v([id("隐函数求导")]), undefined])).toBeUndefined();
+  expect(
+    unanimous([v([id("隐函数求导")]), v([id("隐函数求导")]), v([id("导数的定义")])]),
+  ).toBeUndefined();
+});
+
+it("缺口核查：两次结论一致才算，漏标取两次都指到的小问，候选顺序第二次反过来", async () => {
+  const { combineGap, parseGap } = await import("./gap-review.ts");
+  const c = (id: string) => ({
+    q: item(id),
+    parts: [{ part: "整题", tested: [], methods: [] }],
+    why: "方法" as const,
+  });
+  const cands = [c("a"), c("b")];
+  const hit = (n: string, vote: number) =>
+    parseGap(
+      JSON.stringify({ verdict: "漏标", hits: [{ id: n, part: "整题" }], why: "w" }),
+      cands,
+      vote,
+    );
+  // 第 2 次（vote=1）候选反序：C1 是 b
+  expect(hit("C1", 0).hits[0]?.questionId).toBe("a");
+  expect(hit("C1", 1).hits[0]?.questionId).toBe("b");
+  expect(() => parseGap(JSON.stringify({ verdict: "漏标", hits: [] }), cands, 0)).toThrow();
+  expect(() => parseGap(JSON.stringify({ verdict: "不知道" }), cands, 0)).toThrow();
+  expect(combineGap([hit("C1", 0), hit("C2", 1)])).toMatchObject({
+    verdict: "漏标",
+    hits: [{ questionId: "a" }],
+  });
+  expect(combineGap([hit("C1", 0), hit("C1", 1)]).verdict).toBe("证据不足");
+  const plain = (verdict: string) => parseGap(JSON.stringify({ verdict, why: verdict }), cands, 0);
+  expect(combineGap([plain("仅作方法"), plain("仅作方法")]).verdict).toBe("仅作方法");
+  expect(combineGap([plain("仅作方法"), plain("确实缺题")]).verdict).toBe("证据不足");
 });

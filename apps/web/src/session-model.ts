@@ -52,7 +52,37 @@ export interface FileRef {
 export const MAIN_PHASES: Phase[] = ["diagnose", "plan", "teach", "practice", "settle"];
 
 /** 这些工具的效果界面上直接看得到（阶段分隔线、控件本身、控件里的判分），不再单独列一行 */
-const QUIET_TOOLS = new Set(["set_phase", "ask_question", "ask_confirm", "grade_answer"]);
+const QUIET_TOOLS = new Set([
+  "set_phase",
+  "ask_question",
+  "ask_confirm",
+  "grade_answer",
+  // LearnHarness 导入的旧会话：这几类已经转成控件显示
+  "quiz",
+  "probe",
+  "ask_user_question",
+  "plan_init",
+]);
+
+/** LearnHarness 导入的旧工具行没有摘要，按工具名给一句说明（kaoyan_ 前缀的和现在的工具同名）。 */
+const LEGACY_SUMMARY: Record<string, string> = {
+  probe_done: "摸底小结",
+  demo: "做了一个演示页",
+  list_sessions: "查了以前的会话",
+  list_propositions: "查了命题记录",
+  read: "读了文件",
+  bank_get: "看了题目详情",
+  bank_search: "在题库里找题",
+  bank_record: "记了一道题",
+  record_question: "记了一道口头题",
+  log_mistake: "补了错因",
+  vault_search: "搜了笔记",
+  vault_read: "读了笔记",
+  exam_focus: "查了考点",
+  coverage: "查了掌握情况",
+  settle_study: "结算",
+};
+const legacySummary = (name: string) => LEGACY_SUMMARY[name.replace(/^kaoyan_/, "")];
 
 export type Item =
   | {
@@ -186,7 +216,7 @@ function assistantItems(
         mid: m.id,
         id: p.id,
         name: p.name,
-        summary: p.summary || p.name,
+        summary: p.summary || legacySummary(p.name) || p.name,
         status: r ? (r.isError ? "error" : "done") : "done",
         input: p.input,
         ...(r ? { output: r.output } : {}),

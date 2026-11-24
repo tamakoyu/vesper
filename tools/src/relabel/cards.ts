@@ -4,7 +4,7 @@
  */
 import { runInNewContext } from "node:vm";
 
-export const CARD_SYSTEM = `你在为考研数学一写教学卡。输入是一个考法、它的代表真题（题干、答案、解析）和细知识点目录。
+const CARD_TEMPLATE = `你在为考研数学一写教学卡。输入是一个考法、它的代表真题（题干、答案、解析）和细知识点目录。
 输出 JSON（不要别的文字）：
 {
   "targets": ["P012"],                       // 这个考法要检验的主考细点，1–2 个
@@ -27,6 +27,25 @@ export const CARD_SYSTEM = `你在为考研数学一写教学卡。输入是一�
 
 export const SOLVE_SYSTEM =
   '你是考研数学老师。独立解下面这道题，只输出 JSON：{"answer":"最简答案"}。分数写 a/b，根号写 sqrt(…)，e 写 e，π 写 pi。';
+
+/** 408 的练习：计算题答一个数（带单位时只写数），概念辨析题答一个短词或短句，不出选择题和证明题。 */
+const CARD_408_RULES = `
+- 这是 408（数据结构、组成原理、操作系统、计算机网络）。练习写成能用一个数或一个短词、短句作答的题：计算题只写数值（单位写在题面里），概念辨析题问“是什么 / 哪一个 / 会不会”，答案不超过 15 个字。不出选择题、证明题和写代码的题。`;
+
+export function cardSystem(subject: string) {
+  if (subject === "数学") return CARD_TEMPLATE;
+  return CARD_TEMPLATE.replace("考研数学一", `考研 ${subject}`).replace(
+    "- check 写一个纯 JS 数值表达式",
+    `${CARD_408_RULES.trim()}\n- check 写一个纯 JS 数值表达式`,
+  );
+}
+export const CARD_SYSTEM = cardSystem("数学");
+
+export function solveSystem(subject: string) {
+  return subject === "数学"
+    ? SOLVE_SYSTEM
+    : `你是考研 ${subject} 老师。独立解下面这道题，只输出 JSON：{"answer":"最简答案"}。计算题只写数值，概念题写一个短词或短句。`;
+}
 
 /** 把答案写法统一后转成数值；转不了返回 undefined。 */
 export function answerValue(answer: string): number | undefined {

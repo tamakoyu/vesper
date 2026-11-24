@@ -7,6 +7,8 @@ import type { BankItem } from "./core.ts";
 import type { StoredPart } from "./store.ts";
 
 export const VOTE_PASSES = [6, 7, 8] as const;
+/** 第一轮 3 次（第 6–8 遍）；第一轮没定下的，第二轮再判 3 次（第 9–11 遍，能看图时附图）。 */
+export const VOTE_ROUNDS = [VOTE_PASSES, [9, 10, 11]] as const;
 
 export interface Candidate {
   tested: string[];
@@ -65,6 +67,7 @@ export function reviewPrompt(
       `答案：${t.q.answer ?? "（无）"}`,
       `解析：${t.q.analysis ?? "（无）"}`,
       `进入复核的原因：${t.reason || "两遍不一致"}`,
+      ...(t.q.figures.length ? [`附图：${t.q.figures.length} 张，按 R 编号顺序附在消息末尾`] : []),
       ...cands.map(
         (c, k) =>
           `候选 ${String.fromCharCode(65 + k)}：${c.tested.map((id) => `${codeOf.get(id)} ${nameOf(id)}`).join("、")}（考法：${c.pattern || "—"}）`,
@@ -137,4 +140,12 @@ export function majority<T extends Pick<StoredPart, "tested" | "confidence">>(
     (v) => v && v.confidence !== "low" && [...v.tested].sort().join("|") === best[0],
   );
   return winner ? { label: winner, agree: best[1], of: votes.filter(Boolean).length } : undefined;
+}
+
+/** 几次判定的主考点完全相同（不管把握高低），且至少 3 次。 */
+export function unanimous<T extends Pick<StoredPart, "tested">>(votes: readonly (T | undefined)[]) {
+  const got = votes.filter((v): v is T => !!v && v.tested.length > 0);
+  if (got.length < 3) return undefined;
+  const key = (v: T) => [...v.tested].sort().join("|");
+  return got.every((v) => key(v) === key(got[0] as T)) ? got[0] : undefined;
 }

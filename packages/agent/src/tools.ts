@@ -6,8 +6,10 @@ import {
   ANSWER_RESULTS,
   type AnswerResult,
   DIAGNOSTIC_DRILLS,
+  GAP_PATTERN,
   neighborsOf,
   newId,
+  POINT_BY_ID,
   POINTS_BY_LEAF,
   pointsFor,
   topicMethods,
@@ -25,6 +27,7 @@ import {
   questionDifficulty,
   questionPoints,
   questions,
+  questionTags,
   readQuestionKnowledge,
   ScoreRepo,
   SettingsRepo,
@@ -170,6 +173,39 @@ function teachingPart(database: Database, widgetId: string, partName?: string) {
   if (!row?.question_id) return undefined;
   const [q] = readQuestionKnowledge(database.sqlite, { questionId: row.question_id });
   return partName ? q?.teaching?.parts.find((p) => p.part === partName) : q?.teaching?.parts[0];
+}
+
+/** 给 map_routes 记下的题库外的题补一条解法路线，返回新路线的序号；不是这类题或 id 不对时返回错误说明。 */
+function appendRoute(
+  database: Database,
+  widgetId: string,
+  route: { signal: string; methods: string[]; requires: string[] },
+  partName?: string,
+): number | string {
+  const row = database.sqlite
+    .prepare(
+      `SELECT t.rowid AS rid, t.value FROM widgets w JOIN question_tags t ON t.question_id = w.question_id
+        WHERE w.id = ? AND t.kind = 'routes' ORDER BY t.rowid DESC LIMIT 1`,
+    )
+    .get(widgetId) as { rid: number; value: string } | undefined;
+  if (!row) return "这道题不是 map_routes 记下的题库外的题，学生的路线不在列表里时 route 填 0";
+  const ids = [...(route.methods ?? []), ...(route.requires ?? [])];
+  const bad = ids.filter((id) => !POINT_BY_ID.get(id));
+  if (bad.length) return `这些不是目录里的细知识点 id：${bad.join("、")}`;
+  const data = JSON.parse(row.value) as {
+    parts: { part: string; routes: { signal: string; methods: string[]; requires: string[] }[] }[];
+  };
+  const part = partName ? data.parts.find((p) => p.part === partName) : data.parts[0];
+  if (!part) return `没有小问 ${partName}`;
+  part.routes.push({
+    signal: str(route.signal),
+    methods: route.methods ?? [],
+    requires: route.requires ?? [],
+  });
+  database.sqlite
+    .prepare("UPDATE question_tags SET value = ? WHERE rowid = ?")
+    .run(JSON.stringify(data), row.rid);
+  return part.routes.length;
 }
 
 function usedRoute(database: Database, widgetId: string, index: number, partName?: string) {
@@ -592,9 +628,158 @@ export function buildTools(): ToolDef[] {
       run: issueQuestion,
     },
     {
+      name: "map_routes",
+      description:
+        "学生给了题库里没有的题（文字或照片）时用。先自己把题完整解一遍，再把小问、每问的主考细点和每条合理解法（识别信号、关键方法、必要前置）对到目录里的细知识点 id（用 find_points 查）。解法要列全：除了你自己用的，学生常走的替代路线（例如数列极限换成函数极限用洛必达、用泰勒展开、反解出显式函数）也各列一条。存成一道本会话的题，返回题目 id；之后用 open_question 出给学生作答。判分时 grade_answer 的 route 按这里的解法序号填，范围图只把学生实际走的那条解法用到的方法算作证据。对不上目录的方法不要硬写，留空。",
+      parameters: {
+        type: "object",
+        properties: {
+          subject: { type: "string", enum: ["数学", "408"] },
+          type: { type: "string", enum: ["单选", "多选", "填空", "解答"] },
+          stem: { type: "string", description: "题面原文（照片里的题照抄成文字，公式用 LaTeX）" },
+          options: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { key: { type: "string" }, text: { type: "string" } },
+              required: ["key", "text"],
+            },
+          },
+          answer: { type: "string", description: "你独立解出的答案" },
+          analysis: { type: "string", description: "你的完整解答过程" },
+          parts: {
+            type: "array",
+            description: "每个小问一项；不分小问写一项，part 填「整题」",
+            items: {
+              type: "object",
+              properties: {
+                part: { type: "string" },
+                targets: {
+                  type: "array",
+                  items: { type: "string" },
+                  description: "这一问要检验的细知识点 id，通常 1 个，最多 2 个",
+                },
+                routes: {
+                  type: "array",
+                  description: "每条合理解法一项，至少一条",
+                  items: {
+                    type: "object",
+                    properties: {
+                      signal: { type: "string", description: "看到什么特征会想到这条路" },
+                      methods: { type: "array", items: { type: "string" } },
+                      requires: { type: "array", items: { type: "string" } },
+                      steps: { type: "array", items: { type: "string" } },
+                    },
+                    required: ["signal", "methods", "requires"],
+                  },
+                },
+              },
+              required: ["part", "targets", "routes"],
+            },
+          },
+        },
+        required: ["subject", "type", "stem", "answer", "analysis", "parts"],
+      },
+      summary: () => "把这道题的解法对到考点",
+      run: async (
+        ctx,
+        a: {
+          subject: string;
+          type: string;
+          stem: string;
+          options?: { key: string; text: string }[];
+          answer: string;
+          analysis: string;
+          parts: {
+            part: string;
+            targets: string[];
+            routes: { signal: string; methods: string[]; requires: string[]; steps?: string[] }[];
+          }[];
+        },
+      ) => {
+        const subject = str(a.subject);
+        const bad = (a.parts ?? [])
+          .flatMap((p) => [
+            ...(p.targets ?? []),
+            ...(p.routes ?? []).flatMap((r) => [...(r.methods ?? []), ...(r.requires ?? [])]),
+          ])
+          .filter((id) => POINT_BY_ID.get(id)?.subject !== subject);
+        if (bad.length)
+          return {
+            output: `这些不是${subject}目录里的细知识点 id：${[...new Set(bad)].join("、")}。先用 find_points 查到正确的 id`,
+            isError: true,
+          };
+        const parts = (a.parts ?? []).filter((p) => p.targets?.length && p.routes?.length);
+        if (!parts.length || parts.some((p) => p.targets.length > 2))
+          return {
+            output: "每个小问写 1–2 个主考细点和至少一条解法",
+            isError: true,
+          };
+        const at = new Date(ctx.now());
+        const id = newId(ctx.now());
+        await ctx.database.db
+          .insert(questions)
+          .values({
+            id,
+            subject,
+            source: "会话",
+            type: str(a.type) || "解答",
+            stem: str(a.stem),
+            options: a.options?.length ? a.options : null,
+            answer: str(a.answer),
+            analysis: str(a.analysis) || null,
+            answerSource: "AI",
+            analysisSource: "AI",
+            topics: [],
+            sessionId: ctx.sessionId,
+            createdAt: at,
+          })
+          .run();
+        for (const t of new Set(parts.flatMap((p) => p.targets)))
+          await ctx.database.db
+            .insert(questionPoints)
+            .values({ questionId: id, pointId: t, relation: "tested", at, by: "ai" })
+            .onConflictDoNothing()
+            .run();
+        await ctx.database.db
+          .insert(questionTags)
+          .values({
+            questionId: id,
+            kind: "routes",
+            value: JSON.stringify({
+              parts: parts.map((p) => ({
+                part: str(p.part) || "整题",
+                targets: p.targets,
+                routes: p.routes.map((r) => ({
+                  signal: str(r.signal),
+                  methods: r.methods ?? [],
+                  requires: r.requires ?? [],
+                  ...(r.steps?.length ? { steps: r.steps } : {}),
+                })),
+              })),
+            }),
+          })
+          .run();
+        const name = (x: string) => POINT_BY_ID.get(x)?.name ?? x;
+        return {
+          output: {
+            题目id: id,
+            解法: parts.map((p) => ({
+              小问: p.part,
+              主考: p.targets.map(name),
+              路线: p.routes.map(
+                (r, i) => `${i + 1}. ${r.signal}（方法：${r.methods.map(name).join("、") || "—"}）`,
+              ),
+            })),
+            下一步: "用 open_question 出给学生；判分时 route 填学生走的第几条",
+          },
+        };
+      },
+    },
+    {
       name: "open_probe",
       description:
-        "针对 bank_get 教学标注中已定位的错因，用预先验算的单步题或无提示新题直接测试。stage=probe 隔离错因，掌握后 stage=transfer 验证迁移。摸底时缺主考题的细点，按 exam_focus 给的单步诊断（originalId、drillId）直接出。同一题前面答错、讲解后再出，做对会记为提示后做对。",
+        "针对 bank_get 教学标注中已定位的错因，用预先验算的单步题或无提示新题直接测试。stage=probe 隔离错因，掌握后 stage=transfer 验证迁移。摸底时缺主考题的细点，按 exam_focus 给的单步诊断（originalId、drillId）直接出；题库里没有题的细点是自编练习，originalId 不填。同一题前面答错、讲解后再出，做对会记为提示后做对。",
       parameters: {
         type: "object",
         properties: {
@@ -602,16 +787,22 @@ export function buildTools(): ToolDef[] {
           drillId: { type: "string" },
           stage: { type: "string", enum: ["probe", "transfer"] },
         },
-        required: ["originalId", "drillId", "stage"],
+        required: ["drillId", "stage"],
       },
       summary: (a: { stage: string }) =>
         a.stage === "transfer" ? "无提示复验" : "针对错因出单步题",
-      run: async (ctx, a: { originalId: string; drillId: string; stage: "probe" | "transfer" }) => {
+      run: async (
+        ctx,
+        a: { originalId?: string; drillId: string; stage: "probe" | "transfer" },
+      ) => {
         const drill = DIAGNOSTIC_DRILLS.find((d) => d.id === a.drillId);
-        const [q] = readQuestionKnowledge(ctx.database.sqlite, { questionId: str(a.originalId) });
+        const selfMade = drill?.patternId === GAP_PATTERN;
+        const [q] = selfMade
+          ? []
+          : readQuestionKnowledge(ctx.database.sqlite, { questionId: str(a.originalId) });
         if (
           !drill ||
-          q?.teaching?.id !== drill.patternId ||
+          (!selfMade && q?.teaching?.id !== drill.patternId) ||
           !["probe", "transfer"].includes(a.stage)
         )
           return { output: "核对原题 ID、该题支持的 drillId 和阶段", isError: true };
@@ -635,12 +826,11 @@ export function buildTools(): ToolDef[] {
         return issueQuestion(ctx, {
           ...drill[a.stage],
           type: "填空",
-          subject: q.subject,
+          subject: q?.subject ?? (drill as { subject?: string }).subject ?? "数学",
           pointIds: [drill.pointId],
           topic: drill.point,
           difficulty: a.stage === "probe" ? 2 : 3,
-          originalId: q.id,
-          change: drill[a.stage].change,
+          ...(q ? { originalId: q.id, change: drill[a.stage].change } : {}),
           drill: { id: drill.id, stage: a.stage },
         });
       },
@@ -1320,9 +1510,20 @@ export function buildTools(): ToolDef[] {
             type: "integer",
             minimum: 0,
             description:
-              "题目有教学标注时，学生实际写出的是 teaching.parts[].routes 的第几条（从 1 起）。有多条解法时必填；只交了答案、看不出路线时填 0",
+              "题目有教学标注时，学生实际写出的是 teaching.parts[].routes 的第几条（从 1 起）。对照学生写出的关键方法和每条路线的方法（例如学生写了洛必达，就选方法里有零比零未定式的那条）。有多条解法时必填；只交了答案、看不出路线，或学生走的路线不在列出的解法里时填 0，不要硬套最接近的一条",
           },
           part: { type: "string", description: "多小问时 route 所在的小问，默认第一问" },
+          addRoute: {
+            type: "object",
+            description:
+              "只用于 map_routes 记下的题库外的题：学生走的路线不在已列出的解法里时，把这条补上（识别信号、方法、前置的细知识点 id），会作为新的一条记下并算作学生走的路线，这时不填 route",
+            properties: {
+              signal: { type: "string" },
+              methods: { type: "array", items: { type: "string" } },
+              requires: { type: "array", items: { type: "string" } },
+            },
+            required: ["signal", "methods", "requires"],
+          },
         },
         required: ["widgetId", "result", "feedback"],
       },
@@ -1337,17 +1538,24 @@ export function buildTools(): ToolDef[] {
           feedback: string;
           route?: number;
           part?: string;
+          addRoute?: { signal: string; methods: string[]; requires: string[] };
         },
       ) => {
         if (!ANSWER_RESULTS.includes(a.result))
           return { output: `结果只能是 ${ANSWER_RESULTS.join(" / ")}`, isError: true };
         let route: ReturnType<typeof usedRoute>;
+        // 题库外的题：学生走了没列出的路线，补上这条并记为他走的路线
+        if (a.addRoute) {
+          const added = appendRoute(ctx.database, str(a.widgetId), a.addRoute, a.part);
+          if (typeof added === "string") return { output: added, isError: true };
+          a.route = added;
+        }
         // 有多条解法的题必须表态学生走的是哪条：没用到的那条的方法不能算作证据
         if (a.route === undefined) {
           const routes = teachingPart(ctx.database, str(a.widgetId), a.part)?.routes ?? [];
           if (routes.length >= 2)
             return {
-              output: `这道题有 ${routes.length} 条教学解法：${routes.map((r, i) => `${i + 1}. ${r.signal}`).join("；")}。对照学生写出的步骤，用 route 填他实际用的是第几条，再调用一次；只交了答案、看不出路线时填 route: 0。`,
+              output: `这道题有 ${routes.length} 条教学解法：${routes.map((r, i) => `${i + 1}. ${r.signal}`).join("；")}。对照学生写出的步骤，用 route 填他实际用的是第几条，再调用一次；只交了答案、看不出路线，或他走的路线不在上面时填 route: 0。`,
               isError: true,
             };
         } else if (Number(a.route) !== 0) {

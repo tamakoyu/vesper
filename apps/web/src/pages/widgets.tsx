@@ -25,12 +25,15 @@ import {
 } from "../session-model.ts";
 import { ScopeMap, ScopeSummary, scopeCount } from "./scope-map.tsx";
 
+/** 手写笔迹的矢量数据，随手写图片一起交，存进 ink 表 */
+export type InkData = { strokes: number[][][]; width: number; height: number };
+
 export interface WidgetActions {
   /** 能不能作答：只读存档、这一回合还没结束时不能 */
   canAnswer: boolean;
   answer: (
     w: WidgetView,
-    a: { choice?: string[]; text?: string; images?: ImageRef[] },
+    a: { choice?: string[]; text?: string; images?: ImageRef[]; ink?: InkData },
   ) => Promise<Outcome>;
   /** 纠正判分；批改表带题号 */
   correct: (w: WidgetView, to: AnswerResult, row?: string) => void;
@@ -400,7 +403,7 @@ function Blank({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
       toast(`图片没传上去：${(e as Error).message}`);
       return "bad";
     }
-    return act.answer(w, { images });
+    return act.answer(w, { images, ink: inkData(strokes) });
   }
 
   return (
@@ -602,6 +605,20 @@ function drawStrokes(g: CanvasRenderingContext2D, strokes: Pt[][]) {
 }
 
 /** 笔迹 → 白底黑字的 PNG（裁到写过的范围，留点边） */
+/** 笔迹存成相对左上角的整数坐标和压感，宽高是笔迹的外框。 */
+function inkData(strokes: Pt[][]): InkData {
+  const pts = strokes.flat();
+  const x0 = Math.min(...pts.map((p) => p.x));
+  const y0 = Math.min(...pts.map((p) => p.y));
+  return {
+    strokes: strokes.map((s) =>
+      s.map((p) => [Math.round(p.x - x0), Math.round(p.y - y0), Math.round(p.p * 100) / 100]),
+    ),
+    width: Math.ceil(Math.max(...pts.map((p) => p.x)) - x0),
+    height: Math.ceil(Math.max(...pts.map((p) => p.y)) - y0),
+  };
+}
+
 function inkToBlob(strokes: Pt[][]): Promise<Blob> {
   const pts = strokes.flat();
   const pad = 16;
@@ -672,6 +689,7 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
     return act.answer(w, {
       ...(text.trim() ? { text: text.trim() } : {}),
       ...(images.length ? { images } : {}),
+      ...(has.ink ? { ink: inkData(strokes) } : {}),
     });
   }
 

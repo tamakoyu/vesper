@@ -518,6 +518,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
                   ...(msg.choice ? { choice: msg.choice } : {}),
                   ...(msg.text ? { text: msg.text } : {}),
                   ...(msg.images ? { images: msg.images } : {}),
+                  ...(msg.images?.length && validInk(msg.ink) ? { ink: msg.ink } : {}),
                 },
                 { signal: abort.signal },
               );
@@ -558,4 +559,21 @@ export async function createApp(opts: AppOptions): Promise<App> {
   }
 
   return { fastify: app, models, hub };
+}
+
+/** 手写笔迹要是 [x, y, 压感] 点列，最多 2000 笔、20 万个点。 */
+function validInk(ink: unknown): ink is { strokes: number[][][]; width: number; height: number } {
+  if (!ink || typeof ink !== "object") return false;
+  const { strokes, width, height } = ink as Record<string, unknown>;
+  if (!Array.isArray(strokes) || strokes.length > 2000) return false;
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return false;
+  let n = 0;
+  for (const s of strokes) {
+    if (!Array.isArray(s)) return false;
+    n += s.length;
+    if (n > 200_000) return false;
+    for (const p of s)
+      if (!Array.isArray(p) || p.length !== 3 || !p.every((v) => Number.isFinite(v))) return false;
+  }
+  return true;
 }

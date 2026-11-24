@@ -1,5 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
-import { type QuestionKnowledge, questionKnowledge, teachingPattern } from "@vesper/core";
+import {
+  type QuestionKnowledge,
+  questionKnowledge,
+  sessionTeaching,
+  teachingPattern,
+} from "@vesper/core";
 
 interface KnowledgeRow {
   id: string;
@@ -12,6 +17,7 @@ interface KnowledgeRow {
   tested: string;
   methods: string;
   patterns: string;
+  routes: string | null;
   labels: string;
   points_empty: number;
 }
@@ -71,6 +77,7 @@ export function readQuestionKnowledge(
            (SELECT json_group_array(value) FROM question_tags
              WHERE question_id=q.id AND kind='method') AS methods,
            (SELECT json_group_array(value) FROM question_tags WHERE question_id=q.id AND kind='pattern') AS patterns,
+           (SELECT value FROM question_tags WHERE question_id=q.id AND kind='routes' ORDER BY rowid DESC LIMIT 1) AS routes,
            ${labelColumn}
       FROM questions q WHERE ${conditions.join(" AND ")} ORDER BY q.rowid`)
     .all(...args) as unknown as KnowledgeRow[];
@@ -96,7 +103,7 @@ export function readQuestionKnowledge(
     const conflict = (stored: string[], effective: string[]) =>
       stored.length > 0 &&
       (stored.length !== effective.length || stored.some((id) => !effective.includes(id)));
-    const teaching = teachingPattern(row);
+    const teaching = teachingPattern(row) ?? sessionTeaching(row.id, row.routes);
     const patterns: string[] = [
       ...new Set([
         ...JSON.parse(row.patterns),

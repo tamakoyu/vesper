@@ -316,7 +316,7 @@ export async function draftNotes(input: {
   now: number;
   signal?: AbortSignal;
   step: (id: string, summary: string, status: "running" | "done") => void;
-}): Promise<NoteDraft[]> {
+}): Promise<{ notes: NoteDraft[]; missed: { path: string; reason: string }[] }> {
   const { database, models, ref, root, sessionId, now, signal, step } = input;
   const s = await database.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
   const title = s?.title ?? "";
@@ -387,19 +387,20 @@ ${transcript.length > 24000 ? `${transcript.slice(0, 12000)}\n…\n${transcript.
   step("notes-plan", `规划好了 · ${full.length} 篇`, "done");
 
   step("notes-write", `写笔记 · ${full.length} 篇`, "running");
-  const targetText = full
-    .map((t) => {
-      const p = t.path.replace(/\.md$/, "");
-      if (t.original == null) return `### ${p}（新建，${t.kind}）\n要写：${t.reason}`;
-      if (t.appendOnly)
-        return `### ${p}（修改，${t.kind}，原文太长只追加）\n要写：${t.reason}\n原文最后 3000 字：\n<<<原文\n${t.original.slice(-3000)}\n原文>>>\n这一篇只输出要追加到末尾的新内容（完整的 ## 节），不要重复原文。`;
-      return `### ${p}（修改，${t.kind}）\n要写：${t.reason}\n<<<原文\n${t.original}\n原文>>>`;
-    })
-    .join("\n\n");
-  const raw = await complete(
-    models,
-    ref,
-    `你把一次考研辅导会话的内容写进学习者的 Obsidian 笔记。以下是学习者仓库里的《笔记格式规范》，必须严格遵守：
+  const writeFor = async (targets: typeof full) => {
+    const targetText = targets
+      .map((t) => {
+        const p = t.path.replace(/\.md$/, "");
+        if (t.original == null) return `### ${p}（新建，${t.kind}）\n要写：${t.reason}`;
+        if (t.appendOnly)
+          return `### ${p}（修改，${t.kind}，原文太长只追加）\n要写：${t.reason}\n原文最后 3000 字：\n<<<原文\n${t.original.slice(-3000)}\n原文>>>\n这一篇只输出要追加到末尾的新内容（完整的 ## 节），不要重复原文。`;
+        return `### ${p}（修改，${t.kind}）\n要写：${t.reason}\n<<<原文\n${t.original}\n原文>>>`;
+      })
+      .join("\n\n");
+    const raw = await complete(
+      models,
+      ref,
+      `你把一次考研辅导会话的内容写进学习者的 Obsidian 笔记。以下是学习者仓库里的《笔记格式规范》，必须严格遵守：
 <<<规范
 ${spec}
 规范>>>
@@ -418,7 +419,7 @@ ${SESSION_RULES}
 === FILE: 路径（与下面给定的完全一致，不含 .md） ===
 完整 Markdown
 === END ===`,
-    `今天日期：${today}；会话标题：${title}
+      `今天日期：${today}；会话标题：${title}
 
 要写的笔记：
 ${targetText}
@@ -428,10 +429,12 @@ ${existing.map((t) => t.replace(/\.md$/, "")).join("\n")}
 
 会话记录：
 ${transcript}`,
-    now,
-    signal,
-  );
-  const files = parseFiles(raw);
+      now,
+      signal,
+    );
+    return parseFiles(raw);
+  };
+  const files = await writeFor(full);
   // 先按完整路径对；对不上的才按文件名兜底，而且只在文件名唯一、那段输出还没被用掉时
   // （「公式速查/05-定积分」和章节笔记「05-定积分」同名，不能张冠李戴）
   const base = (p: string) => p.split("/").pop();
@@ -445,10 +448,20 @@ ${transcript}`,
     used.add(loose[0] as (typeof files)[number]);
     return loose[0];
   };
+  // 规划了但模型没写出来的篇，单独再写一次；还没有就告诉学生
+  const firstMissed = full.filter((t) => !files.some((f) => f.path === t.path) && !pick(t));
+  if (firstMissed.length) {
+    step("notes-write", `补写漏掉的 ${firstMissed.length} 篇`, "running");
+    files.push(...(await writeFor(firstMissed)));
+  }
   const notes: NoteDraft[] = [];
+  const missed: { path: string; reason: string }[] = [];
   for (const t of full) {
     const f = pick(t);
-    if (!f) continue;
+    if (!f) {
+      missed.push({ path: t.path, reason: t.reason });
+      continue;
+    }
     const content =
       t.appendOnly && t.original ? `${t.original.trimEnd()}\n\n${f.content}` : f.content;
     const shrink = t.original ? 1 - content.length / t.original.length : 0;
@@ -464,8 +477,12 @@ ${transcript}`,
     });
   }
   if (!notes.length) throw new Error("模型输出的笔记和规划对不上，再试一次");
-  step("notes-write", `写好了 · ${notes.length} 篇草稿`, "done");
-  return notes;
+  step(
+    "notes-write",
+    `写好了 · ${notes.length} 篇草稿${missed.length ? `，${missed.length} 篇没写出来` : ""}`,
+    "done",
+  );
+  return { notes, missed };
 }
 
 /* ───────── 写入 ───────── */
