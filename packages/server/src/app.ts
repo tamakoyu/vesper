@@ -115,7 +115,19 @@ export async function createApp(opts: AppOptions): Promise<App> {
           return reply.code(400).send({ error: `找不到模型 ${ref.provider}/${ref.model}` });
         if (!(await models.isUsable(ref)))
           return reply.code(400).send({ error: `现在的登录方式用不了 ${ref.model}` });
-        slots[s.id] = { provider: ref.provider, model: ref.model };
+        // 思考等级只留这个模型支持的；换了模型、新模型没有这一档就去掉（用模型默认）
+        const supported = (await models.listProviders())
+          .find((p) => p.id === ref.provider)
+          ?.models.find((m) => m.id === ref.model)?.thinking;
+        const thinking =
+          ref.thinking && supported?.includes(ref.thinking) && supported.length > 1
+            ? ref.thinking
+            : undefined;
+        slots[s.id] = {
+          provider: ref.provider,
+          model: ref.model,
+          ...(thinking ? { thinking } : {}),
+        };
       }
     }
     await settings.set("models.slots", slots);

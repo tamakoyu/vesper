@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { type Appearance, THEMES } from "@vesper/core";
 import type { ConnectionTest, ProviderInfo, SlotId } from "@vesper/models";
+// 只引常量：从包入口引会把模型库整个打进网页
+import { THINKING_LEVELS, type ThinkingLevel } from "@vesper/models/types";
 import { useEffect, useRef, useState } from "react";
 import { api, socket } from "../api.ts";
 import {
@@ -239,40 +241,84 @@ function ModelsSection() {
           const stale =
             cur &&
             !ready.some((p) => p.id === cur.provider && p.models.some((m) => m.id === cur.model));
+          // 这个模型支持的思考等级；只有「不思考」一档就不出这个选择
+          const levels =
+            (cur &&
+              ready.find((p) => p.id === cur.provider)?.models.find((m) => m.id === cur.model)
+                ?.thinking) ??
+            [];
           return (
             <div key={s.id} className="row">
               <div>
                 <div className="a">{s.label}</div>
                 <div className="b">{s.hint}</div>
               </div>
-              <select
-                className="select"
-                aria-label={s.label}
-                value={value}
-                disabled={ready.length === 0}
-                onChange={async (e) => {
-                  const [provider, model] = e.target.value.split("::");
-                  await saveSlots({ [s.id]: provider && model ? { provider, model } : null });
-                  queryClient.invalidateQueries({ queryKey: ["models"] });
-                }}
-              >
-                <option value="">{ready.length ? "未选择" : "先在下面配置一个提供商"}</option>
-                {stale && (
-                  <option value={value} disabled>
-                    {cur.model}（现在用不了，请换一个）
-                  </option>
-                )}
-                {ready.map((p) => (
-                  <optgroup key={p.id} label={p.name}>
-                    {p.models.map((m) => (
-                      <option key={m.id} value={`${p.id}::${m.id}`}>
-                        {m.name}
-                        {s.id === "vision" && !m.vision ? "（不支持图片）" : ""}
+              <div className="slot-pick">
+                <select
+                  className="select"
+                  aria-label={s.label}
+                  value={value}
+                  disabled={ready.length === 0}
+                  onChange={async (e) => {
+                    const [provider, model] = e.target.value.split("::");
+                    // 换模型时保留思考等级；新模型没有这一档，服务端会去掉
+                    await saveSlots({
+                      [s.id]:
+                        provider && model
+                          ? {
+                              provider,
+                              model,
+                              ...(cur?.thinking ? { thinking: cur.thinking } : {}),
+                            }
+                          : null,
+                    });
+                    queryClient.invalidateQueries({ queryKey: ["models"] });
+                  }}
+                >
+                  <option value="">{ready.length ? "未选择" : "先在下面配置一个提供商"}</option>
+                  {stale && (
+                    <option value={value} disabled>
+                      {cur.model}（现在用不了，请换一个）
+                    </option>
+                  )}
+                  {ready.map((p) => (
+                    <optgroup key={p.id} label={p.name}>
+                      {p.models.map((m) => (
+                        <option key={m.id} value={`${p.id}::${m.id}`}>
+                          {m.name}
+                          {s.id === "vision" && !m.vision ? "（不支持图片）" : ""}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+                {cur && levels.length > 1 && (
+                  <select
+                    className="select think"
+                    aria-label={`${s.label}的思考等级`}
+                    title="思考等级：越高回答前想得越久，更准但更慢、更贵"
+                    value={cur.thinking ?? ""}
+                    onChange={async (e) => {
+                      const t = e.target.value as ThinkingLevel | "";
+                      await saveSlots({
+                        [s.id]: {
+                          provider: cur.provider,
+                          model: cur.model,
+                          ...(t ? { thinking: t } : {}),
+                        },
+                      });
+                      queryClient.invalidateQueries({ queryKey: ["models"] });
+                    }}
+                  >
+                    <option value="">思考：默认</option>
+                    {THINKING_LEVELS.filter((l) => levels.includes(l.id)).map((l) => (
+                      <option key={l.id} value={l.id}>
+                        思考：{l.label}
                       </option>
                     ))}
-                  </optgroup>
-                ))}
-              </select>
+                  </select>
+                )}
+              </div>
             </div>
           );
         })}

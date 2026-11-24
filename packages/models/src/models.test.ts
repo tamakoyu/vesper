@@ -82,8 +82,8 @@ describe("ModelService", () => {
     const qwen = (await svc.listProviders()).find((p) => p.id === "custom-qwen");
     expect(qwen?.custom).toBe(true);
     expect(qwen?.models).toEqual([
-      { id: "qwen-plus", name: "qwen-plus", vision: false },
-      { id: "qwen-vl-max", name: "qwen-vl-max", vision: true },
+      { id: "qwen-plus", name: "qwen-plus", vision: false, thinking: ["off"] },
+      { id: "qwen-vl-max", name: "qwen-vl-max", vision: true, thinking: ["off"] },
     ]);
   });
 
@@ -107,6 +107,17 @@ describe("ModelService", () => {
     expect(text).toContain("收到：「你好」");
     expect(events.at(-1)?.type).toBe("done");
     expect(final).toBe(text);
+  });
+
+  it("槽位设了思考等级也能正常调用（不支持思考的模型就近换成不思考）", async () => {
+    const svc = new ModelService({ secrets: new MemorySecretStore(), withFaux: true });
+    const events: ChatEvent[] = [];
+    for await (const ev of svc.stream(
+      { provider: FAUX_PROVIDER, model: "faux-echo", thinking: "high" },
+      ctx("你好"),
+    ))
+      events.push(ev);
+    expect(events.at(-1)?.type).toBe("done");
   });
 
   it("没配置凭据的模型给出错误事件，不抛异常", async () => {

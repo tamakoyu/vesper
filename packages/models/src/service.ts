@@ -2,6 +2,7 @@ import {
   type AssistantMessage,
   type AuthInteraction,
   type Context,
+  clampThinkingLevel,
   createModels,
   createProvider,
   envApiKeyAuth,
@@ -10,6 +11,7 @@ import {
   fauxAssistantMessage,
   fauxProvider,
   fauxText,
+  getSupportedThinkingLevels,
   type Model,
   type MutableModels,
 } from "@earendil-works/pi-ai";
@@ -26,6 +28,7 @@ import type {
   ConnectionTest,
   ModelRef,
   ProviderInfo,
+  ThinkingLevel,
 } from "./types.ts";
 
 export const FAUX_PROVIDER = "faux";
@@ -155,6 +158,7 @@ export class ModelService {
           id: m.id,
           name: m.name ?? m.id,
           vision: m.input.includes("image"),
+          thinking: getSupportedThinkingLevels(m) as ThinkingLevel[],
         })),
       };
     });
@@ -269,7 +273,16 @@ export class ModelService {
       return;
     }
     if (ref.provider === FAUX_PROVIDER) this.queueFauxReply(context);
-    const s = this.models.stream(model, context, opts.signal ? { signal: opts.signal } : {});
+    // 槽位设了思考等级就按它来（模型不支持这一档时就近换一档）；没设保持模型自己的默认
+    const signal = opts.signal ? { signal: opts.signal } : {};
+    const level = ref.thinking ? clampThinkingLevel(model, ref.thinking) : undefined;
+    const s =
+      level === undefined
+        ? this.models.stream(model, context, signal)
+        : this.models.streamSimple(model, context, {
+            ...signal,
+            ...(level !== "off" ? { reasoning: level } : {}),
+          });
     for await (const ev of s) {
       if (ev.type === "text_delta") yield { type: "text", delta: ev.delta };
       else if (ev.type === "thinking_delta") yield { type: "thinking", delta: ev.delta };

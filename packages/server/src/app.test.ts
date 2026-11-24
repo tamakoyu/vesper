@@ -115,6 +115,24 @@ describe("模型设置", () => {
       payload: { main: { provider: FAUX_PROVIDER, model: "faux-echo" } },
     });
     expect(ok.json()).toEqual({ main: { provider: FAUX_PROVIDER, model: "faux-echo" } });
+
+    // 思考等级：支持的档位存下来，不支持的去掉；不能思考的模型不存
+    const put = (main: Record<string, string>) =>
+      f.inject({ method: "PUT", url: "/api/models/slots", headers: h, payload: { main } });
+    const flash = list.providers
+      .find((p: { id: string }) => p.id === "deepseek")
+      .models.find((m: { id: string }) => m.id === "deepseek-flash");
+    expect(flash.thinking).toEqual(["off", "low", "high", "max"]);
+    expect(
+      (await put({ provider: "deepseek", model: "deepseek-flash", thinking: "high" })).json().main,
+    ).toEqual({ provider: "deepseek", model: "deepseek-flash", thinking: "high" });
+    expect(
+      (await put({ provider: "deepseek", model: "deepseek-flash", thinking: "medium" })).json()
+        .main,
+    ).toEqual({ provider: "deepseek", model: "deepseek-flash" });
+    expect(
+      (await put({ provider: FAUX_PROVIDER, model: "faux-echo", thinking: "high" })).json().main,
+    ).toEqual({ provider: FAUX_PROVIDER, model: "faux-echo" });
   });
 
   it("测试连接：假模型成功，没配置的失败", async () => {
