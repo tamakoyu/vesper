@@ -19,6 +19,7 @@ import { type Database, SettingsRepo } from "@vesper/db";
 import {
   COMPATIBLE_PRESETS,
   type CompatibleProviderConfig,
+  discoverModels,
   type ModelRef,
   ModelService,
   type SecretStore,
@@ -161,6 +162,18 @@ export async function createApp(opts: AppOptions): Promise<App> {
     return { ok: true };
   });
 
+  // 加接口前按地址和 Key 读出可用模型；Key 只用于这次请求，不保存
+  app.post<{ Body: { baseUrl?: string; key?: string } }>(
+    "/api/models/compatible/discover",
+    async (req, reply) => {
+      try {
+        return { models: await discoverModels(req.body?.baseUrl ?? "", req.body?.key ?? "") };
+      } catch (err) {
+        return reply.code(400).send({ error: (err as Error).message });
+      }
+    },
+  );
+
   // 自定义 OpenAI 兼容接口
   app.post<{ Body: Partial<CompatibleProviderConfig> }>(
     "/api/models/compatible",
@@ -190,6 +203,23 @@ export async function createApp(opts: AppOptions): Promise<App> {
       return cfg;
     },
   );
+
+  // 自动识别按模型名推测能否看图、能否思考，猜错了在这里改
+  app.patch<{
+    Params: { id: string };
+    Body: { model?: string; vision?: boolean; reasoning?: boolean };
+  }>("/api/models/compatible/:id/models", async (req, reply) => {
+    const all = await settings.get<CompatibleProviderConfig[]>("models.compatible", []);
+    const cfg = all.find((c) => c.id === req.params.id);
+    const m = cfg?.models.find((x) => x.id === req.body?.model);
+    if (!m) return reply.code(404).send({ error: "找不到这个模型" });
+    if (typeof req.body.vision === "boolean") m.vision = req.body.vision;
+    if (typeof req.body.reasoning === "boolean") m.reasoning = req.body.reasoning;
+    await settings.set("models.compatible", all);
+    models.setCompatible(all);
+    hub.broadcast({ type: "models.changed" });
+    return { ok: true };
+  });
 
   app.delete<{ Params: { id: string } }>("/api/models/compatible/:id", async (req) => {
     const all = (await settings.get<CompatibleProviderConfig[]>("models.compatible", [])).filter(

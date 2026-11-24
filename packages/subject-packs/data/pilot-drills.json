@@ -1,0 +1,74 @@
+[
+  {
+    "id": "series-coefficient",
+    "patternId": "math.limit.match",
+    "observation": "能判断阶数，但常用展开式的符号或系数写错",
+    "point": "常用函数的麦克劳林公式",
+    "probe": {
+      "stem": "在零点附近，$\\ln(1+2x)$ 的展开式中，$x^2$ 的系数是多少？",
+      "answer": "-2",
+      "analysis": "$\\ln(1+u)=u-u^2/2+o(u^2)$，代入 $u=2x$，二次项为 $-2x^2$。",
+      "change": "保留对数二次项，去掉参数比较，将自变量替换为 2x，仅问系数。"
+    },
+    "transfer": {
+      "stem": "求 $\\displaystyle\\lim_{x\\to0}\\frac{\\ln(1+3x)-3x}{x^2}$。",
+      "answer": "-9/2",
+      "analysis": "$\\ln(1+3x)=3x-9x^2/2+o(x^2)$，故商趋于 $-9/2$。",
+      "change": "保留对数展开，改为 3x，减去线性项后对二次项取商。"
+    }
+  },
+  {
+    "id": "first-surviving-term",
+    "patternId": "math.limit.match",
+    "observation": "已会写展开式，但相减后过早截断",
+    "point": "加减抵消与主项匹配",
+    "probe": {
+      "stem": "已知 $F(x)=x+x^2+3x^3+o(x^3)$，$G(x)=x+x^2-x^3+o(x^3)$。当 $x\\to0$ 时，$F(x)-G(x)$ 的首个非零项是几次项？",
+      "answer": "3",
+      "analysis": "一次、二次项系数相同，相减后首项为 $4x^3$，是三次项。",
+      "change": "直接给出两边展开式，去掉求参，使一次和二次项同时抵消，只问首项阶数。"
+    },
+    "transfer": {
+      "stem": "求 $\\displaystyle\\lim_{x\\to0}\\frac{\\sin(2x)-2x}{x-\\sin x}$。",
+      "answer": "-8",
+      "analysis": "分子首项为 $-8x^3/6$，分母首项为 $x^3/6$，相除得到 $-8$。",
+      "change": "改用两个三角函数差的商，去掉参数与已知展开式，保留追踪首个非零项的要求。"
+    }
+  },
+  {
+    "id": "implicit-value",
+    "patternId": "math.implicit.quotient",
+    "observation": "没有先由方程求出 f(0)，或把 f(0) 当成 0",
+    "point": "隐函数的概念",
+    "probe": {
+      "stem": "设 $y=f(x)$ 由方程 $y-2x=\\mathrm{e}^{xy}$ 确定，求 $f(0)$。",
+      "answer": "1",
+      "analysis": "令 $x=0$，方程变为 $y=\\mathrm{e}^{0}=1$，所以 $f(0)=1$。$y$ 是 $x$ 的函数，定点的函数值要从方程本身求出。",
+      "change": "保留由方程求定点函数值这一步，去掉求导和数列极限，方程改为 y-2x=e^{xy}。"
+    },
+    "transfer": {
+      "stem": "设 $y=y(x)$ 由方程 $y+\\sin(xy)=3x+1$ 确定，求曲线 $y=y(x)$ 在 $x=0$ 处的切线方程。",
+      "answer": "y=2x+1",
+      "analysis": "令 $x=0$ 得 $y(0)=1$。两边对 $x$ 求导：$y'+\\cos(xy)\\,(y+xy')=3$，代入 $(0,1)$ 得 $y'(0)+1=3$，即 $y'(0)=2$。切线为 $y=2x+1$。",
+      "change": "改为求切线，题面不给切点纵坐标，必须先由方程求出 y(0)=1；保留隐函数在定点求导，方程换为 y+sin(xy)=3x+1。"
+    }
+  },
+  {
+    "id": "implicit-derivative",
+    "patternId": "math.implicit.quotient",
+    "observation": "认出是 f'(0)，但对方程求导时出错：漏乘 y′、把 y 当常数，或漏掉某一项的导数",
+    "point": "隐函数求导",
+    "probe": {
+      "stem": "设 $y=y(x)$ 由方程 $y^{2}+xy=2$ 确定，且 $y(1)=1$。求 $y'(1)$。",
+      "answer": "-1/3",
+      "analysis": "两边对 $x$ 求导：$2yy'+y+xy'=0$。代入 $(1,1)$ 得 $2y'+1+y'=0$，所以 $y'(1)=-\\frac{1}{3}$。",
+      "change": "直接给出方程上的点 (1,1)，去掉求函数值和数列极限，只留对含 y 的项逐项求导。"
+    },
+    "transfer": {
+      "stem": "设 $y=f(x)$ 由方程 $\\mathrm{e}^{y}+xy=\\mathrm{e}$ 确定，求 $\\displaystyle\\lim_{n\\to\\infty}n\\left[f\\left(\\frac1n\\right)-1\\right]$。",
+      "answer": "-1/e",
+      "analysis": "令 $x=0$ 得 $\\mathrm{e}^{y}=\\mathrm{e}$，$f(0)=1$，所求极限为 $f'(0)$。两边对 $x$ 求导：$\\mathrm{e}^{y}y'+y+xy'=0$，代入 $(0,1)$ 得 $\\mathrm{e}\\,y'+1=0$，所以 $f'(0)=-\\frac{1}{\\mathrm{e}}$。",
+      "change": "保留数列差商与隐函数求导，方程换为 e^y+xy=e，答案改为 -1/e。"
+    }
+  }
+]

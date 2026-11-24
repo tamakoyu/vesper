@@ -105,8 +105,12 @@ export interface WidgetPayload {
   options?: { key: string; text: string }[];
   /** 「真题 · 2024 数学一 第 3 题」「AI 出题」这类来源说明 */
   source?: string;
+  drill?: { id: string; stage: "probe" | "transfer" };
+  adaptation?: { id: string; source: string; change: string };
   /** 测底范围的主题 */
   title?: string;
+  /** 按考纲补齐的专题名，用于接着上次摸底 */
+  topic?: string;
   difficulty?: number;
   /** 批改表：每道题一行 */
   rows?: GradingRow[];
@@ -128,7 +132,7 @@ export interface ScopeGroup {
 }
 
 /** 测底过程中每个细知识点的结论：会 / 不会 / 做对了更难的题推断会 / 这次不测 */
-export type ScopeMark = "known" | "weak" | "inferred" | "skip";
+export type ScopeMark = "known" | "weak" | "inferred" | "skip" | "hinted" | "partial" | "uncertain";
 
 export interface WidgetState {
   /** 学生选的选项（选择 / 多选）或确认问题选的那一项 */
@@ -145,6 +149,8 @@ export interface WidgetState {
   pending?: boolean;
   /** 学生纠正过判分 */
   corrected?: boolean;
+  /** 按教学标注，学生实际采用的解法；未采用解法独有的方法不算作有证据 */
+  route?: { part: string; index: number; signal: string; methods: string[]; skipped: string[] };
   /** 解答题手写 / 拍照作答的图片 */
   images?: { path: string; mime: string }[];
   /** 批改表每一行的结果（和 payload.rows 一一对应） */
@@ -157,7 +163,23 @@ export interface WidgetState {
     settledAt?: number;
   };
   /** 测底范围：模型标的结论（scope_mark）；作答记录推出来的结论在读会话时另外算 */
-  scope?: { marks: Record<string, ScopeMark>; auto?: Record<string, "ok" | "bad"> };
+  scope?: {
+    marks: Record<string, ScopeMark>;
+    reasons?: Record<
+      string,
+      {
+        text: string;
+        quote?: string;
+        eventId?: string;
+        result?: AnswerResult;
+        /** 从同一专题上一次摸底带入的结论，记下原会话 */
+        session?: string;
+      }
+    >;
+    auto?: Record<string, AnswerResult>;
+    /** 接着上次摸底时，带入结论的来源会话 */
+    carried?: { sessionId: string; points: string[] };
+  };
   /** 笔记草稿：放弃了 / 写进去的结果 */
   note?: {
     discarded?: boolean;

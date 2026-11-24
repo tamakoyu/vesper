@@ -322,17 +322,18 @@ export async function answerWidget(
     const pick = letters(answer.choice);
     if (!pick.length) throw new Error("还没选");
     const key = letters(q.answer);
+    const thinking = (answer.text ?? "").trim().slice(0, 4000);
     const result: AnswerResult = pick.join("") === key.join("") ? "correct" : "wrong";
     const eventId = await record(database, w, session, {
       result,
       at: now,
       choice: pick.join(""),
+      ...(thinking ? { text: thinking } : {}),
       difficulty,
       score: result === "correct" ? q.score : q.score ? 0 : null,
       maxScore: q.score,
     });
     // 选择题可以附一段思路（题目下面的「写思路」框），讲评时看得出是蒙的还是哪一步想岔了
-    const thinking = (answer.text ?? "").trim().slice(0, 4000);
     const widget = await saveState(
       database,
       w,
@@ -359,20 +360,25 @@ export async function answerWidget(
   // 填空也可以切到白板手写，交上来的是图
   const images = answer.images ?? [];
   if (!text && !images.length) throw new Error("还没写答案");
+  const retried = missedDrillBefore(database, w, session);
   if (w.kind === "blank" && q.answer && normBlank(text) === normBlank(q.answer)) {
-    const eventId = await record(database, w, session, {
-      result: "correct",
-      at: now,
-      text,
-      difficulty,
-    });
+    const result: AnswerResult = retried ? "hinted" : "correct";
+    const eventId = await record(database, w, session, { result, at: now, text, difficulty });
     const widget = await saveState(
       database,
       w,
-      { text, result: "correct" },
+      { text, result },
       { status: "answered", eventId, at: now },
     );
-    return { widget, note: `【作答】填空题：写了「${text}」，和标准答案一致，已判对并记录。` };
+    const review = w.payload.drill
+      ? `\n本次题干：${q.stem}\n参考解析：${q.analysis ?? ""}\n学生只提交了上面的答案。讲评时可解释解法，不能据此断言学生采用了某个步骤。`
+      : "";
+    return {
+      widget,
+      note: retried
+        ? `【作答】填空题：写了「${text}」，和标准答案一致。本次会话里这道单步题前面没做对，讲解后再做对，已记为提示后做对。下一步换无提示新题复验。${review}`
+        : `【作答】填空题：写了「${text}」，和标准答案一致，已判对并记录。${review}`,
+    };
   }
   const widget = await saveState(
     database,
@@ -385,15 +391,37 @@ export async function answerWidget(
     : "";
   return {
     widget,
-    note: `【作答】${w.kind === "blank" ? "填空题" : "解答题"}（控件 ${w.id}）：\n${text || "（没打字）"}${pics}\n\n请先调用 grade_answer 判分，再讲评。`,
+    note: `【作答】${w.kind === "blank" ? "填空题" : "解答题"}（控件 ${w.id}）：\n${text || "（没打字）"}${pics}\n\n请先调用 grade_answer 判分，再讲评。${retried ? "这道单步题本次会话前面没做对，这次做对按 hinted 记。" : ""}`,
   };
+}
+
+/** 同一单步题本次会话里前面没做对：讲解后再做对，按提示后做对记录。 */
+function missedDrillBefore(database: Database, w: WidgetView, sessionId: string) {
+  const drill = w.payload.drill;
+  if (!drill) return false;
+  const rows = database.sqlite
+    .prepare(
+      `SELECT state FROM widgets WHERE session_id = ? AND id != ?
+         AND json_extract(payload, '$.drill.id') = ? AND json_extract(payload, '$.drill.stage') = ?`,
+    )
+    .all(sessionId, w.id, drill.id, drill.stage) as { state: string | null }[];
+  return rows.some((r) => {
+    const result = (JSON.parse(r.state ?? "null") as WidgetState | null)?.result;
+    return !!result && result !== "correct";
+  });
 }
 
 /** 模型判填空 / 解答（grade_answer）。 */
 export async function gradeWidget(
   database: Database,
   widgetId: string,
-  g: { result: AnswerResult; score?: number | null; maxScore?: number | null; feedback: string },
+  g: {
+    result: AnswerResult;
+    score?: number | null;
+    maxScore?: number | null;
+    feedback: string;
+    route?: NonNullable<WidgetState["route"]>;
+  },
   now = Date.now(),
 ): Promise<WidgetView> {
   const w = await getWidget(database, widgetId);
@@ -427,6 +455,7 @@ export async function gradeWidget(
       score: g.score ?? null,
       maxScore: g.maxScore ?? null,
       feedback: g.feedback,
+      ...(g.route ? { route: g.route } : {}),
     },
     { eventId },
   );

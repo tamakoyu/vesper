@@ -87,5 +87,12 @@ export const MIGRATIONS: readonly { tag: string; statements: readonly string[] }
       "ALTER TABLE `questions` ADD `points_empty` integer DEFAULT false NOT NULL;",
       "ALTER TABLE `settlements` ADD `version` integer DEFAULT 2 NOT NULL;"
     ]
+  },
+  {
+    "tag": "0003_question_labels",
+    "statements": [
+      "CREATE TABLE `question_labels` (\n\t`question_id` text NOT NULL,\n\t`part` text NOT NULL,\n\t`ord` integer DEFAULT 0 NOT NULL,\n\t`tested` text NOT NULL,\n\t`methods` text NOT NULL,\n\t`pattern` text,\n\t`pattern_id` text,\n\t`evidence` text,\n\t`status` text NOT NULL,\n\t`reason` text,\n\t`version` integer NOT NULL,\n\t`model` text,\n\t`at` integer NOT NULL,\n\tPRIMARY KEY(`question_id`, `part`),\n\tFOREIGN KEY (`question_id`) REFERENCES `questions`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+      "CREATE INDEX `question_labels_pattern` ON `question_labels` (`pattern_id`);"
+    ]
   }
 ];

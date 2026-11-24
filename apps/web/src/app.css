@@ -1650,6 +1650,27 @@ fieldset.chips {
   flex-wrap: wrap;
   justify-content: flex-end;
 }
+.caps {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 6px;
+}
+.cap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink2);
+}
+.cap-name {
+  margin-right: auto;
+}
+.cap .chip {
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: 12px;
+  color: var(--ink);
+}
 .keyform {
   grid-column: 1 / -1;
   display: flex;
@@ -1722,6 +1743,38 @@ fieldset.chips {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+}
+.compat-models {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  align-items: start;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--ink2);
+}
+.compat-label {
+  padding-top: 7px;
+}
+.compat-models .pick {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.compat-models p {
+  margin: 0;
+  padding-top: 7px;
+}
+.compat-models .chips {
+  max-height: 216px;
+  overflow-y: auto;
+}
+.compat-models .chip {
+  color: var(--ink);
+}
+.compat-models .tag {
+  margin-left: 6px;
+  color: var(--ink3);
+  font-size: 12px;
 }
 .compat .acts {
   display: flex;
@@ -2903,6 +2956,11 @@ tr.rjrow .rj {
   margin-top: 14px;
 }
 .m-legend .k {
+  color: var(--ink2);
+}
+.scope-summary {
+  margin: 0 0 12px;
+  font-size: 13px;
   color: var(--ink2);
 }
 .scope-q {

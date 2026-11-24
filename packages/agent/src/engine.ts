@@ -1,7 +1,7 @@
 /**
  * 学习会话引擎（plan.md 第 5 节）：一种会话、多个阶段，AI 用工具切阶段、出题、记录。
  *
- * 一回合 = 学生说一句话（或在控件里作答）→ 模型回复 → 有工具调用就并行执行、把结果交回模型 → 直到模型不再调工具，
+ * 一回合 = 学生说一句话（或在控件里作答）→ 模型回复 → 执行工具、把结果交回模型 → 直到模型不再调工具，
  * 或者出了控件（终止工具）要等学生作答。所有消息按块存进 messages，助手消息另存模型原样返回的消息，下一回合原样交回。
  */
 import { existsSync } from "node:fs";
@@ -12,6 +12,7 @@ import {
   type Database,
   type MessagePart,
   messages,
+  questions,
   SCORE_SETTING_KEYS,
   type SettingsRepo,
   sessionPhases,
@@ -281,6 +282,42 @@ export class SessionEngine {
       { type: "answer", widgetId, text: res.note },
       ...images.map((i) => ({ type: "image" as const, path: i.path, mime: i.mime })),
     ]);
+    if (
+      res.widget.payload.drill?.stage === "transfer" &&
+      res.widget.state?.result === "correct" &&
+      res.widget.questionId
+    ) {
+      const q = await this.db
+        .select({ analysis: questions.analysis })
+        .from(questions)
+        .where(eq(questions.id, res.widget.questionId))
+        .get();
+      const feedback = `无提示复验答对了，你提交的答案是 $${res.widget.state.text}$。\n\n参考解法：${q?.analysis ?? ""}`;
+      const messageId = await this.append(sessionId, "assistant", [
+        { type: "text", text: feedback },
+      ]);
+      yield { type: "text", delta: feedback };
+      const widget = await createWidget(
+        this.deps.database,
+        {
+          sessionId,
+          messageId,
+          kind: "confirm",
+          questionId: null,
+          payload: {
+            stem: "这道复验已完成，接下来想怎么学？",
+            options: [
+              { key: "A", text: "本次收尾" },
+              { key: "B", text: "继续综合运用" },
+            ],
+          },
+        },
+        this.now(),
+      );
+      yield { type: "widget", widget };
+      yield { type: "done", usage: { input: 0, output: 0 } };
+      return;
+    }
     yield* this.run(sessionId, opts);
   }
 
@@ -792,7 +829,7 @@ export class SessionEngine {
       });
       if (!calls.length) break;
 
-      // 同一轮的工具调用并行执行；工具推的事件（控件、阶段、计划图）先攒着，执行完一起推
+      // 范围标记、计划与阶段有读写依赖。同批涉及这些工具时按调用顺序执行。
       const ctx: ToolContext = {
         database: this.deps.database,
         sessionId,
@@ -802,7 +839,15 @@ export class SessionEngine {
       };
       for (const c of calls)
         yield { type: "tool", id: c.id, name: c.name, summary: this.summary(c), status: "running" };
-      const results = await Promise.all(calls.map((c) => this.exec(ctx, c, isBranch)));
+      const ordered = calls.some((c) =>
+        ["show_scope", "scope_mark", "set_phase", "plan_init", "grade_answer"].includes(c.name),
+      );
+      const results: ToolResult[] = [];
+      if (ordered) {
+        for (const c of calls) results.push(await this.exec(ctx, c, isBranch));
+      } else {
+        results.push(...(await Promise.all(calls.map((c) => this.exec(ctx, c, isBranch)))));
+      }
       for (const [i, c] of calls.entries())
         yield {
           type: "tool",

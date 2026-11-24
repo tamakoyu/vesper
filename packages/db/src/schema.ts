@@ -153,6 +153,36 @@ export const questionPoints = sqliteTable(
   ],
 );
 
+/**
+ * 按小问的重标结果（M3 整库重标，规范见 subject-packs/LABELING.md）。
+ * 教学检索优先读这里；计分仍读 question_points，用户确认差异后再切换。
+ * status：草稿（模型标注）/ 已复核（人看过，重标不覆盖）/ 需复核（两遍不一致、低把握或要看图）。
+ */
+export const questionLabels = sqliteTable(
+  "question_labels",
+  {
+    questionId: text("question_id")
+      .notNull()
+      .references(() => questions.id, { onDelete: "cascade" }),
+    part: text("part").notNull(),
+    ord: integer("ord").notNull().default(0),
+    tested: json<string[]>("tested").notNull(),
+    methods: json<string[]>("methods").notNull(),
+    pattern: text("pattern"),
+    patternId: text("pattern_id"),
+    evidence: text("evidence"),
+    status: text("status", { enum: ["草稿", "已复核", "需复核"] }).notNull(),
+    reason: text("reason"),
+    version: integer("version").notNull(),
+    model: text("model"),
+    at: ms("at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.questionId, t.part] }),
+    index("question_labels_pattern").on(t.patternId),
+  ],
+);
+
 /** 题目上的其他标签：解题方法（原 scoreMap.points[].methods）、母题题型（M5）。 */
 export const questionTags = sqliteTable(
   "question_tags",

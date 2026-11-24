@@ -12,9 +12,13 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
     "lh:import": "tsx src/cli/lh-import.ts",
+    "bank:audit": "node --experimental-transform-types src/cli/bank-audit.ts",
     "lh:verify": "tsx src/cli/lh-verify.ts",
     "extract-pack": "tsx src/extract-plugin-pack.ts",
-    "fixture": "tsx src/learnharness/fixture.ts"
+    "fixture": "tsx src/learnharness/fixture.ts",
+    "relabel:report": "node --experimental-transform-types src/cli/relabel-report.ts",
+    "relabel:import": "node --experimental-transform-types src/cli/relabel-import.ts",
+    "score:diff": "node --experimental-transform-types src/cli/score-diff.ts"
   },
   "dependencies": {
     "@vesper/core": "workspace:*",

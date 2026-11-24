@@ -77,5 +77,19 @@ export const removeCredential = (provider: string) =>
   api(`/api/models/providers/${provider}/credential`, { method: "DELETE" });
 export const addCompatible = (cfg: Omit<CompatibleProviderConfig, "id">) =>
   api<CompatibleProviderConfig>("/api/models/compatible", { method: "POST", body: cfg });
+export const discoverCompatible = (baseUrl: string, key: string) =>
+  api<{ models: { id: string; vision: boolean; reasoning: boolean }[] }>(
+    "/api/models/compatible/discover",
+    { method: "POST", body: { baseUrl, key } },
+  );
+export const setModelCaps = (
+  provider: string,
+  model: string,
+  caps: { vision?: boolean; reasoning?: boolean },
+) =>
+  api(`/api/models/compatible/${provider}/models`, {
+    method: "PATCH",
+    body: { model, ...caps },
+  });
 export const removeCompatible = (id: string) =>
   api(`/api/models/compatible/${id}`, { method: "DELETE" });

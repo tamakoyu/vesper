@@ -95,6 +95,47 @@ const one = (sql: string, ...a: string[]) =>
   d.sqlite.prepare(sql).get(...a) as Record<string, unknown>;
 
 describe("学习会话引擎（假模型）", () => {
+  it("已验算的复验答对后显示实际题解，并由学生选择是否继续", async () => {
+    const { engine, models } = await setup();
+    await d.db
+      .insert(questions)
+      .values({
+        id: "limit",
+        subject: "数学",
+        source: "真题",
+        paper: "2023 数学一",
+        year: 2023,
+        number: "11",
+        type: "填空",
+        stem: "合成样题",
+      })
+      .run();
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("open_probe", {
+            originalId: "limit",
+            drillId: "first-surviving-term",
+            stage: "transfer",
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+    ]);
+    const issued = await drain(engine.send({ text: "做一道阶数复验", subject: "数学" }));
+    const widget = issued.find((e) => e.type === "widget");
+    if (widget?.widget.kind !== "blank") throw new Error("未打开复验题");
+    const response = await drain(engine.answer(widget.widget.id, { text: "-8" }));
+    expect(response).toContainEqual({ type: "done", usage: { input: 0, output: 0 } });
+    expect(response.find((e) => e.type === "text")?.delta).toContain("分母首项");
+    expect(
+      response
+        .filter((e) => e.type === "widget")
+        .at(-1)
+        ?.widget.payload.options?.map((o) => o.text),
+    ).toEqual(["本次收尾", "继续综合运用"]);
+  });
+
   it("测底出题 → 答错自动记录 → 计划图 → 填空判分 → 纠正", async () => {
     const { engine, models } = await setup();
 
@@ -692,7 +733,9 @@ describe("学习会话引擎（假模型）", () => {
     expect(JSON.parse(String(row.items))).toMatchObject([
       { kind: "practice", result: "勉强", q: 0.4, n: 2 },
     ]);
-    const total = new ScoreRepo(d).engine().evaluate().total;
+    // 用会话引擎的时钟算，免得测试越晚跑、遗忘衰减越多，和结算预览对不上
+    const settledAt = done.state?.settle?.settledAt ?? 0;
+    const total = new ScoreRepo(d).engine(() => settledAt).evaluate().total;
     expect(total).toBe(done.state?.settle?.preview.after);
     await expect(engine.confirmSettle(w.id, ["勉强"])).rejects.toThrow("已经确认过了");
     const view = await engine.getSession(sid);

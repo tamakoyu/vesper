@@ -468,7 +468,9 @@ export async function importLearnHarness(
       .run();
     await db
       .delete(questionTags)
-      .where(inArray(questionTags.questionId, [...bankIds]))
+      .where(
+        sql`${questionTags.kind} = 'method' AND ${inArray(questionTags.questionId, [...bankIds])}`,
+      )
       .run();
     await upsert("question_points", questionPoints, pointRows, [
       questionPoints.questionId,

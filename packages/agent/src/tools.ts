@@ -2,7 +2,17 @@
  * 会话引擎的工具（plan.md 5.3，名字去掉了插件里的 kaoyan_ 前缀）。
  * 出控件的工具（open_question / ask_question / ask_confirm）是「终止」工具：调用后这一回合结束，等学生作答。
  */
-import { ANSWER_RESULTS, type AnswerResult, newId, POINTS_BY_LEAF, pointsFor } from "@vesper/core";
+import {
+  ANSWER_RESULTS,
+  type AnswerResult,
+  DIAGNOSTIC_DRILLS,
+  neighborsOf,
+  newId,
+  POINTS_BY_LEAF,
+  pointsFor,
+  topicMethods,
+  topicScope,
+} from "@vesper/core";
 import {
   AnswersRepo,
   coverage,
@@ -11,9 +21,11 @@ import {
   planEdges,
   planNodes,
   plans,
+  questionCounts,
   questionDifficulty,
   questionPoints,
   questions,
+  readQuestionKnowledge,
   ScoreRepo,
   SettingsRepo,
   sessionPhases,
@@ -21,7 +33,15 @@ import {
 } from "@vesper/db";
 import { and, asc, eq } from "drizzle-orm";
 import { checkVault, readNote, searchNotes } from "./notes.ts";
-import { buildScopeTools, pointStats, statText, toolDegree, toolsOfLeaf } from "./scope.ts";
+import {
+  buildScopeTools,
+  pointDiagnostics,
+  pointStats,
+  prepareScopePlan,
+  statText,
+  toolDegree,
+  toolsOfLeaf,
+} from "./scope.ts";
 import { lastMessageAt, leafCatalog, levelsOf, previewSettlement, resolveLeaf } from "./settle.ts";
 import {
   type GradingRow,
@@ -132,6 +152,143 @@ export function sameAnswer(a: string, b: string): boolean {
   return x.endsWith(y) && !/[0-9a-zπ.+\-^_/·]$/.test(x.slice(0, -y.length));
 }
 
+type Knowledge = ReturnType<typeof readQuestionKnowledge>[number];
+
+/** 教学标注中某条解法用到这个细点（方法或前置）。 */
+function routeUses(q: Knowledge, pointId: string) {
+  return !!q.teaching?.parts.some((part) =>
+    part.routes.some((r) => r.methods.includes(pointId) || r.requires.includes(pointId)),
+  );
+}
+
+/** 学生实际采用的解法：记下其方法，以及只属于其他解法、这次没有证据的方法。 */
+function usedRoute(database: Database, widgetId: string, index: number, partName?: string) {
+  const row = database.sqlite
+    .prepare("SELECT question_id FROM widgets WHERE id = ?")
+    .get(widgetId) as { question_id: string | null } | undefined;
+  if (!row?.question_id) return undefined;
+  const [q] = readQuestionKnowledge(database.sqlite, { questionId: row.question_id });
+  const part = partName
+    ? q?.teaching?.parts.find((p) => p.part === partName)
+    : q?.teaching?.parts[0];
+  const route = part?.routes[index - 1];
+  if (!part || !route) return undefined;
+  const used = new Set([...route.methods, ...route.requires]);
+  const skipped = [...new Set(part.routes.flatMap((r) => [...r.methods, ...r.requires]))].filter(
+    (id) => !used.has(id),
+  );
+  return { part: part.part, index, signal: route.signal, methods: route.methods, skipped };
+}
+
+async function issueQuestion(
+  ctx: ToolContext,
+  a: {
+    type: string;
+    subject: string;
+    stem: string;
+    options?: { key: string; text: string }[];
+    answer: string;
+    analysis?: string;
+    difficulty: number;
+    topic?: string;
+    pointIds?: string[];
+    adaptedFrom?: string;
+    drill?: { id: string; stage: "probe" | "transfer" };
+    originalId?: string;
+    change?: string;
+  },
+) {
+  const kind = kindOfType(str(a.type));
+  if ((kind === "choice" || kind === "multi") && !(a.options?.length && a.options.length >= 2))
+    return { output: "选择题要给至少两个选项", isError: true };
+  if (kind === "choice" || kind === "multi") {
+    const keys = (a.options ?? []).map((o) => String(o.key).trim().toUpperCase());
+    const answer = choiceKey(a.answer);
+    if (
+      !answer ||
+      (kind === "choice" && answer.length !== 1) ||
+      ![...answer].every((k) => keys.includes(k)) ||
+      new Set(keys).size !== keys.length ||
+      !(a.options ?? []).every((o) => /^[A-E]$/.test(o.key) && str(o.text).trim())
+    )
+      return { output: "请检查选项编号、内容和答案：正确答案必须对应已列出的选项", isError: true };
+  }
+  let provenance: { id: string; source: string; change: string } | undefined;
+  if (a.originalId) {
+    const [original] = readQuestionKnowledge(ctx.database.sqlite, {
+      questionId: a.originalId,
+    });
+    if (!original || original.subject !== a.subject || !str(a.change).trim())
+      return { output: "核对原题 id、科目，并写明保留考法与改动条件", isError: true };
+    provenance = {
+      id: original.id,
+      source: [original.paper, original.number].filter(Boolean).join(" 第"),
+      change: str(a.change).trim(),
+    };
+  }
+  const at = new Date(ctx.now());
+  const id = newId(ctx.now());
+  await ctx.database.db
+    .insert(questions)
+    .values({
+      id,
+      subject: str(a.subject) || "其他",
+      source: "会话",
+      type: str(a.type) || "解答",
+      stem: str(a.stem),
+      options: a.options?.length ? a.options : null,
+      answer: str(a.answer),
+      analysis: str(a.analysis) || null,
+      answerSource: "AI",
+      analysisSource: a.analysis ? "AI" : null,
+      topics: a.topic ? [a.topic] : [],
+      sessionId: ctx.sessionId,
+      createdAt: at,
+    })
+    .run();
+  const difficulty = clampD(a.difficulty);
+  await ctx.database.db
+    .insert(questionDifficulty)
+    .values({ questionId: id, level: difficulty, standard: 2, by: "ai", at })
+    .run();
+  const pts = pointsFor(a.pointIds, str(a.subject), `${str(a.topic)} ${str(a.stem)}`);
+  for (const p of pts)
+    await ctx.database.db
+      .insert(questionPoints)
+      .values({ questionId: id, pointId: p, relation: "tested", at, by: "ai" })
+      .onConflictDoNothing()
+      .run();
+  const widget = await createWidget(
+    ctx.database,
+    {
+      sessionId: ctx.sessionId,
+      messageId: ctx.messageId,
+      kind,
+      questionId: id,
+      payload: {
+        stem: str(a.stem),
+        ...(a.options?.length ? { options: a.options } : {}),
+        ...(a.drill ? { drill: a.drill } : {}),
+        ...(provenance ? { adaptation: provenance } : {}),
+        source: provenance
+          ? `改编自 ${provenance.source}`
+          : a.adaptedFrom
+            ? `改编自 ${a.adaptedFrom}`
+            : "AI 出题",
+        difficulty,
+      },
+    },
+    ctx.now(),
+  );
+  ctx.emit({ type: "widget", widget });
+  return {
+    output: a.drill
+      ? { widgetId: widget.id, drill: a.drill, 题干: a.stem, 题源: provenance, 状态: "等待作答" }
+      : `已出给学生（控件 ${widget.id}），等作答。`,
+    terminal: true,
+  };
+}
+
 export function buildTools(): ToolDef[] {
   // biome-ignore lint/suspicious/noExplicitAny: 每个工具的参数类型不同，这里只是把它们放进同一个列表
   const tools: ToolDef<any>[] = [
@@ -159,6 +316,15 @@ export function buildTools(): ToolDef[] {
       run: async (ctx, a: { phase: Phase; reason: string }) => {
         if (!PHASE_IDS.includes(a.phase))
           return { output: `没有这个阶段：${a.phase}`, isError: true };
+        if (a.phase === "plan") {
+          const active = ctx.database.sqlite
+            .prepare("SELECT phase FROM sessions WHERE id=?")
+            .get(ctx.sessionId);
+          if (active?.phase === "diagnose") {
+            const pending = await prepareScopePlan(ctx);
+            if (pending) return pending;
+          }
+        }
         await enterPhase(ctx, a.phase, str(a.reason));
         return { output: `已进入${PHASE_NAMES[a.phase]}阶段` };
       },
@@ -181,7 +347,19 @@ export function buildTools(): ToolDef[] {
           source: { type: "string", enum: ["真题", "习题"], description: "不填两种都找" },
           pointId: {
             type: "string",
-            description: "只找考到这个细知识点的题（exam_focus 给的细知识点 id）",
+            description: "主考细知识点 id；可与 methodId 组合",
+          },
+          patternId: { type: "string", description: "bank_get 给出的考法 ID" },
+          methodId: {
+            type: "string",
+            description:
+              "用到此解法的题，方法可以只是一种可选解法；也包括教学标注里某条解法的方法或前置",
+          },
+          difficulty: {
+            type: "integer",
+            minimum: 1,
+            maximum: 5,
+            description: "优先接近此难度、做过次数少的题",
           },
           limit: { type: "number", description: "最多几道，默认 8，最多 20" },
         },
@@ -190,7 +368,16 @@ export function buildTools(): ToolDef[] {
         `在题库里找「${a.query || a.pointId?.split("#").pop() || ""}」`,
       run: async (
         ctx,
-        a: { query?: string; subject?: string; source?: string; pointId?: string; limit?: number },
+        a: {
+          query?: string;
+          subject?: string;
+          source?: string;
+          pointId?: string;
+          patternId?: string;
+          methodId?: string;
+          difficulty?: number;
+          limit?: number;
+        },
       ) => {
         // 出处写法（「2006 数一 第8题」「2006年数学一第8题」）单独认：年份、卷别、题号按字段找
         let rest = str(a.query);
@@ -208,15 +395,31 @@ export function buildTools(): ToolDef[] {
           }
           for (const m of [year, exam, no]) if (m) rest = rest.replace(m[0], " ");
         }
+        const viaTeaching = new Set<string>();
         const words = rest
           .split(/\s+/)
           .filter((w) => w && !/^[（()）,，]+$/.test(w))
           .slice(0, 5);
-        if (a.pointId) {
-          where.push(
-            "EXISTS (SELECT 1 FROM question_points qp WHERE qp.question_id = q.id AND qp.point_id = ? AND qp.relation = 'tested')",
+        const viaNeighbor = new Set<string>();
+        const neighbors = a.pointId ? neighborsOf(a.pointId) : [];
+        if (a.pointId || a.methodId || a.patternId) {
+          const matches = readQuestionKnowledge(
+            ctx.database.sqlite,
+            a.subject ? { subject: a.subject } : {},
+          ).filter(
+            (q) =>
+              (!a.pointId ||
+                q.tested.includes(a.pointId) ||
+                q.tested.some((id) => neighbors.includes(id))) &&
+              (!a.methodId || q.methods.includes(a.methodId) || routeUses(q, a.methodId)) &&
+              (!a.patternId || q.patterns.includes(a.patternId)),
           );
-          args.push(str(a.pointId));
+          for (const q of matches)
+            if (a.methodId && !q.methods.includes(a.methodId)) viaTeaching.add(q.id);
+          for (const q of matches)
+            if (a.pointId && !q.tested.includes(a.pointId)) viaNeighbor.add(q.id);
+          where.push("q.id IN (SELECT value FROM json_each(?))");
+          args.push(JSON.stringify(matches.map((q) => q.id)));
         }
         if (!words.length && where.length === 1)
           return { output: "关键词和细知识点都没给", isError: true };
@@ -232,13 +435,15 @@ export function buildTools(): ToolDef[] {
           where.push("q.source = ?");
           args.push(a.source);
         }
-        const limit = Math.max(1, Math.min(20, Number(a.limit) || 8));
+        const limit = Math.max(1, Math.min(20, Math.trunc(Number(a.limit)) || 8));
+        const order = a.difficulty ? "abs(coalesce(d.level, 9) - ?), done," : "done,";
+        if (a.difficulty) args.push(clampD(a.difficulty));
         const rows = ctx.database.sqlite
           .prepare(
             `SELECT q.id, q.source, q.paper, q.number, q.type, q.topics, d.level,
                     (SELECT count(*) FROM answer_events e WHERE e.question_id = q.id) AS done
                FROM questions q LEFT JOIN question_difficulty d ON d.question_id = q.id
-              WHERE ${where.join(" AND ")} ORDER BY q.source, q.year DESC LIMIT ${limit}`,
+              WHERE ${where.join(" AND ")} ORDER BY ${order} q.source, q.year DESC, q.id LIMIT ${limit}`,
           )
           .all(...args) as Row[];
         if (!rows.length) return { output: "没找到。换个说法，或者少用几个关键词。" };
@@ -246,7 +451,7 @@ export function buildTools(): ToolDef[] {
           output: rows
             .map(
               (r) =>
-                `${r.id} · ${r.source} · ${r.paper ?? ""} 第${r.number ?? "?"}题 · ${r.type} · 难度 ${r.level ?? "?"} · 标签 ${JSON.parse(String(r.topics ?? "[]")).join("、")} · 做过 ${r.done} 次`,
+                `${r.id} · ${r.source} · ${r.paper ?? ""} 第${r.number ?? "?"}题 · ${r.type} · 难度 ${r.level ?? "?"} · 标签 ${JSON.parse(String(r.topics ?? "[]")).join("、")} · 做过 ${r.done} 次${viaTeaching.has(String(r.id)) ? " · 教学标注里某条解法用到" : ""}${viaNeighbor.has(String(r.id)) ? " · 主考是近邻细点" : ""}`,
             )
             .join("\n"),
         };
@@ -265,13 +470,7 @@ export function buildTools(): ToolDef[] {
           .where(eq(questions.id, str(a.id)))
           .get();
         if (!q) return { output: "没有这道题", isError: true };
-        const pts = (
-          ctx.database.sqlite
-            .prepare(
-              "SELECT point_id FROM question_points WHERE question_id = ? AND relation = 'tested'",
-            )
-            .all(q.id) as Row[]
-        ).map((r) => r.point_id);
+        const [knowledge] = readQuestionKnowledge(ctx.database.sqlite, { questionId: q.id });
         const d = await ctx.database.db
           .select()
           .from(questionDifficulty)
@@ -291,7 +490,14 @@ export function buildTools(): ToolDef[] {
             analysis: q.analysis,
             topics: q.topics,
             difficulty: d?.level ?? null,
-            pointIds: pts,
+            pointIds: knowledge?.tested ?? [],
+            methodIds: knowledge?.methods ?? [],
+            suggestedIds: knowledge?.suggested ?? [],
+            classification: knowledge?.status,
+            ...(knowledge?.parts.length ? { parts: knowledge.parts } : {}),
+            teaching: knowledge?.teaching,
+            patternIds: knowledge?.patterns ?? [],
+            needsReview: knowledge?.needsReview,
           },
         };
       },
@@ -373,82 +579,67 @@ export function buildTools(): ToolDef[] {
             items: { type: "string" },
             description: "细知识点 id（只用见过的）",
           },
+          originalId: { type: "string", description: "改编自题库题时填原题 id" },
+          change: { type: "string", description: "改动的条件和保留的考法" },
           adaptedFrom: { type: "string", description: "改编自哪道题，比如「2023 数一 T11」" },
         },
         required: ["type", "subject", "stem", "answer", "difficulty"],
       },
       summary: (a: { type: string }) => `出了一道${a.type}题`,
-      run: async (
-        ctx,
-        a: {
-          type: string;
-          subject: string;
-          stem: string;
-          options?: { key: string; text: string }[];
-          answer: string;
-          analysis?: string;
-          difficulty: number;
-          topic?: string;
-          pointIds?: string[];
-          adaptedFrom?: string;
+      run: issueQuestion,
+    },
+    {
+      name: "open_probe",
+      description:
+        "针对 bank_get 教学标注中已定位的错因，用预先验算的单步题或无提示新题直接测试。stage=probe 隔离错因，掌握后 stage=transfer 验证迁移。摸底时缺主考题的细点，按 exam_focus 给的单步诊断（originalId、drillId）直接出。同一题前面答错、讲解后再出，做对会记为提示后做对。",
+      parameters: {
+        type: "object",
+        properties: {
+          originalId: { type: "string" },
+          drillId: { type: "string" },
+          stage: { type: "string", enum: ["probe", "transfer"] },
         },
-      ) => {
-        const kind = kindOfType(str(a.type));
+        required: ["originalId", "drillId", "stage"],
+      },
+      summary: (a: { stage: string }) =>
+        a.stage === "transfer" ? "无提示复验" : "针对错因出单步题",
+      run: async (ctx, a: { originalId: string; drillId: string; stage: "probe" | "transfer" }) => {
+        const drill = DIAGNOSTIC_DRILLS.find((d) => d.id === a.drillId);
+        const [q] = readQuestionKnowledge(ctx.database.sqlite, { questionId: str(a.originalId) });
         if (
-          (kind === "choice" || kind === "multi") &&
-          !(a.options?.length && a.options.length >= 2)
+          !drill ||
+          q?.teaching?.id !== drill.patternId ||
+          !["probe", "transfer"].includes(a.stage)
         )
-          return { output: "选择题要给至少两个选项", isError: true };
-        const at = new Date(ctx.now());
-        const id = newId(ctx.now());
-        await ctx.database.db
-          .insert(questions)
-          .values({
-            id,
-            subject: str(a.subject) || "其他",
-            source: "会话",
-            type: str(a.type) || "解答",
-            stem: str(a.stem),
-            options: a.options?.length ? a.options : null,
-            answer: str(a.answer),
-            analysis: str(a.analysis) || null,
-            answerSource: "AI",
-            analysisSource: a.analysis ? "AI" : null,
-            topics: a.topic ? [a.topic] : [],
-            sessionId: ctx.sessionId,
-            createdAt: at,
-          })
-          .run();
-        const difficulty = clampD(a.difficulty);
-        await ctx.database.db
-          .insert(questionDifficulty)
-          .values({ questionId: id, level: difficulty, standard: 2, by: "ai", at })
-          .run();
-        const pts = pointsFor(a.pointIds, str(a.subject), `${str(a.topic)} ${str(a.stem)}`);
-        for (const p of pts)
-          await ctx.database.db
-            .insert(questionPoints)
-            .values({ questionId: id, pointId: p, relation: "tested", at, by: "ai" })
-            .onConflictDoNothing()
-            .run();
-        const widget = await createWidget(
-          ctx.database,
-          {
-            sessionId: ctx.sessionId,
-            messageId: ctx.messageId,
-            kind,
-            questionId: id,
-            payload: {
-              stem: str(a.stem),
-              ...(a.options?.length ? { options: a.options } : {}),
-              source: a.adaptedFrom ? `改编自 ${a.adaptedFrom}` : "AI 出题",
-              difficulty,
-            },
-          },
-          ctx.now(),
-        );
-        ctx.emit({ type: "widget", widget });
-        return { output: `已出给学生（控件 ${widget.id}），等作答。`, terminal: true };
+          return { output: "核对原题 ID、该题支持的 drillId 和阶段", isError: true };
+        // 本次会话出过这道单步题却还没做对：先讲解，再出同一单步题，做对后才复验
+        if (a.stage === "transfer") {
+          const probes = (
+            ctx.database.sqlite
+              .prepare(
+                `SELECT state FROM widgets WHERE session_id = ?
+                   AND json_extract(payload, '$.drill.id') = ? AND json_extract(payload, '$.drill.stage') = 'probe'`,
+              )
+              .all(ctx.sessionId, drill.id) as { state: string | null }[]
+          ).map((r) => (JSON.parse(r.state ?? "null") as { result?: string } | null)?.result);
+          if (probes.length && !probes.some((r) => r === "correct" || r === "hinted"))
+            return {
+              output:
+                "这道单步题学生还没做对。先讲清卡点并确认看懂，再用 stage=probe 出同一单步题；做对后再出迁移题。",
+              isError: true,
+            };
+        }
+        return issueQuestion(ctx, {
+          ...drill[a.stage],
+          type: "填空",
+          subject: q.subject,
+          pointIds: [drill.pointId],
+          topic: drill.point,
+          difficulty: a.stage === "probe" ? 2 : 3,
+          originalId: q.id,
+          change: drill[a.stage].change,
+          drill: { id: drill.id, stage: a.stage },
+        });
       },
     },
     {
@@ -756,6 +947,42 @@ export function buildTools(): ToolDef[] {
         const cat = leafCatalog(ctx.database, subject);
         const { engine, get } = leafViews(ctx);
         if (a.point) {
+          const scope = topicScope(subject || "数学", str(a.point));
+          if (scope.choices.length && !scope.leaves.length)
+            return { output: { 范围选项: scope.choices, 下一步: "确认一个范围后再查。" } };
+          if (scope.leaves.length > 1) {
+            const bank = readQuestionKnowledge(ctx.database.sqlite, { subject: subject || "数学" });
+            const counts = questionCounts(bank);
+            const stats = pointStats(
+              ctx.database,
+              scope.points.map((p) => p.id),
+            );
+            const freq = engine.pointFreq();
+            return {
+              output: {
+                专题: a.point,
+                相关解法候选: topicMethods(scope.points.map((p) => p.id)),
+                细知识点: scope.points.map((p) => {
+                  const tested = counts.tested.get(p.id) ?? 0;
+                  const diag = tested ? undefined : pointDiagnostics(bank, p.id);
+                  return {
+                    id: p.id,
+                    考点: p.leaf,
+                    名称: p.name,
+                    主考题数: tested,
+                    方法题数: counts.methods.get(p.id) ?? 0,
+                    近年真题考到: freq.get(p.id) ?? 0,
+                    学生做过: statText(stats.get(p.id)),
+                    ...(diag?.drills.length ? { 单步诊断: diag.drills } : {}),
+                    ...(diag?.roles.length ? { 教学草稿中作为: diag.roles } : {}),
+                    ...(diag?.review ? { 缺口核查: diag.review } : {}),
+                  };
+                }),
+                下一步:
+                  "show_scope 的 topic 填此专题名，服务端会补齐全部核心点。缺主考题的点有单步诊断时用 open_probe 测，没有的按缺口核查说明处理。",
+              },
+            };
+          }
           const leaf = resolveLeaf(cat, str(a.point));
           if (!leaf)
             return { output: `找不到考点「${a.point}」，换个说法或写考点 id`, isError: true };
@@ -783,7 +1010,8 @@ export function buildTools(): ToolDef[] {
             细知识点: t.id.split("#").pop(),
             id: t.id,
             考点: t.id.split("#")[0]?.split("/").pop(),
-            一起出现的题数: t.n,
+            同题次数: t.n,
+            其中标为解法的题数: t.method,
             学生做过: statText(stats.get(t.id)),
           }));
           return {
@@ -1085,6 +1313,13 @@ export function buildTools(): ToolDef[] {
           score: { type: "number", description: "解答题按步骤给的分" },
           maxScore: { type: "number" },
           feedback: { type: "string", description: "一句判分说明，学生会看到" },
+          route: {
+            type: "integer",
+            minimum: 1,
+            description:
+              "题目有教学标注时，学生实际写出的是 teaching.parts[].routes 的第几条（从 1 起）。只交了答案、看不出路线时不填",
+          },
+          part: { type: "string", description: "多小问时 route 所在的小问，默认第一问" },
         },
         required: ["widgetId", "result", "feedback"],
       },
@@ -1097,10 +1332,21 @@ export function buildTools(): ToolDef[] {
           score?: number;
           maxScore?: number;
           feedback: string;
+          route?: number;
+          part?: string;
         },
       ) => {
         if (!ANSWER_RESULTS.includes(a.result))
           return { output: `结果只能是 ${ANSWER_RESULTS.join(" / ")}`, isError: true };
+        let route: ReturnType<typeof usedRoute>;
+        if (a.route !== undefined) {
+          route = usedRoute(ctx.database, str(a.widgetId), Number(a.route), a.part);
+          if (!route)
+            return {
+              output: "这道题没有对应的教学解法，或解法序号不对；看不出路线时不填 route",
+              isError: true,
+            };
+        }
         try {
           const widget = await gradeWidget(
             ctx.database,
@@ -1110,12 +1356,13 @@ export function buildTools(): ToolDef[] {
               score: a.score ?? null,
               maxScore: a.maxScore ?? null,
               feedback: str(a.feedback),
+              ...(route ? { route } : {}),
             },
             ctx.now(),
           );
           ctx.emit({ type: "widget", widget });
           return {
-            output: `已记录：${a.result}${a.result === "wrong" || a.result === "careless" ? "，已进错题本，可以用 log_mistake 补错因" : ""}`,
+            output: `已记录：${a.result}${route?.skipped.length ? `；本次未用到的方法保留待验证：${route.skipped.map((id) => id.split("#").pop()).join("、")}` : ""}${a.result === "wrong" || a.result === "careless" ? "，已进错题本，可以用 log_mistake 补错因" : ""}`,
           };
         } catch (err) {
           return { output: (err as Error).message, isError: true };
@@ -1286,6 +1533,14 @@ export function buildTools(): ToolDef[] {
             isError: true,
           };
         const at = new Date(ctx.now());
+        const active = ctx.database.sqlite
+          .prepare("SELECT phase FROM sessions WHERE id=?")
+          .get(ctx.sessionId);
+        if (active?.phase === "diagnose") {
+          const pending = await prepareScopePlan(ctx);
+          if (pending) return pending;
+          await enterPhase(ctx, "plan", "摸底收尾，安排后续学习");
+        }
         const planId = newId(ctx.now());
         await ctx.database.db
           .update(plans)

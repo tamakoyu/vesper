@@ -1,4 +1,5 @@
 export * from "./client.ts";
+export * from "./question-knowledge.ts";
 export { AnswersRepo, type RecordAnswerInput } from "./repos/answers.ts";
 export { type LogMistakeInput, MistakesRepo } from "./repos/mistakes.ts";
 export { ScoreRepo } from "./repos/score.ts";

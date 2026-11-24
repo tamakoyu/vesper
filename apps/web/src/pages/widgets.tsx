@@ -23,7 +23,7 @@ import {
   scoreText,
   type WidgetView,
 } from "../session-model.ts";
-import { ScopeMap, scopeCount } from "./scope-map.tsx";
+import { ScopeMap, ScopeSummary, scopeCount } from "./scope-map.tsx";
 
 export interface WidgetActions {
   /** 能不能作答：只读存档、这一回合还没结束时不能 */
@@ -1516,12 +1516,16 @@ function Scope({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
 
   return (
     <div className="ctl-b">
+      <ScopeSummary w={w} />
       <ScopeMap w={w} />
       <div className="m-legend" aria-hidden="true">
         <span>○ 待测</span>
         <span className="k">✓ 会</span>
-        <span>✓ 推断会（做对了更难的题）</span>
+        <span>✓ 推断会（有步骤证据）</span>
         <span className="k">✗ 不会</span>
+        <span>◐ 部分掌握</span>
+        <span>△ 提示后会</span>
+        <span>? 待验证</span>
         <span>— 这次不测</span>
       </div>
       {!answered && <InlineRich className="q scope-q" text={w.payload.stem} />}
