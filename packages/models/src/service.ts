@@ -2,13 +2,16 @@ import {
   type AssistantMessage,
   type AuthInteraction,
   type Context,
+  clampThinkingLevel,
   createModels,
   createProvider,
   envApiKeyAuth,
   type FauxProviderHandle,
+  type FauxResponseStep,
   fauxAssistantMessage,
   fauxProvider,
   fauxText,
+  getSupportedThinkingLevels,
   type Model,
   type MutableModels,
 } from "@earendil-works/pi-ai";
@@ -25,6 +28,7 @@ import type {
   ConnectionTest,
   ModelRef,
   ProviderInfo,
+  ThinkingLevel,
 } from "./types.ts";
 
 export const FAUX_PROVIDER = "faux";
@@ -65,8 +69,8 @@ export function explainError(message: string): string {
 export interface ModelServiceOptions {
   secrets: SecretStore;
   compatible?: CompatibleProviderConfig[];
-  /** 加一个不联网的假模型，开发和测试用 */
-  withFaux?: boolean;
+  /** 加一个不联网的假模型，开发和测试用。测试里可以把输出速度调到不限速（tokensPerSecond: 0） */
+  withFaux?: boolean | { tokensPerSecond?: number };
 }
 
 /**
@@ -100,10 +104,12 @@ export class ModelService {
     models.setProvider(deepseekProvider());
     for (const c of this.compatible) models.setProvider(compatibleProvider(c));
     if (this.opts.withFaux) {
+      const speed =
+        typeof this.opts.withFaux === "object" ? this.opts.withFaux.tokensPerSecond : 60;
       this.faux = fauxProvider({
         provider: FAUX_PROVIDER,
         models: [{ id: "faux-echo", name: "假模型（不联网）" }],
-        tokensPerSecond: 60,
+        ...(speed ? { tokensPerSecond: speed } : {}),
       });
       models.setProvider(this.faux.provider);
     }
@@ -152,6 +158,7 @@ export class ModelService {
           id: m.id,
           name: m.name ?? m.id,
           vision: m.input.includes("image"),
+          thinking: getSupportedThinkingLevels(m) as ThinkingLevel[],
         })),
       };
     });
@@ -266,7 +273,16 @@ export class ModelService {
       return;
     }
     if (ref.provider === FAUX_PROVIDER) this.queueFauxReply(context);
-    const s = this.models.stream(model, context, opts.signal ? { signal: opts.signal } : {});
+    // 槽位设了思考等级就按它来（模型不支持这一档时就近换一档）；没设保持模型自己的默认
+    const signal = opts.signal ? { signal: opts.signal } : {};
+    const level = ref.thinking ? clampThinkingLevel(model, ref.thinking) : undefined;
+    const s =
+      level === undefined
+        ? this.models.stream(model, context, signal)
+        : this.models.streamSimple(model, context, {
+            ...signal,
+            ...(level !== "off" ? { reasoning: level } : {}),
+          });
     for await (const ev of s) {
       if (ev.type === "text_delta") yield { type: "text", delta: ev.delta };
       else if (ev.type === "thinking_delta") yield { type: "thinking", delta: ev.delta };
@@ -288,6 +304,15 @@ export class ModelService {
       return;
     }
     yield { type: "done", usage: { input: final.usage.input, output: final.usage.output } };
+  }
+
+  /**
+   * 给假模型排好接下来的回复（测试和开发用）：每一步是一条固定的回复，或者一个按请求内容决定回复的函数。
+   * 排了的回复用完之前，不再自动回「收到：……」。
+   */
+  scriptFaux(steps: FauxResponseStep[]) {
+    if (!this.faux) throw new Error("没有开假模型（withFaux）");
+    this.faux.appendResponses(steps);
   }
 
   /** 假模型每次都按最后一句用户消息回一段固定格式的话，方便看流式效果。 */

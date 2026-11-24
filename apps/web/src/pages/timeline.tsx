@@ -1,0 +1,491 @@
+/**
+ * 会话的消息流（主线和支线共用）：AI 回复、学生气泡、阶段切换、工具调用、控件、并入的支线结论。
+ */
+import { Link } from "@tanstack/react-router";
+import {
+  Component,
+  type ReactNode,
+  type RefObject,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import type { Conversation } from "../conversation.ts";
+import { FileIcon, PlusIcon, ReturnIcon, StopIcon } from "../icons.tsx";
+import { ATTACH_ACCEPT, attachmentsFrom } from "../images.ts";
+import { Thumbs } from "../lightbox.tsx";
+import { toast } from "../motion.tsx";
+import { InlineRich, RichText } from "../rich-text.tsx";
+import {
+  type BranchSummary,
+  type FileRef,
+  type Item,
+  PHASE_NAMES,
+  type WidgetView,
+} from "../session-model.ts";
+import { Widget, type WidgetActions } from "./widgets.tsx";
+
+export interface ThreadExtras {
+  /** 主线：每条 AI 回复下面列出从它开出去的支线 */
+  branchesFrom?: (messageId: string) => BranchSummary[];
+  /** 打开一条支线（侧栏） */
+  openBranch?: (branchId: string) => void;
+}
+
+/** 在底部时跟着新内容走；往上翻了就不拽回来 */
+export function useStickToBottom(conv: Conversation) {
+  const ref = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const last = conv.live?.items.at(-1);
+  const growth = `${conv.items.length}:${last?.k === "ai" ? last.text.length : 0}:${conv.live?.error ?? ""}:${conv.live?.thinking}`;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: growth / widgets 是滚动的触发条件
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [growth, conv.widgets]);
+  return {
+    ref: ref as RefObject<HTMLDivElement>,
+    stick,
+    onScroll: (e: React.UIEvent<HTMLElement>) => {
+      const el = e.currentTarget;
+      stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    },
+  };
+}
+
+/** 读出来的内容 + 这一回合的流式内容 + 等待光标 + 错误 */
+export function Thread({ conv, extras = {} }: { conv: Conversation; extras?: ThreadExtras }) {
+  const { live, busy, phase } = conv;
+  const waiting = busy && (live?.items.at(-1)?.k !== "ai" || live.thinking);
+  const body = (it: Item, streaming: boolean) => (
+    <ItemGuard key={it.key}>
+      <ItemBody
+        it={it}
+        streaming={streaming}
+        widget={it.k === "widget" ? conv.widgets.get(it.widgetId) : undefined}
+        act={conv.act}
+        extras={extras}
+      />
+    </ItemGuard>
+  );
+  return (
+    <>
+      {conv.history.map((it) => body(it, false))}
+      {(live?.user || live?.images?.length || live?.files?.length) && (
+        <div className="m me">
+          <div className="bub">
+            <Thumbs images={live.images ?? []} />
+            <FileChips files={live.files ?? []} />
+            {live.user}
+          </div>
+        </div>
+      )}
+      {live?.items.map((it, i, all) => body(it, busy && i === all.length - 1))}
+      {waiting && (
+        <div className="m ai">
+          <div className="who">夕星{phase ? ` · ${PHASE_NAMES[phase]}` : ""}</div>
+          <span className="caret" role="status" aria-label="正在回复" />
+        </div>
+      )}
+      {live?.error && (
+        <p className="err" role="alert">
+          {live.error}
+          {/主模型|Key|登录|auth|401|unauthor/i.test(live.error) && (
+            <>
+              {" "}
+              <Link to="/settings" className="link">
+                打开设置
+              </Link>
+            </>
+          )}
+        </p>
+      )}
+    </>
+  );
+}
+
+/**
+ * 一条消息显示出错（多半是旧数据格式不对）时只坏这一条：显示一行说明，整个会话页照常能用。
+ */
+class ItemGuard extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  componentDidCatch(error: Error) {
+    console.error("会话里有一条显示不了：", error);
+  }
+  render() {
+    if (this.state.error)
+      return (
+        <p className="item-broken" role="note">
+          这一条显示不了（{this.state.error.message}）
+        </p>
+      );
+    return this.props.children;
+  }
+}
+
+function ItemBody({
+  it,
+  streaming,
+  widget,
+  act,
+  extras,
+}: {
+  it: Item;
+  streaming: boolean;
+  widget: WidgetView | undefined;
+  act: WidgetActions;
+  extras: ThreadExtras;
+}) {
+  switch (it.k) {
+    case "user":
+      return (
+        <div className="m me" data-mid={it.mid}>
+          <div className="bub">
+            <Thumbs images={it.images} />
+            <FileChips files={it.files} />
+            {it.text}
+          </div>
+        </div>
+      );
+    case "ai": {
+      const branches = it.mid ? (extras.branchesFrom?.(it.mid) ?? []) : [];
+      return (
+        <div className="m ai" data-mid={it.mid || undefined}>
+          <div className="who">夕星{it.phase ? ` · ${PHASE_NAMES[it.phase]}` : ""}</div>
+          <RichText text={it.text} streaming={streaming} />
+          {branches.length > 0 && extras.openBranch && (
+            <div className="branch-links">
+              {branches.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  className="branch-link"
+                  onClick={() => extras.openBranch?.(b.id)}
+                >
+                  <span className="lb">支线</span>
+                  {b.title}
+                  {b.mergedAt && <span className="lb"> · 已并入</span>}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    }
+    case "phase":
+      return (
+        <div className="phase-sw" data-mid={it.mid || undefined}>
+          <span>
+            进入 <b>{PHASE_NAMES[it.phase] ?? it.phase}</b>
+            {it.reason && ` · ${it.reason}`}
+          </span>
+        </div>
+      );
+    case "quote":
+      return (
+        <section className="merged" data-mid={it.mid} aria-label="并入主线的支线结论">
+          <div className="who">
+            <span>支线结论 · 已并入主线</span>
+            {extras.openBranch && (
+              <button
+                type="button"
+                className="btn txt sm"
+                onClick={() => extras.openBranch?.(it.branchId)}
+              >
+                打开支线
+              </button>
+            )}
+          </div>
+          {it.quote && <Quote text={it.quote} max={160} />}
+          <Folded text={it.text} />
+        </section>
+      );
+    case "tool":
+      return <ToolLine it={it} />;
+    case "widget":
+      return widget ? (
+        <div data-mid={it.mid || undefined}>
+          <Widget w={widget} act={act} />
+        </div>
+      ) : null;
+  }
+}
+
+/** 气泡里的文本附件：只显示名字（内容已经交给夕星了） */
+function FileChips({ files }: { files: FileRef[] }) {
+  if (!files.length) return null;
+  return (
+    <div className="bub-files">
+      {files.map((f) => (
+        <span className="fchip" key={f.path} title={f.name}>
+          <FileIcon />
+          <span className="nm">{f.name}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+export const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
+
+/** 截短一段带公式的文字：不留半截 $…$ */
+export function clipTex(s: string, n: number) {
+  if (s.length <= n) return s;
+  let cut = s.slice(0, n);
+  if ((cut.match(/(?<!\\)\$/g) ?? []).length % 2 === 1) cut = cut.slice(0, cut.lastIndexOf("$"));
+  return `${cut.trimEnd()}…`;
+}
+
+/** 选中的那段（支线的引用）：公式照样渲染 */
+export function Quote({ text, max }: { text: string; max: number }) {
+  return (
+    <blockquote className="quote">
+      <InlineRich text={clipTex(text, max)} />
+    </blockquote>
+  );
+}
+
+/** 工具调用：默认收起成一行，点开看参数和结果（流式时还没有参数，只显示一行） */
+function ToolLine({ it }: { it: Extract<Item, { k: "tool" }> }) {
+  const state = it.status === "running" ? " …" : it.status === "error" ? " · 出错了" : "";
+  if (it.input === undefined && it.output === undefined)
+    return (
+      <div
+        className="tool"
+        data-mid={it.mid || undefined}
+        role={it.status === "running" ? "status" : undefined}
+      >
+        {it.summary}
+        {state}
+      </div>
+    );
+  const args = it.input && typeof it.input === "object" ? JSON.stringify(it.input, null, 1) : "";
+  return (
+    <details className="tool" data-mid={it.mid || undefined}>
+      <summary>
+        {it.summary}
+        {state}
+      </summary>
+      <pre>
+        {`${it.name}(${clip(args.replace(/\n\s*/g, " "), 400)})`}
+        {it.output !== undefined && `\n→ ${clip(it.output, 800)}`}
+      </pre>
+    </details>
+  );
+}
+
+/** 输入框：回车发送，Shift + 回车换行；输入法选词时的回车不算 */
+/** 待发的附件：图片带预览地址，文本文件只有名字 */
+export interface Attachment {
+  id: string;
+  file: File;
+  kind: "image" | "text";
+  /** 图片的预览地址（object URL）；文本文件是空字符串 */
+  url: string;
+}
+
+export interface Attachments {
+  items: Attachment[];
+  add: (files: File[]) => void;
+  remove: (id: string) => void;
+  /** 正在上传 */
+  uploading: boolean;
+}
+
+export function Composer({
+  conv,
+  draft,
+  setDraft,
+  onSend,
+  placeholder,
+  label,
+  autoFocus,
+  note,
+  attach,
+  onEscape,
+  onBlur,
+}: {
+  conv: Conversation;
+  draft: string;
+  setDraft: (s: string) => void;
+  onSend: () => void;
+  placeholder?: string;
+  label: string;
+  autoFocus?: boolean;
+  note?: React.ReactNode;
+  /** 输入框里按 Esc（会话里的「补充一句」用来收起） */
+  onEscape?: () => void;
+  /** 输入框失焦（同上：没写东西就收起） */
+  onBlur?: (e: React.FocusEvent) => void;
+  /** 可以带附件（主线：卷子照片进入讲题，或者 txt / md / csv） */
+  attach?: Attachments;
+}) {
+  const pick = useRef<HTMLInputElement>(null);
+  const canSend = !!draft.trim() || !!attach?.items.length;
+  // 粘贴 / 拖进来 / 选文件框：图片和 txt / md / csv 收下，别的说一声
+  const take = (list: DataTransfer | FileList | null) => {
+    if (!attach) return false;
+    const { ok, skipped } = attachmentsFrom(list);
+    if (skipped.length)
+      toast(
+        `${skipped.length === 1 ? `「${skipped[0]}」` : `${skipped.length} 个文件`}没加上：附件只支持图片和 txt / md / csv`,
+      );
+    if (ok.length) attach.add(ok);
+    return ok.length > 0 || skipped.length > 0;
+  };
+  return (
+    <>
+      {attach && attach.items.length > 0 && (
+        <div className="tray">
+          {attach.items.map((it) =>
+            it.kind === "image" ? (
+              <span className="tray-img" key={it.id}>
+                <img src={it.url} alt="" />
+                <button
+                  type="button"
+                  className="x"
+                  aria-label={`去掉图片 ${it.file.name}`}
+                  onClick={() => attach.remove(it.id)}
+                >
+                  ×
+                </button>
+              </span>
+            ) : (
+              <span className="fchip" key={it.id}>
+                <FileIcon />
+                <span className="nm">{it.file.name}</span>
+                <button
+                  type="button"
+                  className="x"
+                  aria-label={`去掉附件 ${it.file.name}`}
+                  onClick={() => attach.remove(it.id)}
+                >
+                  ×
+                </button>
+              </span>
+            ),
+          )}
+        </div>
+      )}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: 拖附件进来；输入框和按钮各自可以用键盘 */}
+      <div
+        className="box"
+        onDragOver={attach ? (e) => e.preventDefault() : undefined}
+        onDrop={
+          attach
+            ? (e) => {
+                if (take(e.dataTransfer)) e.preventDefault();
+              }
+            : undefined
+        }
+      >
+        {attach && (
+          <>
+            <button
+              className="icon-btn add-btn"
+              type="button"
+              aria-label="添加附件"
+              title="添加附件：图片（卷子照片、截图）或 txt / md / csv"
+              onClick={() => pick.current?.click()}
+            >
+              <PlusIcon />
+            </button>
+            <input
+              ref={pick}
+              type="file"
+              accept={ATTACH_ACCEPT}
+              multiple
+              hidden
+              onChange={(e) => {
+                take(e.currentTarget.files);
+                e.currentTarget.value = "";
+              }}
+            />
+          </>
+        )}
+        <textarea
+          rows={1}
+          placeholder={placeholder ?? ""}
+          aria-label={label}
+          value={draft}
+          // biome-ignore lint/a11y/noAutofocus: 点了「追问」就是要打字
+          autoFocus={autoFocus}
+          onChange={(e) => setDraft(e.target.value)}
+          onPaste={
+            attach
+              ? (e) => {
+                  // 粘贴的是文件才接管；粘贴文字照常
+                  if (e.clipboardData.files.length && take(e.clipboardData)) e.preventDefault();
+                }
+              : undefined
+          }
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              onSend();
+            }
+            if (e.key === "Escape" && onEscape) {
+              e.preventDefault();
+              onEscape();
+            }
+          }}
+          onBlur={onBlur}
+        />
+        {conv.busy ? (
+          <button className="ret" type="button" onClick={conv.stop} aria-label="停止" title="停止">
+            <StopIcon />
+          </button>
+        ) : (
+          <button
+            className={`ret${canSend ? " on" : ""}`}
+            type="button"
+            onClick={onSend}
+            disabled={!canSend}
+            aria-busy={attach?.uploading || undefined}
+            aria-label={attach?.uploading ? "上传中" : "发送（回车）"}
+            title={attach?.uploading ? "上传中" : "发送（回车）"}
+          >
+            <ReturnIcon />
+          </button>
+        )}
+      </div>
+      {note && <div className="note">{note}</div>}
+    </>
+  );
+}
+
+/**
+ * 并入主线的支线结论：支线回复常常很长，主线里默认只露前几行，点「展开」看全文。
+ * 本来就短的不折叠，也不出按钮。
+ */
+function Folded({ text }: { text: string }) {
+  const body = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  // 文字变了（流式回复写完、换了结论）重新量一次
+  useLayoutEffect(() => {
+    void text;
+    const el = body.current;
+    if (el) setLong(el.scrollHeight > el.clientHeight + 4);
+  }, [text]);
+  return (
+    <>
+      <div ref={body} className={`fold${open ? " open" : ""}${long ? " long" : ""}`}>
+        <RichText text={text} />
+      </div>
+      {(long || open) && (
+        <button
+          type="button"
+          className="btn txt sm fold-btn"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          {open ? "收起" : "展开全文"}
+        </button>
+      )}
+    </>
+  );
+}

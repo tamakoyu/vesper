@@ -1,31 +1,67 @@
+/**
+ * 学习会话页（plan.md 5、6.2）：阶段条、消息流、右栏（计划图 / 支线追问）。
+ * 样子照 docs/m3-sample.html，交互照 docs/motion.md。数据和动作在 conversation.ts，消息流在 timeline.tsx，
+ * 划词追问在 branches.tsx。
+ */
 import { Link, useNavigate } from "@tanstack/react-router";
-import type { ChatEvent } from "@vesper/models";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { socket } from "../api.ts";
-import { MathText } from "../math.tsx";
-import { queryClient, useMessages, useModels, useSessions } from "../queries.ts";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useConversation } from "../conversation.ts";
+import { NoteIcon, PanelIcon, SayIcon, StarIcon, StopIcon } from "../icons.tsx";
+import { type FileRef, type ImageRef, uploadImage, uploadTextFile } from "../images.ts";
+import { prefersReduced, Tabs, toast } from "../motion.tsx";
+import { useStoredFlag } from "../prefs.ts";
+import { useModels, useSessions } from "../queries.ts";
+import { lastContentAt, PHASE_NAMES, phaseTrack, visitedPhases } from "../session-model.ts";
+import { AskPopup, BranchPane, type BranchTarget } from "./branches.tsx";
+import { PlanGraph } from "./plan-graph.tsx";
+import {
+  type Attachment,
+  type Attachments,
+  Composer,
+  Thread,
+  useStickToBottom,
+} from "./timeline.tsx";
 
-interface Live {
-  requestId: string;
-  /** 新会话在服务端建好之前是 undefined */
-  sessionId: string | undefined;
-  user: string;
-  reply: string;
-  error?: string;
-}
+type SideTab = "plan" | "branch";
+
+/** 等学生作答的控件 */
+const ASK_KINDS = new Set(["choice", "multi", "blank", "essay", "confirm", "scope"]);
 
 export function SessionPage({ id }: { id?: string | undefined }) {
   const navigate = useNavigate();
-  const { data: history = [], isLoading } = useMessages(id);
   const { data: sessions = [] } = useSessions();
   const { data: models } = useModels();
-  const [live, setLive] = useState<Live | undefined>();
   const [draft, setDraft] = useState("");
-  const scroller = useRef<HTMLDivElement>(null);
-  const liveRef = useRef(live);
-  liveRef.current = live;
+  const [items, setItems] = useState<Attachment[]>([]);
+  const [sayOpen, setSayOpen] = useState(false);
+  const dockRef = useRef<HTMLDivElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const [sideOpen, setSideOpen] = useState(false);
+  // 宽窗口时右栏可以收起，记住上次的状态；窄窗口时右栏是抽屉，用 sideOpen
+  const [sideOff, setSideOff] = useStoredFlag("vesper-side-off");
+  const [sideTab, setSideTab] = useState<SideTab>("plan");
+  const [branch, setBranch] = useState<BranchTarget>({ kind: "list" });
+  const sideBtn = useRef<HTMLButtonElement>(null);
+  const sideFirst = useRef<HTMLDivElement>(null);
+  const stickRef = useRef<() => void>(() => {});
 
-  const title = sessions.find((s) => s.id === id)?.title ?? (id ? "" : "新会话");
+  const conv = useConversation(id, {
+    onCreated: (sid) => navigate({ to: "/session/{-$id}", params: { id: sid }, replace: true }),
+    onActivity: () => stickRef.current(),
+  });
+  const scroll = useStickToBottom(conv);
+  stickRef.current = () => {
+    scroll.stick.current = true;
+  };
+  const { view, live, readOnly, phase, plan } = conv;
+  // 有题在等作答：问题在题目卡片里问，不出「补充一句」
+  const waiting = [...conv.widgets.values()].some(
+    (w) => w.status === "open" && ASK_KINDS.has(w.kind),
+  );
+  const branches = view?.branches ?? [];
+  const visited = useMemo(() => visitedPhases(conv.items), [conv.items]);
+
+  const title = view?.title ?? sessions.find((s) => s.id === id)?.title ?? (id ? "" : "新会话");
   const main = models?.slots.main;
   const mainName = main
     ? (models?.providers
@@ -33,163 +69,390 @@ export function SessionPage({ id }: { id?: string | undefined }) {
         ?.models.find((m) => m.id === main.model)?.name ?? main.model)
     : undefined;
 
-  // 切换会话时清掉还在显示的流式回复（不影响服务端，它会自己写完）
+  // 换了会话：右栏回到计划图，回到底部
   useEffect(() => {
-    setLive((l) => (l && l.sessionId === id ? l : undefined));
+    void id;
+    setSideOpen(false);
+    setSideTab("plan");
+    setBranch({ kind: "list" });
+    setSayOpen(false);
+    scroll.stick.current = true;
+  }, [id, scroll.stick]);
+
+  // 换了会话：清掉输入框和待发附件，不把上一个会话没发的话带过去。
+  // 新会话刚建好（id 从空变成新 id）是同一个会话，不清，正在打的字留着。
+  const prevId = useRef(id);
+  useEffect(() => {
+    const was = prevId.current;
+    prevId.current = id;
+    if (was === id || (was === undefined && id !== undefined)) return;
+    setDraft("");
+    setItems((cur) => {
+      for (const x of cur) if (x.url) URL.revokeObjectURL(x.url);
+      return [];
+    });
   }, [id]);
 
-  useEffect(() => {
-    // 回复写完：重新拉一次这个会话的消息，拉到之后再收起流式显示，避免闪一下
-    async function finish() {
-      const cur = liveRef.current;
-      const sid = cur?.sessionId;
-      if (sid) await queryClient.invalidateQueries({ queryKey: ["messages", sid] });
-      if (liveRef.current === cur) setLive(undefined);
-    }
-    return socket.on((m) => {
-      const cur = liveRef.current;
-      if (!cur || !("requestId" in m) || m.requestId !== cur.requestId) return;
-      if (m.type === "chat.session") {
-        const next = { ...cur, sessionId: m.sessionId };
-        liveRef.current = next;
-        setLive(next);
-        navigate({ to: "/session/{-$id}", params: { id: m.sessionId }, replace: true });
+  async function send() {
+    if (uploading || conv.isBusy()) return;
+    if (!draft.trim() && !items.length) return;
+    let images: ImageRef[] = [];
+    let files: FileRef[] = [];
+    if (items.length) {
+      setUploading(true);
+      try {
+        [images, files] = await Promise.all([
+          Promise.all(items.filter((x) => x.kind === "image").map((x) => uploadImage(x.file))),
+          Promise.all(items.filter((x) => x.kind === "text").map((x) => uploadTextFile(x.file))),
+        ]);
+      } catch (e) {
+        toast(`附件没传上去：${(e as Error).message}`);
         return;
+      } finally {
+        setUploading(false);
       }
-      if (m.type !== "chat.event") return;
-      const ev: ChatEvent = m.event;
-      if (ev.type === "text") setLive((l) => (l ? { ...l, reply: l.reply + ev.delta } : l));
-      else if (ev.type === "error") setLive((l) => (l ? { ...l, error: ev.message } : l));
-      else if (ev.type === "done") finish();
-    });
-  }, [navigate]);
+    }
+    if (conv.send(draft, undefined, images, files)) {
+      setDraft("");
+      setSayOpen(false);
+      for (const x of items) if (x.url) URL.revokeObjectURL(x.url);
+      setItems([]);
+    }
+  }
+  const attach: Attachments = {
+    items,
+    uploading,
+    add: (picked) =>
+      setItems((cur) => {
+        const imgs = cur.filter((x) => x.kind === "image").length;
+        const texts = cur.length - imgs;
+        const next = [...cur];
+        let i = imgs;
+        let t = texts;
+        for (const file of picked) {
+          const image = file.type.startsWith("image/");
+          // 一次最多 12 张图、6 个文本文件（服务端也这么限）
+          if (image ? i >= 12 : t >= 6) continue;
+          if (image) i++;
+          else t++;
+          next.push({
+            id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+            file,
+            kind: image ? "image" : "text",
+            url: image ? URL.createObjectURL(file) : "",
+          });
+        }
+        return next;
+      }),
+    remove: (rid) =>
+      setItems((cur) => {
+        const it = cur.find((x) => x.id === rid);
+        if (it?.url) URL.revokeObjectURL(it.url);
+        return cur.filter((x) => x.id !== rid);
+      }),
+  };
 
-  // 有新消息或流式内容变长时滚到底；依赖项就是触发条件，函数体里不用它们
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 依赖项是滚动的触发条件
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [history.length, live?.reply, live?.error]);
-
-  function send() {
-    const text = draft.trim();
-    if (!text || (live && !live.error)) return;
-    const requestId = `${id ?? "new"}:${Date.now()}`;
-    setLive({ requestId, sessionId: id, user: text, reply: "" });
-    setDraft("");
-    socket.send({ type: "chat.send", requestId, ...(id ? { sessionId: id } : {}), text });
+  const narrow = () => matchMedia("(max-width: 1180px)").matches;
+  // 右栏：窄窗口是抽屉，宽窗口可以收起。打开时（抽屉）焦点移进去，关上时回到打开它的按钮
+  function openSide(tab?: SideTab) {
+    if (tab) setSideTab(tab);
+    setSideOff(false);
+    setSideOpen(true);
+    if (narrow())
+      requestAnimationFrame(() =>
+        sideFirst.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus(),
+      );
+  }
+  function closeSide() {
+    const inside = document.activeElement?.closest("#rside");
+    if (narrow()) setSideOpen(false);
+    else setSideOff(true);
+    if (inside) requestAnimationFrame(() => sideBtn.current?.focus());
   }
 
-  function stop() {
-    if (live) socket.send({ type: "chat.stop", requestId: live.requestId });
+  function openBranch(target: BranchTarget) {
+    setBranch(target);
+    openSide("branch");
   }
 
-  const busy = !!live && !live.error;
+  function jumpTo(messageId: string) {
+    const el = scroll.ref.current?.querySelector<HTMLElement>(
+      `[data-mid="${CSS.escape(messageId)}"]`,
+    );
+    if (!el) return;
+    scroll.stick.current = false;
+    el.scrollIntoView({ behavior: prefersReduced() ? "auto" : "smooth", block: "start" });
+    if (sideOpen) closeSide();
+  }
+
+  const branchesFrom = useMemo(() => {
+    const by = new Map<string, typeof branches>();
+    for (const b of branches)
+      if (b.fromMessageId) by.set(b.fromMessageId, [...(by.get(b.fromMessageId) ?? []), b]);
+    return (mid: string) => by.get(mid) ?? [];
+  }, [branches]);
+
+  // 结算：没结过 →「结算」；结过、之后又有新内容 →「再结算」；结过、没新内容 →「已结算」
+  const settled = view?.settled ?? null;
+  const fresh = !settled || lastContentAt(view) > settled.coversUpTo;
+  const pendingSettle = !!view?.widgets.some((w) => w.kind === "settle" && w.status === "open");
+  const canSettle = !!id && !!view && !readOnly && !view.parentId && view.messages.length > 0;
+
   const empty = !id && !live;
+  const notFound = !!id && !!conv.loadError;
+  const showPhases = !!id || !!live;
+  const track = useMemo(() => phaseTrack(conv.items, phase), [conv.items, phase]);
+  const curStep = phase && track ? track.steps.indexOf(phase) : -1;
 
   return (
-    <div className="conv">
-      <header className="chead">
-        <h1>{title}</h1>
-        <div className="meta">
-          {mainName ? (
-            <>主模型 · {mainName}</>
-          ) : (
-            <>
-              还没选主模型 ·{" "}
-              <Link to="/settings" className="link">
-                去设置
-              </Link>
-            </>
+    <div className={`sess${id ? "" : " no-side"}${sideOff ? " side-off" : ""}`}>
+      <div className="conv">
+        <header className="chead">
+          <div className="r1">
+            <h1>{notFound ? "会话不存在" : title}</h1>
+            <span className="sp" />
+            {/* 顶栏工具：同一种安静的按钮（图标 + 字）；切换右栏是看的东西，用竖线和动作隔开 */}
+            <div className="head-acts">
+              {!!id && !!view && !view.parentId && view.messages.length > 0 && (
+                <button
+                  className="hbtn"
+                  type="button"
+                  title="按笔记库里的规范起草笔记，看过再写进去"
+                  aria-disabled={conv.busy || undefined}
+                  onClick={() => {
+                    if (!conv.busy) conv.command("note");
+                  }}
+                >
+                  <NoteIcon />
+                  整理到笔记
+                </button>
+              )}
+              {canSettle &&
+                (fresh ? (
+                  <button
+                    className="hbtn"
+                    type="button"
+                    aria-disabled={conv.busy || pendingSettle || undefined}
+                    title={
+                      pendingSettle
+                        ? "下面有一张结算表还没确认"
+                        : settled
+                          ? "结算之后又有新内容，再结算一次"
+                          : "按考点总结这次学得怎样，确认后计入拾星"
+                    }
+                    onClick={() => {
+                      if (!conv.busy && !pendingSettle) conv.command("settle");
+                    }}
+                  >
+                    <StarIcon />
+                    {settled ? "再结算" : "结算"}
+                  </button>
+                ) : (
+                  <span className="hbtn done" title="这次会话已经结算过了">
+                    <StarIcon filled />
+                    已结算
+                  </span>
+                ))}
+              {id && (
+                <>
+                  <span className="head-sep side-toggle" aria-hidden="true" />
+                  <button
+                    className="hbtn side-toggle"
+                    type="button"
+                    aria-expanded={sideOpen}
+                    aria-controls="rside"
+                    ref={sideBtn}
+                    title="展开右栏"
+                    onClick={() => openSide()}
+                  >
+                    <PanelIcon side="right" />
+                    {branches.length ? "计划图 · 支线" : "计划图"}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+          <div className="meta">
+            {[view?.subject, readOnly ? "LearnHarness 存档 · 只读" : null]
+              .filter(Boolean)
+              .join(" · ")}
+            {(view?.subject || readOnly) && " · "}
+            {mainName ? (
+              <>主模型 {mainName}</>
+            ) : (
+              <>
+                还没选主模型 ·{" "}
+                <Link to="/settings" className="link">
+                  去设置
+                </Link>
+              </>
+            )}
+          </div>
+          {showPhases && !readOnly && track && (
+            <ol className="phases" aria-label="会话阶段">
+              {track.steps.map((p, i) => {
+                const cur = p === phase;
+                const done = !cur && (visited.has(p) || (curStep >= 0 && i < curStep));
+                return (
+                  <li
+                    key={p}
+                    className={cur ? "cur" : done ? "done" : undefined}
+                    aria-current={cur ? "step" : undefined}
+                  >
+                    {PHASE_NAMES[p]}
+                  </li>
+                );
+              })}
+              {track.alt && (
+                <li
+                  className={`alt${phase === "review" ? " cur" : " done"}`}
+                  aria-current={phase === "review" ? "step" : undefined}
+                >
+                  讲题{phase === "review" ? " · 进行中" : ""}
+                </li>
+              )}
+            </ol>
           )}
-        </div>
-      </header>
+        </header>
 
-      <div className="msgs" ref={scroller}>
-        <div className="msgs-in">
-          {empty && (
-            <div className="conv-empty">
-              <h2>开始一个学习会话</h2>
-              <p>
-                直接问问题就行。会话里的测底、讲解、出题、结算这些在 M3
-                加进来，现在先确认模型能正常回复。
-              </p>
+        <div className="msgs" ref={scroll.ref} onScroll={scroll.onScroll}>
+          <div className="msgs-in">
+            {empty && (
+              <div className="conv-empty">
+                <h2>开始一个学习会话</h2>
+                <p>
+                  说说想学什么，比如「二重积分的极坐标换元」。夕星会先摸一下底，再排计划、讲解、出题，做的题自动记进拾星和错题本。
+                </p>
+              </div>
+            )}
+            {notFound && <p className="err">{conv.loadError?.message}</p>}
+            {conv.isLoading && id && !live && <div className="faint">加载中…</div>}
+            <Thread
+              conv={conv}
+              extras={{ branchesFrom, openBranch: (bid) => openBranch({ kind: "open", id: bid }) }}
+            />
+          </div>
+        </div>
+
+        {readOnly ? (
+          <div className="composer ro">
+            <div className="note">这是从 LearnHarness 导入的存档，只能看，不能接着聊。</div>
+          </div>
+        ) : !id ? (
+          <div className="composer">
+            <Composer
+              conv={conv}
+              draft={draft}
+              setDraft={setDraft}
+              onSend={send}
+              label="消息"
+              attach={attach}
+            />
+          </div>
+        ) : (
+          // 会话里没有常驻输入框：作答、提问都在题目卡片里。没有题在等作答时，底部正中浮一个「补充一句」，
+          // 点开就地变成输入框；生成中换成「停止」
+          <div className={`dock${sayOpen ? " open" : ""}`} ref={dockRef}>
+            {sayOpen ? (
+              <div className="composer">
+                <Composer
+                  conv={conv}
+                  draft={draft}
+                  setDraft={setDraft}
+                  onSend={send}
+                  label="补充一句"
+                  attach={attach}
+                  autoFocus
+                  onEscape={() => setSayOpen(false)}
+                  onBlur={(e) => {
+                    const to = e.relatedTarget as Node | null;
+                    if (to && dockRef.current?.contains(to)) return;
+                    if (!draft.trim() && !items.length) setSayOpen(false);
+                  }}
+                />
+              </div>
+            ) : conv.busy ? (
+              <button className="say" type="button" onClick={conv.stop}>
+                <StopIcon />
+                停止
+              </button>
+            ) : (
+              !waiting && (
+                <button className="say" type="button" onClick={() => setSayOpen(true)}>
+                  <SayIcon />
+                  补充一句
+                </button>
+              )
+            )}
+          </div>
+        )}
+      </div>
+
+      {id && (
+        <aside
+          id="rside"
+          className={`rside${sideOpen ? " open" : ""}`}
+          aria-label="右栏"
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && sideOpen) closeSide();
+          }}
+        >
+          <div ref={sideFirst}>
+            <Tabs<SideTab>
+              label="右栏"
+              value={sideTab}
+              onChange={setSideTab}
+              tabs={[
+                { id: "plan", label: "计划图", controls: "pane-plan" },
+                {
+                  id: "branch",
+                  label: (
+                    <>
+                      支线追问
+                      {branches.length > 0 && <span className="n count">{branches.length}</span>}
+                    </>
+                  ),
+                  controls: "pane-branch",
+                },
+              ]}
+              end={
+                <button
+                  className="icon-btn"
+                  type="button"
+                  aria-label="收起右栏"
+                  title="收起右栏"
+                  onClick={closeSide}
+                >
+                  <PanelIcon side="right" />
+                </button>
+              }
+            />
+          </div>
+          {sideTab === "plan" ? (
+            <div className="body" id="pane-plan" role="tabpanel">
+              {plan?.nodes.length ? (
+                <PlanGraph plan={plan} onPick={jumpTo} />
+              ) : (
+                <p className="side-empty">
+                  还没有计划图。摸完底之后，夕星会按你的情况排一张，学到哪里在这里看，点节点跳到讲它的地方。
+                </p>
+              )}
+            </div>
+          ) : (
+            <div className="body branch-body" id="pane-branch" role="tabpanel">
+              <BranchPane parentId={id} branches={branches} target={branch} setTarget={setBranch} />
             </div>
           )}
-          {isLoading && id && <div className="faint">加载中…</div>}
-          {history.map((m) =>
-            m.role === "user" ? (
-              <div key={m.id} className="m me">
-                <div>{m.text}</div>
-              </div>
-            ) : (
-              <div key={m.id} className="m ai">
-                <div className="who">夕星{m.model ? ` · ${m.model.split("/")[1]}` : ""}</div>
-                <MathText text={m.text} />
-              </div>
-            ),
-          )}
-          {live && (
-            <>
-              <div className="m me">
-                <div>{live.user}</div>
-              </div>
-              <div className="m ai">
-                <div className="who">夕星</div>
-                {live.reply && <MathText text={live.reply} />}
-                {!live.reply && !live.error && (
-                  <span className="caret" role="status" aria-label="正在回复" />
-                )}
-                {live.reply && !live.error && <span className="caret" aria-hidden="true" />}
-                {live.error && (
-                  <p className="err">
-                    {live.error}
-                    {/主模型|Key|登录|auth|401|unauthor/i.test(live.error) && (
-                      <>
-                        {" "}
-                        <Link to="/settings" className="link">
-                          打开设置
-                        </Link>
-                      </>
-                    )}
-                  </p>
-                )}
-              </div>
-            </>
-          )}
-        </div>
-      </div>
+        </aside>
+      )}
 
-      <div className="composer">
-        <div className="box">
-          <textarea
-            rows={1}
-            placeholder="问点什么"
-            aria-label="消息"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              // 中文输入法选词时按回车不发送
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                send();
-              }
-            }}
-          />
-          {busy ? (
-            <button className="btn sec sm" type="button" onClick={stop}>
-              停止
-            </button>
-          ) : (
-            <button className="btn sec sm" type="button" onClick={send} disabled={!draft.trim()}>
-              发送
-            </button>
-          )}
-        </div>
-        <div className="note">
-          <span>回车发送，Shift + 回车换行</span>
-        </div>
-      </div>
+      <AskPopup
+        scope={scroll.ref}
+        enabled={!!id && !readOnly && !view?.parentId}
+        onAsk={(quote, fromMessageId) =>
+          openBranch({ kind: "draft", key: `d${Date.now()}`, quote, fromMessageId })
+        }
+      />
     </div>
   );
 }

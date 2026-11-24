@@ -5,5 +5,5 @@
     "types": ["node"],
     "lib": ["ES2023", "DOM"]
   },
-  "include": ["src"]
+  "include": ["src", "scripts/m3-pilot.ts", "scripts/relabel.ts", "scripts/m3-trial.ts"]
 }

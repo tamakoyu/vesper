@@ -47,7 +47,14 @@ const qualityOf = (r: Row) => {
   return RESULT_Q[r.result as AnswerResult];
 };
 
-export function loadScoreInputs(sqlite: DatabaseSync): ScoreInputs {
+/**
+ * 计分用的归类：默认用重标结果（question_labels 里不需复核的小问，按题合并主考点和方法），
+ * 没有重标结果的题沿用旧的逐题归类。legacy 只用旧归类（M2 回放、与原插件对照时用）。
+ */
+export function loadScoreInputs(
+  sqlite: DatabaseSync,
+  opts: { legacy?: boolean } = {},
+): ScoreInputs {
   // 题库题（会话里出的题不算题库，走 loose）
   const bankRows = all(
     sqlite,
@@ -102,6 +109,7 @@ export function loadScoreInputs(sqlite: DatabaseSync): ScoreInputs {
   }
   for (const r of all(sqlite, "SELECT id FROM questions WHERE points_empty = 1"))
     classOf(String(r.id)).empty = true;
+  if (!opts.legacy) applyQuestionLabels(sqlite, pointMap);
 
   const difficulty: Record<string, number> = {};
   for (const r of all(sqlite, "SELECT question_id, level FROM question_difficulty"))
@@ -255,4 +263,35 @@ export function loadScoreInputs(sqlite: DatabaseSync): ScoreInputs {
       ...(vocabTarget != null ? { vocabTarget } : {}),
     },
   };
+}
+
+/** 把重标结果合进逐题归类：每题取不需复核的小问，主考点、方法各自合并去重，方法里去掉已是主考点的。 */
+export function applyQuestionLabels(
+  sqlite: DatabaseSync,
+  pointMap: Record<string, PointClassification>,
+) {
+  const has = sqlite
+    .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='question_labels'")
+    .get();
+  if (!has) return pointMap;
+  const merged = new Map<string, { tested: string[]; methods: string[] }>();
+  for (const r of all(
+    sqlite,
+    "SELECT question_id, tested, methods FROM question_labels WHERE status != '需复核' ORDER BY question_id, ord",
+  )) {
+    const qid = String(r.question_id);
+    const m = merged.get(qid) ?? { tested: [], methods: [] };
+    m.tested.push(...json<string[]>(r.tested, []));
+    m.methods.push(...json<string[]>(r.methods, []));
+    merged.set(qid, m);
+  }
+  for (const [qid, m] of merged) {
+    const tested = [...new Set(m.tested)];
+    pointMap[qid] = {
+      tested,
+      methods: [...new Set(m.methods)].filter((id) => !tested.includes(id)),
+      empty: !tested.length,
+    };
+  }
+  return pointMap;
 }

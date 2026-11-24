@@ -67,3 +67,13 @@ describe("知识点查找", () => {
     ]);
   });
 });
+
+describe("guessPoints：没给 id 时按文字猜知识点", () => {
+  it("考点描述里出现的知识点名字", async () => {
+    const { guessPoints, pointsFor } = await import("./points.ts");
+    const got = guessPoints("数学", "极坐标下的二重积分计算，缺面积元 r").map((p) => p.name);
+    expect(got).toContain("极坐标下的二重积分");
+    expect(pointsFor(["不存在#x"], "数学", "极坐标下的二重积分").length).toBeGreaterThan(0);
+    expect(guessPoints("数学", "随便说点什么")).toEqual([]);
+  });
+});

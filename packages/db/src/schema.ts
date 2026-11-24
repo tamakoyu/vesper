@@ -153,6 +153,36 @@ export const questionPoints = sqliteTable(
   ],
 );
 
+/**
+ * 按小问的重标结果（M3 整库重标，规范见 subject-packs/LABELING.md）。
+ * 教学检索优先读这里；计分也读这里（需复核的小问不算，没有重标结果的题沿用 question_points）。
+ * status：草稿（模型标注）/ 已复核（人看过，重标不覆盖）/ 需复核（两遍不一致、低把握或要看图）。
+ */
+export const questionLabels = sqliteTable(
+  "question_labels",
+  {
+    questionId: text("question_id")
+      .notNull()
+      .references(() => questions.id, { onDelete: "cascade" }),
+    part: text("part").notNull(),
+    ord: integer("ord").notNull().default(0),
+    tested: json<string[]>("tested").notNull(),
+    methods: json<string[]>("methods").notNull(),
+    pattern: text("pattern"),
+    patternId: text("pattern_id"),
+    evidence: text("evidence"),
+    status: text("status", { enum: ["草稿", "已复核", "需复核"] }).notNull(),
+    reason: text("reason"),
+    version: integer("version").notNull(),
+    model: text("model"),
+    at: ms("at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.questionId, t.part] }),
+    index("question_labels_pattern").on(t.patternId),
+  ],
+);
+
 /** 题目上的其他标签：解题方法（原 scoreMap.points[].methods）、母题题型（M5）。 */
 export const questionTags = sqliteTable(
   "question_tags",
@@ -160,7 +190,7 @@ export const questionTags = sqliteTable(
     questionId: text("question_id")
       .notNull()
       .references(() => questions.id, { onDelete: "cascade" }),
-    kind: text("kind", { enum: ["method", "pattern"] }).notNull(),
+    kind: text("kind", { enum: ["method", "pattern", "routes"] }).notNull(), // routes：题库外的题由模型解题后记下的解法路线（JSON）
     value: text("value").notNull(),
   },
   (t) => [
@@ -368,9 +398,17 @@ export const sessions = sqliteTable(
 export type MessagePart =
   | { type: "text"; text: string }
   | { type: "image"; path: string; mime: string }
+  /** 文本附件（txt / md / csv）：交给模型时把内容放进消息 */
+  | { type: "file"; path: string; mime: string; name: string }
   | { type: "tool_call"; id: string; name: string; input: unknown }
-  | { type: "tool_result"; id: string; output: unknown; isError?: boolean }
+  | { type: "tool_result"; id: string; name?: string; output: unknown; isError?: boolean }
+  /** 学习者在控件里的作答 / 纠正，作为一条用户消息交给模型（界面上显示在控件里，不显示成气泡） */
+  | { type: "answer"; widgetId: string; text: string }
   | { type: "widget"; widgetId: string }
+  /** 支线追问的结论并入主线：选中的那段 + 支线最后的结论，作为一条用户消息插回主线（不触发回复） */
+  | { type: "quote"; branchId: string; quote: string; text: string }
+  /** 学生点了界面上的按钮（比如「结算」）：交给模型的一句话，界面上不显示成气泡 */
+  | { type: "command"; name: string; text: string }
   | { type: "reasoning"; text: string }
   /** 模型返回的原始消息（含思考签名等），下一轮原样交回同一个提供商；界面不显示 */
   | { type: "provider_message"; message: unknown };
@@ -404,7 +442,19 @@ export const widgets = sqliteTable(
       .references(() => sessions.id, { onDelete: "cascade" }),
     messageId: text("message_id").notNull(),
     kind: text("kind", {
-      enum: ["choice", "multi", "blank", "essay", "code", "confirm", "plan", "grading"],
+      enum: [
+        "choice",
+        "multi",
+        "blank",
+        "essay",
+        "code",
+        "confirm",
+        "plan",
+        "grading",
+        "settle",
+        "note",
+        "scope",
+      ],
     }).notNull(),
     questionId: text("question_id").references(() => questions.id),
     payload: json<unknown>("payload").notNull(), // 渲染需要的东西

@@ -1,0 +1,588 @@
+/**
+ * 题目控件：建控件、记作答、纠正判分。
+ *
+ * 作答自动记录（plan.md 5.2）：学生在控件里作答，这里直接写作答事件、进错题本，不靠模型记得去调工具。
+ * 选择题服务端直接判；填空和解答等模型用 grade_answer 判（填空和标准答案一字不差的直接判对）。
+ */
+import { type AnswerResult, newId } from "@vesper/core";
+import {
+  AnswersRepo,
+  answerEvents,
+  type Database,
+  ink,
+  MistakesRepo,
+  mistakes,
+  questionDifficulty,
+  questions,
+  widgets,
+} from "@vesper/db";
+import { eq } from "drizzle-orm";
+import type { WidgetKind, WidgetPayload, WidgetState, WidgetView } from "./types.ts";
+
+type WidgetRow = typeof widgets.$inferSelect;
+
+export const toView = (r: WidgetRow): WidgetView => {
+  const legacy = fromLearnHarness(r);
+  return {
+    id: r.id,
+    kind: legacy?.kind ?? (r.kind as WidgetKind),
+    messageId: r.messageId,
+    questionId: r.questionId,
+    payload: legacy?.payload ?? (r.payload as WidgetPayload),
+    state: legacy ? legacy.state : ((r.state as WidgetState | null) ?? null),
+    status: legacy?.status ?? r.status,
+    eventId: r.eventId,
+  };
+};
+
+type LhOption = { index?: number; label?: string; value?: string };
+type LhAnswer = { index?: number; label?: string; value?: string };
+const LETTERS = "ABCDEFGHIJKLMNOP";
+const asObj = (v: unknown): Record<string, unknown> =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+
+/**
+ * 从 LearnHarness 导入的控件存的是插件的格式：题干在 question，选项是 { label, value }，
+ * 作答在 state.output（一段 JSON）和 state.details 里；插件显示时打乱过选项顺序，以 details 里的为准。
+ * 读出来时换成现在的格式，界面和模型看到的都一样。认不出的返回 null（不是旧格式）。
+ */
+export function fromLearnHarness(r: {
+  kind: string;
+  payload: unknown;
+  state: unknown;
+  status: WidgetView["status"];
+}): Pick<WidgetView, "kind" | "payload" | "state" | "status"> | null {
+  const p = asObj(r.payload);
+  if (typeof p.stem === "string") return null;
+  if (r.kind !== "choice" && r.kind !== "confirm") return null;
+  const st = asObj(r.state);
+  const det = asObj(st.details);
+  let out: Record<string, unknown> = {};
+  try {
+    out = asObj(typeof st.output === "string" ? JSON.parse(st.output) : st.output);
+  } catch {
+    // 作答记录坏了（当时工具调用出错留下的报错文字）：只显示题目
+  }
+  const stem = String(p.question ?? det.questionText ?? "");
+  const shown: LhOption[] = Array.isArray(det.options)
+    ? (det.options as LhOption[])
+    : Array.isArray(p.options)
+      ? (p.options as LhOption[]).map((o, i) => ({ ...o, index: i + 1 }))
+      : [];
+  const keyOf = (index: number | undefined) => LETTERS[(index ?? 0) - 1] ?? "?";
+  const options = shown.map((o) => ({
+    key: keyOf(o.index),
+    text: String(o.label ?? o.value ?? ""),
+  }));
+  const answers = (Array.isArray(out.answers) ? out.answers : (det.answers ?? [])) as LhAnswer[];
+  // 作答里记的是显示的第几项；找不到就按选项文字对
+  const picked = (Array.isArray(answers) ? answers : []).map((a) => {
+    const hit = a.index ? shown.find((o) => o.index === a.index) : undefined;
+    return hit ?? shown.find((o) => o.label === a.label);
+  });
+  const payload: WidgetPayload = { stem, ...(options.length ? { options } : {}) };
+  if (r.kind === "confirm") {
+    const label = (answers as LhAnswer[])[0]?.label;
+    return {
+      kind: "confirm",
+      payload,
+      state: label ? { choice: [label] } : null,
+      status: label ? "answered" : r.status,
+    };
+  }
+  const kind: WidgetKind = p.multiSelect ? "multi" : "choice";
+  if (!picked.length || picked.some((x) => !x))
+    return { kind, payload, state: null, status: r.status };
+  const choice = (picked as LhOption[]).map((o) => keyOf(o.index));
+  const correctIdx = Array.isArray(det.correctIndices) ? (det.correctIndices as number[]) : null;
+  const correct = correctIdx ? correctIdx.map((i) => keyOf(i)) : out.correct === true ? choice : [];
+  const result: AnswerResult | undefined =
+    out.correct === true ? "correct" : out.correct === false ? "wrong" : undefined;
+  return {
+    kind,
+    payload,
+    state: { choice, correct, ...(result ? { result } : {}) },
+    status: "answered",
+  };
+}
+
+export async function createWidget(
+  database: Database,
+  w: {
+    sessionId: string;
+    messageId: string;
+    kind: WidgetKind;
+    questionId: string | null;
+    payload: WidgetPayload;
+    /** 建的时候就有的状态（批改表：每一行已经判好、记好） */
+    state?: WidgetState | null;
+  },
+  now = Date.now(),
+): Promise<WidgetView> {
+  const id = newId(now);
+  await database.db
+    .insert(widgets)
+    .values({
+      id,
+      sessionId: w.sessionId,
+      messageId: w.messageId,
+      kind: w.kind,
+      questionId: w.questionId,
+      payload: w.payload,
+      state: w.state ?? null,
+      status: "open",
+      eventId: null,
+      createdAt: new Date(now),
+      answeredAt: null,
+    })
+    .run();
+  return {
+    id,
+    kind: w.kind,
+    messageId: w.messageId,
+    questionId: w.questionId,
+    payload: w.payload,
+    state: w.state ?? null,
+    status: "open",
+    eventId: null,
+  };
+}
+
+export async function getWidget(database: Database, id: string): Promise<WidgetView | undefined> {
+  const r = await database.db.select().from(widgets).where(eq(widgets.id, id)).get();
+  return r ? toView(r) : undefined;
+}
+
+export async function listWidgets(database: Database, sessionId: string): Promise<WidgetView[]> {
+  const rows = await database.db
+    .select()
+    .from(widgets)
+    .where(eq(widgets.sessionId, sessionId))
+    .all();
+  return rows.map(toView);
+}
+
+async function saveState(
+  database: Database,
+  w: WidgetView,
+  state: WidgetState,
+  extra: { status?: WidgetView["status"]; eventId?: string | null; at?: number } = {},
+) {
+  await database.db
+    .update(widgets)
+    .set({
+      state,
+      status: extra.status ?? w.status,
+      ...(extra.eventId !== undefined ? { eventId: extra.eventId } : {}),
+      ...(extra.at ? { answeredAt: new Date(extra.at) } : {}),
+    })
+    .where(eq(widgets.id, w.id))
+    .run();
+  return {
+    ...w,
+    state,
+    status: extra.status ?? w.status,
+    eventId: extra.eventId !== undefined ? extra.eventId : w.eventId,
+  };
+}
+
+/** 选项字母规范化：「B」「b」「 A, C」→ ["A", "C"] */
+export const letters = (s: string | string[] | null | undefined) =>
+  [
+    ...new Set((Array.isArray(s) ? s.join("") : (s ?? "")).toUpperCase().match(/[A-Z]/g) ?? []),
+  ].sort();
+/** 填空比较用：去空白、去 $、统一全角括号 */
+const normBlank = (s: string) => s.replace(/\s|\$/g, "").replace(/（/g, "(").replace(/）/g, ")");
+
+async function questionInfo(database: Database, questionId: string) {
+  const q = await database.db.select().from(questions).where(eq(questions.id, questionId)).get();
+  const d = await database.db
+    .select()
+    .from(questionDifficulty)
+    .where(eq(questionDifficulty.questionId, questionId))
+    .get();
+  return { q, difficulty: d?.level ?? null };
+}
+
+/** 记一条作答；答错或粗心错同时进错题本。返回作答事件 id。 */
+export async function record(
+  database: Database,
+  w: { questionId: string | null; messageId: string },
+  sessionId: string,
+  r: {
+    result: AnswerResult;
+    at: number;
+    choice?: string;
+    text?: string;
+    score?: number | null;
+    maxScore?: number | null;
+    feedback?: string;
+    difficulty: number | null;
+    photoPath?: string | null;
+    inkId?: string | null;
+    /** 进错题本时一起写上的错因（批改表） */
+    mistake?: { errorType?: string | null; diagnosis?: string | null; topic?: string | null };
+  },
+) {
+  const questionId = w.questionId as string;
+  const eventId = await new AnswersRepo(database.db).record({
+    questionId,
+    result: r.result,
+    context: "session",
+    at: r.at,
+    answerChoice: r.choice ?? null,
+    answerText: r.text ?? null,
+    score: r.score ?? null,
+    maxScore: r.maxScore ?? null,
+    feedback: r.feedback ?? null,
+    sessionId,
+    messageId: w.messageId,
+    difficulty: r.difficulty,
+    photoPath: r.photoPath ?? null,
+    inkId: r.inkId ?? null,
+    sourceLabel: "学习会话",
+  });
+  if (r.result === "wrong" || r.result === "careless")
+    await new MistakesRepo(database.db).log({
+      questionId,
+      eventId,
+      learnerAnswer: r.choice ?? r.text ?? null,
+      source: "学习会话",
+      at: r.at,
+      ...(r.mistake?.errorType ? { errorType: r.mistake.errorType } : {}),
+      ...(r.mistake?.diagnosis ? { diagnosis: r.mistake.diagnosis } : {}),
+      ...(r.mistake?.topic ? { topic: r.mistake.topic } : {}),
+    });
+  return eventId;
+}
+
+export interface WidgetAnswer {
+  /** 选择 / 多选选的选项，确认问题选的那一项；批改表「讲这道」是题号 */
+  choice?: string[];
+  text?: string;
+  /** 解答题手写 / 拍照的图片（已经上传、检查过） */
+  images?: { path: string; mime: string }[];
+  /** 手写笔迹的矢量数据（第一张图是它渲染出来的） */
+  ink?: { strokes: number[][][]; width: number; height: number };
+}
+
+/**
+ * 学生作答。返回更新后的控件和交给模型的一句话（「【作答】……」）。
+ * 已经答过的控件不能再答（要改用「纠正」）。
+ */
+export async function answerWidget(
+  database: Database,
+  widgetId: string,
+  answer: WidgetAnswer,
+  now = Date.now(),
+): Promise<{ widget: WidgetView; note: string }> {
+  const w = await getWidget(database, widgetId);
+  if (!w) throw new Error("找不到这个控件");
+  if (w.status !== "open") throw new Error("这道题已经答过了");
+  const session = (
+    await database.db
+      .select({ s: widgets.sessionId })
+      .from(widgets)
+      .where(eq(widgets.id, widgetId))
+      .get()
+  )?.s as string;
+
+  if (w.kind === "grading") {
+    const no = answer.choice?.[0] ?? "";
+    const rows = w.payload.rows ?? [];
+    const i = rows.findIndex((r) => r.no === no);
+    const row = rows[i];
+    const st = w.state?.rows?.[i];
+    if (!row || !st) throw new Error(`批改表里没有第 ${no} 题`);
+    const next = (w.state?.rows ?? []).map((r, k) => (k === i ? { ...r, explained: true } : r));
+    const widget = await saveState(database, w, { ...w.state, rows: next });
+    return {
+      widget,
+      note: `【讲题】请讲批改表里的第 ${row.no} 题（考点：${row.point}；学生答：${row.answer || "空"}；正确答案：${row.correct}；判为：${RESULT_NAME[st.result]}${row.note ? `；${row.note}` : ""}）。只讲这一道。`,
+    };
+  }
+
+  if (w.kind === "confirm" || w.kind === "scope") {
+    const pick = answer.choice?.[0] ?? answer.text ?? "";
+    if (!pick.trim()) throw new Error("还没选");
+    const widget = await saveState(
+      database,
+      w,
+      { choice: [pick] },
+      { status: "answered", at: now },
+    );
+    return {
+      widget,
+      note:
+        w.kind === "scope"
+          ? `【作答】测底范围「${w.payload.title ?? ""}」：${pick}`
+          : `【作答】确认问题「${w.payload.stem}」：${pick}`,
+    };
+  }
+
+  const { q, difficulty } = await questionInfo(database, w.questionId as string);
+  if (!q) throw new Error("题目不见了");
+
+  if (w.kind === "choice" || w.kind === "multi") {
+    const pick = letters(answer.choice);
+    if (!pick.length) throw new Error("还没选");
+    const key = letters(q.answer);
+    const thinking = (answer.text ?? "").trim().slice(0, 4000);
+    const result: AnswerResult = pick.join("") === key.join("") ? "correct" : "wrong";
+    const eventId = await record(database, w, session, {
+      result,
+      at: now,
+      choice: pick.join(""),
+      ...(thinking ? { text: thinking } : {}),
+      difficulty,
+      score: result === "correct" ? q.score : q.score ? 0 : null,
+      maxScore: q.score,
+    });
+    // 选择题可以附一段思路（题目下面的「写思路」框），讲评时看得出是蒙的还是哪一步想岔了
+    const widget = await saveState(
+      database,
+      w,
+      { choice: pick, result, correct: key, ...(thinking ? { text: thinking } : {}) },
+      { status: "answered", eventId, at: now },
+    );
+    // 选项原文也带上：只给字母时模型讲评容易对错选项（真模型试讲时出现过）
+    const opts = w.payload.options ?? [];
+    const spell = (ks: string[]) =>
+      ks
+        .map((k) => {
+          const t = opts.find((o) => o.key === k)?.text;
+          return t ? `${k}「${t}」` : k;
+        })
+        .join("、");
+    return {
+      widget,
+      note: `【作答】${w.kind === "multi" ? "多选题" : "选择题"}：选了 ${spell(pick)}，正确答案 ${spell(key)}，${result === "correct" ? "答对" : "答错"}（服务端已判分并记录${result === "correct" ? "" : "，已进错题本"}）。${thinking ? `\n他写的思路：\n${thinking}` : "他没写思路。"}`,
+    };
+  }
+
+  // 填空 / 解答（解答题可以只交手写 / 照片）
+  const text = (answer.text ?? "").trim();
+  // 填空也可以切到白板手写，交上来的是图
+  const images = answer.images ?? [];
+  if (!text && !images.length) throw new Error("还没写答案");
+  const retried = missedDrillBefore(database, w, session);
+  if (w.kind === "blank" && q.answer && normBlank(text) === normBlank(q.answer)) {
+    const result: AnswerResult = retried ? "hinted" : "correct";
+    const eventId = await record(database, w, session, { result, at: now, text, difficulty });
+    const widget = await saveState(
+      database,
+      w,
+      { text, result },
+      { status: "answered", eventId, at: now },
+    );
+    const review = w.payload.drill
+      ? `\n本次题干：${q.stem}\n参考解析：${q.analysis ?? ""}\n学生只提交了上面的答案。讲评时可解释解法，不能据此断言学生采用了某个步骤。`
+      : "";
+    return {
+      widget,
+      note: retried
+        ? `【作答】填空题：写了「${text}」，和标准答案一致。本次会话里这道单步题前面没做对，讲解后再做对，已记为提示后做对。下一步换无提示新题复验。${review}`
+        : `【作答】填空题：写了「${text}」，和标准答案一致，已判对并记录。${review}`,
+    };
+  }
+  // 手写的笔迹存进 ink 表，判分时作答记录指向它
+  let inkId: string | undefined;
+  if (answer.ink && images.length) {
+    inkId = newId(now);
+    await database.db
+      .insert(ink)
+      .values({
+        id: inkId,
+        strokes: answer.ink.strokes,
+        width: Math.round(answer.ink.width),
+        height: Math.round(answer.ink.height),
+        imagePath: images[0]?.path ?? null,
+        device: "desktop",
+        createdAt: new Date(now),
+      })
+      .run();
+  }
+  const widget = await saveState(
+    database,
+    w,
+    { text, ...(images.length ? { images } : {}), ...(inkId ? { inkId } : {}), pending: true },
+    { status: "answered", at: now },
+  );
+  const pics = images.length
+    ? `\n\n（附了 ${images.length} 张手写 / 照片，在这条消息的图片里，先看图认出过程再判）`
+    : "";
+  return {
+    widget,
+    note: `【作答】${w.kind === "blank" ? "填空题" : "解答题"}（控件 ${w.id}）：\n${text || "（没打字）"}${pics}\n\n请先调用 grade_answer 判分，再讲评。${retried ? "这道单步题本次会话前面没做对，这次做对按 hinted 记。" : ""}`,
+  };
+}
+
+/** 同一单步题本次会话里前面没做对：讲解后再做对，按提示后做对记录。 */
+function missedDrillBefore(database: Database, w: WidgetView, sessionId: string) {
+  const drill = w.payload.drill;
+  if (!drill) return false;
+  const rows = database.sqlite
+    .prepare(
+      `SELECT state FROM widgets WHERE session_id = ? AND id != ?
+         AND json_extract(payload, '$.drill.id') = ? AND json_extract(payload, '$.drill.stage') = ?`,
+    )
+    .all(sessionId, w.id, drill.id, drill.stage) as { state: string | null }[];
+  return rows.some((r) => {
+    const result = (JSON.parse(r.state ?? "null") as WidgetState | null)?.result;
+    return !!result && result !== "correct";
+  });
+}
+
+/** 模型判填空 / 解答（grade_answer）。 */
+export async function gradeWidget(
+  database: Database,
+  widgetId: string,
+  g: {
+    result: AnswerResult;
+    score?: number | null;
+    maxScore?: number | null;
+    feedback: string;
+    route?: NonNullable<WidgetState["route"]>;
+  },
+  now = Date.now(),
+): Promise<WidgetView> {
+  const w = await getWidget(database, widgetId);
+  if (!w) throw new Error("找不到这个控件");
+  if (!w.state?.pending) throw new Error("这道题不需要判，或者已经判过了");
+  const session = (
+    await database.db
+      .select({ s: widgets.sessionId })
+      .from(widgets)
+      .where(eq(widgets.id, widgetId))
+      .get()
+  )?.s as string;
+  const { difficulty } = await questionInfo(database, w.questionId as string);
+  const eventId = await record(database, w, session, {
+    result: g.result,
+    at: now,
+    text: w.state.text ?? "",
+    photoPath: w.state.images?.[0]?.path ?? null,
+    inkId: w.state.inkId ?? null,
+    score: g.score ?? null,
+    maxScore: g.maxScore ?? null,
+    feedback: g.feedback,
+    difficulty,
+  });
+  const { pending: _p, ...rest } = w.state;
+  return saveState(
+    database,
+    w,
+    {
+      ...rest,
+      result: g.result,
+      score: g.score ?? null,
+      maxScore: g.maxScore ?? null,
+      feedback: g.feedback,
+      ...(g.route ? { route: g.route } : {}),
+    },
+    { eventId },
+  );
+}
+
+const RESULT_NAME: Record<AnswerResult, string> = {
+  correct: "对",
+  hinted: "提示后做对",
+  partial: "部分对",
+  careless: "粗心错",
+  wrong: "错",
+};
+
+/** 改一条作答事件的结果：改成错的进错题本，改成对的把这道题从错题本里归档。拾星由作答事件重算。 */
+async function correctEvent(
+  database: Database,
+  e: { eventId: string; questionId: string; result: AnswerResult },
+  now: number,
+) {
+  await database.db
+    .update(answerEvents)
+    .set({ result: e.result })
+    .where(eq(answerEvents.id, e.eventId))
+    .run();
+  const bad = e.result === "wrong" || e.result === "careless";
+  const existing = await database.db
+    .select()
+    .from(mistakes)
+    .where(eq(mistakes.questionId, e.questionId))
+    .get();
+  if (bad && !existing)
+    await new MistakesRepo(database.db).log({
+      questionId: e.questionId,
+      eventId: e.eventId,
+      source: "学习会话",
+      at: now,
+    });
+  else if (bad && existing?.archived)
+    await database.db
+      .update(mistakes)
+      .set({ archived: false })
+      .where(eq(mistakes.id, existing.id))
+      .run();
+  else if (!bad && existing && existing.firstEventId === e.eventId)
+    await database.db
+      .update(mistakes)
+      .set({ archived: true })
+      .where(eq(mistakes.id, existing.id))
+      .run();
+}
+
+/**
+ * 学生纠正判分。批改表要带 `row`（题号）。
+ * 返回更新后的控件和交给模型的一句话（没改动时是 null）。
+ */
+export async function correctWidget(
+  database: Database,
+  widgetId: string,
+  result: AnswerResult,
+  now = Date.now(),
+  row?: string,
+) {
+  const w = await getWidget(database, widgetId);
+  if (!w) throw new Error("找不到这个控件");
+  if (w.kind === "grading") {
+    const rows = w.payload.rows ?? [];
+    const i = rows.findIndex((r) => r.no === row);
+    const r = rows[i];
+    const st = w.state?.rows?.[i];
+    if (!r || !st) throw new Error(`批改表里没有第 ${row ?? ""} 题`);
+    if (st.result === result) return { widget: w, note: null };
+    await correctEvent(database, { eventId: st.eventId, questionId: r.questionId, result }, now);
+    const ai = st.ai ?? { result: st.result, score: st.score };
+    // 得分跟着结果走：对 = 满分，错 = 0，部分对用 AI 原来给的分（AI 原来没判部分对就不知道几分）
+    const score =
+      result === ai.result
+        ? ai.score
+        : result === "correct"
+          ? r.maxScore
+          : result === "wrong" || result === "careless"
+            ? r.maxScore == null
+              ? null
+              : 0
+            : null;
+    const next = (w.state?.rows ?? []).map((x, k) =>
+      k === i ? { ...x, result, score, ai, corrected: result !== ai.result } : x,
+    );
+    const widget = await saveState(database, w, { ...w.state, rows: next });
+    return {
+      widget,
+      note: `【纠正】学生把批改表第 ${r.no} 题的判分从「${RESULT_NAME[st.result]}」改成了「${RESULT_NAME[result]}」，以学生为准。`,
+    };
+  }
+  if (!w.eventId || !w.state?.result) throw new Error("这道题还没判，不用纠正");
+  const before = w.state.result;
+  if (before === result) return { widget: w, note: null };
+  await correctEvent(
+    database,
+    { eventId: w.eventId, questionId: w.questionId as string, result },
+    now,
+  );
+  const widget = await saveState(database, w, { ...w.state, result, corrected: true });
+  return {
+    widget,
+    note: `【纠正】学生把这道题的判分从「${RESULT_NAME[before]}」改成了「${RESULT_NAME[result]}」，以学生为准。`,
+  };
+}

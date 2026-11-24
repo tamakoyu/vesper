@@ -1,2 +1,27 @@
-// 见 docs/plan.md。M1 起实现。
-export {};
+export {
+  type BranchSummary,
+  type EngineDeps,
+  SessionEngine,
+  type SessionMessageView,
+  type SessionView,
+  sessionTitle,
+} from "./engine.ts";
+export {
+  checkFiles,
+  checkImages,
+  type FileRef,
+  IMAGE_TYPES,
+  type ImageRef,
+  MAX_IMAGE_BYTES,
+  MAX_TEXT_BYTES,
+  resolveFile,
+  saveImage,
+  saveTextFile,
+  TEXT_TYPES,
+} from "./files.ts";
+export { checkVault, listNotes, loadSpec } from "./notes.ts";
+export { buildSystemPrompt, RULES } from "./prompt.ts";
+export { PROMPTS } from "./prompts.gen.ts";
+export { buildTools, loadPlan } from "./tools.ts";
+export * from "./types.ts";
+export type { WidgetAnswer } from "./widgets.ts";

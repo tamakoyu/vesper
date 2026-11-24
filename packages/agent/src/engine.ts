@@ -1,0 +1,1099 @@
+/**
+ * 学习会话引擎（plan.md 第 5 节）：一种会话、多个阶段，AI 用工具切阶段、出题、记录。
+ *
+ * 一回合 = 学生说一句话（或在控件里作答）→ 模型回复 → 执行工具、把结果交回模型 → 直到模型不再调工具，
+ * 或者出了控件（终止工具）要等学生作答。所有消息按块存进 messages，助手消息另存模型原样返回的消息，下一回合原样交回。
+ */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import type { AssistantMessage, Context, Message, Tool, ToolCall } from "@earendil-works/pi-ai";
+import { type AnswerResult, classifySubject, localDay, newId } from "@vesper/core";
+import {
+  type Database,
+  type MessagePart,
+  messages,
+  questions,
+  SCORE_SETTING_KEYS,
+  type SettingsRepo,
+  sessionPhases,
+  sessions,
+  settlements,
+  widgets,
+} from "@vesper/db";
+import type { ModelService, SlotConfig } from "@vesper/models";
+import { and, asc, desc, eq, max } from "drizzle-orm";
+import {
+  checkFiles,
+  checkImages,
+  type FileRef,
+  type ImageRef,
+  readImageBase64,
+  readTextFile,
+} from "./files.ts";
+import {
+  checkVault,
+  cleanNotePath,
+  draftNotes,
+  NOTE_SUBJECTS,
+  notePath,
+  writeNotes,
+} from "./notes.ts";
+import { buildSystemPrompt } from "./prompt.ts";
+import { withScopeAuto } from "./scope.ts";
+import { checkResults, leafCatalog, previewSettlement, saveSettlement } from "./settle.ts";
+import { buildTools, loadPlan } from "./tools.ts";
+import type {
+  NoteDraft,
+  Phase,
+  PlanView,
+  SessionEvent,
+  ToolContext,
+  ToolDef,
+  ToolResult,
+  WidgetState,
+  WidgetView,
+} from "./types.ts";
+import {
+  answerWidget,
+  correctWidget,
+  createWidget,
+  listWidgets,
+  toView,
+  type WidgetAnswer,
+} from "./widgets.ts";
+
+/** 用第一句话当会话标题：最多 24 个字，不留半截公式。 */
+export function sessionTitle(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (flat.length <= 24) return flat;
+  let cut = flat.slice(0, 24);
+  if ((cut.match(/\$/g) ?? []).length % 2 === 1) cut = cut.slice(0, cut.lastIndexOf("$"));
+  return `${cut.trimEnd()}…`;
+}
+
+export interface EngineDeps {
+  database: Database;
+  models: ModelService;
+  settings: SettingsRepo;
+  now?: () => number;
+  /** 一回合里最多调几轮模型（防止工具调用停不下来），默认 12 */
+  maxSteps?: number;
+  /** 数据目录下的 files/：学生发来的图片存在这里（没有就不能发图片） */
+  filesDir?: string;
+}
+
+export interface RunOptions {
+  signal?: AbortSignal;
+}
+
+/** 导入的 LearnHarness 旧工具（现在没有同名工具的）在时间线上的说明 */
+const LEGACY_TOOL_SUMMARY: Record<string, string> = {
+  quiz: "出了一道题",
+  probe: "摸底提问",
+  probe_done: "摸底小结",
+  ask_user_question: "问了一个问题",
+  plan_init: "画了计划图",
+  demo: "做了一个演示页",
+  list_sessions: "查了以前的会话",
+  list_propositions: "查了命题记录",
+  read: "读了文件",
+  kaoyan_bank_record: "记了一道题",
+  kaoyan_vault_search: "搜了笔记",
+  kaoyan_vault_read: "读了笔记",
+  kaoyan_settle_study: "结算",
+  kaoyan_coverage: "看了掌握情况",
+};
+
+type ViewPart = Exclude<MessagePart, { type: "provider_message" | "tool_call" }>;
+
+export interface SessionMessageView {
+  id: string;
+  seq: number;
+  role: "user" | "assistant" | "tool" | "system";
+  /** 工具调用多带一行给界面看的说明（和流式推的 tool 事件里的 summary 一样） */
+  parts: (
+    | ViewPart
+    | { type: "tool_call"; id: string; name: string; input: unknown; summary: string }
+  )[];
+  phase: Phase | null;
+  createdAt: number;
+}
+
+export interface BranchSummary {
+  id: string;
+  title: string;
+  quote: string;
+  /** 从主线哪条回复里选的 */
+  fromMessageId: string | null;
+  mergedAt: number | null;
+  updatedAt: number;
+}
+
+export interface SessionView {
+  id: string;
+  title: string;
+  subject: string | null;
+  phase: Phase | null;
+  readOnly: boolean;
+  /** 支线（划词追问开的子会话）才有：主线 id 和选中的那段 */
+  parentId: string | null;
+  quote: string | null;
+  /** 主线才有：从它开出去的支线，新的在后 */
+  branches: BranchSummary[];
+  /** 最近一次结算：什么时候结的、覆盖到哪条消息的时间（之后有新内容就提示再结算） */
+  settled: { at: number; coversUpTo: number } | null;
+  messages: SessionMessageView[];
+  widgets: WidgetView[];
+  plan: PlanView | null;
+}
+
+const outputText = (o: ToolResult["output"]) => (typeof o === "string" ? o : JSON.stringify(o));
+
+/** 支线追问里不给的工具：支线不推进主线的阶段和计划 */
+const MAIN_ONLY = new Set([
+  "set_phase",
+  "plan_init",
+  "plan_update",
+  "settle",
+  "show_scope",
+  "scope_mark",
+]);
+
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
+/** 一条消息里给人看的文字（回复、学生的话、作答说明、并入的支线结论） */
+const plainText = (parts: MessagePart[]) =>
+  parts
+    .flatMap((p) =>
+      p.type === "text" || p.type === "answer" || p.type === "command"
+        ? [p.text]
+        : p.type === "quote"
+          ? [quoteNote(p)]
+          : p.type === "file"
+            ? [`（附件：${p.name}）`]
+            : [],
+    )
+    .join("\n\n")
+    .trim();
+/** 并入主线的支线结论交给模型时的写法 */
+const quoteNote = (p: Extract<MessagePart, { type: "quote" }>) =>
+  `【支线结论】学生在「${clip(p.quote, 200)}」这段上开了一条支线追问，把结论并入了主线：\n${p.text}`;
+
+export class SessionEngine {
+  private readonly tools: ToolDef[];
+  private readonly byName: Map<string, ToolDef>;
+  private readonly now: () => number;
+
+  constructor(private readonly deps: EngineDeps) {
+    this.tools = buildTools();
+    this.byName = new Map(this.tools.map((t) => [t.name, t]));
+    this.now = deps.now ?? (() => Date.now());
+  }
+
+  private get db() {
+    return this.deps.database.db;
+  }
+
+  /** 学生发一句话。新会话会先推一个 session 事件交回会话 id。 */
+  async *send(
+    input: {
+      sessionId?: string | undefined;
+      text: string;
+      subject?: string;
+      /** 开一条支线追问（新会话时）：主线 id、选中的那段、出自哪条回复 */
+      branch?: { parentId: string; quote: string; fromMessageId?: string | undefined };
+      /** 卷子照片等图片（已经用 POST /api/files 上传） */
+      images?: unknown;
+      /** 文本附件（txt / md / csv，已经上传） */
+      files?: unknown;
+    },
+    opts: RunOptions = {},
+  ): AsyncGenerator<SessionEvent> {
+    const text = input.text.trim();
+    let images: ImageRef[];
+    let files: FileRef[];
+    try {
+      images = checkImages(this.deps.filesDir, input.images);
+      files = checkFiles(this.deps.filesDir, input.files);
+    } catch (err) {
+      return yield { type: "error", message: (err as Error).message };
+    }
+    if (!text && !images.length && !files.length)
+      return yield { type: "error", message: "消息是空的" };
+    const ready = await this.checkModel(images.length > 0);
+    if (ready) return yield ready;
+    let sessionId = input.sessionId;
+    if (sessionId) {
+      const s = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
+      if (!s) return yield { type: "error", message: "会话不存在" };
+      if (s.archivedFrom) return yield { type: "error", message: "这是只读的存档会话，不能接着聊" };
+    } else {
+      const b = input.branch;
+      const parent = b
+        ? await this.db.select().from(sessions).where(eq(sessions.id, b.parentId)).get()
+        : undefined;
+      if (b) {
+        if (!parent) return yield { type: "error", message: "主线会话不存在" };
+        if (parent.parentId) return yield { type: "error", message: "支线里不能再开支线" };
+        if (!b.quote.trim()) return yield { type: "error", message: "没有选中文字" };
+      }
+      sessionId = newId(this.now());
+      const at = new Date(this.now());
+      const subject = parent ? parent.subject : (input.subject ?? classifySubject(text));
+      await this.db
+        .insert(sessions)
+        .values({
+          id: sessionId,
+          title: sessionTitle(
+            text ||
+              (images.length ? `讲题 · ${images.length} 张照片` : `附件 · ${files[0]?.name ?? ""}`),
+          ),
+          subject: subject === "其他" ? null : subject,
+          createdAt: at,
+          updatedAt: at,
+          ...(b
+            ? {
+                parentId: b.parentId,
+                branchQuote: b.quote.trim().slice(0, 4000),
+                branchFromMessageId: b.fromMessageId ?? null,
+              }
+            : {}),
+        })
+        .run();
+      yield { type: "session", sessionId };
+    }
+    await this.append(sessionId, "user", [
+      ...(text ? [{ type: "text" as const, text }] : []),
+      ...images.map((i) => ({ type: "image" as const, path: i.path, mime: i.mime })),
+      ...files.map((f) => ({ type: "file" as const, path: f.path, mime: f.mime, name: f.name })),
+    ]);
+    yield* this.run(sessionId, opts);
+  }
+
+  /** 学生在控件里作答：服务端先记录（选择题直接判），再接着让模型讲评。 */
+  async *answer(
+    widgetId: string,
+    answer: WidgetAnswer,
+    opts: RunOptions = {},
+  ): AsyncGenerator<SessionEvent> {
+    let images: ImageRef[];
+    try {
+      images = checkImages(this.deps.filesDir, answer.images);
+    } catch (err) {
+      return yield { type: "error", message: (err as Error).message };
+    }
+    const ready = await this.checkModel(images.length > 0);
+    if (ready) return yield ready;
+    let res: Awaited<ReturnType<typeof answerWidget>>;
+    try {
+      res = await answerWidget(
+        this.deps.database,
+        widgetId,
+        { ...answer, ...(images.length ? { images } : { images: [] }) },
+        this.now(),
+      );
+    } catch (err) {
+      return yield { type: "error", message: (err as Error).message };
+    }
+    yield { type: "widget", widget: res.widget };
+    const sessionId = await this.sessionOfWidget(widgetId);
+    await this.append(sessionId, "user", [
+      { type: "answer", widgetId, text: res.note },
+      ...images.map((i) => ({ type: "image" as const, path: i.path, mime: i.mime })),
+    ]);
+    if (
+      res.widget.payload.drill?.stage === "transfer" &&
+      res.widget.state?.result === "correct" &&
+      res.widget.questionId
+    ) {
+      const q = await this.db
+        .select({ analysis: questions.analysis })
+        .from(questions)
+        .where(eq(questions.id, res.widget.questionId))
+        .get();
+      const feedback = `无提示复验答对了，你提交的答案是 $${res.widget.state.text}$。\n\n参考解法：${q?.analysis ?? ""}`;
+      const messageId = await this.append(sessionId, "assistant", [
+        { type: "text", text: feedback },
+      ]);
+      yield { type: "text", delta: feedback };
+      const widget = await createWidget(
+        this.deps.database,
+        {
+          sessionId,
+          messageId,
+          kind: "confirm",
+          questionId: null,
+          payload: {
+            stem: "这道复验已完成，接下来想怎么学？",
+            options: [
+              { key: "A", text: "本次收尾" },
+              { key: "B", text: "继续综合运用" },
+            ],
+          },
+        },
+        this.now(),
+      );
+      yield { type: "widget", widget };
+      yield { type: "done", usage: { input: 0, output: 0 } };
+      return;
+    }
+    yield* this.run(sessionId, opts);
+  }
+
+  /** 学生纠正判分：改作答记录和错题本，留一句话给模型下一回合看到。不马上调用模型。 */
+  async correct(widgetId: string, result: AnswerResult, row?: string): Promise<WidgetView> {
+    const { widget, note } = await correctWidget(
+      this.deps.database,
+      widgetId,
+      result,
+      this.now(),
+      row,
+    );
+    if (note)
+      await this.append(await this.sessionOfWidget(widgetId), "user", [
+        { type: "answer", widgetId, text: note },
+      ]);
+    return widget;
+  }
+
+  /**
+   * 把支线的结论并入主线：支线最后一条回复（连同选中的那段）作为一条用户消息插回主线，不马上调用模型。
+   * 返回插进主线的消息 id（撤销用）。
+   */
+  async mergeBranch(branchId: string): Promise<{ parentId: string; messageId: string }> {
+    const b = await this.db.select().from(sessions).where(eq(sessions.id, branchId)).get();
+    if (!b?.parentId) throw new Error("这不是支线");
+    const rows = await this.db
+      .select()
+      .from(messages)
+      .where(eq(messages.sessionId, branchId))
+      .orderBy(asc(messages.seq))
+      .all();
+    const last = rows
+      .filter((r) => r.role === "assistant")
+      .map((r) =>
+        r.parts
+          .flatMap((p) => (p.type === "text" ? [p.text] : []))
+          .join("\n\n")
+          .trim(),
+      )
+      .filter(Boolean)
+      .at(-1);
+    if (!last) throw new Error("支线里还没有回复，没有结论可以并入");
+    const messageId = await this.append(b.parentId, "user", [
+      { type: "quote", branchId, quote: b.branchQuote ?? "", text: last },
+    ]);
+    const at = new Date(this.now());
+    await this.db
+      .update(sessions)
+      .set({ mergedAt: at, updatedAt: at })
+      .where(eq(sessions.id, branchId))
+      .run();
+    return { parentId: b.parentId, messageId };
+  }
+
+  /** 撤销并入：删掉插进主线的那条消息。只删并入的结论，别的消息不动。 */
+  async unmergeBranch(messageId: string): Promise<{ parentId: string }> {
+    const m = await this.db.select().from(messages).where(eq(messages.id, messageId)).get();
+    const q = m?.parts.find((p) => p.type === "quote");
+    if (!m || !q || q.type !== "quote") throw new Error("这条不是并入的支线结论");
+    await this.db.delete(messages).where(eq(messages.id, messageId)).run();
+    // 同一条支线可能并入过不止一次：都撤掉了才清掉「已并入」
+    const rest = await this.db
+      .select({ parts: messages.parts })
+      .from(messages)
+      .where(eq(messages.sessionId, m.sessionId))
+      .all();
+    const still = rest.some((r) =>
+      r.parts.some((p) => p.type === "quote" && p.branchId === q.branchId),
+    );
+    if (!still)
+      await this.db
+        .update(sessions)
+        .set({ mergedAt: null })
+        .where(eq(sessions.id, q.branchId))
+        .run();
+    return { parentId: m.sessionId };
+  }
+
+  /**
+   * 学生点了界面上的按钮。现在只有「结算」：直接进结算阶段（消息流里显示「进入 结算 · 你点了「结算」」），
+   * 再让模型回看整段会话、调用 settle 出结算表。
+   */
+  async *command(
+    input: { sessionId: string; name: string },
+    opts: RunOptions = {},
+  ): AsyncGenerator<SessionEvent> {
+    if (input.name === "note") return yield* this.noteCommand(input.sessionId, opts);
+    if (input.name !== "settle")
+      return yield { type: "error", message: `不认识的操作：${input.name}` };
+    const s = await this.db.select().from(sessions).where(eq(sessions.id, input.sessionId)).get();
+    if (!s) return yield { type: "error", message: "会话不存在" };
+    if (s.archivedFrom) return yield { type: "error", message: "存档会话不能结算" };
+    if (s.parentId) return yield { type: "error", message: "支线不单独结算，在主线里结算" };
+    const ready = await this.checkModel();
+    if (ready) return yield ready;
+    const at = new Date(this.now());
+    const reason = "你点了「结算」";
+    await this.db
+      .update(sessions)
+      .set({ phase: "settle", updatedAt: at })
+      .where(eq(sessions.id, s.id))
+      .run();
+    const messageId = await this.append(s.id, "user", [
+      {
+        type: "command",
+        name: "settle",
+        text: "【结算】学生点了「结算」，已经进入结算阶段。回看整段会话，先用一两句话总结，再调用 settle 给出结算表。",
+      },
+    ]);
+    await this.db
+      .insert(sessionPhases)
+      .values({ id: newId(this.now()), sessionId: s.id, phase: "settle", messageId, reason, at })
+      .run();
+    yield { type: "phase", phase: "settle", reason };
+    yield* this.run(s.id, opts);
+  }
+
+  /**
+   * 「整理到笔记」：按笔记库里的规范起草（规划写哪几篇 → 写出来），进度显示成工具调用那样的行，
+   * 最后给一张笔记草稿控件。存档会话也能整理（只读的是对话，不是笔记）。不进模型的对话上下文。
+   */
+  private async *noteCommand(sessionId: string, opts: RunOptions): AsyncGenerator<SessionEvent> {
+    const s = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
+    if (!s) return yield { type: "error", message: "会话不存在" };
+    if (s.parentId) return yield { type: "error", message: "支线不单独整理，在主线里整理" };
+    let root: string;
+    try {
+      root = checkVault(await this.deps.settings.get<string>("notes.vaultPath"));
+    } catch (err) {
+      return yield { type: "error", message: (err as Error).message };
+    }
+    const slots = await this.deps.settings.get<SlotConfig>("models.slots", {});
+    const ref = slots.notes ?? slots.main;
+    if (!ref || !this.deps.models.getModel(ref))
+      return yield {
+        type: "error",
+        message: "还没选笔记整理模型（也没有主模型）。去「设置 → 模型」选一个。",
+      };
+    // 起草要一两分钟：进度先攒着，边等边推出去
+    const steps: SessionEvent[] = [];
+    let result: {
+      notes?: NoteDraft[];
+      missed?: { path: string; reason: string }[];
+      error?: Error;
+    } | null = null;
+    draftNotes({
+      database: this.deps.database,
+      models: this.deps.models,
+      ref,
+      root,
+      sessionId,
+      widgetsOf: (id) => listWidgets(this.deps.database, id),
+      now: this.now(),
+      ...(opts.signal ? { signal: opts.signal } : {}),
+      step: (id, summary, status) =>
+        steps.push({ type: "tool", id, name: "notes", summary, status }),
+    }).then(
+      (r) => {
+        result = r;
+      },
+      (error: Error) => {
+        result = { error };
+      },
+    );
+    while (!result || steps.length) {
+      while (steps.length) yield steps.shift() as SessionEvent;
+      if (!result) await new Promise((r) => setTimeout(r, 100));
+    }
+    const {
+      notes,
+      missed = [],
+      error,
+    } = result as {
+      notes?: NoteDraft[];
+      missed?: { path: string; reason: string }[];
+      error?: Error;
+    };
+    if (error || !notes) return yield { type: "error", message: error?.message ?? "没整理出来" };
+    const messageId = await this.append(sessionId, "assistant", [
+      {
+        type: "text",
+        text: `整理好了 ${notes.length} 篇笔记草稿，看过再写进笔记库：${notes.map((n) => n.path.replace(/\.md$/, "")).join("、")}。${
+          missed.length
+            ? `\n\n原本还要写 ${missed.length} 篇，模型两次都没写出来：${missed.map((m) => `${m.path.replace(/\.md$/, "")}（${m.reason}）`).join("、")}。需要的话再点一次「整理到笔记」。`
+            : ""
+        }`,
+      },
+    ]);
+    const widget = await createWidget(
+      this.deps.database,
+      {
+        sessionId,
+        messageId,
+        kind: "note",
+        questionId: null,
+        payload: { stem: s.title, notes },
+      },
+      this.now(),
+    );
+    yield { type: "widget", widget };
+    yield { type: "done", usage: { input: 0, output: 0 } };
+  }
+
+  /**
+   * 笔记草稿上的操作：换位置（只有新建的能换）、放弃 / 恢复、写入笔记库。
+   * 写入后给模型留一句话（下一回合知道笔记已经写了）。
+   */
+  async noteAction(
+    widgetId: string,
+    a: { action: "move" | "discard" | "restore" | "write"; from?: string; to?: string },
+  ): Promise<WidgetView> {
+    const r = await this.db.select().from(widgets).where(eq(widgets.id, widgetId)).get();
+    if (!r || r.kind !== "note") throw new Error("找不到这份笔记草稿");
+    const w = toView(r);
+    const notes = w.payload.notes ?? [];
+    const st = w.state?.note ?? {};
+    if (st.writtenAt) throw new Error("这份草稿已经写进笔记库了");
+    const root = checkVault(await this.deps.settings.get<string>("notes.vaultPath"));
+    let payload = w.payload;
+    let state: WidgetState = w.state ?? {};
+    if (a.action === "move") {
+      const i = notes.findIndex((n) => n.path === a.from);
+      const n = notes[i];
+      if (!n) throw new Error("草稿里没有这篇");
+      if (n.action !== "create") throw new Error("修改已有笔记的草稿不能换位置");
+      const to = cleanNotePath(a.to ?? "");
+      if (!NOTE_SUBJECTS.includes(to.split("/")[0] ?? ""))
+        throw new Error(`要放在 ${NOTE_SUBJECTS.join(" / ")} 这几个文件夹下面`);
+      if (notes.some((x, k) => k !== i && x.path === to))
+        throw new Error("草稿里已经有一篇在这个位置");
+      if (existsSync(notePath(root, to))) throw new Error("那里已经有一篇笔记了，换个名字");
+      payload = { ...payload, notes: notes.map((x, k) => (k === i ? { ...x, path: to } : x)) };
+    } else if (a.action === "discard" || a.action === "restore") {
+      state = { ...state, note: { ...st, discarded: a.action === "discard" } };
+    } else {
+      if (st.discarded) throw new Error("这份草稿已经放弃了");
+      const results = writeNotes(
+        root,
+        this.deps.filesDir ? join(this.deps.filesDir, "note-backups") : null,
+        notes,
+        this.now(),
+      );
+      // 全写成了才算定稿；有没写成的（Obsidian 里改过）留着能再试
+      const allOk = results.every((x) => x.ok);
+      state = {
+        ...state,
+        note: {
+          ...st,
+          // 上次已经写成的也留着（重试只写剩下的）
+          written: [...(st.written ?? []).filter((x) => x.ok), ...results],
+          ...(allOk ? { writtenAt: this.now() } : {}),
+        },
+      };
+      const ok = results.filter((x) => x.ok).map((x) => x.path);
+      if (ok.length)
+        await this.append(r.sessionId, "user", [
+          {
+            type: "command",
+            name: "notes-written",
+            text: `【整理到笔记】已经写进笔记库：${ok.join("、")}。`,
+          },
+        ]);
+      // 写成了的那几篇下次不再写（不会重复覆盖）
+      if (!allOk) payload = { ...payload, notes: notes.filter((n) => !ok.includes(n.path)) };
+    }
+    const done = !!state.note?.writtenAt;
+    await this.db
+      .update(widgets)
+      .set({
+        payload,
+        state,
+        ...(done ? { status: "answered" as const, answeredAt: new Date(this.now()) } : {}),
+      })
+      .where(eq(widgets.id, widgetId))
+      .run();
+    return { ...w, payload, state, ...(done ? { status: "answered" as const } : {}) };
+  }
+
+  /** 学生在结算表里改了评估：按真实数据重算拾星，存下改过的评估（关掉再打开还在）。 */
+  async previewSettle(widgetId: string, results: unknown) {
+    const { w, s, items } = await this.settleWidget(widgetId);
+    const res = checkResults(items, results);
+    const preview = previewSettlement(
+      this.deps.database,
+      { id: s.id, title: s.title },
+      items,
+      res,
+      w.payload.settle?.coversUpTo ?? this.now(),
+      this.now(),
+    );
+    const st = w.state?.settle;
+    await this.db
+      .update(widgets)
+      .set({ state: { ...w.state, settle: { ai: st?.ai ?? res, results: res, preview } } })
+      .where(eq(widgets.id, widgetId))
+      .run();
+    return preview;
+  }
+
+  /** 确认结算：写进结算记录（替换这个会话的旧结算），拾星按它重算；留一句话给模型下一回合看到。 */
+  async confirmSettle(widgetId: string, results: unknown): Promise<WidgetView> {
+    const { w, s, items } = await this.settleWidget(widgetId);
+    const res = checkResults(items, results);
+    const coversUpTo = w.payload.settle?.coversUpTo ?? this.now();
+    const preview = previewSettlement(
+      this.deps.database,
+      { id: s.id, title: s.title },
+      items,
+      res,
+      coversUpTo,
+      this.now(),
+    );
+    const ai = w.state?.settle?.ai ?? res;
+    const changed = await saveSettlement(this.deps.database, {
+      sessionId: s.id,
+      title: s.title,
+      subject: s.subject,
+      items,
+      results: res,
+      ai,
+      summary: w.payload.stem,
+      coversUpTo,
+      now: this.now(),
+    });
+    const state = { ...w.state, settle: { ai, results: res, preview, settledAt: this.now() } };
+    await this.db
+      .update(widgets)
+      .set({ state, status: "answered", answeredAt: new Date(this.now()) })
+      .where(eq(widgets.id, widgetId))
+      .run();
+    const diffs = items
+      .map((it, i) => (res[i] !== ai[i] ? `${it.name}：${ai[i]} → ${res[i]}` : ""))
+      .filter(Boolean);
+    await this.append(s.id, "user", [
+      {
+        type: "command",
+        name: "settled",
+        text: `【结算】学生确认了结算，拾星 ${preview.before} → ${preview.after}。${changed ? `学生改了评估：${diffs.join("；")}。以学生为准。` : ""}`,
+      },
+    ]);
+    return { ...w, state, status: "answered" };
+  }
+
+  private async settleWidget(widgetId: string) {
+    const r = await this.db.select().from(widgets).where(eq(widgets.id, widgetId)).get();
+    if (!r || r.kind !== "settle") throw new Error("找不到这张结算表");
+    const w = toView(r);
+    if (w.status !== "open") throw new Error("这张结算表已经确认过了");
+    const s = await this.db.select().from(sessions).where(eq(sessions.id, r.sessionId)).get();
+    if (!s) throw new Error("会话不存在");
+    return { w, s, items: w.payload.settle?.items ?? [] };
+  }
+
+  private async settledOf(sessionId: string) {
+    const r = await this.db
+      .select({ at: settlements.settledAt, covers: settlements.coversUpTo })
+      .from(settlements)
+      .where(eq(settlements.sessionId, sessionId))
+      .orderBy(desc(settlements.settledAt))
+      .get();
+    return r ? { at: r.at.getTime(), coversUpTo: r.covers.getTime() } : null;
+  }
+
+  /** 会话页要的全部：消息（按块）、控件、计划图、当前阶段。 */
+  async getSession(sessionId: string): Promise<SessionView | null> {
+    const s = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
+    if (!s) return null;
+    const rows = await this.db
+      .select()
+      .from(messages)
+      .where(eq(messages.sessionId, sessionId))
+      .orderBy(asc(messages.seq))
+      .all();
+    return {
+      id: s.id,
+      title: s.title,
+      subject: s.subject,
+      phase: s.phase,
+      readOnly: !!s.archivedFrom,
+      parentId: s.parentId,
+      quote: s.branchQuote,
+      settled: await this.settledOf(s.id),
+      branches: s.parentId
+        ? []
+        : (
+            await this.db
+              .select()
+              .from(sessions)
+              .where(eq(sessions.parentId, s.id))
+              .orderBy(asc(sessions.createdAt))
+              .all()
+          ).map((b) => ({
+            id: b.id,
+            title: b.title,
+            quote: b.branchQuote ?? "",
+            fromMessageId: b.branchFromMessageId,
+            mergedAt: b.mergedAt?.getTime() ?? null,
+            updatedAt: b.updatedAt.getTime(),
+          })),
+      messages: rows.map((r) => ({
+        id: r.id,
+        seq: r.seq,
+        role: r.role,
+        parts: r.parts.flatMap((p): SessionMessageView["parts"] =>
+          p.type === "provider_message"
+            ? []
+            : p.type === "tool_call"
+              ? [
+                  {
+                    ...p,
+                    summary: this.summary({
+                      type: "toolCall",
+                      id: p.id,
+                      name: p.name,
+                      arguments: (p.input ?? {}) as ToolCall["arguments"],
+                    }),
+                  },
+                ]
+              : [p],
+        ),
+        phase: r.phase,
+        createdAt: r.createdAt.getTime(),
+      })),
+      widgets: withScopeAuto(
+        this.deps.database,
+        sessionId,
+        await listWidgets(this.deps.database, sessionId),
+      ),
+      plan: await loadPlan(this.deps.database, sessionId),
+    };
+  }
+
+  /* ───────── 内部 ───────── */
+
+  private async checkModel(withImages = false): Promise<SessionEvent | null> {
+    const ref = (await this.deps.settings.get<SlotConfig>("models.slots", {})).main;
+    const model = ref ? this.deps.models.getModel(ref) : undefined;
+    if (!model)
+      return {
+        type: "error",
+        message: "还没选主模型。去「设置 → 模型」登录或填 API Key，再选一个主模型。",
+      };
+    if (withImages && !model.input.includes("image"))
+      return {
+        type: "error",
+        message: `主模型 ${model.name} 不能看图。去「设置 → 模型」换一个能看图的主模型再发照片。`,
+      };
+    return null;
+  }
+
+  private async sessionOfWidget(widgetId: string): Promise<string> {
+    const w = await this.db
+      .select({ s: widgets.sessionId })
+      .from(widgets)
+      .where(eq(widgets.id, widgetId))
+      .get();
+    if (!w) throw new Error("找不到这个控件");
+    return w.s;
+  }
+
+  /** 跑一回合：模型 → 工具 → 模型 …… 直到不再调工具，或出了控件要等作答。 */
+  private async *run(sessionId: string, opts: RunOptions): AsyncGenerator<SessionEvent> {
+    const ref = (await this.deps.settings.get<SlotConfig>("models.slots", {})).main;
+    if (!ref) return;
+    const maxSteps = this.deps.maxSteps ?? 12;
+    const usage = { input: 0, output: 0 };
+    const pending: SessionEvent[] = [];
+    const isBranch = !!(
+      await this.db
+        .select({ p: sessions.parentId })
+        .from(sessions)
+        .where(eq(sessions.id, sessionId))
+        .get()
+    )?.p;
+    const tools: Tool[] = this.tools
+      .filter((t) => !(isBranch && MAIN_ONLY.has(t.name)))
+      .map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }));
+
+    for (let step = 0; step < maxSteps; step++) {
+      const context: Context = {
+        systemPrompt: await this.systemPrompt(sessionId),
+        messages: await this.history(sessionId),
+        tools,
+      };
+      let final: AssistantMessage | undefined;
+      let failed = false;
+      for await (const ev of this.deps.models.stream(ref, context, {
+        ...(opts.signal ? { signal: opts.signal } : {}),
+        onMessage: (m) => {
+          final = m;
+        },
+      })) {
+        if (ev.type === "text" || ev.type === "thinking") yield ev;
+        else if (ev.type === "error") {
+          yield ev;
+          failed = true;
+        }
+      }
+      if (!final || final.stopReason === "error" || final.stopReason === "aborted") {
+        // 出错或中断：已经生成的文字照样存下来，但不放回上下文（没有原始消息），免得半句话干扰模型
+        const text =
+          final?.content.flatMap((c) => (c.type === "text" ? [c.text] : [])).join("") ?? "";
+        if (text) await this.append(sessionId, "assistant", [{ type: "text", text }]);
+        if (!failed) yield { type: "error", message: "模型没有返回" };
+        return;
+      }
+      usage.input += final.usage.input;
+      usage.output += final.usage.output;
+
+      const calls = final.content.filter((c): c is ToolCall => c.type === "toolCall");
+      const parts: MessagePart[] = [];
+      for (const c of final.content) {
+        if (c.type === "thinking" && c.thinking)
+          parts.push({ type: "reasoning", text: c.thinking });
+        else if (c.type === "text" && c.text) parts.push({ type: "text", text: c.text });
+        else if (c.type === "toolCall")
+          parts.push({ type: "tool_call", id: c.id, name: c.name, input: c.arguments });
+      }
+      parts.push({ type: "provider_message", message: final });
+      const messageId = await this.append(sessionId, "assistant", parts, {
+        model: `${ref.provider}/${ref.model}`,
+        inputTokens: final.usage.input,
+        outputTokens: final.usage.output,
+      });
+      if (!calls.length) break;
+
+      // 范围标记、计划与阶段有读写依赖。同批涉及这些工具时按调用顺序执行。
+      const ctx: ToolContext = {
+        database: this.deps.database,
+        sessionId,
+        messageId,
+        now: this.now,
+        emit: (e) => pending.push(e),
+      };
+      for (const c of calls)
+        yield { type: "tool", id: c.id, name: c.name, summary: this.summary(c), status: "running" };
+      const ordered = calls.some((c) =>
+        ["show_scope", "scope_mark", "set_phase", "plan_init", "grade_answer"].includes(c.name),
+      );
+      const results: ToolResult[] = [];
+      if (ordered) {
+        for (const c of calls) results.push(await this.exec(ctx, c, isBranch));
+      } else {
+        results.push(...(await Promise.all(calls.map((c) => this.exec(ctx, c, isBranch)))));
+      }
+      for (const [i, c] of calls.entries())
+        yield {
+          type: "tool",
+          id: c.id,
+          name: c.name,
+          summary: this.summary(c),
+          status: results[i]?.isError ? "error" : "done",
+        };
+      while (pending.length) yield pending.shift() as SessionEvent;
+      await this.append(
+        sessionId,
+        "tool",
+        calls.map((c, i) => ({
+          type: "tool_result",
+          id: c.id,
+          name: c.name,
+          output: outputText(results[i]?.output ?? ""),
+          ...(results[i]?.isError ? { isError: true } : {}),
+        })),
+      );
+      if (results.some((r) => r.terminal)) break;
+      if (step === maxSteps - 1)
+        yield { type: "error", message: "这一回合调用工具太多次，先停下了。再发一句话可以继续。" };
+    }
+    await this.db
+      .update(sessions)
+      .set({ updatedAt: new Date(this.now()) })
+      .where(eq(sessions.id, sessionId))
+      .run();
+    yield { type: "done", usage };
+  }
+
+  private summary(c: ToolCall) {
+    // LearnHarness 导入的旧会话：kaoyan_ 前缀的工具按同名的新工具写摘要，其余旧工具用中文说明
+    const legacy = LEGACY_TOOL_SUMMARY[c.name] ?? c.name;
+    // 旧的 plan_init 参数是 mermaid 文本，和现在的不一样
+    if (c.name === "plan_init" && "mermaid" in (c.arguments ?? {})) return legacy;
+    const t = this.byName.get(c.name) ?? this.byName.get(c.name.replace(/^kaoyan_/, ""));
+    try {
+      const text = t ? t.summary(c.arguments as never) : "";
+      return text && !text.includes("undefined") ? text : legacy;
+    } catch {
+      return legacy;
+    }
+  }
+
+  private async exec(ctx: ToolContext, c: ToolCall, isBranch = false): Promise<ToolResult> {
+    const t = this.byName.get(c.name);
+    if (!t || (isBranch && MAIN_ONLY.has(c.name)))
+      return {
+        output: t
+          ? `支线追问里不能用 ${c.name}：阶段和计划只在主线里改`
+          : `没有这个工具：${c.name}`,
+        isError: true,
+      };
+    if (c.argumentsError)
+      return { output: `参数不是合法的 JSON：${c.argumentsError}`, isError: true };
+    try {
+      return await t.run(ctx, c.arguments as never);
+    } catch (err) {
+      return { output: `出错了：${(err as Error).message}`, isError: true };
+    }
+  }
+
+  private async systemPrompt(sessionId: string) {
+    const s = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
+    const open = this.deps.database.sqlite
+      .prepare(
+        "SELECT count(*) AS n FROM widgets WHERE session_id = ? AND status = 'open' AND kind != 'grading'",
+      )
+      .get(sessionId) as { n: number };
+    const overrides = await this.deps.settings.get<Record<string, string>>("prompts.overrides", {});
+    return buildSystemPrompt(
+      {
+        phase: s?.phase ?? null,
+        subject: s?.subject ?? null,
+        plan: await loadPlan(this.deps.database, sessionId),
+        today: localDay(new Date(this.now())),
+        examDate: (await this.deps.settings.get<string>(SCORE_SETTING_KEYS.examDate)) ?? null,
+        openWidgets: open.n,
+        branch: s?.parentId ? await this.branchContext(s.parentId, s) : null,
+        catalog:
+          s?.phase === "settle" && !s.parentId
+            ? leafCatalog(this.deps.database, s.subject).text
+            : null,
+      },
+      overrides,
+    );
+  }
+
+  /** 支线的上下文：选中的那段、它出自的那条回复、主线最近的几轮对话（节选，控制长度） */
+  private async branchContext(
+    parentId: string,
+    s: { branchQuote: string | null; branchFromMessageId: string | null },
+  ) {
+    const parent = await this.db.select().from(sessions).where(eq(sessions.id, parentId)).get();
+    const rows = await this.db
+      .select()
+      .from(messages)
+      .where(eq(messages.sessionId, parentId))
+      .orderBy(asc(messages.seq))
+      .all();
+    const src = s.branchFromMessageId
+      ? rows.find((r) => r.id === s.branchFromMessageId)
+      : undefined;
+    const lines: string[] = [];
+    let budget = 4000;
+    for (const r of [...rows].reverse()) {
+      if (r.role !== "user" && r.role !== "assistant") continue;
+      const t = plainText(r.parts);
+      if (!t) continue;
+      const line = `${r.role === "user" ? "学生" : "夕星"}：${clip(t.replace(/\s+/g, " "), 400)}`;
+      if (line.length > budget) break;
+      budget -= line.length;
+      lines.unshift(line);
+      if (lines.length >= 10) break;
+    }
+    return {
+      quote: s.branchQuote ?? "",
+      source: src ? clip(plainText(src.parts), 3000) || null : null,
+      parentTitle: parent?.title ?? "",
+      recent: lines.join("\n"),
+    };
+  }
+
+  /** 已有消息还原成模型上下文。助手消息用存下来的原始消息；出错没存原始消息的跳过。 */
+  private async history(sessionId: string): Promise<Message[]> {
+    const rows = await this.db
+      .select()
+      .from(messages)
+      .where(and(eq(messages.sessionId, sessionId)))
+      .orderBy(asc(messages.seq))
+      .all();
+    const out: Message[] = [];
+    let lastAssistantHadRaw = false;
+    for (const r of rows) {
+      const t = r.createdAt.getTime();
+      if (r.role === "user") {
+        // 文本附件：内容直接放进这条消息
+        const attached = r.parts.flatMap((p) => {
+          if (p.type !== "file") return [];
+          const body = readTextFile(this.deps.filesDir, p.path);
+          return [`【附件：${p.name}】\n${body ?? "（文件已经找不到了）"}`];
+        });
+        const text = [plainText(r.parts.filter((p) => p.type !== "file")), ...attached]
+          .filter(Boolean)
+          .join("\n\n");
+        const pics = r.parts.flatMap((p) => (p.type === "image" ? [p] : []));
+        if (!pics.length) {
+          if (text) out.push({ role: "user", content: text, timestamp: t });
+          continue;
+        }
+        const content: Exclude<Extract<Message, { role: "user" }>["content"], string> = [];
+        if (text) content.push({ type: "text", text });
+        for (const p of pics) {
+          const data = readImageBase64(this.deps.filesDir, p.path);
+          if (data) content.push({ type: "image", data, mimeType: p.mime });
+          else content.push({ type: "text", text: "（这里原来有一张图片，文件已经找不到了）" });
+        }
+        out.push({ role: "user", content, timestamp: t });
+      } else if (r.role === "assistant") {
+        const raw = r.parts.find((p) => p.type === "provider_message");
+        lastAssistantHadRaw = !!raw;
+        if (raw && raw.type === "provider_message") out.push(raw.message as AssistantMessage);
+      } else if (r.role === "tool" && lastAssistantHadRaw) {
+        for (const p of r.parts)
+          if (p.type === "tool_result")
+            out.push({
+              role: "toolResult",
+              toolCallId: p.id,
+              toolName: p.name ?? "",
+              content: [{ type: "text", text: String(p.output) }],
+              isError: !!p.isError,
+              timestamp: t,
+            });
+      }
+    }
+    return out;
+  }
+
+  private async append(
+    sessionId: string,
+    role: "user" | "assistant" | "tool",
+    parts: MessagePart[],
+    extra: { model?: string; inputTokens?: number; outputTokens?: number } = {},
+  ): Promise<string> {
+    const row = await this.db
+      .select({ seq: max(messages.seq) })
+      .from(messages)
+      .where(eq(messages.sessionId, sessionId))
+      .get();
+    const s = await this.db
+      .select({ phase: sessions.phase })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .get();
+    const id = newId(this.now());
+    await this.db
+      .insert(messages)
+      .values({
+        id,
+        sessionId,
+        seq: (row?.seq ?? -1) + 1,
+        role,
+        parts,
+        phase: s?.phase ?? null,
+        createdAt: new Date(this.now()),
+        model: extra.model ?? null,
+        inputTokens: extra.inputTokens ?? null,
+        outputTokens: extra.outputTokens ?? null,
+      })
+      .run();
+    return id;
+  }
+}

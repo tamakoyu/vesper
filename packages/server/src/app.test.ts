@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { migrate, openDatabase } from "@vesper/db";
 import { FAUX_PROVIDER, MemorySecretStore } from "@vesper/models";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,10 +12,16 @@ import type { ServerMessage } from "./hub.ts";
 const TOKEN = "t0ken";
 let app: App | undefined;
 
-async function make() {
+async function make(filesDir?: string) {
   const database = openDatabase(":memory:");
   migrate(database.sqlite);
-  app = await createApp({ database, secrets: new MemorySecretStore(), token: TOKEN, dev: true });
+  app = await createApp({
+    database,
+    secrets: new MemorySecretStore(),
+    token: TOKEN,
+    dev: true,
+    ...(filesDir ? { filesDir } : {}),
+  });
   return app.fastify;
 }
 
@@ -105,6 +115,24 @@ describe("模型设置", () => {
       payload: { main: { provider: FAUX_PROVIDER, model: "faux-echo" } },
     });
     expect(ok.json()).toEqual({ main: { provider: FAUX_PROVIDER, model: "faux-echo" } });
+
+    // 思考等级：支持的档位存下来，不支持的去掉；不能思考的模型不存
+    const put = (main: Record<string, string>) =>
+      f.inject({ method: "PUT", url: "/api/models/slots", headers: h, payload: { main } });
+    const flash = list.providers
+      .find((p: { id: string }) => p.id === "deepseek")
+      .models.find((m: { id: string }) => m.id === "deepseek-flash");
+    expect(flash.thinking).toEqual(["off", "low", "high", "max"]);
+    expect(
+      (await put({ provider: "deepseek", model: "deepseek-flash", thinking: "high" })).json().main,
+    ).toEqual({ provider: "deepseek", model: "deepseek-flash", thinking: "high" });
+    expect(
+      (await put({ provider: "deepseek", model: "deepseek-flash", thinking: "medium" })).json()
+        .main,
+    ).toEqual({ provider: "deepseek", model: "deepseek-flash" });
+    expect(
+      (await put({ provider: FAUX_PROVIDER, model: "faux-echo", thinking: "high" })).json().main,
+    ).toEqual({ provider: FAUX_PROVIDER, model: "faux-echo" });
   });
 
   it("测试连接：假模型成功，没配置的失败", async () => {
@@ -205,6 +233,84 @@ describe("会话（WebSocket）", () => {
     expect(sessions[0].title).toBe("极限是什么");
     ws.terminate();
   });
+
+  it("出题控件：作答走 WebSocket，服务端判分记录；纠正走接口；会话视图带控件", async () => {
+    const f = await make();
+    await f.inject({
+      method: "PUT",
+      url: "/api/models/slots",
+      headers: h,
+      payload: { main: { provider: FAUX_PROVIDER, model: "faux-echo" } },
+    });
+    await f.ready();
+    const models = (app as App).models;
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("ask_question", {
+            type: "单选",
+            subject: "数学",
+            stem: "$1+1=$",
+            options: [
+              { key: "A", text: "1" },
+              { key: "B", text: "2" },
+            ],
+            answer: "B",
+            difficulty: 1,
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+    ]);
+    const ws = await f.injectWS("/api/ws", { headers: h });
+    const first = collect(ws, (m) => m.type === "chat.event" && m.event.type === "done");
+    ws.send(JSON.stringify({ type: "chat.send", requestId: "r1", text: "出道题" }));
+    const msgs = await first;
+    const w = msgs.find((m) => m.type === "session.event" && m.event.type === "widget");
+    const widgetId =
+      w?.type === "session.event" && w.event.type === "widget" ? w.event.widget.id : "";
+    expect(widgetId).toBeTruthy();
+    const sessionId = (msgs.find((m) => m.type === "chat.session") as { sessionId: string })
+      .sessionId;
+
+    models.scriptFaux([fauxAssistantMessage("答错了，1+1=2。")]);
+    const second = collect(ws, (m) => m.type === "chat.event" && m.event.type === "done");
+    ws.send(JSON.stringify({ type: "widget.answer", requestId: "r2", widgetId, choice: ["A"] }));
+    const msgs2 = await second;
+    const answered = msgs2.find((m) => m.type === "session.event" && m.event.type === "widget");
+    expect(
+      answered?.type === "session.event" &&
+        answered.event.type === "widget" &&
+        answered.event.widget.state,
+    ).toMatchObject({ result: "wrong" });
+
+    const fixed = await f.inject({
+      method: "POST",
+      url: `/api/widgets/${widgetId}/correct`,
+      headers: h,
+      payload: { result: "correct" },
+    });
+    expect(fixed.json().state).toMatchObject({ result: "correct", corrected: true });
+    const bad = await f.inject({
+      method: "POST",
+      url: `/api/widgets/${widgetId}/correct`,
+      headers: h,
+      payload: { result: "maybe" },
+    });
+    expect(bad.statusCode).toBe(400);
+
+    const view = (await f.inject({ url: `/api/sessions/${sessionId}`, headers: h })).json();
+    expect(view.widgets).toHaveLength(1);
+    expect(view.messages.map((m: { role: string }) => m.role)).toEqual([
+      "user",
+      "assistant",
+      "tool",
+      "user",
+      "assistant",
+      "user",
+    ]);
+    ws.terminate();
+  });
 });
 
 function collect(
@@ -226,6 +332,93 @@ function collect(
     ws.on("message", onMsg);
   });
 }
+
+describe("图片", () => {
+  it("上传原始字节，按路径读回；格式不对、越出目录的都拒绝", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vesper-files-"));
+    try {
+      const f = await make(dir);
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "base64",
+      );
+      const up = await f.inject({
+        method: "POST",
+        url: "/api/files",
+        headers: { ...h, "content-type": "image/png" },
+        payload: png,
+      });
+      expect(up.statusCode).toBe(200);
+      const ref = up.json() as { path: string; mime: string };
+      expect(ref.mime).toBe("image/png");
+      expect(ref.path).toMatch(/^uploads\/.+\.png$/);
+      // <img> 带不了请求头，令牌放在地址里
+      const got = await f.inject({
+        url: `/api/files/${ref.path}?token=${TOKEN}`,
+        headers: { host: "127.0.0.1" },
+      });
+      expect(got.statusCode).toBe(200);
+      expect(got.headers["content-type"]).toBe("image/png");
+      expect(got.rawPayload.equals(png)).toBe(true);
+
+      const bad = await f.inject({
+        method: "POST",
+        url: "/api/files",
+        headers: { ...h, "content-type": "image/tiff" },
+        payload: png,
+      });
+      expect(bad.statusCode).toBe(400);
+      expect(bad.json().error).toContain("只支持");
+      const out = await f.inject({ url: "/api/files/..%2F..%2Fetc%2Fpasswd.png", headers: h });
+      expect(out.statusCode).toBe(404);
+
+      // 文本附件：原始字节，类型和文件名放在头里
+      const md = await f.inject({
+        method: "POST",
+        url: "/api/files",
+        headers: {
+          ...h,
+          "content-type": "application/octet-stream",
+          "x-vesper-mime": "text/markdown",
+          "x-vesper-name": encodeURIComponent("二重积分笔记.md"),
+        },
+        payload: Buffer.from("# 极坐标\n面积元素多一个 r"),
+      });
+      expect(md.statusCode).toBe(200);
+      const fref = md.json() as { path: string; mime: string; name: string };
+      expect(fref).toMatchObject({ mime: "text/markdown", name: "二重积分笔记.md" });
+      expect(fref.path).toMatch(/^uploads\/.+\.md$/);
+      const back = await f.inject({ url: `/api/files/${fref.path}`, headers: h });
+      expect(back.headers["content-type"]).toBe("text/markdown; charset=utf-8");
+      expect(back.body).toContain("面积元素");
+      // 二进制冒充文本、不认得的类型都拒绝
+      const bin = await f.inject({
+        method: "POST",
+        url: "/api/files",
+        headers: {
+          ...h,
+          "content-type": "application/octet-stream",
+          "x-vesper-mime": "text/plain",
+        },
+        payload: Buffer.from([0x50, 0x4b, 0x00, 0x03]),
+      });
+      expect(bin.json().error).toContain("不像文本");
+      const pdf = await f.inject({
+        method: "POST",
+        url: "/api/files",
+        headers: {
+          ...h,
+          "content-type": "application/octet-stream",
+          "x-vesper-mime": "application/pdf",
+        },
+        payload: Buffer.from("%PDF"),
+      });
+      expect(pdf.json().error).toContain("只支持");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("sessionTitle", () => {
   it("短的原样保留，长的截断加省略号", () => {

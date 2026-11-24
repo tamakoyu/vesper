@@ -8,6 +8,13 @@
   --t-fast: 120ms;
   --t-in: 280ms;
   --t-out: 200ms;
+  /* 交互与动效（docs/motion.md）：进场、退场、位移各用各的曲线；退场永远比进场快 */
+  --e-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --e-exit: cubic-bezier(0.4, 0, 1, 1);
+  --e-move: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --t-enter: 220ms;
+  --t-exit: 170ms;
+  --t-move: 260ms;
   --num: "SF Pro Display", "Helvetica Neue", "PingFang SC", sans-serif;
   --sans: "PingFang SC", -apple-system, "Helvetica Neue", "Microsoft YaHei", sans-serif;
   --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
@@ -148,6 +155,9 @@
 /* ───────────────────────── 基础 ───────────────────────── */
 * {
   box-sizing: border-box;
+  /* 滚动条：细、轨道透明，滑块和细线同一档颜色（系统默认的白色轨道在暖色底上很突兀） */
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule2) transparent;
 }
 html,
 body {

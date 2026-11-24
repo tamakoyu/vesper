@@ -1,0 +1,263 @@
+/** 学习会话引擎对外的类型：推给界面的事件、控件、计划图，以及工具的定义方式。 */
+import type { AnswerResult } from "@vesper/core";
+import type { Database, PHASES } from "@vesper/db";
+
+export type Phase = (typeof PHASES)[number];
+
+export const PHASE_NAMES: Record<Phase, string> = {
+  diagnose: "测底",
+  plan: "计划",
+  teach: "讲解",
+  practice: "练习",
+  review: "讲题",
+  settle: "结算",
+};
+
+export type WidgetKind =
+  | "choice"
+  | "multi"
+  | "blank"
+  | "essay"
+  | "confirm"
+  | "grading"
+  | "settle"
+  | "note"
+  | "scope";
+
+/** 「整理到笔记」的一篇草稿 */
+export interface NoteDraft {
+  /** 笔记库里的相对路径（带 .md） */
+  path: string;
+  /** 章节 / 题型 / 速查 / 总览 */
+  kind: string;
+  /** 一句话：写进去什么 */
+  reason: string;
+  /** 新建，还是修改已有的 */
+  action: "create" | "update";
+  /** 写进去的完整内容 */
+  content: string;
+  /** 修改时起草那一刻原文的指纹：写入前对一下，Obsidian 里改过就不覆盖 */
+  originalHash: string | null;
+  /** 比原文短了很多之类的提醒 */
+  warn: string;
+}
+
+/** 结算的评估档：讲解只有前三档（没作答就判断不了熟练） */
+export const SETTLE_LEVELS = ["没懂", "勉强", "基本会", "熟练"] as const;
+export type SettleLevel = (typeof SETTLE_LEVELS)[number];
+
+/** 结算表的一行：一个计分考点 */
+export interface SettleItem {
+  /** 计分考点 id，比如「数学/高等数学/多元函数积分学/二重积分的计算」 */
+  leaf: string;
+  name: string;
+  chapter: string;
+  subject: string;
+  /** 只听了讲解 / 有没逐题记过的练习 */
+  kind: "taught" | "practice";
+  /** 没逐题记过的练习有几道 */
+  n: number;
+  /** 这些练习的典型难度档 1–5 */
+  level: number;
+  /** 一句具体的评价 */
+  note: string;
+}
+
+export interface SettlePreview {
+  /** 拾星总分：现在 / 按这份评估确认之后 */
+  before: number;
+  after: number;
+  /** 每一行带来的变化（和 items 一一对应） */
+  deltas: number[];
+}
+
+/** 批改表的一行（讲题阶段判完卷） */
+export interface GradingRow {
+  /** 卷面题号 */
+  no: string;
+  /** 考点，学生看得懂的说法 */
+  point: string;
+  /** 学生写的答案（照片里认出来的） */
+  answer: string;
+  /** 正确答案 */
+  correct: string;
+  /** 一句话：错在哪 / 为什么给这个分 */
+  note: string;
+  maxScore: number | null;
+  questionId: string;
+}
+
+export interface GradingRowState {
+  result: AnswerResult;
+  score: number | null;
+  eventId: string;
+  /** 「讲这道」点过了 */
+  explained?: boolean;
+  corrected?: boolean;
+  /** AI 原来的判分（第一次纠正时记下，改回去时恢复原来的得分） */
+  ai?: { result: AnswerResult; score: number | null };
+}
+
+/** 界面渲染控件需要的东西。不含标准答案（答案只在服务端判分时用）。 */
+export interface WidgetPayload {
+  /** 题干（选择 / 填空 / 解答）或问题（确认） */
+  stem: string;
+  options?: { key: string; text: string }[];
+  /** 「真题 · 2024 数学一 第 3 题」「AI 出题」这类来源说明 */
+  source?: string;
+  drill?: { id: string; stage: "probe" | "transfer" };
+  adaptation?: { id: string; source: string; change: string };
+  /** 测底范围的主题 */
+  title?: string;
+  /** 按考纲补齐的专题名，用于接着上次摸底 */
+  topic?: string;
+  difficulty?: number;
+  /** 批改表：每道题一行 */
+  rows?: GradingRow[];
+  /** 结算表 */
+  settle?: { items: SettleItem[]; coversUpTo: number };
+  /** 笔记草稿 */
+  notes?: NoteDraft[];
+  /** 测底范围（思维导图）：按考点分组的细知识点；tool 是别的考点里、这里做题要用到的工具知识点 */
+  scope?: ScopeGroup[];
+}
+
+/** 测底范围里的一个考点和它下面要看的细知识点 */
+export interface ScopeGroup {
+  leaf: string;
+  name: string;
+  /** 是这次主题本身的考点，还是做题要用到的别的考点（工具、前置） */
+  role: "core" | "tool";
+  points: { id: string; name: string; why?: string }[];
+}
+
+/** 测底过程中每个细知识点的结论：会 / 不会 / 做对了更难的题推断会 / 这次不测 */
+export type ScopeMark = "known" | "weak" | "inferred" | "skip" | "hinted" | "partial" | "uncertain";
+
+export interface WidgetState {
+  /** 学生选的选项（选择 / 多选）或确认问题选的那一项 */
+  choice?: string[];
+  /** 学生写的答案（填空 / 解答） */
+  text?: string;
+  result?: AnswerResult;
+  score?: number | null;
+  maxScore?: number | null;
+  /** 选择题的正确选项，作答后才给界面 */
+  correct?: string[];
+  feedback?: string;
+  /** 填空 / 解答交了但模型还没判 */
+  pending?: boolean;
+  /** 学生纠正过判分 */
+  corrected?: boolean;
+  /** 按教学标注，学生实际采用的解法；未采用解法独有的方法不算作有证据 */
+  route?: { part: string; index: number; signal: string; methods: string[]; skipped: string[] };
+  /** 解答题手写 / 拍照作答的图片 */
+  images?: { path: string; mime: string }[];
+  /** 手写作答的笔迹（ink 表 id） */
+  inkId?: string;
+  /** 批改表每一行的结果（和 payload.rows 一一对应） */
+  rows?: GradingRowState[];
+  /** 结算：AI 给的评估、学生改过的评估、预览的分数变化；确认后记下时间和最终分数 */
+  settle?: {
+    ai: SettleLevel[];
+    results: SettleLevel[];
+    preview: SettlePreview;
+    settledAt?: number;
+  };
+  /** 测底范围：模型标的结论（scope_mark）；作答记录推出来的结论在读会话时另外算 */
+  scope?: {
+    marks: Record<string, ScopeMark>;
+    reasons?: Record<
+      string,
+      {
+        text: string;
+        quote?: string;
+        eventId?: string;
+        result?: AnswerResult;
+        /** 从同一专题上一次摸底带入的结论，记下原会话 */
+        session?: string;
+      }
+    >;
+    auto?: Record<string, AnswerResult>;
+    /** 接着上次摸底时，带入结论的来源会话 */
+    carried?: { sessionId: string; points: string[] };
+  };
+  /** 笔记草稿：放弃了 / 写进去的结果 */
+  note?: {
+    discarded?: boolean;
+    written?: { path: string; ok: boolean; error?: string }[];
+    writtenAt?: number;
+  };
+}
+
+export interface WidgetView {
+  id: string;
+  kind: WidgetKind;
+  messageId: string;
+  questionId: string | null;
+  payload: WidgetPayload;
+  state: WidgetState | null;
+  status: "open" | "answered" | "expired";
+  eventId: string | null;
+}
+
+export interface PlanView {
+  id: string;
+  title: string;
+  nodes: {
+    id: string;
+    label: string;
+    detail: string | null;
+    status: "todo" | "doing" | "done" | "weak";
+    pointIds: string[];
+    after: string[];
+    /** 最近一次改这个节点状态的助手消息（点节点跳到会话里对应的位置） */
+    messageId: string | null;
+  }[];
+}
+
+/** 一回合里推给界面的事件 */
+export type SessionEvent =
+  | { type: "session"; sessionId: string }
+  | { type: "text"; delta: string }
+  | { type: "thinking"; delta: string }
+  | {
+      type: "tool";
+      id: string;
+      name: string;
+      summary: string;
+      status: "running" | "done" | "error";
+    }
+  | { type: "widget"; widget: WidgetView }
+  | { type: "phase"; phase: Phase; reason: string }
+  | { type: "plan"; plan: PlanView }
+  | { type: "done"; usage: { input: number; output: number } }
+  | { type: "error"; message: string };
+
+/** 工具执行时能用的东西 */
+export interface ToolContext {
+  database: Database;
+  sessionId: string;
+  /** 发起这次工具调用的助手消息 */
+  messageId: string;
+  now: () => number;
+  emit: (ev: SessionEvent) => void;
+}
+
+export interface ToolResult {
+  /** 交给模型的结果（字符串原样给，对象转成 JSON） */
+  output: string | object;
+  isError?: boolean;
+  /** 出了控件、要等学生作答：这一回合到此结束，不再调用模型 */
+  terminal?: boolean;
+}
+
+export interface ToolDef<A = Record<string, unknown>> {
+  name: string;
+  description: string;
+  /** 参数的 JSON Schema */
+  parameters: object;
+  /** 界面上那一行「工具调用」的说明，比如「从题库取了一道题 · 2024 数学一 第 3 题」 */
+  summary: (args: A) => string;
+  run: (ctx: ToolContext, args: A) => Promise<ToolResult>;
+}

@@ -48,7 +48,9 @@ try {
 
   const at = Date.now();
   const original = originalEvaluate(plugin, dataDir, at);
-  const engine = createScoreEngine(loadScoreInputs(database.sqlite), { now: () => at });
+  const engine = createScoreEngine(loadScoreInputs(database.sqlite, { legacy: true }), {
+    now: () => at,
+  });
   const mine = engine.evaluate(at, { detail: false });
   const diff = compareScores(original, mine);
   check(
@@ -100,7 +102,7 @@ try {
   }
   const ve = new Map<string, string>();
   for (const [qid, evs] of engine.collect().length
-    ? loadScoreInputs(database.sqlite).bankEvents
+    ? loadScoreInputs(database.sqlite, { legacy: true }).bankEvents
     : []) {
     const last = evs[evs.length - 1];
     ve.set(

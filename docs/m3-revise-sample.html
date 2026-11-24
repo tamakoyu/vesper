@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="guance" data-mode="light" data-accent="violet">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>夕星 · 会话页改版样板（第二版）</title>
+<!-- 直接用应用的真实样式，下面只叠这次要改的部分 -->
+<link rel="stylesheet" href="../packages/ui/src/tokens.css">
+<link rel="stylesheet" href="../apps/web/src/app.css">
+<link rel="stylesheet" href="../apps/web/node_modules/katex/dist/katex.min.css">
+<script src="../apps/web/node_modules/katex/dist/katex.min.js"></script>
+<script src="../apps/web/node_modules/katex/dist/contrib/auto-render.min.js"></script>
+<style>
+body { overflow: auto; display: block; height: auto; min-height: 100vh; }
+.page { max-width: 820px; margin: 0 auto; padding: 40px 24px 120px; }
+.page > h1 { font-size: 20px; font-weight: 600; margin: 0 0 6px; }
+.page > p.lead { color: var(--ink2); margin: 0 0 36px; font-size: 14px; }
+.sec { margin: 0 0 60px; }
+.sec > h2 { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+.sec > .why { font-size: 13px; color: var(--ink2); margin: 0 0 16px; line-height: 1.7; }
+.stage { background: var(--bg); border: 1px dashed var(--rule2); border-radius: 10px; padding: 18px; }
+
+/* ───────────── 输入框：回车图标在框里，没有提示文字 ───────────── */
+.field { display: flex; align-items: flex-end; gap: 4px; border: 1px solid var(--rule2); border-radius: 12px;
+  background: var(--surface); padding: 6px 6px 6px 14px; transition: border-color var(--t-fast) var(--ease); }
+.field:focus-within { border-color: var(--rule3); }
+.field textarea, .field input { flex: 1; border: 0; background: none; outline: none; resize: none; font: inherit;
+  font-size: 14px; line-height: 1.6; padding: 4px 0; min-height: 24px; color: var(--ink); field-sizing: content; max-height: 160px; }
+.field.lead-icon { padding-left: 6px; }
+.ret { width: 30px; height: 30px; flex: none; display: inline-grid; place-items: center; border: 0; background: none;
+  border-radius: 8px; color: var(--ink3); cursor: pointer; transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease); }
+.ret:hover { color: var(--ink); background: var(--hover); }
+.ret:active { transform: translateY(1px); }
+.ret svg { width: 16px; height: 16px; }
+.field:has(:is(textarea, input):not(:placeholder-shown)) .ret { color: var(--ink); }
+.ret:focus-visible, .pen:focus-visible { outline: 1.5px solid var(--ink2); outline-offset: 2px; }
+
+/* ───────────── 补充一句：会话底部居中的小按钮，点开就地变成输入框 ───────────── */
+.convo { position: relative; height: 340px; border: 1px solid var(--rule); border-radius: 10px; background: var(--bg); overflow: hidden; display: flex; flex-direction: column; }
+.convo .msgs-in { flex: 1; overflow: auto; padding: 18px 28px 80px; }
+.dock { position: absolute; left: 0; right: 0; bottom: 0; padding: 28px 28px 16px; display: flex; justify-content: center;
+  background: linear-gradient(to bottom, transparent, var(--bg) 45%); pointer-events: none; }
+.dock > * { pointer-events: auto; }
+.say { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border-radius: 16px;
+  border: 1px solid var(--rule2); background: var(--surface); color: var(--ink2); font: inherit; font-size: 13px; cursor: pointer;
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease); }
+.say:hover { color: var(--ink); border-color: var(--rule3); }
+.say svg { width: 14px; height: 14px; color: var(--ink3); }
+.dock .field { width: 100%; max-width: 720px; animation: dock-in var(--t-enter) var(--e-enter) both; }
+@keyframes dock-in { from { opacity: 0; transform: translateY(6px) scaleX(.6); } }
+@media (prefers-reduced-motion: reduce) { .dock .field { animation: none; } }
+
+/* ───────────── 选择题：思路框 ───────────── */
+.think-row { display: flex; align-items: flex-start; gap: 10px; margin-top: 12px; }
+.think-row .lb { font-size: 12px; color: var(--ink3); padding-top: 9px; flex: none; }
+.think-row .field { flex: 1; padding: 4px 6px 4px 12px; border-radius: 8px; }
+
+/* ───────────── 填空：打字，右边一个笔切换白板 ───────────── */
+.pen { width: 30px; height: 30px; flex: none; display: inline-grid; place-items: center; border: 0; background: none; border-radius: 8px; color: var(--ink3); cursor: pointer; }
+.pen:hover { color: var(--ink); background: var(--hover); }
+.pen[aria-pressed="true"] { color: var(--ink); background: var(--hover); }
+.pen svg { width: 15px; height: 15px; }
+.pad { position: relative; border: 1px solid var(--rule2); border-radius: 8px; background: var(--surface);
+  background-image: radial-gradient(var(--rule) 1px, transparent 1px); background-size: 20px 20px; }
+.pad canvas { display: block; width: 100%; touch-action: none; cursor: crosshair; }
+.pad .pad-acts { position: absolute; right: 6px; top: 6px; display: flex; gap: 2px; }
+.pad.h-sm canvas { height: 130px; } .pad.h-lg canvas { height: 260px; }
+.ans-row { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.ans-row .sp { flex: 1; }
+.blank-in { display: flex; gap: 6px; align-items: flex-start; }
+.blank-in > .field, .blank-in > .pad { flex: 1; }
+.blank-in > [hidden] { display: none; }
+
+/* ───────────── 看懂了吗 ───────────── */
+.ok-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+.ok-row + .field { margin-top: 10px; }
+
+/* ───────────── 测底范围：思维导图 ───────────── */
+.mind { position: relative; display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 36px; padding: 6px 0; }
+.mind svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.mind svg path { fill: none; stroke: var(--rule3); stroke-width: 1; }
+.mind svg path.aux { stroke-dasharray: 3 3; }
+.m-root { font-size: 14px; font-weight: 600; padding: 6px 12px; border: 1px solid var(--ink3); border-radius: 8px; background: var(--surface); white-space: nowrap; }
+.m-groups { display: flex; flex-direction: column; gap: 18px; }
+.m-group { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 36px; }
+.m-g { font-size: 13px; padding: 4px 10px; border: 1px solid var(--rule2); border-radius: 6px; background: var(--surface); white-space: nowrap; }
+.m-g.aux { border-style: dashed; color: var(--ink2); }
+.m-g small { display: block; font-size: 12px; color: var(--ink3); }
+.m-pts { display: flex; flex-direction: column; gap: 4px; }
+.m-pt { display: flex; align-items: baseline; gap: 8px; font-size: 13px; line-height: 1.5; }
+.m-pt .mk { width: 14px; flex: none; text-align: center; font-size: 12px; color: var(--ink3); }
+.m-pt .why { font-size: 12px; color: var(--ink3); }
+.m-pt.known .mk, .m-pt.weak .mk { color: var(--ink); }
+.m-pt.inferred .mk { color: var(--ink3); }
+.m-pt.skip { color: var(--ink3); text-decoration: line-through; text-decoration-color: var(--rule3); }
+.m-pt.cur .mk, .m-pt.cur > span:nth-child(2) { color: var(--signal); }
+.m-legend { display: flex; gap: 16px; font-size: 12px; color: var(--ink3); margin-top: 14px; flex-wrap: wrap; }
+.switch { display: inline-flex; gap: 4px; margin: 0 0 12px; }
+.switch button { font: inherit; font-size: 12.5px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--rule2); background: none; color: var(--ink2); cursor: pointer; }
+.switch button[aria-pressed="true"] { color: var(--ink); border-color: var(--ink3); background: var(--surface); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-ret" viewBox="0 0 16 16"><path d="M13 3.5v4.5a2 2 0 0 1-2 2H3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 7.5 3.5 10 6 12.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 16 16"><path d="M10.5 2.5l3 3L6 13H3v-3z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  <symbol id="i-say" viewBox="0 0 16 16"><path d="M3 4.5A1.5 1.5 0 0 1 4.5 3h7A1.5 1.5 0 0 1 13 4.5v5A1.5 1.5 0 0 1 11.5 11H7l-3 2.5V11A1.5 1.5 0 0 1 3 9.5z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></symbol>
+</svg>
+<div class="page">
+  <h1>会话页改版样板 · 第二版</h1>
+  <p class="lead">按上次的意见改了：说明文字全去、回车放进框里、选择题改成思路框、填空默认打字、看懂了吗的输入框、分叉的计划图、「补充一句」的位置，以及新加的测底范围思维导图。都能点。</p>
+
+  <section class="sec">
+    <h2>1　输入框</h2>
+    <p class="why">没有提示文字。回车图标放在框里最右边，不是单独的按钮；框里有字时图标变深。新会话页的输入框左边保留加号（附件）。</p>
+    <div class="stage">
+      <div class="field lead-icon">
+        <button class="ret" type="button" aria-label="添加附件" title="添加附件"><svg><use href="#i-plus"/></svg></button>
+        <textarea rows="1" aria-label="消息" placeholder=" "></textarea>
+        <button class="ret" type="button" aria-label="发送（回车）" title="发送（回车）"><svg><use href="#i-ret"/></svg></button>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <h2>2　会话里的「补充一句」</h2>
+    <p class="why">会话里平时没有输入框。没有题等着作答时，消息区底部正中浮一个小按钮「补充一句」，下面压一片渐隐的底色，不挡最后一段讲解。点开就地展开成输入框（回车发送；Esc，或者没写字点别处，就收回去）。有题在等作答时它不出现，问题在题目卡片里问。</p>
+    <div class="convo">
+      <div class="msgs-in">
+        <div class="m ai"><div class="who">夕星 · 讲解</div>
+          <div class="rich"><p>看两个信号，两个都亮才换：区域是圆盘、圆环、扇形，被积函数里有 $x^2+y^2$、$\frac yx$ 这类成对出现的结构。</p>
+            <p>一句话记：区域是圆的，只说明上限可能好写；能不能省事，还得看被积函数换过去以后是变简单还是变复杂。</p></div></div>
+      </div>
+      <div class="dock" id="dock">
+        <button class="say" type="button" id="sayBtn"><svg><use href="#i-say"/></svg>补充一句</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <h2>3　选择题：思路框</h2>
+    <p class="why">选项下面一个「思路」文字框，写不写都行。老师想看你怎么想的时候会说一句「把思路写在题目下面的框里」。先写思路再点选项，思路跟着答案一起交上去。</p>
+    <section class="ctl"><div class="ctl-h"><span>选择题</span><span class="faint">真题 · 2006 数学一 第 8 题 · 中档</span></div>
+      <div class="ctl-b"><div class="q">设 $f(x,y)$ 连续，则 $\int_0^{\pi/4}d\theta\int_0^1 f(r\cos\theta,r\sin\theta)r\,dr$ 等于</div>
+        <fieldset class="opts">
+          <button class="opt" type="button"><span class="l">A</span><span>$\int_0^{\frac{\sqrt2}{2}}dx\int_x^{\sqrt{1-x^2}}f(x,y)\,dy$</span><span class="r"></span></button>
+          <button class="opt" type="button"><span class="l">B</span><span>$\int_0^{\frac{\sqrt2}{2}}dx\int_0^{\sqrt{1-x^2}}f(x,y)\,dy$</span><span class="r"></span></button>
+          <button class="opt" type="button"><span class="l">C</span><span>$\int_0^{\frac{\sqrt2}{2}}dy\int_y^{\sqrt{1-y^2}}f(x,y)\,dx$</span><span class="r"></span></button>
+        </fieldset>
+        <div class="think-row"><span class="lb">思路</span>
+          <div class="field"><textarea rows="1" aria-label="思路" placeholder=" "></textarea></div></div>
+      </div>
+    </section>
+  </section>
+
+  <section class="sec">
+    <h2>4　填空默认打字，笔切白板；解答默认手写</h2>
+    <p class="why">填空是打字框，右边的笔切成白板（再点切回打字）。解答题打开就是白板，旁边保留拍照和打字。</p>
+    <section class="ctl" style="margin-bottom:20px"><div class="ctl-h"><span>填空题</span><span class="faint">AI 出题 · 中档</span></div>
+      <div class="ctl-b"><div class="q">计算 $\iint_D \dfrac{1}{1+(y/x)^2}\,dxdy$，其中 $D=\{1\le x^2+y^2\le4,\ x>0,\ y>0\}$。</div>
+        <div class="blank-in">
+          <div class="field" id="blankType"><input aria-label="答案" placeholder=" "></div>
+          <div class="pad h-sm" id="blankPad" hidden><canvas></canvas><div class="pad-acts"><button class="btn txt sm" type="button" data-clear>清空</button></div></div>
+          <button class="pen" type="button" id="penBtn" aria-pressed="false" aria-label="手写" title="手写"><svg><use href="#i-pen"/></svg></button>
+        </div>
+        <div class="ans-row"><span class="sp"></span><button class="btn txt sm" type="button">不会，讲一下</button><button class="btn pri sm" type="button">提交答案</button></div>
+      </div></section>
+    <section class="ctl"><div class="ctl-h"><span>解答题</span><span class="faint">真题 · 2016 数学一 第 15 题 · 中档</span></div>
+      <div class="ctl-b"><div class="q">已知 $D=\{(r,\theta)\mid 2\le r\le 2(1+\cos\theta),\ -\frac\pi2\le\theta\le\frac\pi2\}$，计算 $\iint_D x\,dxdy$。</div>
+        <div class="tabs" role="tablist" style="margin:0 0 10px"><button role="tab" aria-selected="true" class="tab">手写</button><button role="tab" aria-selected="false" class="tab">拍照</button><button role="tab" aria-selected="false" class="tab">打字</button></div>
+        <div class="pad h-lg"><canvas></canvas><div class="pad-acts"><button class="btn txt sm" type="button" data-clear>清空</button></div></div>
+        <div class="ans-row"><span class="sp"></span><button class="btn txt sm" type="button">不会，讲一下</button><button class="btn pri sm" type="button">提交答案</button></div>
+      </div></section>
+  </section>
+
+  <section class="sec">
+    <h2>5　看懂了吗</h2>
+    <p class="why">「看懂了，继续」是主按钮，两个具体步骤；下面是输入框，回车图标在框里。</p>
+    <section class="ctl"><div class="ctl-b">
+      <div class="q">看懂了吗？</div>
+      <div class="ok-row">
+        <button class="btn pri sm" type="button">看懂了，继续</button>
+        <button class="chip" type="button">第 1 步：$\theta=\frac\pi4$ 怎么就是直线 $y=x$</button>
+        <button class="chip" type="button">第 2 步：为什么 Y 型不用分段</button>
+      </div>
+      <div class="field"><input aria-label="提问" placeholder=" "><button class="ret" type="button" aria-label="发送（回车）"><svg><use href="#i-ret"/></svg></button></div>
+    </div></section>
+  </section>
+
+  <section class="sec">
+    <h2>6　计划图：有分叉</h2>
+    <p class="why">模型画计划时必须写前置，并列的题型挂在同一个前置下面，最后汇到真题综合；一条前置都不写会被退回重画。右栏宽度下的样子：</p>
+    <div class="stage" style="max-width:340px"><div class="plan" id="plan"><svg aria-hidden="true"></svg></div></div>
+  </section>
+
+  <section class="sec">
+    <h2>7　测底范围：思维导图</h2>
+    <p class="why">弄清你要什么之后，先把要测的范围画出来给你看：上面是这次主题本身的考点（实线），下面是做这些题要用到的别的知识点（虚线，比如公式、前置方法）。每个点右边一句为什么测。确认之后开始测，测的过程中导图跟着更新：</p>
+    <div class="switch" role="group" aria-label="阶段">
+      <button type="button" data-s="0" aria-pressed="true">刚给出范围</button>
+      <button type="button" data-s="1" aria-pressed="false">测到一半</button>
+    </div>
+    <section class="ctl"><div class="ctl-h"><span>测底范围</span><span class="faint">9 个知识点</span></div>
+      <div class="ctl-b">
+        <div class="mind" id="mind"><svg aria-hidden="true"></svg>
+          <div class="m-root" data-root>二重积分</div>
+          <div class="m-groups" id="groups"></div>
+        </div>
+        <div class="m-legend"><span>○ 待测</span><span>● 正在测</span><span style="color:var(--ink2)">✓ 会</span><span><span style="color:var(--ink3)">✓</span> 推断会（浅色：做对了更难的题，没单独测）</span><span>✗ 不会</span><span>— 这次不测</span></div>
+        <div class="q" style="margin-top:16px">就测这些吗？</div>
+        <div class="ok-row"><button class="btn pri sm" type="button">就测这些</button></div>
+        <div class="field"><input aria-label="调整范围" placeholder=" "><button class="ret" type="button" aria-label="发送（回车）"><svg><use href="#i-ret"/></svg></button></div>
+      </div>
+    </section>
+  </section>
+</div>
+
+<script>
+renderMathInElement(document.body, { delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }], throwOnError: false });
+
+const dock = document.getElementById('dock');
+const sayHtml = dock.innerHTML;
+function bindSay() {
+  document.getElementById('sayBtn').addEventListener('click', () => {
+    dock.innerHTML = '<div class="field"><textarea rows="1" aria-label="补充一句" placeholder=" "></textarea><button class="ret" type="button" aria-label="发送（回车）"><svg><use href="#i-ret"/></svg></button></div>';
+    const t = dock.querySelector('textarea'); t.focus();
+    const close = () => { dock.innerHTML = sayHtml; bindSay(); };
+    t.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+    t.addEventListener('blur', () => setTimeout(() => { if (!t.value.trim() && !dock.contains(document.activeElement)) close(); }, 120));
+  });
+}
+bindSay();
+
+function pad(el) {
+  const c = el.querySelector('canvas'); const g = c.getContext('2d'); let down = false, last;
+  const fit = () => { const r = c.getBoundingClientRect(); if (!r.width) return; const d = devicePixelRatio || 1; c.width = r.width * d; c.height = r.height * d; g.scale(d, d); g.lineCap = g.lineJoin = 'round'; g.strokeStyle = getComputedStyle(document.body).color; };
+  fit(); new ResizeObserver(fit).observe(c);
+  const pt = e => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top, e.pressure || .5]; };
+  c.addEventListener('pointerdown', e => { down = true; last = pt(e); c.setPointerCapture(e.pointerId); });
+  c.addEventListener('pointermove', e => { if (!down) return; const p = pt(e); g.lineWidth = 1.2 + p[2] * 1.6; g.beginPath(); g.moveTo(last[0], last[1]); g.lineTo(p[0], p[1]); g.stroke(); last = p; });
+  addEventListener('pointerup', () => down = false);
+  el.querySelector('[data-clear]')?.addEventListener('click', () => g.clearRect(0, 0, c.width, c.height));
+}
+document.querySelectorAll('.pad').forEach(pad);
+const pen = document.getElementById('penBtn');
+pen.addEventListener('click', () => {
+  const on = pen.getAttribute('aria-pressed') !== 'true';
+  pen.setAttribute('aria-pressed', on); pen.title = on ? '打字' : '手写'; pen.setAttribute('aria-label', pen.title);
+  document.getElementById('blankType').hidden = on; document.getElementById('blankPad').hidden = !on;
+});
+
+const nodes = [
+  ['n1', '面积元素 r dr dθ', 'done'], ['n2', '极坐标条件 ↔ 边界', 'done'],
+  ['n3', 'r = f(θ) 化圆', 'done'], ['n4', '两种坐标系互换', 'cur'], ['n5', '对称性化简', 'todo'],
+  ['n6', '该不该用极坐标', 'todo'], ['n7', '真题综合', 'todo'],
+];
+const edges = [['n1', 'n2'], ['n2', 'n3'], ['n2', 'n4'], ['n1', 'n5'], ['n3', 'n6'], ['n4', 'n6'], ['n5', 'n7'], ['n6', 'n7']];
+(function draw() {
+  const box = document.getElementById('plan'), svg = box.querySelector('svg');
+  const after = Object.fromEntries(nodes.map(n => [n[0], []])); edges.forEach(([a, b]) => after[b].push(a));
+  const depth = {}; const d = n => depth[n] ??= Math.max(0, ...after[n].map(p => d(p) + 1));
+  const rows = []; nodes.forEach(n => (rows[d(n[0])] ??= []).push(n));
+  rows.forEach(r => { const l = document.createElement('div'); l.className = 'layer';
+    r.forEach(([nid, label, st]) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'node ' + st; b.dataset.node = nid; b.innerHTML = '<span class="mk" aria-hidden="true"></span>' + label; l.append(b); });
+    box.append(l); });
+  const base = box.getBoundingClientRect(), at = n => { const r = box.querySelector(`[data-node="${n}"]`).getBoundingClientRect(); return { x: r.left - base.left + r.width / 2, t: r.top - base.top, b: r.bottom - base.top }; };
+  svg.innerHTML = edges.map(([a, b]) => { const p = at(a), q = at(b), m = (p.b + q.t) / 2; const todo = nodes.find(n => n[0] === b)[2] === 'todo';
+    return `<path class="${todo ? 'todo' : ''}" d="M${p.x},${p.b} C${p.x},${m} ${q.x},${m} ${q.x},${q.t}"/>`; }).join('');
+})();
+
+const scope = [
+  { name: '二重积分', role: 'core', pts: [
+    ['极坐标下的二重积分', '近年考 5 次', ['', 'known']], ['直角坐标下的二重积分', '基础', ['', 'inferred']],
+    ['交换积分次序', '没测过', ['', 'cur']], ['二重积分的对称性', '化简常用', ['', '']],
+    ['二重积分的概念与性质', '没测过', ['', 'skip']] ] },
+  { name: '变限积分', role: 'tool', sub: '要用到', pts: [
+    ['变限积分求导', '到处要用', ['', 'weak']] ] },
+  { name: '定积分计算', role: 'tool', sub: '要用到', pts: [
+    ['定积分的对称性与周期性', '化简要用', ['', '']], ['定积分的换元法', '极坐标算到最后都是它', ['', 'known']] ] },
+  { name: '无穷小与无穷大', role: 'tool', sub: '要用到', pts: [
+    ['等价无穷小替换', '你做过 5 题全对', ['known', 'known']] ] },
+];
+const MK = { '': '○', known: '✓', inferred: '✓', weak: '✗', skip: '—', cur: '●' };
+function drawMind(stage) {
+  const g = document.getElementById('groups'); g.innerHTML = '';
+  scope.forEach((grp, gi) => {
+    const row = document.createElement('div'); row.className = 'm-group';
+    row.innerHTML = `<div class="m-g ${grp.role === 'tool' ? 'aux' : 'core'}" data-g="${gi}">${grp.name}${grp.sub ? `<small>${grp.sub}</small>` : ''}</div>` +
+      `<div class="m-pts">${grp.pts.map(([n, why, st], pi) => { const s = st[stage]; return `<div class="m-pt ${s}" data-p="${gi}-${pi}"><span class="mk">${MK[s]}</span><span>${n}</span><span class="why">${why}</span></div>`; }).join('')}</div>`;
+    g.append(row);
+  });
+  const box = document.getElementById('mind'), svg = box.querySelector('svg'), base = box.getBoundingClientRect();
+  const R = el => el.getBoundingClientRect();
+  const root = R(box.querySelector('[data-root]'));
+  const paths = [];
+  box.querySelectorAll('.m-g').forEach(el => {
+    const r = R(el), x1 = root.right - base.left, y1 = root.top + root.height / 2 - base.top, x2 = r.left - base.left, y2 = r.top + r.height / 2 - base.top, mx = (x1 + x2) / 2;
+    const tool = el.classList.contains('aux') ? 'aux' : '';
+    paths.push(`<path class="${tool}" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}"/>`);
+    box.querySelectorAll(`[data-p^="${el.dataset.g}-"] .mk`).forEach(p => {
+      const q = R(p), a = r.right - base.left, b = r.top + r.height / 2 - base.top, c = q.left - base.left - 4, d = q.top + q.height / 2 - base.top, m = (a + c) / 2;
+      paths.push(`<path class="${tool}" d="M${a},${b} C${m},${b} ${m},${d} ${c},${d}"/>`);
+    });
+  });
+  svg.innerHTML = paths.join('');
+}
+drawMind(0);
+document.querySelectorAll('.switch button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.switch button').forEach(x => x.setAttribute('aria-pressed', x === b)); drawMind(+b.dataset.s);
+}));
+addEventListener('resize', () => drawMind(+document.querySelector('.switch [aria-pressed="true"]').dataset.s));
+</script>
+</body>
+</html>

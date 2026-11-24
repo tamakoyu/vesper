@@ -8,9 +8,24 @@ export const SLOTS = [
 
 export type SlotId = (typeof SLOTS)[number]["id"];
 
+/** 思考等级（模型回答前先想多久）。每个模型支持的档位不同，见 ProviderInfo.models[].thinking */
+export const THINKING_LEVELS = [
+  { id: "off", label: "不思考" },
+  { id: "minimal", label: "最少" },
+  { id: "low", label: "低" },
+  { id: "medium", label: "中" },
+  { id: "high", label: "高" },
+  { id: "xhigh", label: "很高" },
+  { id: "max", label: "最高" },
+] as const;
+
+export type ThinkingLevel = (typeof THINKING_LEVELS)[number]["id"];
+
 export interface ModelRef {
   provider: string;
   model: string;
+  /** 思考等级；不设就用模型自己的默认 */
+  thinking?: ThinkingLevel;
 }
 
 export type SlotConfig = Partial<Record<SlotId, ModelRef>>;
@@ -41,7 +56,8 @@ export interface ProviderInfo {
   /** 现在用什么方式配置好了；没配置是 undefined */
   configured?: AuthMethod;
   custom: boolean;
-  models: { id: string; name: string; vision: boolean }[];
+  /** thinking：这个模型支持的思考等级（只有 off 就是不能思考） */
+  models: { id: string; name: string; vision: boolean; thinking: ThinkingLevel[] }[];
 }
 
 /** 推给前端的流式事件 */

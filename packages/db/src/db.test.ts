@@ -62,3 +62,41 @@ describe("SettingsRepo", () => {
     expect(await s.get("theme")).toBeUndefined();
   });
 });
+
+describe("计分归类", () => {
+  it("默认用重标结果（需复核的小问不算），legacy 用旧归类", async () => {
+    const { loadScoreInputs } = await import("./score-inputs.ts");
+    d = openDatabase(":memory:");
+    migrate(d.sqlite);
+    const q = (id: string) =>
+      d.sqlite
+        .prepare(
+          "INSERT INTO questions (id, subject, source, type, stem) VALUES (?, '数学', '真题', '填空', '合成题')",
+        )
+        .run(id);
+    q("q1");
+    q("q2");
+    d.sqlite.exec(
+      "INSERT INTO question_points (question_id, point_id, relation, at, by) VALUES ('q1','旧#A','tested',0,'ai'), ('q2','旧#C','tested',0,'ai')",
+    );
+    const label = (
+      qid: string,
+      part: string,
+      tested: string[],
+      methods: string[],
+      status: string,
+    ) =>
+      d.sqlite
+        .prepare(
+          "INSERT INTO question_labels (question_id, part, tested, methods, status, version, at) VALUES (?,?,?,?,?,3,0)",
+        )
+        .run(qid, part, JSON.stringify(tested), JSON.stringify(methods), status);
+    label("q1", "(1)", ["新#B"], ["新#M", "新#D"], "草稿");
+    label("q1", "(2)", ["新#D"], [], "已复核");
+    label("q2", "整题", ["新#E"], [], "需复核");
+    const now = loadScoreInputs(d.sqlite).pointMap;
+    expect(now.q1).toEqual({ tested: ["新#B", "新#D"], methods: ["新#M"], empty: false });
+    expect(now.q2?.tested).toEqual(["旧#C"]);
+    expect(loadScoreInputs(d.sqlite, { legacy: true }).pointMap.q1?.tested).toEqual(["旧#A"]);
+  });
+});

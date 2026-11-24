@@ -64,7 +64,7 @@ describe("计分回放（合成数据，对插件原引擎的标准答案）", (
     expect(secrets.get("momo.token")).toBe("fixture-token");
     expect(first.counts.questions?.added).toBeGreaterThan(100);
     const run = () => {
-      const engine = createScoreEngine(loadScoreInputs((d as Database).sqlite), {
+      const engine = createScoreEngine(loadScoreInputs((d as Database).sqlite, { legacy: true }), {
         now: () => FIXTURE_AT,
       });
       expectGolden(engine.evaluate(FIXTURE_AT, { detail: false }), engine.collect().length);

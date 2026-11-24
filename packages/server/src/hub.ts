@@ -4,6 +4,8 @@ import type { WebSocket } from "ws";
 export type ServerMessage =
   | { type: "chat.session"; requestId: string; sessionId: string }
   | { type: "chat.event"; requestId: string; event: import("@vesper/models").ChatEvent }
+  /** 会话引擎的其他事件：控件、阶段切换、计划图、工具调用 */
+  | { type: "session.event"; requestId: string; event: import("@vesper/agent").SessionEvent }
   | { type: "sessions.changed" }
   | { type: "appearance.changed" }
   | { type: "models.changed" }
@@ -11,8 +13,33 @@ export type ServerMessage =
 
 /** 客户端发给服务端的消息 */
 export type ClientMessage =
-  | { type: "chat.send"; requestId: string; sessionId?: string; text: string }
-  | { type: "chat.stop"; requestId: string };
+  | {
+      type: "chat.send";
+      requestId: string;
+      sessionId?: string;
+      text: string;
+      /** 划词追问：开一条支线（新会话），主线 id、选中的那段、出自哪条回复 */
+      branch?: { parentId: string; quote: string; fromMessageId?: string };
+      /** 卷子照片等图片：先 POST /api/files 上传，这里放返回的路径 */
+      images?: { path: string; mime: string }[];
+      /** 文本附件（txt / md / csv），同样先上传 */
+      files?: { path: string; mime: string; name: string }[];
+    }
+  | { type: "chat.stop"; requestId: string }
+  /** 点了会话页上的按钮：「结算」「整理到笔记」 */
+  | { type: "session.command"; requestId: string; sessionId: string; command: "settle" | "note" }
+  /** 在控件里作答（选择题选项 / 确认问题选的那一项放 choice，填空和解答放 text） */
+  | {
+      type: "widget.answer";
+      requestId: string;
+      widgetId: string;
+      choice?: string[];
+      text?: string;
+      /** 解答题手写 / 拍照的图片（先上传） */
+      images?: { path: string; mime: string }[];
+      /** 手写笔迹的矢量数据 */
+      ink?: { strokes: number[][][]; width: number; height: number };
+    };
 
 export type LoginEvent =
   | { type: "auth_url"; url: string }

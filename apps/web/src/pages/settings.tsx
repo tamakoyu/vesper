@@ -1,15 +1,21 @@
+import { useQuery } from "@tanstack/react-query";
 import { type Appearance, THEMES } from "@vesper/core";
 import type { ConnectionTest, ProviderInfo, SlotId } from "@vesper/models";
+// 只引常量：从包入口引会把模型库整个打进网页
+import { THINKING_LEVELS, type ThinkingLevel } from "@vesper/models/types";
 import { useEffect, useRef, useState } from "react";
 import { api, socket } from "../api.ts";
+import { toast } from "../motion.tsx";
 import {
   addCompatible,
+  discoverCompatible,
   queryClient,
   removeCompatible,
   removeCredential,
   saveApiKey,
   saveAppearance,
   saveSlots,
+  setModelCaps,
   useAppearance,
   useModels,
 } from "../queries.ts";
@@ -20,7 +26,89 @@ export function SettingsPage() {
       <h1 className="ptitle">设置</h1>
       <AppearanceSection />
       <ModelsSection />
+      <NotesSection />
     </div>
+  );
+}
+
+/* ───────────── 笔记库 ───────────── */
+
+interface VaultInfo {
+  vaultPath: string;
+  ok: boolean;
+  error?: string;
+  notes: number;
+  hasSpec: boolean;
+}
+
+/** 笔记库：先支持指向 Obsidian 仓库。「整理到笔记」写到这里，按里面的《笔记格式规范》写。 */
+function NotesSection() {
+  const { data } = useQuery({
+    queryKey: ["notes-settings"],
+    queryFn: () => api<VaultInfo>("/api/notes/settings"),
+  });
+  const [path, setPath] = useState<string | null>(null);
+  const [err, setErr] = useState("");
+  const [saving, setSaving] = useState(false);
+  const value = path ?? data?.vaultPath ?? "";
+  const dirty = path != null && path.trim() !== (data?.vaultPath ?? "");
+
+  async function save() {
+    setSaving(true);
+    setErr("");
+    try {
+      const next = await api<VaultInfo>("/api/notes/settings", {
+        method: "PUT",
+        body: { vaultPath: value.trim() },
+      });
+      queryClient.setQueryData(["notes-settings"], next);
+      setPath(null);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="sec-block">
+      <div className="sec-h">
+        <h2>笔记库</h2>
+        <p>
+          指向你的 Obsidian 仓库。会话里的「整理到笔记」写到这里，按仓库里
+          「笔记规范/笔记格式规范」的规矩写；改已有笔记之前会先备份原文。
+        </p>
+      </div>
+      <form
+        className="keyform vault-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (dirty) save();
+        }}
+      >
+        <input
+          className="input"
+          aria-label="笔记库文件夹"
+          placeholder="/Users/你/Documents/Obsidian 仓库"
+          spellCheck={false}
+          value={value}
+          onChange={(e) => setPath(e.target.value)}
+        />
+        <button className="btn sec sm" type="submit" disabled={!dirty || saving}>
+          {saving ? "保存中…" : "保存"}
+        </button>
+      </form>
+      <p
+        className={`test ${err || (data && !data.ok && data.vaultPath) ? "bad" : data?.ok ? "ok" : ""}`}
+      >
+        {err ||
+          (data?.ok
+            ? `找到 ${data.notes} 篇笔记 · ${data.hasSpec ? "有《笔记格式规范》" : "没找到《笔记格式规范》，会按默认的写法整理"}`
+            : data?.vaultPath
+              ? data.error
+              : "还没设置")}
+      </p>
+    </section>
   );
 }
 
@@ -156,40 +244,84 @@ function ModelsSection() {
           const stale =
             cur &&
             !ready.some((p) => p.id === cur.provider && p.models.some((m) => m.id === cur.model));
+          // 这个模型支持的思考等级；只有「不思考」一档就不出这个选择
+          const levels =
+            (cur &&
+              ready.find((p) => p.id === cur.provider)?.models.find((m) => m.id === cur.model)
+                ?.thinking) ??
+            [];
           return (
             <div key={s.id} className="row">
               <div>
                 <div className="a">{s.label}</div>
                 <div className="b">{s.hint}</div>
               </div>
-              <select
-                className="select"
-                aria-label={s.label}
-                value={value}
-                disabled={ready.length === 0}
-                onChange={async (e) => {
-                  const [provider, model] = e.target.value.split("::");
-                  await saveSlots({ [s.id]: provider && model ? { provider, model } : null });
-                  queryClient.invalidateQueries({ queryKey: ["models"] });
-                }}
-              >
-                <option value="">{ready.length ? "未选择" : "先在下面配置一个提供商"}</option>
-                {stale && (
-                  <option value={value} disabled>
-                    {cur.model}（现在用不了，请换一个）
-                  </option>
-                )}
-                {ready.map((p) => (
-                  <optgroup key={p.id} label={p.name}>
-                    {p.models.map((m) => (
-                      <option key={m.id} value={`${p.id}::${m.id}`}>
-                        {m.name}
-                        {s.id === "vision" && !m.vision ? "（不支持图片）" : ""}
+              <div className="slot-pick">
+                <select
+                  className="select"
+                  aria-label={s.label}
+                  value={value}
+                  disabled={ready.length === 0}
+                  onChange={async (e) => {
+                    const [provider, model] = e.target.value.split("::");
+                    // 换模型时保留思考等级；新模型没有这一档，服务端会去掉
+                    await saveSlots({
+                      [s.id]:
+                        provider && model
+                          ? {
+                              provider,
+                              model,
+                              ...(cur?.thinking ? { thinking: cur.thinking } : {}),
+                            }
+                          : null,
+                    });
+                    queryClient.invalidateQueries({ queryKey: ["models"] });
+                  }}
+                >
+                  <option value="">{ready.length ? "未选择" : "先在下面配置一个提供商"}</option>
+                  {stale && (
+                    <option value={value} disabled>
+                      {cur.model}（现在用不了，请换一个）
+                    </option>
+                  )}
+                  {ready.map((p) => (
+                    <optgroup key={p.id} label={p.name}>
+                      {p.models.map((m) => (
+                        <option key={m.id} value={`${p.id}::${m.id}`}>
+                          {m.name}
+                          {s.id === "vision" && !m.vision ? "（不支持图片）" : ""}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+                {cur && levels.length > 1 && (
+                  <select
+                    className="select think"
+                    aria-label={`${s.label}的思考等级`}
+                    title="思考等级：越高回答前想得越久，更准但更慢、更贵"
+                    value={cur.thinking ?? ""}
+                    onChange={async (e) => {
+                      const t = e.target.value as ThinkingLevel | "";
+                      await saveSlots({
+                        [s.id]: {
+                          provider: cur.provider,
+                          model: cur.model,
+                          ...(t ? { thinking: t } : {}),
+                        },
+                      });
+                      queryClient.invalidateQueries({ queryKey: ["models"] });
+                    }}
+                  >
+                    <option value="">思考：默认</option>
+                    {THINKING_LEVELS.filter((l) => levels.includes(l.id)).map((l) => (
+                      <option key={l.id} value={l.id}>
+                        思考：{l.label}
                       </option>
                     ))}
-                  </optgroup>
-                ))}
-              </select>
+                  </select>
+                )}
+              </div>
             </div>
           );
         })}
@@ -311,6 +443,39 @@ function ProviderRow({ p }: { p: ProviderInfo }) {
           </button>
         )}
       </div>
+
+      {p.custom && (
+        <div className="caps">
+          {p.models.map((m) => {
+            const thinks = m.thinking.some((l) => l !== "off");
+            const toggle = async (caps: { vision?: boolean; reasoning?: boolean }) => {
+              await setModelCaps(p.id, m.id, caps);
+              refresh();
+            };
+            return (
+              <div key={m.id} className="cap">
+                <span className="cap-name">{m.id}</span>
+                <button
+                  type="button"
+                  className="chip"
+                  aria-pressed={m.vision}
+                  onClick={() => toggle({ vision: !m.vision })}
+                >
+                  识图
+                </button>
+                <button
+                  type="button"
+                  className="chip"
+                  aria-pressed={thinks}
+                  onClick={() => toggle({ reasoning: !thinks })}
+                >
+                  思考
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {test && !test.running && (
         <div className={`test ${test.ok ? "ok" : "bad"}`} role="status">
@@ -447,12 +612,61 @@ function useChatGPTLogin(onDone: () => void, enabled: boolean) {
   };
 }
 
+type Found = { id: string; vision: boolean; reasoning: boolean };
+type Discovery =
+  | { step: "idle" }
+  | { step: "loading" }
+  | { step: "done"; models: Found[] }
+  | { step: "failed"; error: string };
+
+const isLocal = (url: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(url);
+
 function AddCompatible({ presets }: { presets: readonly { name: string; baseUrl: string }[] }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
-  const [models, setModels] = useState("");
+  const [key, setKey] = useState("");
+  const [found, setFound] = useState<Discovery>({ step: "idle" });
+  const [picked, setPicked] = useState<string[]>([]);
+  const [filter, setFilter] = useState("");
+  const [manual, setManual] = useState("");
   const [err, setErr] = useState("");
+  const close = () => {
+    setOpen(false);
+    setName("");
+    setBaseUrl("");
+    setKey("");
+    setFound({ step: "idle" });
+    setPicked([]);
+    setFilter("");
+    setManual("");
+    setErr("");
+  };
+
+  // 地址和 Key 停止输入 600ms 后读模型列表；本机接口不要求 Key
+  useEffect(() => {
+    const url = baseUrl.trim();
+    if (!open || !/^https?:\/\/\S+/.test(url) || (!key.trim() && !isLocal(url))) {
+      setFound({ step: "idle" });
+      return;
+    }
+    let live = true;
+    const timer = setTimeout(async () => {
+      setFound({ step: "loading" });
+      try {
+        const { models } = await discoverCompatible(url, key);
+        if (!live) return;
+        setFound({ step: "done", models });
+        setPicked((prev) => prev.filter((id) => models.some((m) => m.id === id)));
+      } catch (e) {
+        if (live) setFound({ step: "failed", error: (e as Error).message });
+      }
+    }, 600);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [open, baseUrl, key]);
 
   if (!open)
     return (
@@ -461,28 +675,35 @@ function AddCompatible({ presets }: { presets: readonly { name: string; baseUrl:
       </button>
     );
 
+  const list = found.step === "done" ? found.models : [];
+  const shown = list.filter((m) => m.id.toLowerCase().includes(filter.trim().toLowerCase()));
+  const chosen =
+    found.step === "failed"
+      ? manual
+          .split(/[,，\s]+/)
+          .filter(Boolean)
+          .map((id) => ({ id }))
+      : list.filter((m) => picked.includes(m.id));
+
   return (
     <form
       className="compat"
       onSubmit={async (e) => {
         e.preventDefault();
         setErr("");
+        let added: { id: string } | undefined;
         try {
-          await addCompatible({
-            name,
-            baseUrl,
-            models: models
-              .split(/[,，\s]+/)
-              .filter(Boolean)
-              .map((id) => ({ id })),
-          });
-          setOpen(false);
-          setName("");
-          setBaseUrl("");
-          setModels("");
-          queryClient.invalidateQueries({ queryKey: ["models"] });
+          added = await addCompatible({ name, baseUrl, models: chosen });
+          if (key.trim()) await saveApiKey(added.id, key.trim());
+          close();
         } catch (e2) {
-          setErr((e2 as Error).message);
+          const message = (e2 as Error).message;
+          if (added) {
+            close();
+            toast(`接口已添加，Key 没有保存：${message}`, { ms: 8000 });
+          } else setErr(message);
+        } finally {
+          queryClient.invalidateQueries({ queryKey: ["models"] });
         }
       }}
     >
@@ -507,29 +728,75 @@ function AddCompatible({ presets }: { presets: readonly { name: string; baseUrl:
       </label>
       <label>
         <span>接口地址</span>
-        <input
-          className="input"
-          value={baseUrl}
-          placeholder="https://…/v1"
-          onChange={(e) => setBaseUrl(e.target.value)}
-        />
+        <input className="input" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
       </label>
       <label>
-        <span>模型名</span>
+        <span>API Key</span>
         <input
           className="input"
-          value={models}
-          placeholder="用逗号或空格隔开，比如 qwen-plus qwen-vl-max"
-          onChange={(e) => setModels(e.target.value)}
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          value={key}
+          onChange={(e) => setKey(e.target.value)}
         />
       </label>
+      {found.step !== "idle" && (
+        <div className="compat-models">
+          <span className="compat-label">模型</span>
+          <div className="pick">
+            {found.step === "loading" && <p>正在读取模型…</p>}
+            {found.step === "failed" && (
+              <>
+                <p className="err">读不到模型列表：{found.error}。可以直接填模型名，用空格隔开。</p>
+                <input
+                  className="input"
+                  aria-label="模型名"
+                  value={manual}
+                  onChange={(e) => setManual(e.target.value)}
+                />
+              </>
+            )}
+            {found.step === "done" && !list.length && <p>这个接口没有可对话的模型</p>}
+            {list.length > 12 && (
+              <input
+                className="input"
+                aria-label="筛选模型"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              />
+            )}
+            {list.length > 0 && (
+              <div className="chips">
+                {shown.map((m) => {
+                  const on = picked.includes(m.id);
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      className="chip"
+                      aria-pressed={on}
+                      onClick={() =>
+                        setPicked(on ? picked.filter((x) => x !== m.id) : [...picked, m.id])
+                      }
+                    >
+                      {m.id}
+                      {m.vision && <span className="tag">识图</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       <div className="acts">
         {err && <span className="err">{err}</span>}
-        <button className="btn txt sm" type="button" onClick={() => setOpen(false)}>
+        <button className="btn txt sm" type="button" onClick={close}>
           取消
         </button>
-        <button className="btn sec sm" type="submit">
-          添加
+        <button className="btn sec sm" type="submit" disabled={!name.trim() || !chosen.length}>
+          {chosen.length > 1 ? `添加 ${chosen.length} 个模型` : "添加"}
         </button>
       </div>
     </form>
