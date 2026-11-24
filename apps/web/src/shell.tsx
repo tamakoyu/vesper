@@ -5,12 +5,14 @@ import { useEffect, useMemo, useState } from "react";
 import { PanelIcon } from "./icons.tsx";
 import { Lightbox } from "./lightbox.tsx";
 import { Toasts } from "./motion.tsx";
+import { closeQuestion, QuestionSheet } from "./pages/question-sheet.tsx";
 import { useStoredFlag } from "./prefs.ts";
 import { useAppearance, useSessions } from "./queries.ts";
 
 const MENU = [
   { to: "/", label: "今日" },
   { to: "/bank", label: "题库" },
+  { to: "/practice", label: "练习" },
   { to: "/mistakes", label: "错题本" },
   { to: "/special", label: "专项" },
   { to: "/sky", label: "拾星" },
@@ -46,6 +48,11 @@ export function Shell() {
   useEffect(() => (appearance ? applyAppearance(appearance) : undefined), [appearance]);
 
   const path = useRouterState({ select: (s) => s.location.pathname });
+  // 换页面时收起题目详情
+  useEffect(() => {
+    void path;
+    closeQuestion();
+  }, [path]);
   const navigate = useNavigate();
   const { data: sessions = [] } = useSessions();
   const [q, setQ] = useState("");
@@ -172,6 +179,7 @@ export function Shell() {
       </nav>
       <main className="main">
         <Outlet />
+        <QuestionSheet />
       </main>
       <Toasts />
       <Lightbox />

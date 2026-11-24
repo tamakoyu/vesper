@@ -1,5 +1,6 @@
 import "@vesper/ui/tokens.css";
 import "./app.css";
+import "./pages.css";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
   createRootRoute,
@@ -12,6 +13,7 @@ import {
 import { applyAppearance } from "@vesper/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { BankPage } from "./pages/bank.tsx";
 import { Placeholder } from "./pages/placeholder.tsx";
 import { SessionPage } from "./pages/session.tsx";
 import { SettingsPage } from "./pages/settings.tsx";
@@ -53,10 +55,11 @@ const routes = [
   // 可选参数：新会话（/session）和已有会话（/session/xxx）是同一个组件，建好会话跳转时不会丢掉正在流式输出的回复
   createRoute({ getParentRoute: () => root, path: "/session/{-$id}", component: SessionRoute }),
   createRoute({ getParentRoute: () => root, path: "/settings", component: SettingsPage }),
+  createRoute({ getParentRoute: () => root, path: "/bank", component: BankPage }),
   createRoute({
     getParentRoute: () => root,
-    path: "/bank",
-    component: () => <Placeholder page="bank" />,
+    path: "/practice",
+    component: () => <Placeholder page="practice" />,
   }),
   createRoute({
     getParentRoute: () => root,

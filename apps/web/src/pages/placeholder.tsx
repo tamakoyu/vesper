@@ -7,6 +7,7 @@ const PAGES: Record<string, { title: string; when: string; what: string }> = {
     when: "M4",
     what: "完成情况格子图、按科目 / 年份 / 考点浏览、题库包导入导出。",
   },
+  practice: { title: "练习", when: "M4", what: "快练和模考。" },
   mistakes: { title: "错题本", when: "M4", what: "FSRS 复习、今日重做、拍照录入。" },
   special: { title: "专项", when: "M4 / M5", what: "数学、408、英语专项，按你选的科目切换。" },
   sky: { title: "拾星", when: "M4", what: "3D 星系和每个考点的掌握情况。" },

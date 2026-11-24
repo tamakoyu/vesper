@@ -28,7 +28,9 @@ import {
 } from "@vesper/models";
 import Fastify, { type FastifyInstance } from "fastify";
 import { ChatService } from "./chat.ts";
-import { type ClientMessage, Hub, type LoginEvent } from "./hub.ts";
+import { type ClientMessage, type DataTopic, Hub, type LoginEvent } from "./hub.ts";
+import { bankRoutes } from "./routes/bank.ts";
+import type { Ctx } from "./routes/ctx.ts";
 
 export interface AppOptions {
   database: Database;
@@ -43,6 +45,8 @@ export interface AppOptions {
   dev?: boolean;
   /** 数据目录下的 files/：学生发来的图片存这里（不传就不能发图片） */
   filesDir?: string;
+  /** 数据目录：relabel/ 工作库、勘误清单、整库备份 */
+  dataDir?: string;
   logger?: boolean;
 }
 
@@ -548,6 +552,25 @@ export async function createApp(opts: AppOptions): Promise<App> {
       }
     });
   });
+
+  // ── 各页面（题库、练习、错题本、今日、拾星、英语） ──
+  const backedUp = new Set<string>();
+  const ctx: Ctx = {
+    app,
+    database: opts.database,
+    settings,
+    models,
+    dataDir: opts.dataDir,
+    filesDir: opts.filesDir,
+    changed: (...what: DataTopic[]) => hub.broadcast({ type: "data.changed", what }),
+    backup: (tag) => {
+      if (!opts.dataDir || backedUp.has(tag)) return;
+      const file = join(opts.dataDir, `vesper.db.${tag}-${Date.now()}`);
+      opts.database.sqlite.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+      backedUp.add(tag);
+    },
+  };
+  bankRoutes(ctx);
 
   // ── 前端静态文件（打包后的应用和 iPad 都从这里拿页面） ──
   if (opts.webRoot && existsSync(join(opts.webRoot, "index.html"))) {
