@@ -45,6 +45,14 @@ import {
   systemPrompt,
   validateBatch,
 } from "../../../tools/src/relabel/core.ts";
+import {
+  candidatesOf,
+  MODEL_REVIEW_SYSTEM_SUFFIX,
+  parseVotes,
+  type ReviewTask,
+  reviewPrompt,
+  VOTE_PASSES,
+} from "../../../tools/src/relabel/model-review.ts";
 import { compare } from "../../../tools/src/relabel/report.ts";
 import {
   logCall,
@@ -322,6 +330,121 @@ async function run() {
     return;
   }
 
+  // 模型复核：需复核的小问由模型独立判 3 次（第 6–8 遍），多数一致才由 relabel:import 采用。
+  // --from <库>：从哪份库读需复核小问（默认正式库；重导之前可以指向试导入的拷贝）
+  if (flag("model-review")) {
+    const repoDir = process.env.VESPER_REPO;
+    if (!repoDir) throw new Error("用 run-relabel.mjs 启动");
+    const std = standardText(join(repoDir, "packages/subject-packs/LABELING.md"));
+    const cat = catalog(subject, { definition: definitionOf });
+    const reviewSystem = systemPrompt(subject, std.rules, cat.text) + MODEL_REVIEW_SYSTEM_SUFFIX;
+    const from = opt("from") ? new DatabaseSync(opt("from") as string, { readOnly: true }) : main;
+    const bank = new Map(loadBank(main, subject).map((q) => [q.id, q]));
+    const rows = from
+      .prepare(
+        `SELECT l.question_id, l.part, l.reason, l.methods, l.evidence FROM question_labels l JOIN questions q ON q.id = l.question_id
+          WHERE q.subject = ? AND l.status = '需复核' ORDER BY l.question_id, l.ord`,
+      )
+      .all(subject) as {
+      question_id: string;
+      part: string;
+      reason: string | null;
+      methods: string;
+      evidence: string | null;
+    }[];
+    const passMaps = [1, 2, 3, 4, 5].map((n) => {
+      const m = new Map<string, StoredPart[]>();
+      for (const p of readLabels(work, n)) m.set(p.questionId, [...(m.get(p.questionId) ?? []), p]);
+      return m;
+    });
+    const names = ["甲", "乙", "裁决", "特征一", "特征二"];
+    const tasks: (ReviewTask & { methods: string[]; evidence: string })[] = [];
+    for (const r of rows) {
+      const q = bank.get(r.question_id);
+      if (!q) continue;
+      const passes = Object.fromEntries(
+        names.map((n, i) => [n, passMaps[i]?.get(r.question_id) ?? []]),
+      );
+      tasks.push({
+        q: { ...q, figures: [] },
+        part: r.part,
+        reason: r.reason ?? "",
+        candidates: candidatesOf(passes, r.part),
+        methods: JSON.parse(r.methods),
+        evidence: r.evidence ?? "",
+      });
+    }
+    if (limit) tasks.splice(limit);
+    const runId = startRun(work, {
+      subject,
+      scope: "模型复核",
+      pass: VOTE_PASSES[0],
+      model: `${ref.provider}/${ref.model}`,
+      standard: std.version,
+    });
+    const nameOf = (id: string) => POINT_BY_ID.get(id)?.name ?? id;
+    const voted = (pass: number) =>
+      new Set(readLabels(work, pass).map((p) => `${p.questionId}/${p.part}`));
+    const jobs: { vote: number; pass: number; group: typeof tasks }[] = [];
+    for (const [vote, pass] of VOTE_PASSES.entries()) {
+      const done = voted(pass);
+      const left = tasks.filter((t) => !done.has(`${t.q.id}/${t.part}`));
+      for (let i = 0; i < left.length; i += 6)
+        jobs.push({ vote, pass, group: left.slice(i, i + 6) });
+    }
+    console.log(
+      `模型复核 ${subject}：${tasks.length} 个需复核小问，待做 ${jobs.length} 批（每个小问判 3 次）`,
+    );
+    let next = 0;
+    let saved = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, jobs.length) }, async () => {
+        while (next < jobs.length) {
+          const job = jobs[next++] as (typeof jobs)[number];
+          try {
+            const votes = parseVotes(
+              await ask(reviewSystem, reviewPrompt(job.group, job.vote, cat.ids, nameOf)),
+              job.group,
+              job.vote,
+              cat.codes,
+            );
+            for (const [i, t] of job.group.entries()) {
+              const v = votes.get(i);
+              if (!v) continue;
+              const existing = readLabels(work, job.pass).filter(
+                (x) => x.questionId === t.q.id && x.part !== t.part,
+              );
+              saveLabels(work, t.q.id, job.pass, runId, [
+                ...existing,
+                {
+                  part: t.part,
+                  tested: v.tested,
+                  methods: (v.methods.length ? v.methods : t.methods).filter(
+                    (id) => !v.tested.includes(id),
+                  ),
+                  pattern: v.pattern,
+                  evidence: t.evidence,
+                  confidence: v.confidence,
+                  figure: false,
+                  alt: "",
+                  note: v.why,
+                },
+              ]);
+              saved++;
+            }
+            console.log(`  第 ${job.vote + 1} 次 · 已存 ${saved} 票`);
+          } catch (err) {
+            console.log(`  一批失败：${(err as Error).message}`);
+          }
+        }
+      }),
+    );
+    console.log(`模型复核结束：存下 ${saved} 票`);
+    main.close();
+    work.close();
+    return;
+  }
+
   // 冲突组特征判定：两遍主考点只在同一冲突组内不同的小问，问是非特征、按规则定细点，记为 --pass 指定的遍数
   if (flag("features")) {
     const out = Number(opt("pass") ?? 4);
@@ -370,7 +493,7 @@ async function run() {
                 ),
               ),
               family,
-              g.length,
+              g.map((t) => t.q),
             );
             for (const [i, t] of g.entries()) {
               const a = answers.get(i);

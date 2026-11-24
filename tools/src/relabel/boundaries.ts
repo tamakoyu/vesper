@@ -53,8 +53,35 @@ export function definitionOf(pointId: string) {
 export const FEATURE_SYSTEM =
   '你在核对考研题目的几个是非特征。逐题、逐小问只回答给出的问题，每个问题答 true 或 false，不解释。只输出 JSON：{"items":[{"id":"Q1","part":"整题","answers":{"特征id":true}}]}。';
 
+/**
+ * 408 真题按题号分科目段：选择 1–11 数据结构、12–22 组成原理、23–32 操作系统、33–40 网络；
+ * 综合 41–42、43–44、45–46、47 依次同上。组原和操作系统里同名的细点（中断、页表、磁盘、DMA）按这个定。
+ */
+const SECTIONS_408: [number, number, string][] = [
+  [1, 11, "数据结构"],
+  [12, 22, "计算机组成原理"],
+  [23, 32, "操作系统"],
+  [33, 40, "计算机网络"],
+  [41, 42, "数据结构"],
+  [43, 44, "计算机组成原理"],
+  [45, 46, "操作系统"],
+  [47, 47, "计算机网络"],
+];
+export function sectionOf(q: Pick<BankItem, "subject" | "number">) {
+  if (q.subject !== "408") return undefined;
+  const n = Number.parseInt(String(q.number ?? ""), 10);
+  return SECTIONS_408.find(([a, b]) => n >= a && n <= b)?.[2];
+}
+
+type Feature = Family["features"][number];
+/** 带 section 的特征不问模型，由题号所在科目段决定。 */
+const computed = (f: Feature) => ("section" in f ? (f.section as string) : undefined);
+export const askedFeatures = (family: Family) => family.features.filter((f) => !computed(f));
+
 export function featurePrompt(family: Family, items: { q: BankItem; part: string }[]) {
-  const questions = family.features.map((f) => `${f.id}：${f.question}`).join("\n");
+  const questions = askedFeatures(family)
+    .map((f) => `${f.id}：${(f as { question: string }).question}`)
+    .join("\n");
   const blocks = items.map(({ q, part }, i) =>
     [
       `### Q${i + 1}（小问：${part}）`,
@@ -73,7 +100,8 @@ export function decide(family: Family, answers: Record<string, unknown>) {
   return family.rules.at(-1)?.point as string;
 }
 
-export function parseFeatures(raw: string, family: Family, count: number) {
+export function parseFeatures(raw: string, family: Family, items: readonly BankItem[]) {
+  const count = items.length;
   const t = raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
   const parsed = JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}") + 1)) as {
     items?: { id?: string; answers?: Record<string, unknown> }[];
@@ -83,7 +111,13 @@ export function parseFeatures(raw: string, family: Family, count: number) {
     const n = Number(String(it.id ?? "").slice(1));
     if (!(n >= 1 && n <= count) || !it.answers) continue;
     const answers: Record<string, boolean> = {};
-    for (const f of family.features) answers[f.id] = it.answers[f.id] === true;
+    for (const f of family.features) {
+      const section = computed(f);
+      answers[f.id] =
+        section !== undefined
+          ? sectionOf(items[n - 1] as BankItem) === section
+          : it.answers[f.id] === true;
+    }
     out.set(n - 1, answers);
   }
   return out;

@@ -198,3 +198,165 @@ it("答案比对：单位、区间与不等式、比较方向、数值列表和�
   ] as [string, string][])
     expect(sameAnswer(a, b), `${a} / ${b}`).toBe(false);
 });
+
+it("408 冲突组：组原和操作系统同名细点按题号所在科目段定，特征题只问模型需要回答的", async () => {
+  const { askedFeatures, decide, featurePrompt, FAMILIES, parseFeatures, sectionOf } = await import(
+    "./boundaries.ts"
+  );
+  const id408 = (n: string) => {
+    const c = catalog("408");
+    for (const [, pid] of c.codes) if (pid.endsWith(`#${n}`)) return pid;
+    throw new Error(n);
+  };
+  expect(sectionOf({ subject: "408", number: "21" })).toBe("计算机组成原理");
+  expect(sectionOf({ subject: "408", number: "45" })).toBe("操作系统");
+  expect(sectionOf({ subject: "数学", number: "21" })).toBeUndefined();
+  const paging = FAMILIES.find((f) => f.id === "paging");
+  if (!paging) throw new Error("缺冲突组");
+  expect(askedFeatures(paging).map((f) => f.id)).not.toContain("os");
+  const q = (number: string) => item(`q${number}`, { subject: "408", number });
+  const items = [q("21"), q("45")];
+  expect(
+    featurePrompt(
+      paging,
+      items.map((x) => ({ q: x, part: "整题" })),
+    ),
+  ).not.toContain("os：");
+  const raw = JSON.stringify({
+    items: [
+      { id: "Q1", answers: { tlb: true, os: true } },
+      { id: "Q2", answers: { multilevel: true } },
+    ],
+  });
+  const answers = parseFeatures(raw, paging, items);
+  // 模型答的 os 不算数：第 21 题在组原段
+  expect(decide(paging, answers.get(0) ?? {})).toBe(id408("组原的TLB与访存"));
+  expect(decide(paging, answers.get(1) ?? {})).toBe(id408("多级页表"));
+  // 置换只在操作系统卷面成立
+  expect(decide(paging, { replace: true })).toBe(id408("组原页表与地址转换"));
+  expect(decide(paging, { replace: true, os: true })).toBe(id408("页面置换算法"));
+});
+
+it("人工复核：采用甲乙、改成其他细点写回为已复核，整题采用换掉小问划分，撤销恢复原样", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { migrate } = await import("@vesper/db");
+  const { applyDecision, replaceRows } = await import("./review.ts");
+  const main = new DatabaseSync(":memory:");
+  migrate(main);
+  main.exec(
+    "INSERT INTO questions (id, subject, source, type, stem) VALUES ('q1', '数学', '习题', '解答', '合成题')",
+  );
+  const id = (n: string) => cat.codes.get(code(n)) as string;
+  const row = (part: string, ord: number, tested: string[]) =>
+    main
+      .prepare(
+        "INSERT INTO question_labels (question_id, part, ord, tested, methods, status, reason, version, at) VALUES ('q1',?,?,?,?, '需复核', '两遍主考点不同', 3, 0)",
+      )
+      .run(part, ord, JSON.stringify(tested), JSON.stringify([id("隐函数的概念")]));
+  row("(1)", 0, [id("隐函数求导")]);
+  row("(2)", 1, [id("导数的定义")]);
+  const work = openWork(":memory:");
+  const run = startRun(work, {
+    subject: "数学",
+    scope: "测试",
+    pass: 1,
+    model: "faux",
+    standard: 3,
+  });
+  const label = (part: string, tested: string[]) => ({
+    part,
+    tested,
+    methods: [],
+    pattern: `考法${part}`,
+    evidence: "x",
+    confidence: "high" as const,
+    figure: false,
+    alt: "",
+    note: "",
+  });
+  saveLabels(work, "q1", 1, run, [
+    label("(1)", [id("隐函数的概念")]),
+    label("(2)", [id("导数的定义")]),
+  ]);
+  saveLabels(work, "q1", 2, run, [label("整题", [id("隐函数求导")])]);
+  const rows = () =>
+    main
+      .prepare("SELECT part, tested, methods, status, reason FROM question_labels ORDER BY ord")
+      .all() as { part: string; tested: string; methods: string; status: string; reason: string }[];
+
+  const first = applyDecision(main, work, { questionId: "q1", part: "(1)", take: "甲" });
+  expect(rows()[0]).toMatchObject({ status: "已复核", reason: "人工复核：采用甲" });
+  expect(JSON.parse(rows()[0]?.tested ?? "[]")).toEqual([id("隐函数的概念")]);
+  expect(rows()[1]?.status).toBe("需复核");
+  // 乙没有小问 (2)，要用整题采用
+  expect(() => applyDecision(main, work, { questionId: "q1", part: "(2)", take: "乙" })).toThrow();
+  applyDecision(main, work, {
+    questionId: "q1",
+    part: "(2)",
+    take: "改",
+    tested: [id("隐函数的概念")],
+  });
+  expect(rows()[1]).toMatchObject({ status: "已复核", methods: "[]" });
+  expect(() =>
+    applyDecision(main, work, {
+      questionId: "q1",
+      part: "(2)",
+      take: "改",
+      tested: ["408/不存在#x"],
+    }),
+  ).toThrow();
+  const whole = applyDecision(main, work, { questionId: "q1", take: "乙", whole: true });
+  expect(rows().map((r) => [r.part, r.status])).toEqual([["整题", "已复核"]]);
+  replaceRows(main, "q1", whole.before);
+  expect(rows().map((r) => r.part)).toEqual(["(1)", "(2)"]);
+  replaceRows(main, "q1", first.before);
+  expect(rows().every((r) => r.status === "需复核")).toBe(true);
+});
+
+it("模型复核：候选按主考点去重，投票按轮换后的字母还原，多数一致且非低把握才采用", async () => {
+  const { candidatesOf, majority, parseVotes, reviewPrompt } = await import("./model-review.ts");
+  const id = (n: string) => cat.codes.get(code(n)) as string;
+  const p = (part: string, tested: string[]) => ({
+    questionId: "q",
+    pass: 1,
+    part,
+    tested,
+    methods: [],
+    pattern: `考法${tested.length}`,
+    evidence: "",
+    confidence: "high" as const,
+    figure: false,
+    alt: "",
+    note: "",
+  });
+  const cands = candidatesOf(
+    {
+      甲: [p("(1)", [id("隐函数求导")]), p("(2)", [id("导数的定义")])],
+      乙: [p("整题", [id("隐函数求导")])],
+      裁决: [p("(1)", [id("隐函数的概念")])],
+    },
+    "(1)",
+  );
+  expect(cands.map((c) => c.from)).toEqual([["甲", "乙"], ["裁决"]]);
+  const task = { q: item("q"), part: "(1)", reason: "两遍主考点不同", candidates: cands };
+  expect(reviewPrompt([task], 1, cat.ids, (x) => x)).toContain(`候选 A：${code("隐函数的概念")}`);
+  // 第 1 次投票候选轮换了一位：B 是原来的第一个候选
+  const raw = JSON.stringify({
+    items: [{ id: "R1", choice: "B", confidence: "high", why: "求导" }],
+  });
+  expect(parseVotes(raw, [task], 1, cat.codes).get(0)?.tested).toEqual([id("隐函数求导")]);
+  const other = JSON.stringify({
+    items: [{ id: "R1", choice: "其他", tested: [code("导数的定义")], confidence: "high" }],
+  });
+  expect(parseVotes(other, [task], 0, cat.codes).get(0)?.tested).toEqual([id("导数的定义")]);
+  const bad = JSON.stringify({ items: [{ id: "R1", choice: "其他", tested: ["P999"] }] });
+  expect(parseVotes(bad, [task], 0, cat.codes).size).toBe(0);
+  const v = (tested: string[], confidence: "high" | "low" = "high") => ({ tested, confidence });
+  expect(
+    majority([v([id("隐函数求导")]), v([id("隐函数求导")]), v([id("导数的定义")])])?.agree,
+  ).toBe(2);
+  expect(
+    majority([v([id("隐函数求导")]), v([id("隐函数求导")], "low"), v([id("导数的定义")])]),
+  ).toBeUndefined();
+  expect(majority([v([id("隐函数求导")]), undefined, undefined])).toBeUndefined();
+});

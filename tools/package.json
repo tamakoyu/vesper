@@ -18,7 +18,8 @@
     "fixture": "tsx src/learnharness/fixture.ts",
     "relabel:report": "node --experimental-transform-types src/cli/relabel-report.ts",
     "relabel:import": "node --experimental-transform-types src/cli/relabel-import.ts",
-    "score:diff": "node --experimental-transform-types src/cli/score-diff.ts"
+    "score:diff": "node --experimental-transform-types src/cli/score-diff.ts",
+    "relabel:review": "node --experimental-transform-types src/cli/relabel-review.ts"
   },
   "dependencies": {
     "@vesper/core": "workspace:*",

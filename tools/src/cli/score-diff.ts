@@ -1,6 +1,6 @@
 /**
- * 计分切换评估：同一时刻、同一批作答，分别用旧归类和重标结果算拾星，列出差异最大的考点并按题说明原因。
- * 只读，不切换计分。
+ * 计分归类对照：同一时刻、同一批作答，分别用旧归类和现行计分（重标结果）算拾星，列出差异最大的考点并按题说明原因。
+ * 只读。
  * pnpm --filter @vesper/tools score:diff --db <vesper.db> [--top 15]
  */
 import { DatabaseSync } from "node:sqlite";
@@ -18,24 +18,9 @@ if (typeof args.db !== "string") throw new Error("需要 --db <vesper.db>");
 const top = Number(args.top ?? 15);
 const sqlite = new DatabaseSync(args.db, { readOnly: true });
 const now = Date.now();
-const legacy = loadScoreInputs(sqlite);
-
-// 重标结果：每题把非需复核小问的主考点、方法合并，替换旧的逐题归类
-const labels = sqlite
-  .prepare("SELECT question_id, tested, methods, status FROM question_labels")
-  .all() as { question_id: string; tested: string; methods: string; status: string }[];
-const relabeled: Record<string, PointClassification> = { ...legacy.pointMap };
-const touched = new Set<string>();
-for (const r of labels) {
-  if (r.status === "需复核") continue;
-  const prev = touched.has(r.question_id) ? relabeled[r.question_id] : undefined;
-  const tested = [...new Set([...(prev?.tested ?? []), ...JSON.parse(r.tested)])];
-  const methods = [...new Set([...(prev?.methods ?? []), ...JSON.parse(r.methods)])].filter(
-    (id) => !tested.includes(id),
-  );
-  relabeled[r.question_id] = { tested, methods, empty: !tested.length };
-  touched.add(r.question_id);
-}
+// 旧归类与现行计分（重标结果，需复核的小问不算）
+const legacy = loadScoreInputs(sqlite, { legacy: true });
+const relabeled: Record<string, PointClassification> = loadScoreInputs(sqlite).pointMap;
 
 type Leaf = { id: string; name: string; points: number; score: number; n: number };
 const leaves = (pointMap: Record<string, PointClassification>) => {
@@ -89,7 +74,7 @@ const realCount = (leaf: string, map: Record<string, PointClassification>) =>
 
 const explain = (leaf: string) => {
   const moved: string[] = [];
-  for (const qid of touched) {
+  for (const qid of answered.keys()) {
     const was = leafOf(testedWith(qid, legacy.pointMap));
     const now2 = leafOf(testedWith(qid, relabeled));
     const inBefore = was.includes(leaf);

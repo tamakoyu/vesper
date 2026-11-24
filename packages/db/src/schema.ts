@@ -155,7 +155,7 @@ export const questionPoints = sqliteTable(
 
 /**
  * 按小问的重标结果（M3 整库重标，规范见 subject-packs/LABELING.md）。
- * 教学检索优先读这里；计分仍读 question_points，用户确认差异后再切换。
+ * 教学检索优先读这里；计分也读这里（需复核的小问不算，没有重标结果的题沿用 question_points）。
  * status：草稿（模型标注）/ 已复核（人看过，重标不覆盖）/ 需复核（两遍不一致、低把握或要看图）。
  */
 export const questionLabels = sqliteTable(

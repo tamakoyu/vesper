@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>标注复核</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<style>
+:root {
+  --bg: #f6f5f1; --surface: #fdfcf9;
+  --ink: #1d1d1b; --ink2: #54544f; --ink3: #6d6c66;
+  --signal: #3d5d8a; --bad: #b23a44;
+  --rule: color-mix(in srgb, var(--ink) 12%, transparent);
+  --rule2: color-mix(in srgb, var(--ink) 24%, transparent);
+  --rule3: color-mix(in srgb, var(--ink) 45%, transparent);
+  --hover: color-mix(in srgb, var(--ink) 4.5%, transparent);
+  --press: color-mix(in srgb, var(--ink) 2.5%, transparent);
+  --pri-shadow: inset 0 1px 0 rgba(255,255,255,.14), inset 0 -1px 0 rgba(0,0,0,.2), 0 1px 2px rgba(0,0,0,.18);
+  --pri-shadow-press: inset 0 1px 2px rgba(0,0,0,.3);
+  --pop-shadow: 0 16px 40px -16px rgba(30,25,20,.22), 0 2px 6px -2px rgba(30,25,20,.08);
+  --t-fast: 120ms; --t-press: 140ms; --ease: cubic-bezier(.25,.46,.45,.94);
+  --sans: "PingFang SC", -apple-system, "Helvetica Neue", "Microsoft YaHei", sans-serif;
+  --num: "SF Pro Display", "Helvetica Neue", "PingFang SC", sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d0e11; --surface: #16171b;
+    --ink: #ecebe6; --ink2: #a8a9ad; --ink3: #818389;
+    --signal: #a9bfdf; --bad: #e8939a;
+    --pri-shadow: inset 0 1px 0 rgba(255,255,255,.75), inset 0 -1px 0 rgba(0,0,0,.18), 0 1px 0 rgba(0,0,0,.5), 0 2px 6px -2px rgba(0,0,0,.6);
+    --pri-shadow-press: inset 0 1px 2px rgba(0,0,0,.28);
+    --pop-shadow: 0 30px 60px -30px rgba(0,0,0,.85);
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.65 var(--sans); }
+.wrap { max-width: 920px; margin: 0 auto; padding: 0 16px 96px; }
+
+header { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--rule); }
+.bar { max-width: 920px; margin: 0 auto; padding: 14px 16px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
+h1 { font-size: 16px; font-weight: 600; margin: 0; }
+.seg { display: flex; gap: 2px; border: 0; margin: 0; padding: 0; min-width: 0; }
+.seg button { font: 500 13px/1 var(--sans); color: var(--ink2); background: none; border: 0; border-radius: 6px; padding: 0 10px; height: 28px; cursor: pointer; transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
+.seg button:hover { color: var(--ink); background: var(--hover); }
+.seg button[aria-pressed="true"] { color: var(--ink); background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.seg .n { font-family: var(--num); font-variant-numeric: tabular-nums; color: var(--ink3); margin-left: 4px; }
+.progress { margin-left: auto; font-size: 13px; color: var(--ink2); font-family: var(--num); font-variant-numeric: tabular-nums; }
+
+article { padding: 28px 0 8px; border-bottom: 1px solid var(--rule); }
+.qhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 8px; }
+h2 { font-size: 15px; font-weight: 600; margin: 0; }
+.meta { font-size: 13px; color: var(--ink3); }
+.qstate { margin-left: auto; font-size: 13px; color: var(--ink2); }
+.stem { white-space: pre-wrap; margin: 0 0 6px; }
+.opts { margin: 0 0 6px; padding: 0; list-style: none; }
+.opts li { white-space: pre-wrap; }
+details { margin: 4px 0 10px; color: var(--ink2); }
+summary { cursor: pointer; font-size: 13px; width: max-content; border-radius: 4px; }
+summary:hover { color: var(--ink); }
+details .body { white-space: pre-wrap; padding: 6px 0 0; }
+.old { font-size: 13px; color: var(--ink3); margin: 0 0 4px; }
+.split { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 13px; color: var(--ink2); margin: 10px 0 2px; padding: 10px 0; border-top: 1px solid var(--rule); }
+
+.part { border-top: 1px solid var(--rule); padding: 12px 0 14px; }
+.phead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 6px; }
+.pname { font-weight: 600; }
+.reason { font-size: 13px; color: var(--ink3); }
+.status { margin-left: auto; font-size: 13px; color: var(--ink2); display: inline-flex; align-items: center; gap: 6px; }
+.status.todo { color: var(--signal); }
+.status.todo::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; vertical-align: top; padding: 5px 8px 5px 0; border-bottom: 1px solid var(--rule); }
+th { font-weight: 500; color: var(--ink3); }
+td.who { color: var(--ink3); white-space: nowrap; width: 4.5em; }
+td.tested { color: var(--ink); }
+td.methods, td.pattern { color: var(--ink2); }
+tr.now td { font-weight: 500; }
+tr.now td.who { color: var(--ink2); }
+tr:last-child td { border-bottom: 0; }
+
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.btn { font: 500 13px/1 var(--sans); height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--rule2); background: transparent; color: var(--ink); cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), transform var(--t-press) var(--ease); }
+.btn:hover { border-color: var(--rule3); background: var(--hover); }
+.btn:active { transform: translateY(1px); background: var(--press); transition-duration: 40ms; }
+.btn[aria-pressed="true"] { border-color: var(--ink2); font-weight: 600; }
+.btn:disabled { color: var(--ink3); border-style: dashed; border-color: var(--rule); background: none; cursor: default; transform: none; }
+.btn.pri { background: var(--ink); color: var(--bg); border-color: transparent; box-shadow: var(--pri-shadow); }
+.btn.pri:hover { background: color-mix(in srgb, var(--ink) 86%, var(--bg)); }
+.btn.pri:active { background: color-mix(in srgb, var(--ink) 78%, var(--bg)); box-shadow: var(--pri-shadow-press); }
+.btn.txt { border-color: transparent; color: var(--ink2); padding: 0 8px; }
+.btn.txt:hover { color: var(--ink); background: none; }
+:focus-visible { outline: 1.5px solid var(--ink); outline-offset: 3px; }
+.err { color: var(--bad); font-size: 13px; margin: 6px 0 0; min-height: 0; }
+.err:empty { display: none; }
+
+.editor { margin-top: 10px; display: grid; gap: 8px; max-width: 560px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px 0 10px; border: 1px solid var(--rule2); border-radius: 6px; font-size: 13px; }
+.chip button { width: 24px; height: 24px; border: 0; background: none; color: var(--ink3); border-radius: 4px; cursor: pointer; font-size: 14px; line-height: 1; }
+.chip button:hover { color: var(--ink); }
+.search { position: relative; }
+.search input { width: 100%; height: 34px; padding: 0 10px; font: 14px var(--sans); color: var(--ink); background: var(--surface); border: 1px solid var(--rule2); border-radius: 8px; }
+.search input:focus { outline: none; border-color: var(--ink2); }
+.search input:disabled { background: transparent; border-style: dashed; border-color: var(--rule); }
+.list { position: absolute; left: 0; right: 0; top: 38px; z-index: 3; margin: 0; padding: 4px; list-style: none; background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; box-shadow: var(--pop-shadow); max-height: 300px; overflow: auto; }
+.list:empty { display: none; }
+.list li { padding: 6px 8px; border-radius: 6px; cursor: pointer; display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; }
+.list li .leaf { font-size: 12px; color: var(--ink3); }
+.list li[aria-selected="true"], .list li:hover { background: var(--hover); }
+.row { display: flex; gap: 8px; }
+.empty { color: var(--ink3); padding: 48px 0; text-align: center; }
+@media (prefers-reduced-motion: reduce) { :root { --t-fast: 0ms; --t-press: 0ms; } }
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <h1>标注复核</h1>
+  <fieldset class="seg" id="subjects" aria-label="科目"></fieldset>
+  <fieldset class="seg" id="filters" aria-label="筛选"></fieldset>
+  <div class="progress" id="progress"></div>
+</div></header>
+<div class="wrap"><main id="list"></main></div>
+<script>
+const token = location.hash.slice(1);
+const state = { subject: "数学", filter: "todo", data: null, counts: {} };
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const api = async (path, body) => {
+  const res = await fetch(path, body === undefined
+    ? { headers: { "x-token": token } }
+    : { method: "POST", headers: { "x-token": token, "content-type": "application/json" }, body: JSON.stringify(body) });
+  const json = await res.json();
+  if (!res.ok) throw new Error(json.error || "出错了");
+  return json;
+};
+let nameOf = new Map();
+const names = (ids) => (ids?.length ? ids.map((id) => nameOf.get(id) || id.split("#").pop()).join("、") : "（空）");
+const todo = (q) => q.parts.some((p) => p.status === "需复核");
+const done = (q) => q.parts.some((p) => p.reviewed);
+const byModel = (q) => q.parts.some((p) => p.modelReviewed);
+const math = (el) => window.renderMathInElement?.(el, { delimiters: [
+  { left: "$$", right: "$$", display: true }, { left: "\\[", right: "\\]", display: true },
+  { left: "$", right: "$", display: false }, { left: "\\(", right: "\\)", display: false }], throwOnError: false });
+
+function header() {
+  const subs = ["数学", "408"];
+  $("#subjects").innerHTML = subs.map((s) => `<button type="button" data-s="${s}" aria-pressed="${s === state.subject}">${s}${state.counts[s] != null ? `<span class="n">${state.counts[s]}</span>` : ""}</button>`).join("");
+  const items = state.data?.items ?? [];
+  const f = [["todo", "待复核", items.filter(todo).length], ["model", "模型复核", items.filter(byModel).length], ["done", "已复核", items.filter(done).length], ["all", "全部", items.length]];
+  $("#filters").innerHTML = f.map(([k, label, n]) => `<button type="button" data-f="${k}" aria-pressed="${k === state.filter}">${label}<span class="n">${n}</span></button>`).join("");
+  const parts = items.flatMap((q) => q.parts);
+  const need = parts.filter((p) => p.status === "需复核").length;
+  const rev = parts.filter((p) => p.reviewed).length;
+  const mod = parts.filter((p) => p.modelReviewed).length;
+  $("#progress").textContent = `小问 待复核 ${need} · 模型复核 ${mod} · 已复核 ${rev}`;
+}
+
+function cmpRows(q, p) {
+  const pick = (who) => (q.passes[who] || []).find((x) => x.part === p.part);
+  const rows = [];
+  for (const [who, label] of [["甲", "甲"], ["乙", "乙"], ["裁决", "裁决"], ["特征", "特征判定"]]) {
+    const x = pick(who);
+    if (x) rows.push(`<tr><td class="who">${label}</td><td class="tested">${esc(names(x.tested))}</td><td class="methods">${esc(names(x.methods))}</td><td class="pattern">${esc(x.pattern)}${x.low ? " · 低把握" : ""}${x.note ? ` · ${esc(x.note)}` : ""}</td></tr>`);
+  }
+  rows.push(`<tr class="now"><td class="who">现在</td><td class="tested">${esc(names(p.tested))}</td><td class="methods">${esc(names(p.methods))}</td><td class="pattern">${esc(p.pattern || "")}</td></tr>`);
+  return `<div class="tablewrap"><table><thead><tr><th></th><th>主考点</th><th>方法</th><th>考法</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+}
+
+function partHtml(q, p, i) {
+  const has = (who) => (q.passes[who] || []).some((x) => x.part === p.part);
+  const taken = p.reviewed ? (p.reason || "").replace(/^人工复核：/, "") : "";
+  const status = p.reviewed ? `<span class="status">✓ 已复核 · ${esc(taken)}</span>`
+    : p.modelReviewed ? `<span class="status">模型复核 · ${esc((p.reason || "").match(/（(.*?)）/)?.[1] ?? "")}</span>`
+    : p.status === "需复核" ? `<span class="status todo">待复核</span>` : `<span class="status">${esc(p.status)}</span>`;
+  const btn = (take, label) => `<button type="button" class="btn" data-act="take" data-take="${take}" data-i="${i}" ${has(take) ? "" : "disabled"} aria-pressed="${taken === `采用${take}`}">${label}</button>`;
+  return `<section class="part" data-i="${i}">
+    <div class="phead"><span class="pname">${esc(p.part)}</span>${p.reviewed ? "" : `<span class="reason">${esc((p.reason || "").replace(/^模型复核（.*?）；原因：/, ""))}</span>`}${status}</div>
+    ${cmpRows(q, p)}
+    <div class="actions">${btn("甲", "采用甲")}${btn("乙", "采用乙")}<button type="button" class="btn" data-act="edit" data-i="${i}" aria-pressed="${taken.startsWith("改成")}">改成其他细点</button></div>
+    <div class="slot"></div>
+    <p class="err" role="status"></p>
+  </section>`;
+}
+
+function articleHtml(q) {
+  const a = (q.passes.甲 || []).map((x) => x.part), b = (q.passes.乙 || []).map((x) => x.part);
+  const splitDiffers = a.length && b.length && (a.length !== b.length || a.some((x) => !b.includes(x)));
+  const rev = q.parts.filter((p) => p.reviewed).length;
+  return `<div class="qhead"><h2>${esc(q.label)}</h2><span class="meta">${esc(q.type)}${q.figure ? " · 有图" : ""}</span><span class="qstate">${rev ? `已复核 ${rev} / ${q.parts.length}` : ""}</span></div>
+    <p class="stem">${esc(q.stem)}</p>
+    ${q.options ? `<ul class="opts">${q.options.map((o) => `<li>${esc(o.key)}. ${esc(o.text)}</li>`).join("")}</ul>` : ""}
+    <details><summary>答案与解析</summary><div class="body">答案：${esc(q.answer)}\n\n${esc(q.analysis)}</div></details>
+    <p class="old">旧归类：${esc(names(q.old))}</p>
+    ${splitDiffers ? `<div class="split">两遍小问划分不同：甲 ${esc(a.join(" "))}，乙 ${esc(b.join(" "))}
+      <button type="button" class="btn" data-act="whole" data-take="甲">整题采用甲</button><button type="button" class="btn" data-act="whole" data-take="乙">整题采用乙</button></div>` : ""}
+    ${q.parts.map((p, i) => partHtml(q, p, i)).join("")}
+    ${q.undoable ? `<div class="actions"><button type="button" class="btn txt" data-act="undo">撤销上一个决定</button></div>` : ""}
+    <p class="err qerr" role="status"></p>`;
+}
+
+function render() {
+  header();
+  const keep = { todo: (q) => todo(q) || q._touched, model: (q) => byModel(q) || q._touched, done, all: () => true }[state.filter];
+  const items = (state.data?.items ?? []).filter(keep);
+  const list = $("#list");
+  if (!items.length) { list.innerHTML = `<p class="empty">${state.filter === "todo" ? "这一科没有待复核的题" : "没有题"}</p>`; return; }
+  list.innerHTML = items.map((q) => `<article data-id="${esc(q.id)}">${articleHtml(q)}</article>`).join("");
+  math(list);
+}
+
+function rerender(id) {
+  const q = state.data.items.find((x) => x.id === id);
+  const el = document.querySelector(`article[data-id="${CSS.escape(id)}"]`);
+  if (q && el) { el.innerHTML = articleHtml(q); math(el); }
+  header();
+}
+
+async function load() {
+  state.data = await api(`/api/data?subject=${encodeURIComponent(state.subject)}`);
+  nameOf = new Map(state.data.points.map((p) => [p.id, p.name]));
+  state.counts[state.subject] = state.data.items.filter(todo).length;
+  render();
+}
+
+async function refresh(id) {
+  const data = await api(`/api/data?subject=${encodeURIComponent(state.subject)}`);
+  const keep = new Set(state.data.items.filter((q) => q._touched).map((q) => q.id));
+  keep.add(id);
+  state.data = data;
+  for (const q of state.data.items) if (keep.has(q.id)) q._touched = true;
+  state.counts[state.subject] = data.items.filter(todo).length;
+  rerender(id);
+}
+
+function openEditor(article, q, i) {
+  const p = q.parts[i];
+  const slot = article.querySelectorAll(".part")[i].querySelector(".slot");
+  if (slot.firstChild) { slot.innerHTML = ""; return; }
+  let chosen = [];
+  let hits = [];
+  let sel = 0;
+  slot.innerHTML = `<div class="editor">
+    <div class="chips"></div>
+    <div class="search"><input type="text" placeholder="" aria-label="搜索细点" autocomplete="off"><ul class="list" role="listbox"></ul></div>
+    <div class="row"><button type="button" class="btn pri" data-ok>确定</button><button type="button" class="btn txt" data-cancel>取消</button></div>
+  </div>`;
+  const chips = $(".chips", slot), input = $("input", slot), list = $(".list", slot);
+  const drawChips = () => {
+    chips.innerHTML = chosen.map((id, k) => `<span class="chip">${esc(nameOf.get(id) || id)}<button type="button" aria-label="去掉" data-k="${k}">×</button></span>`).join("");
+    $("[data-ok]", slot).disabled = !chosen.length;
+    input.disabled = chosen.length >= 2;
+  };
+  const drawList = () => {
+    list.innerHTML = hits.map((h, k) => `<li role="option" data-k="${k}" aria-selected="${k === sel}"><span>${esc(h.name)}</span><span class="leaf">${esc(h.leaf)}</span></li>`).join("");
+  };
+  const search = () => {
+    const t = input.value.trim().toLowerCase();
+    hits = t ? state.data.points.filter((x) => !chosen.includes(x.id) && [x.name, ...x.aliases, x.leaf].some((s) => s.toLowerCase().includes(t))).slice(0, 8) : [];
+    sel = 0;
+    drawList();
+  };
+  const add = (h) => {
+    if (!h) return;
+    if (chosen.length >= 2) return;
+    chosen = [...chosen, h.id];
+    input.value = "";
+    hits = [];
+    drawChips(); drawList(); input.focus();
+  };
+  drawChips();
+  input.addEventListener("input", search);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { sel = Math.min(sel + 1, hits.length - 1); drawList(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { sel = Math.max(sel - 1, 0); drawList(); e.preventDefault(); }
+    else if (e.key === "Enter") { add(hits[sel]); e.preventDefault(); }
+    else if (e.key === "Escape") { slot.innerHTML = ""; }
+  });
+  list.addEventListener("mousedown", (e) => { const li = e.target.closest("li"); if (li) { e.preventDefault(); add(hits[Number(li.dataset.k)]); } });
+  chips.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { chosen.splice(Number(b.dataset.k), 1); drawChips(); } });
+  $("[data-cancel]", slot).addEventListener("click", () => { slot.innerHTML = ""; });
+  $("[data-ok]", slot).addEventListener("click", () => act(article, q, { questionId: q.id, part: p.part, take: "改", tested: chosen }, i));
+  input.focus();
+}
+
+async function act(article, q, decision, i) {
+  const err = i == null ? $(".qerr", article) : article.querySelectorAll(".part")[i].querySelector(".err");
+  err.textContent = "";
+  try {
+    await api(decision === "undo" ? "/api/undo" : "/api/decide", decision === "undo" ? { questionId: q.id } : decision);
+    await refresh(q.id);
+  } catch (e) { err.textContent = `没写进去：${e.message}`; }
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.s) { state.subject = b.dataset.s; state.filter = "todo"; load(); return; }
+  if (b.dataset.f) { state.filter = b.dataset.f; for (const q of state.data.items) delete q._touched; render(); return; }
+  const article = b.closest("article");
+  if (!article || !b.dataset.act) return;
+  const q = state.data.items.find((x) => x.id === article.dataset.id);
+  const i = b.dataset.i == null ? null : Number(b.dataset.i);
+  if (b.dataset.act === "take") act(article, q, { questionId: q.id, part: q.parts[i].part, take: b.dataset.take }, i);
+  else if (b.dataset.act === "whole") act(article, q, { questionId: q.id, take: b.dataset.take, whole: true }, null);
+  else if (b.dataset.act === "edit") openEditor(article, q, i);
+  else if (b.dataset.act === "undo") act(article, q, "undo", null);
+});
+
+(async () => {
+  try {
+    for (const s of ["408", "数学"]) { state.subject = s; await load(); }
+  } catch (e) { $("#list").innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
+})();
+</script>
+</body>
+</html>

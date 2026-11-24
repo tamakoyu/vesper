@@ -228,6 +228,16 @@ export async function prepareScopePlan(ctx: ToolContext) {
       },
       isError: true,
     };
+  // 提前结束只替没作答的点记“本次未测”；本次有作答的点要按作答证据给出判断，不能替模型记成待验证
+  const attemptedOpen = remaining.filter((p) => scope.state?.scope?.auto?.[p.id]);
+  if (attemptedOpen.length)
+    return {
+      output: {
+        待判断: attemptedOpen.map((p) => p.id),
+        说明: "这些点本次有作答。按作答里的步骤用 scope_mark 标出判断（引用作答原文和 eventId）；证据不够就标 uncertain 并写明缺什么。没作答的点会自动记为本次未测。",
+      },
+      isError: true,
+    };
   for (const p of remaining) {
     const attempted = !!scope.state?.scope?.auto?.[p.id];
     marks[p.id] = attempted ? "uncertain" : "skip";

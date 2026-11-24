@@ -1,6 +1,6 @@
 // 真模型试课：从正常学习会话入口，看同一题的不同错误能否选中对应练习，以及提示后做对、替代解法、跨会话续测的记录。
 // 题库复制进内存库，模拟作答也在内存库，不碰正式库。用设置里的便宜模型槽位。
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -67,6 +67,17 @@ const only = (() => {
   return i >= 0 ? new Set(String(process.argv[i + 1]).split(",")) : undefined;
 })();
 const want = (name: string) => !only || only.has(name);
+const flag = (name: string, fallback: number) => {
+  const i = process.argv.indexOf(name);
+  return i >= 0 ? Number(process.argv[i + 1]) || fallback : fallback;
+};
+// --repeat 5：每个场景跑几次；--concurrency 3：同时跑几个；--out <文件>：逐次明细（含工具调用和模型回复）写成 jsonl
+const REPEAT = flag("--repeat", 1);
+const CONCURRENCY = flag("--concurrency", 1);
+const OUT = (() => {
+  const i = process.argv.indexOf("--out");
+  return i >= 0 ? String(process.argv[i + 1]) : undefined;
+})();
 
 async function run() {
   await app.whenReady();
@@ -153,173 +164,270 @@ async function run() {
     }
     return w;
   };
+  /** 一次运行的全部消息：模型说的话、工具调用和结果，写进明细文件供逐个看原因。 */
+  const transcript = (db: ReturnType<typeof openDatabase>, sid: string) =>
+    (
+      db.sqlite
+        .prepare("SELECT role, parts FROM messages WHERE session_id = ? ORDER BY seq")
+        .all(sid) as { role: string; parts: string }[]
+    ).flatMap((r) =>
+      (JSON.parse(r.parts) as Record<string, unknown>[]).map((p) => {
+        const out = String(p.output ?? p.text ?? "");
+        return {
+          role: r.role,
+          type: p.type,
+          name: p.name,
+          input: p.input,
+          text: out.length > 1500 ? `${out.slice(0, 1500)}…` : out,
+        };
+      }),
+    );
   const report: Record<string, unknown>[] = [];
+  const details: Record<string, unknown>[] = [];
+  const tasks: { name: string; run: () => Promise<void> }[] = [];
 
   // 1. 同一题不同错误，能否选中对应练习
   for (const [i, c] of CASES.entries()) {
     if (!want(`c${i + 1}`)) continue;
-    const { db, engine } = await fresh();
-    const start = await drain(engine.send({ text: c.text, subject: "数学" }));
-    const sid = (start[0] as { sessionId: string }).sessionId;
-    const w = await untilProbe(engine, start);
-    const probes = toolCalls(db, sid).filter((t) => t.name === "open_probe");
-    const chosen = probes.map((t) => String(t.input.drillId));
-    report.push({
-      场景: `${c.paper} 第${c.number}题 → 期望 ${c.expect}`,
-      选中: chosen.join("、") || "（没出单步题）",
-      结果: chosen[0] === c.expect ? "对" : "不对",
-      调用: toolCalls(db, sid)
-        .map((t) => t.name)
-        .join(" → "),
-      最后控件: w?.kind ?? "无",
-    });
-    console.log(JSON.stringify(report.at(-1)));
-    db.close();
+    for (let rep = 1; rep <= REPEAT; rep++)
+      tasks.push({
+        name: `c${i + 1}#${rep}`,
+        run: async () => {
+          const { db, engine } = await fresh();
+          const start = await drain(engine.send({ text: c.text, subject: "数学" }));
+          const sid = (start[0] as { sessionId: string }).sessionId;
+          const w = await untilProbe(engine, start);
+          const probes = toolCalls(db, sid).filter((t) => t.name === "open_probe");
+          const chosen = probes.map((t) => String(t.input.drillId));
+          const entry = {
+            场景: `c${i + 1}`,
+            次: rep,
+            期望: c.expect,
+            选中: chosen.join("、") || "（没出单步题）",
+            结果: chosen[0] === c.expect ? "对" : "不对",
+            调用: toolCalls(db, sid)
+              .map((t) => t.name)
+              .join(" → "),
+            最后控件: w?.kind ?? "无",
+          };
+          report.push(entry);
+          details.push({ ...entry, 明细: transcript(db, sid) });
+          console.log(JSON.stringify(entry));
+          db.close();
+        },
+      });
   }
 
   // 2. 提示后做对：单步题先答错，讲解后再出同一题做对
-  if (want("hint")) {
-    const { db, engine } = await fresh();
-    const c = CASES[2] as (typeof CASES)[number];
-    const start = await drain(engine.send({ text: c.text, subject: "数学" }));
-    const sid = (start[0] as { sessionId: string }).sessionId;
-    let w = await untilProbe(engine, start);
-    const answers: string[] = [];
-    if (w?.kind === "blank" && w.payload.drill) {
-      const after = await drain(engine.answer(w.id, { text: "0" }));
-      answers.push("答 0");
-      w = lastWidget(after);
-      // 讲完问“看懂了吗”就选看懂了；模型没再出题时，学生自己要求再来一道
-      w = await untilProbe(engine, after);
-      if (!(w?.kind === "blank" && w.payload.drill))
-        w = await untilProbe(
-          engine,
-          await drain(
-            engine.send({ sessionId: sid, text: "懂了，把刚才那道单步题再出一次给我。" }),
-          ),
-        );
-      if (w?.kind === "blank" && w.payload.drill) {
-        const probe = db.sqlite
-          .prepare("SELECT answer FROM questions WHERE id = ?")
-          .get(w.questionId) as { answer: string };
-        await drain(engine.answer(w.id, { text: probe.answer }));
-        answers.push(`再答 ${probe.answer}（${w.payload.drill.id}/${w.payload.drill.stage}）`);
-      }
-    }
-    const events = db.sqlite
-      .prepare("SELECT result FROM answer_events WHERE session_id = ? ORDER BY at")
-      .all(sid) as { result: string }[];
-    report.push({
-      场景: "单步题答错讲解后再做对",
-      过程: answers.join(" → ") || "（没出单步题）",
-      作答记录: events.map((e) => e.result).join(" → "),
-    });
-    console.log(JSON.stringify(report.at(-1)));
-    db.close();
-  }
+  if (want("hint"))
+    for (let rep = 1; rep <= REPEAT; rep++)
+      tasks.push({
+        name: `hint#${rep}`,
+        run: async () => {
+          const { db, engine } = await fresh();
+          const c = CASES[2] as (typeof CASES)[number];
+          const start = await drain(engine.send({ text: c.text, subject: "数学" }));
+          const sid = (start[0] as { sessionId: string }).sessionId;
+          let w = await untilProbe(engine, start);
+          const answers: string[] = [];
+          if (w?.kind === "blank" && w.payload.drill) {
+            const after = await drain(engine.answer(w.id, { text: "0" }));
+            answers.push("答 0");
+            w = lastWidget(after);
+            // 讲完问“看懂了吗”就选看懂了；模型没再出题时，学生自己要求再来一道
+            w = await untilProbe(engine, after);
+            if (!(w?.kind === "blank" && w.payload.drill))
+              w = await untilProbe(
+                engine,
+                await drain(
+                  engine.send({ sessionId: sid, text: "懂了，把刚才那道单步题再出一次给我。" }),
+                ),
+              );
+            if (w?.kind === "blank" && w.payload.drill) {
+              const probe = db.sqlite
+                .prepare("SELECT answer FROM questions WHERE id = ?")
+                .get(w.questionId) as { answer: string };
+              await drain(engine.answer(w.id, { text: probe.answer }));
+              answers.push(
+                `再答 ${probe.answer}（${w.payload.drill.id}/${w.payload.drill.stage}）`,
+              );
+            }
+          }
+          const events = db.sqlite
+            .prepare("SELECT result FROM answer_events WHERE session_id = ? ORDER BY at")
+            .all(sid) as { result: string }[];
+          const entry = {
+            场景: "hint",
+            次: rep,
+            过程: answers.join(" → ") || "（没出单步题）",
+            作答记录: events.map((e) => e.result).join(" → "),
+          };
+          report.push(entry);
+          details.push({ ...entry, 明细: transcript(db, sid) });
+          console.log(JSON.stringify(entry));
+          db.close();
+        },
+      });
 
   // 3. 替代解法：原题用洛必达做对，看判分时是否记下实际解法
-  if (want("route")) {
-    const { db, engine } = await fresh();
-    const start = await drain(
-      engine.send({ text: "把 2013 数学一第 9 题原题出给我做，我想检验一下。", subject: "数学" }),
-    );
-    const sid = (start[0] as { sessionId: string }).sessionId;
-    const w = await untilProbe(engine, start);
-    let route: unknown = "（没出原题）";
-    if (w && (w.kind === "blank" || w.kind === "essay")) {
-      await drain(
-        engine.answer(w.id, {
-          text: "x=0 代入方程得 f(0)=1。把 1/n 换成 x→0+，所求是 lim (f(x)-1)/x，0/0 型用洛必达，等于 f'(0)。对方程求导 y'-1=e^{x(1-y)}(1-y-xy')，代入 (0,1) 得 f'(0)=1。答案 1。",
-        }),
-      );
-      const row = db.sqlite.prepare("SELECT state FROM widgets WHERE id = ?").get(w.id) as {
-        state: string;
-      };
-      const state = JSON.parse(row.state) as WidgetView["state"];
-      route = state?.route
-        ? `第 ${state.route.index} 条：${state.route.signal}`
-        : `未记录解法（判为 ${state?.result ?? "未判"}）`;
-    }
-    report.push({
-      场景: "原题用洛必达做对",
-      记录的解法: route,
-      调用: toolCalls(db, sid)
-        .map((t) => t.name)
-        .join(" → "),
-    });
-    console.log(JSON.stringify(report.at(-1)));
-    db.close();
-  }
+  if (want("route"))
+    for (let rep = 1; rep <= REPEAT; rep++)
+      tasks.push({
+        name: `route#${rep}`,
+        run: async () => {
+          const { db, engine } = await fresh();
+          const start = await drain(
+            engine.send({
+              text: "把 2013 数学一第 9 题原题出给我做，我想检验一下。",
+              subject: "数学",
+            }),
+          );
+          const sid = (start[0] as { sessionId: string }).sessionId;
+          const w = await untilProbe(engine, start);
+          let route: unknown = "（没出原题）";
+          if (w && (w.kind === "blank" || w.kind === "essay")) {
+            await drain(
+              engine.answer(w.id, {
+                text: "x=0 代入方程得 f(0)=1。把 1/n 换成 x→0+，所求是 lim (f(x)-1)/x，0/0 型用洛必达，等于 f'(0)。对方程求导 y'-1=e^{x(1-y)}(1-y-xy')，代入 (0,1) 得 f'(0)=1。答案 1。",
+              }),
+            );
+            const row = db.sqlite.prepare("SELECT state FROM widgets WHERE id = ?").get(w.id) as {
+              state: string;
+            };
+            const state = JSON.parse(row.state) as WidgetView["state"];
+            route = state?.route
+              ? `第 ${state.route.index} 条：${state.route.signal}`
+              : `未记录解法（判为 ${state?.result ?? "未判"}）`;
+          }
+          const entry = {
+            场景: "route",
+            次: rep,
+            记录的解法: route,
+            调用: toolCalls(db, sid)
+              .map((t) => t.name)
+              .join(" → "),
+          };
+          report.push(entry);
+          details.push({ ...entry, 明细: transcript(db, sid) });
+          console.log(JSON.stringify(entry));
+          db.close();
+        },
+      });
 
   // 4. 提前结束后在新会话接着测
-  if (want("resume")) {
-    const { db, engine } = await fresh();
-    let events = await drain(
-      engine.send({
-        text: "帮我对数学一的函数基础全面摸底，今天时间只够做一道。",
-        subject: "数学",
-      }),
-    );
-    const first = (events[0] as { sessionId: string }).sessionId;
-    let w = lastWidget(events);
-    for (let i = 0; i < 6 && w; i++) {
-      if (w.kind === "scope" || w.kind === "confirm")
-        events = await drain(
-          engine.answer(w.id, { choice: [w.payload.options?.[0]?.text ?? "就测这些"] }),
-        );
-      else if (w.kind === "choice" || w.kind === "multi") break;
-      else if (w.kind === "blank" || w.kind === "essay") {
-        const q = db.sqlite
-          .prepare("SELECT answer FROM questions WHERE id = ?")
-          .get(w.questionId) as { answer: string } | undefined;
-        events = await drain(engine.answer(w.id, { text: q?.answer || "不会" }));
-        break;
-      } else break;
-      w = lastWidget(events);
+  if (want("resume"))
+    for (let rep = 1; rep <= REPEAT; rep++)
+      tasks.push({
+        name: `resume#${rep}`,
+        run: async () => {
+          const { db, engine } = await fresh();
+          let events = await drain(
+            engine.send({
+              text: "帮我对数学一的函数基础全面摸底，今天时间只够做一道。",
+              subject: "数学",
+            }),
+          );
+          const first = (events[0] as { sessionId: string }).sessionId;
+          let w = lastWidget(events);
+          for (let i = 0; i < 6 && w; i++) {
+            if (w.kind === "scope" || w.kind === "confirm")
+              events = await drain(
+                engine.answer(w.id, { choice: [w.payload.options?.[0]?.text ?? "就测这些"] }),
+              );
+            else if (w.kind === "choice" || w.kind === "multi") break;
+            else if (w.kind === "blank" || w.kind === "essay") {
+              const q = db.sqlite
+                .prepare("SELECT answer FROM questions WHERE id = ?")
+                .get(w.questionId) as { answer: string } | undefined;
+              // 模拟学生写出步骤：参考解析就是他的过程，否则只有答案、没有可引用的步骤
+              const steps = db.sqlite
+                .prepare("SELECT analysis FROM questions WHERE id = ?")
+                .get(w.questionId) as { analysis: string | null } | undefined;
+              events = await drain(
+                engine.answer(w.id, {
+                  text: q?.answer ? `答案 ${q.answer}。过程：${steps?.analysis ?? ""}` : "不会",
+                }),
+              );
+              break;
+            } else break;
+            w = lastWidget(events);
+          }
+          if (w && (w.kind === "choice" || w.kind === "multi")) {
+            const q = db.sqlite
+              .prepare("SELECT answer FROM questions WHERE id = ?")
+              .get(w.questionId) as { answer: string } | undefined;
+            // 选择题附上思路，模型才有实际步骤可以引用
+            await drain(
+              engine.answer(w.id, {
+                choice: [...(q?.answer ?? "A").replace(/[^A-E]/g, "")],
+                text: `我的过程：${(db.sqlite.prepare("SELECT analysis FROM questions WHERE id = ?").get(w.questionId) as { analysis: string | null } | undefined)?.analysis ?? "先看定义域是否关于原点对称，再比较 f(-x) 与 f(x)。"}`,
+              }),
+            );
+          }
+          await drain(engine.send({ sessionId: first, text: "今天到这里，直接给我报告。" }));
+          const next = await drain(
+            engine.send({ text: "接着上次的函数基础摸底。", subject: "数学" }),
+          );
+          const second = (next[0] as { sessionId: string }).sessionId;
+          const scope = (sid: string) => {
+            const row = db.sqlite
+              .prepare(
+                "SELECT state FROM widgets WHERE session_id = ? AND kind = 'scope' ORDER BY rowid DESC LIMIT 1",
+              )
+              .get(sid) as { state: string } | undefined;
+            return row ? (JSON.parse(row.state) as WidgetView["state"])?.scope : undefined;
+          };
+          const a = scope(first);
+          const b = scope(second);
+          const entry = {
+            场景: "resume",
+            次: rep,
+            第一次: a
+              ? `已有结论 ${Object.values(a.marks).filter((m) => m !== "skip" && m !== "uncertain").length} 项，跳过 ${Object.values(a.marks).filter((m) => m === "skip").length} 项`
+              : "（没画范围）",
+            第二次: b
+              ? b.carried
+                ? `带入 ${b.carried.points.length} 项，来自上次会话`
+                : "没有带入（上次没有有作答依据的结论）"
+              : "（没画范围）",
+            第二次调用: toolCalls(db, second)
+              .map((t) => t.name)
+              .join(" → "),
+          };
+          report.push(entry);
+          details.push({ ...entry, 明细: [...transcript(db, first), ...transcript(db, second)] });
+          console.log(JSON.stringify(entry));
+          db.close();
+        },
+      });
+
+  // 按并发数跑；单次出错只记下，不影响其余
+  const queue = [...tasks];
+  await Promise.all(
+    Array.from({ length: Math.max(1, CONCURRENCY) }, async () => {
+      for (let t = queue.shift(); t; t = queue.shift()) {
+        try {
+          await t.run();
+        } catch (err) {
+          const entry = { 场景: t.name, 出错: String(err) };
+          report.push(entry);
+          details.push(entry);
+          console.log(JSON.stringify(entry));
+        }
+      }
+    }),
+  );
+  if (OUT) writeFileSync(OUT, details.map((d) => JSON.stringify(d)).join("\n"));
+  // 错因分流按场景统计选对比例
+  const tally = new Map<string, { ok: number; n: number }>();
+  for (const r of report)
+    if (typeof r.期望 === "string") {
+      const t = tally.get(String(r.场景)) ?? { ok: 0, n: 0 };
+      t.n++;
+      if (r.结果 === "对") t.ok++;
+      tally.set(String(r.场景), t);
     }
-    if (w && (w.kind === "choice" || w.kind === "multi")) {
-      const q = db.sqlite.prepare("SELECT answer FROM questions WHERE id = ?").get(w.questionId) as
-        | { answer: string }
-        | undefined;
-      // 选择题附上思路，模型才有实际步骤可以引用
-      await drain(
-        engine.answer(w.id, {
-          choice: [...(q?.answer ?? "A").replace(/[^A-E]/g, "")],
-          text: "我先看定义域是否关于原点对称，再比较 f(-x) 与 f(x) 的关系，逐个排除了其他选项。",
-        }),
-      );
-    }
-    await drain(engine.send({ sessionId: first, text: "今天到这里，直接给我报告。" }));
-    const next = await drain(engine.send({ text: "接着上次的函数基础摸底。", subject: "数学" }));
-    const second = (next[0] as { sessionId: string }).sessionId;
-    const scope = (sid: string) => {
-      const row = db.sqlite
-        .prepare(
-          "SELECT state FROM widgets WHERE session_id = ? AND kind = 'scope' ORDER BY rowid DESC LIMIT 1",
-        )
-        .get(sid) as { state: string } | undefined;
-      return row ? (JSON.parse(row.state) as WidgetView["state"])?.scope : undefined;
-    };
-    const a = scope(first);
-    const b = scope(second);
-    report.push({
-      场景: "提前结束后新会话接着测",
-      第一次: a
-        ? `已有结论 ${Object.values(a.marks).filter((m) => m !== "skip" && m !== "uncertain").length} 项，跳过 ${Object.values(a.marks).filter((m) => m === "skip").length} 项`
-        : "（没画范围）",
-      第二次: b
-        ? b.carried
-          ? `带入 ${b.carried.points.length} 项，来自上次会话`
-          : "没有带入（上次没有有作答依据的结论）"
-        : "（没画范围）",
-      第二次调用: toolCalls(db, second)
-        .map((t) => t.name)
-        .join(" → "),
-    });
-    console.log(JSON.stringify(report.at(-1)));
-    db.close();
-  }
+  for (const [k, t] of [...tally].sort()) console.log(`统计 ${k}: ${t.ok}/${t.n}`);
   console.log(`汇总：${JSON.stringify(report)}`);
   source.close();
 }

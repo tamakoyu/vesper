@@ -56,7 +56,7 @@
   {
     "id": "implicit-derivative",
     "patternId": "math.implicit.quotient",
-    "observation": "认出是 f'(0)，但对方程求导时出错：漏乘 y′、把 y 当常数，或漏掉某一项的导数",
+    "observation": "认出是 f'(0)，但对方程两边求导时出错：漏乘 y′、把 y 当常数，或漏掉某一项的导数（如左边 x 的一次项求导得到的常数，像把 y−x 求导写成 y′）",
     "point": "隐函数求导",
     "probe": {
       "stem": "设 $y=y(x)$ 由方程 $y^{2}+xy=2$ 确定，且 $y(1)=1$。求 $y'(1)$。",

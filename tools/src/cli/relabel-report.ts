@@ -48,7 +48,7 @@ const summary = {
         小问同一考点一致率: Number(agreement.leafRate.toFixed(3)),
         小问近邻组算一致: Number(agreement.neighborRate.toFixed(3)),
         分歧类型: agreement.byKind,
-        分歧最多的细点对: confusionPairs(first, second).slice(0, 15),
+        分歧最多的细点对: confusionPairs(first, second).slice(0, Number(args.pairs ?? 15)),
       }
     : {}),
   与旧归类: old.tally,

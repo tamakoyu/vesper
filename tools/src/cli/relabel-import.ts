@@ -1,11 +1,13 @@
 /**
  * 把重标工作库的结果导入正式库的 question_labels。导入前先备份正式库；已复核的小问不覆盖。
  * 两遍都做过且主考点不一致、低把握、要看图的小问记为需复核，其余为草稿。
+ * 需复核的小问若有模型复核（第 6–8 遍）多数一致的结果，就采用它，记为草稿、理由写“模型复核”。
  * pnpm --filter @vesper/tools relabel:import --db <vesper.db> --work <relabel.db> [--subject 数学]
  * 先关掉夕星再导入。
  */
 import { DatabaseSync } from "node:sqlite";
 import { migrate } from "@vesper/db";
+import { majority, VOTE_PASSES } from "../relabel/model-review.ts";
 import { openWork, readLabels } from "../relabel/store.ts";
 import { parseArgs } from "./args.ts";
 
@@ -37,6 +39,11 @@ const secondDone = new Set(readLabels(work, 2).map((p) => p.questionId));
 // 冲突组特征判定跑两次（第 4、5 遍）：两次一致才采用，不一致的小问需复核
 const featured = new Map(readLabels(work, 4).map((p) => [`${p.questionId}/${p.part}`, p]));
 const featuredAgain = new Map(readLabels(work, 5).map((p) => [`${p.questionId}/${p.part}`, p]));
+// 模型复核（第 6–8 遍）：需复核的小问 3 次独立判定，多数一致且不是低把握才采用，理由标“模型复核”
+const votes = VOTE_PASSES.map(
+  (n) => new Map(readLabels(work, n).map((p) => [`${p.questionId}/${p.part}`, p])),
+);
+let modelReviewed = 0;
 const patternIds = new Map(
   (
     work
@@ -90,22 +97,37 @@ try {
       const reasons = [
         !judged && splitDiffers ? "两遍小问划分不同" : "",
         f && again && !same(f.tested, again.tested) ? "特征判定两次不一致" : "",
+        f && !again ? "特征判定只跑成一次" : "",
         !f && !judged && other && !same(p.tested, other.tested) ? "两遍主考点不同" : "",
         p.confidence === "low" ? `低把握${p.note ? `：${p.note}` : ""}` : "",
         p.figure ? "要看图" : "",
       ].filter(Boolean);
-      if (reasons.length) review++;
+      const voted = reasons.length
+        ? majority(votes.map((m) => m.get(`${qid}/${p.part}`)))
+        : undefined;
+      const final = voted
+        ? {
+            ...p,
+            tested: voted.label.tested,
+            methods: voted.label.methods,
+            pattern: voted.label.pattern || p.pattern,
+          }
+        : p;
+      if (voted) modelReviewed++;
+      else if (reasons.length) review++;
       ins.run(
         qid,
         p.part,
         ord,
-        JSON.stringify(p.tested),
-        JSON.stringify(p.methods),
-        p.pattern || null,
+        JSON.stringify(final.tested),
+        JSON.stringify(final.methods),
+        final.pattern || null,
         patternIds.get(`${qid}/${p.part}`) ?? null,
-        p.evidence || null,
-        reasons.length ? "需复核" : "草稿",
-        reasons.join("；") || (f ? "冲突组特征判定" : judged ? "两遍分歧，已裁决" : null),
+        final.evidence || null,
+        reasons.length && !voted ? "需复核" : "草稿",
+        voted
+          ? `模型复核（${voted.of} 次判定 ${voted.agree} 次一致）；原因：${reasons.join("；")}`
+          : reasons.join("；") || (f ? "冲突组特征判定" : judged ? "两遍分歧，已裁决" : null),
         info?.standard ?? 1,
         info?.model ?? null,
         Date.now(),
@@ -118,4 +140,10 @@ try {
   main.exec("ROLLBACK");
   throw err;
 }
-console.log(JSON.stringify({ 导入小问: imported, 其中需复核: review, 跳过题: skipped }, null, 1));
+console.log(
+  JSON.stringify(
+    { 导入小问: imported, 模型复核采用: modelReviewed, 其中需复核: review, 跳过题: skipped },
+    null,
+    1,
+  ),
+);

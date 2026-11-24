@@ -162,15 +162,18 @@ function routeUses(q: Knowledge, pointId: string) {
 }
 
 /** 学生实际采用的解法：记下其方法，以及只属于其他解法、这次没有证据的方法。 */
-function usedRoute(database: Database, widgetId: string, index: number, partName?: string) {
+/** 控件对应题目的教学标注里，某一小问（默认第一问）的解法路线。 */
+function teachingPart(database: Database, widgetId: string, partName?: string) {
   const row = database.sqlite
     .prepare("SELECT question_id FROM widgets WHERE id = ?")
     .get(widgetId) as { question_id: string | null } | undefined;
   if (!row?.question_id) return undefined;
   const [q] = readQuestionKnowledge(database.sqlite, { questionId: row.question_id });
-  const part = partName
-    ? q?.teaching?.parts.find((p) => p.part === partName)
-    : q?.teaching?.parts[0];
+  return partName ? q?.teaching?.parts.find((p) => p.part === partName) : q?.teaching?.parts[0];
+}
+
+function usedRoute(database: Database, widgetId: string, index: number, partName?: string) {
+  const part = teachingPart(database, widgetId, partName);
   const route = part?.routes[index - 1];
   if (!part || !route) return undefined;
   const used = new Set([...route.methods, ...route.requires]);
@@ -316,7 +319,7 @@ export function buildTools(): ToolDef[] {
       run: async (ctx, a: { phase: Phase; reason: string }) => {
         if (!PHASE_IDS.includes(a.phase))
           return { output: `没有这个阶段：${a.phase}`, isError: true };
-        if (a.phase === "plan") {
+        if (a.phase === "plan" || a.phase === "settle") {
           const active = ctx.database.sqlite
             .prepare("SELECT phase FROM sessions WHERE id=?")
             .get(ctx.sessionId);
@@ -1315,9 +1318,9 @@ export function buildTools(): ToolDef[] {
           feedback: { type: "string", description: "一句判分说明，学生会看到" },
           route: {
             type: "integer",
-            minimum: 1,
+            minimum: 0,
             description:
-              "题目有教学标注时，学生实际写出的是 teaching.parts[].routes 的第几条（从 1 起）。只交了答案、看不出路线时不填",
+              "题目有教学标注时，学生实际写出的是 teaching.parts[].routes 的第几条（从 1 起）。有多条解法时必填；只交了答案、看不出路线时填 0",
           },
           part: { type: "string", description: "多小问时 route 所在的小问，默认第一问" },
         },
@@ -1339,7 +1342,15 @@ export function buildTools(): ToolDef[] {
         if (!ANSWER_RESULTS.includes(a.result))
           return { output: `结果只能是 ${ANSWER_RESULTS.join(" / ")}`, isError: true };
         let route: ReturnType<typeof usedRoute>;
-        if (a.route !== undefined) {
+        // 有多条解法的题必须表态学生走的是哪条：没用到的那条的方法不能算作证据
+        if (a.route === undefined) {
+          const routes = teachingPart(ctx.database, str(a.widgetId), a.part)?.routes ?? [];
+          if (routes.length >= 2)
+            return {
+              output: `这道题有 ${routes.length} 条教学解法：${routes.map((r, i) => `${i + 1}. ${r.signal}`).join("；")}。对照学生写出的步骤，用 route 填他实际用的是第几条，再调用一次；只交了答案、看不出路线时填 route: 0。`,
+              isError: true,
+            };
+        } else if (Number(a.route) !== 0) {
           route = usedRoute(ctx.database, str(a.widgetId), Number(a.route), a.part);
           if (!route)
             return {

@@ -251,7 +251,7 @@ it("模型讲评能读到本次变式题面、解析及学生实际交的答案"
   expect(answer.note).toContain("只提交");
 });
 
-it("直接画计划也要核对范围，明确收尾后保留未经单测的作答和未测项", async () => {
+it("直接画计划也要核对范围，明确收尾时有作答的点先按证据判断、没作答的记未测", async () => {
   await call("show_scope", { title: "单题", points: [{ id: id("奇偶性") }, { id: id("周期性") }] });
   const plan = { title: "下次复习", nodes: [{ id: "p1", label: "单测奇偶性" }] };
   expect((await call("plan_init", plan)).isError).toBe(true);
@@ -263,6 +263,18 @@ it("直接画计划也要核对范围，明确收尾后保留未经单测的作�
       "INSERT INTO messages(id,session_id,seq,role,parts) VALUES ('stop','lesson',2,'user',?)",
     )
     .run(JSON.stringify([{ type: "text", text: "今天到这里，请给我报告。" }]));
+  // 提前结束：有作答的点要先按证据判断，没作答的点自动记为本次未测
+  const pending = await call("plan_init", plan);
+  expect(pending.isError).toBe(true);
+  expect(pending.output).toMatchObject({ 待判断: [id("奇偶性")] });
+  expect((await call("set_phase", { phase: "settle", reason: "收尾" })).isError).toBe(true);
+  expect(
+    (
+      await call("scope_mark", {
+        marks: [{ id: id("奇偶性"), mark: "uncertain", reason: "只交了答案", eventId: "ev" }],
+      })
+    ).isError,
+  ).toBeFalsy();
   expect((await call("plan_init", plan)).isError).toBeFalsy();
   expect((await call("scope_report", {})).output).toMatchObject({
     细点: expect.arrayContaining([
@@ -351,6 +363,10 @@ it("替代解法做对只给这条解法用到的方法记证据，绕开的方�
   expect(
     (await call("grade_answer", { widgetId, result: "correct", feedback: "对", route: 3 })).isError,
   ).toBe(true);
+  // 有两条解法时不填 route 会被退回，并列出各条解法
+  const missing = await call("grade_answer", { widgetId, result: "correct", feedback: "对" });
+  expect(missing.isError).toBe(true);
+  expect(String(missing.output)).toContain("route: 0");
   const graded = await call("grade_answer", {
     widgetId,
     result: "correct",
