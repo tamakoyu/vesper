@@ -200,14 +200,18 @@ export const useMistakes = (archived = false) =>
   });
 export const mistakeIntervals = (id: string) =>
   api<number[] | null>(`/api/mistakes/${id}/intervals`);
-export interface RedoCheck {
+export interface RedoReference {
+  answer: string | null;
+  analysis: string | null;
+  correctChoices: string;
+}
+export const revealRedo = (id: string) => api<RedoReference>(`/api/mistakes/${id}/answer`);
+export interface RedoCheck extends RedoReference {
   result: string | null;
   feedback: string;
   score: number;
   max: number;
   eventId: string | null;
-  answer: string | null;
-  analysis: string | null;
 }
 export const checkRedo = (
   id: string,
