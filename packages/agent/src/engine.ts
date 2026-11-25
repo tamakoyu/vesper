@@ -21,8 +21,9 @@ import {
   settlements,
   widgets,
 } from "@vesper/db";
-import type { ModelService, SlotConfig } from "@vesper/models";
-import { and, asc, desc, eq, max } from "drizzle-orm";
+import type { ModelRef, ModelService, SlotConfig } from "@vesper/models";
+import { and, asc, desc, eq, gt, max } from "drizzle-orm";
+import { contextMessages, contextPlan, type HistoryEntry, summarize } from "./compaction.ts";
 import {
   checkFiles,
   checkImages,
@@ -399,7 +400,22 @@ export class SessionEngine {
     const m = await this.db.select().from(messages).where(eq(messages.id, messageId)).get();
     const q = m?.parts.find((p) => p.type === "quote");
     if (!m || !q || q.type !== "quote") throw new Error("这条不是并入的支线结论");
-    await this.db.delete(messages).where(eq(messages.id, messageId)).run();
+    // 撤回已经进入摘要的引用时，下次从原文重建；同时使正在生成的旧摘要失效。
+    const sqlite = this.deps.database.sqlite;
+    sqlite.exec("BEGIN IMMEDIATE");
+    try {
+      sqlite.prepare("DELETE FROM messages WHERE id = ?").run(messageId);
+      sqlite
+        .prepare(`UPDATE sessions SET
+        summary = CASE WHEN summary_up_to >= ? THEN NULL ELSE summary END,
+        summary_up_to = CASE WHEN summary_up_to >= ? THEN NULL ELSE summary_up_to END,
+        updated_at = max(updated_at + 1, ?) WHERE id = ?`)
+        .run(m.seq, m.seq, this.now(), m.sessionId);
+      sqlite.exec("COMMIT");
+    } catch (err) {
+      sqlite.exec("ROLLBACK");
+      throw err;
+    }
     // 同一条支线可能并入过不止一次：都撤掉了才清掉「已并入」
     const rest = await this.db
       .select({ parts: messages.parts })
@@ -820,26 +836,52 @@ export class SessionEngine {
       .filter((t) => !(isBranch && MAIN_ONLY.has(t.name)))
       .map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }));
 
+    let retryOverflow = false;
     for (let step = 0; step < maxSteps; step++) {
-      const context: Context = {
-        systemPrompt: await this.systemPrompt(sessionId),
-        messages: await this.history(sessionId),
-        tools,
-      };
+      let context: Context;
+      try {
+        context = yield* this.modelContext(sessionId, ref, tools, usage, opts, retryOverflow);
+      } catch (err) {
+        return yield {
+          type: "error",
+          message: opts.signal?.aborted ? "已停止" : (err as Error).message,
+        };
+      }
       let final: AssistantMessage | undefined;
       let failed = false;
+      let streamed = false;
+      let overflow = false;
       for await (const ev of this.deps.models.stream(ref, context, {
         ...(opts.signal ? { signal: opts.signal } : {}),
         onMessage: (m) => {
           final = m;
         },
       })) {
-        if (ev.type === "text" || ev.type === "thinking") yield ev;
-        else if (ev.type === "error") {
+        if (ev.type === "text" || ev.type === "thinking") {
+          streamed ||= ev.delta.length > 0;
           yield ev;
-          failed = true;
+        } else if (ev.type === "error") {
+          if (
+            ev.contextOverflow &&
+            !streamed &&
+            !retryOverflow &&
+            !opts.signal?.aborted &&
+            context.messages.length > 1
+          ) {
+            overflow = true;
+          } else {
+            yield ev;
+            failed = true;
+          }
         }
       }
+      // 兼容接口的实际上限可能更低。只重试被拒绝的模型请求，已完成的工具不重跑。
+      if (overflow) {
+        retryOverflow = true;
+        step--;
+        continue;
+      }
+      retryOverflow = false;
       if (!final || final.stopReason === "error" || final.stopReason === "aborted") {
         // 出错或中断：已经生成的文字照样存下来，但不放回上下文（没有原始消息），免得半句话干扰模型
         const text =
@@ -1012,17 +1054,74 @@ export class SessionEngine {
     };
   }
 
+  private async *modelContext(
+    sessionId: string,
+    ref: ModelRef,
+    tools: Tool[],
+    usage: { input: number; output: number },
+    opts: RunOptions,
+    force: boolean,
+  ): AsyncGenerator<SessionEvent, Context> {
+    const model = this.deps.models.getModel(ref);
+    if (!model) throw new Error("找不到主模型");
+    const session = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
+    if (!session || session.archivedFrom) throw new Error("会话不可用");
+    const systemPrompt = await this.systemPrompt(sessionId);
+    let summary = session.summary;
+    let history = await this.history(sessionId, summary ? session.summaryUpTo : null);
+    const cut = contextPlan(model, systemPrompt, tools, history, summary, force);
+    const upTo = history[cut - 1]?.seq;
+    if (upTo !== undefined) {
+      const progress = {
+        type: "tool",
+        id: newId(this.now()),
+        name: "compact_history",
+        summary: "整理早期会话",
+      } as const;
+      yield { ...progress, status: "running" };
+      try {
+        const compact = await summarize(
+          this.deps.models,
+          ref,
+          model,
+          summary,
+          history.slice(0, cut),
+          opts.signal,
+        );
+        history = history.slice(cut);
+        summary = compact.summary;
+        if (contextPlan(model, systemPrompt, tools, history, summary))
+          throw new Error("摘要太长，请重试");
+        const saved = this.deps.database.sqlite
+          .prepare(
+            `UPDATE sessions SET summary = ?, summary_up_to = ?
+           WHERE id = ? AND archived_from IS NULL AND summary_up_to IS ? AND updated_at = ?`,
+          )
+          .run(summary, upTo, sessionId, session.summaryUpTo, session.updatedAt.getTime());
+        if (!saved.changes) throw new Error("整理期间会话已变动，请重试");
+        usage.input += compact.usage.input;
+        usage.output += compact.usage.output;
+      } catch (err) {
+        yield { ...progress, status: "error" };
+        throw err;
+      }
+      yield { ...progress, status: "done" };
+    }
+    return { systemPrompt, tools, messages: contextMessages(summary, history) };
+  }
+
   /** 已有消息还原成模型上下文。助手消息用存下来的原始消息；出错没存原始消息的跳过。 */
-  private async history(sessionId: string): Promise<Message[]> {
+  private async history(sessionId: string, after: number | null): Promise<HistoryEntry[]> {
     const rows = await this.db
       .select()
       .from(messages)
-      .where(and(eq(messages.sessionId, sessionId)))
+      .where(and(eq(messages.sessionId, sessionId), gt(messages.seq, after ?? -1)))
       .orderBy(asc(messages.seq))
       .all();
-    const out: Message[] = [];
+    const out: HistoryEntry[] = [];
     let lastAssistantHadRaw = false;
     for (const r of rows) {
+      const push = (message: Message) => out.push({ seq: r.seq, message });
       const t = r.createdAt.getTime();
       if (r.role === "user") {
         // 文本附件：内容直接放进这条消息
@@ -1036,7 +1135,7 @@ export class SessionEngine {
           .join("\n\n");
         const pics = r.parts.flatMap((p) => (p.type === "image" ? [p] : []));
         if (!pics.length) {
-          if (text) out.push({ role: "user", content: text, timestamp: t });
+          if (text) push({ role: "user", content: text, timestamp: t });
           continue;
         }
         const content: Exclude<Extract<Message, { role: "user" }>["content"], string> = [];
@@ -1046,15 +1145,15 @@ export class SessionEngine {
           if (data) content.push({ type: "image", data, mimeType: p.mime });
           else content.push({ type: "text", text: "（这里原来有一张图片，文件已经找不到了）" });
         }
-        out.push({ role: "user", content, timestamp: t });
+        push({ role: "user", content, timestamp: t });
       } else if (r.role === "assistant") {
         const raw = r.parts.find((p) => p.type === "provider_message");
         lastAssistantHadRaw = !!raw;
-        if (raw && raw.type === "provider_message") out.push(raw.message as AssistantMessage);
+        if (raw && raw.type === "provider_message") push(raw.message as AssistantMessage);
       } else if (r.role === "tool" && lastAssistantHadRaw) {
         for (const p of r.parts)
           if (p.type === "tool_result")
-            out.push({
+            push({
               role: "toolResult",
               toolCallId: p.id,
               toolName: p.name ?? "",

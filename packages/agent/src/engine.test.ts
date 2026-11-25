@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  type FauxResponseFactory,
   fauxAssistantMessage,
   fauxText,
   fauxToolCall,
@@ -300,6 +301,154 @@ describe("学习会话引擎（假模型）", () => {
     expect(inputs.collect().some((o) => o.qid === "q-polar")).toBe(true);
   });
 
+  it("长会话分批压缩并跨引擎复用摘要，保留逐条原文、作答与计划节点", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("plan_init", {
+            title: "面积",
+            nodes: [
+              { id: "n1", label: "面积元素" },
+              { id: "n2", label: "积分", after: ["n1"] },
+            ],
+          }),
+          fauxToolCall("open_question", { id: "q-polar" }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+    ]);
+    const start = await drain(engine.send({ text: "从极坐标开始", subject: "数学" }));
+    const sessionId = start.find((e) => e.type === "session")?.sessionId as string;
+    const widget = start.find((e) => e.type === "widget")?.widget as WidgetView;
+    const long = "讲解过程".repeat(30_000);
+    models.scriptFaux([fauxAssistantMessage(long)]);
+    await drain(engine.answer(widget.id, { choice: ["A"] }));
+    const before = await engine.getSession(sessionId);
+    const answer = one(
+      "SELECT id, question_id, result FROM answer_events WHERE session_id = ?",
+      sessionId,
+    );
+    expect(answer).toMatchObject({ question_id: "q-polar", result: "wrong" });
+    expect(before?.plan?.nodes).toHaveLength(2);
+    const summary = "学生答错 q-polar；n1 面积元素需要复习。";
+    let chunks = 0;
+    let prompt = "";
+    const restart = new SessionEngine({ database: d, models, settings: new SettingsRepo(d.db) });
+    const script: FauxResponseFactory = (ctx, _opts, _state, model) => {
+      if (!getCurrentTools(ctx.messages).length) {
+        const input = String(ctx.messages.at(-1)?.content);
+        expect(Buffer.byteLength(input)).toBeLessThan(model.contextWindow);
+        if (chunks) expect(input).toContain(summary);
+        chunks++;
+        prompt += input;
+        return fauxAssistantMessage(summary);
+      }
+      const visibleHistory = ctx.messages.filter((m) => m.role !== "system");
+      expect(JSON.stringify(visibleHistory[0])).toContain(summary);
+      expect(JSON.stringify(visibleHistory)).not.toContain("讲解过程");
+      expect(getCurrentSystemPrompt(ctx.messages)).toContain("n1 面积元素");
+      return fauxAssistantMessage(
+        visibleHistory.at(-1)?.content === "还有下一步吗？"
+          ? "新讲解".repeat(25_000)
+          : "现在继续。",
+      );
+    };
+    models.scriptFaux(Array(10).fill(script));
+    const events = await drain(engine.send({ sessionId, text: "继续学习" }));
+    expect(events.filter((e) => e.type === "error")).toEqual([]);
+    expect(events.at(-1)?.type).toBe("done");
+    expect(chunks).toBeGreaterThan(1);
+    expect(prompt).toContain("从极坐标开始");
+    expect(prompt).toContain("q-polar");
+    const through = before?.messages.at(-1)?.seq;
+    expect(one("SELECT summary, summary_up_to FROM sessions WHERE id = ?", sessionId)).toEqual({
+      summary,
+      summary_up_to: through,
+    });
+    const after = await restart.getSession(sessionId);
+    expect(after?.messages.slice(0, before?.messages.length)).toEqual(before?.messages);
+    expect(after?.widgets).toEqual(before?.widgets);
+    expect(after?.plan).toEqual(before?.plan);
+    const n = chunks;
+    expect((await drain(restart.send({ sessionId, text: "还有下一步吗？" }))).at(-1)?.type).toBe(
+      "done",
+    );
+    expect(chunks).toBe(n);
+    prompt = "";
+    const more = await drain(restart.send({ sessionId, text: "请小结" }));
+    expect(more.at(-1)?.type).toBe("done");
+    expect(chunks).toBeGreaterThan(n);
+    expect(prompt).toContain("新讲解");
+    expect(prompt).not.toContain("从极坐标开始");
+    expect(
+      one("SELECT summary_up_to FROM sessions WHERE id = ?", sessionId).summary_up_to,
+    ).toBeGreaterThan(through as number);
+    expect(
+      one("SELECT id, question_id, result FROM answer_events WHERE session_id = ?", sessionId),
+    ).toEqual(answer);
+  });
+
+  it("接口临时报告窗口不足时，压缩后只重试被拒的请求", async ({ onTestFinished }) => {
+    const dir = mkdtempSync(join(tmpdir(), "vesper-summary-image-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const { engine, models } = await setup(dir);
+    const img = saveImage(dir, Buffer.from("合成图片"), "image/png");
+    models.scriptFaux([fauxAssistantMessage("第一轮讲解")]);
+    const start = await drain(engine.send({ text: "学习极限", images: [img] }));
+    const sessionId = start.find((e) => e.type === "session")?.sessionId as string;
+    models.scriptFaux([
+      fauxAssistantMessage([fauxToolCall("bank_search", { query: "极坐标", subject: "数学" })], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("", { stopReason: "error", errorMessage: "context_length_exceeded" }),
+      (ctx) => {
+        expect(ctx.messages.at(-1)?.content).toContainEqual({
+          type: "image",
+          mimeType: "image/png",
+          data: Buffer.from("合成图片").toString("base64"),
+        });
+        return fauxAssistantMessage("第一轮已学习极限");
+      },
+      (ctx) => {
+        const messages = ctx.messages.filter((m) => m.role !== "system");
+        expect(messages.map((m) => m.role)).toEqual(["user", "user", "assistant", "toolResult"]);
+        expect(JSON.stringify(messages[0])).toContain("第一轮已学习极限");
+        expect(messages[1]?.content).toBe("接着讲");
+        return fauxAssistantMessage("第二轮讲解");
+      },
+    ]);
+    const events = await drain(engine.send({ sessionId, text: "接着讲" }));
+    expect(events.filter((e) => e.type === "error")).toEqual([]);
+    expect(events.at(-1)?.type).toBe("done");
+    expect((await engine.getSession(sessionId))?.messages).toHaveLength(6);
+  });
+
+  it("摘要输出中断时保留原文和旧游标，再次发言可以重试", async () => {
+    const { engine, models } = await setup();
+    const long = "历史材料".repeat(22_000);
+    models.scriptFaux([fauxAssistantMessage(long)]);
+    const start = await drain(engine.send({ text: "开始" }));
+    const sessionId = start.find((e) => e.type === "session")?.sessionId as string;
+    models.scriptFaux([fauxAssistantMessage("只写了一半", { stopReason: "length" })]);
+    const interrupted = await drain(engine.send({ sessionId, text: "继续" }));
+    expect(interrupted.at(-1)).toMatchObject({
+      type: "error",
+      message: expect.stringContaining("完整摘要"),
+    });
+    expect(one("SELECT summary, summary_up_to FROM sessions WHERE id = ?", sessionId)).toEqual({
+      summary: null,
+      summary_up_to: null,
+    });
+    models.scriptFaux(Array(5).fill(fauxAssistantMessage("已总结")));
+    expect((await drain(engine.send({ sessionId, text: "再试一次" }))).at(-1)?.type).toBe("done");
+    expect(one("SELECT summary FROM sessions WHERE id = ?", sessionId).summary).toBe("已总结");
+    const view = await engine.getSession(sessionId);
+    expect(
+      view?.messages.some((m) => m.parts.some((p) => p.type === "text" && p.text === long)),
+    ).toBe(true);
+  });
+
   it("出了控件就结束这一回合，不再调用模型", async () => {
     const { engine, models } = await setup();
     models.scriptFaux([
@@ -428,7 +577,16 @@ describe("学习会话引擎（假模型）", () => {
     );
 
     // ③ 撤销并入：那条消息删掉，支线回到没并入
+    d.sqlite
+      .prepare(
+        "UPDATE sessions SET summary = ?, summary_up_to = (SELECT seq FROM messages WHERE id = ?) WHERE id = ?",
+      )
+      .run("已并入的旧结论", messageId, mainId);
     await engine.unmergeBranch(messageId);
+    expect(one("SELECT summary, summary_up_to FROM sessions WHERE id = ?", mainId)).toEqual({
+      summary: null,
+      summary_up_to: null,
+    });
     const main4 = await engine.getSession(mainId);
     expect(main4?.messages.some((m) => m.id === messageId)).toBe(false);
     expect(main4?.branches[0]?.mergedAt).toBeNull();
