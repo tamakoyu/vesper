@@ -1,5 +1,5 @@
 import type { Database, SettingsRepo } from "@vesper/db";
-import type { ModelService } from "@vesper/models";
+import type { ModelService, SecretStore } from "@vesper/models";
 import type { FastifyInstance } from "fastify";
 import type { DataTopic } from "../hub.ts";
 
@@ -9,6 +9,8 @@ export interface Ctx {
   database: Database;
   settings: SettingsRepo;
   models: ModelService;
+  /** 系统钥匙串（墨墨 token） */
+  secrets: SecretStore;
   /** 数据目录（relabel/ 下的工作库、勘误清单、备份都在这里） */
   dataDir: string | undefined;
   filesDir: string | undefined;

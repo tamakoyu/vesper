@@ -20,6 +20,7 @@ import { PracticePage } from "./pages/practice.tsx";
 import { SessionPage } from "./pages/session.tsx";
 import { SettingsPage } from "./pages/settings.tsx";
 import { SkyPage } from "./pages/sky.tsx";
+import { SpecialPage } from "./pages/special.tsx";
 import { TodayPage } from "./pages/today.tsx";
 import { cachedAppearance, queryClient } from "./queries.ts";
 import { Shell } from "./shell.tsx";
@@ -64,11 +65,7 @@ const routes = [
   createRoute({ getParentRoute: () => root, path: "/practice", component: () => <PracticePage /> }),
   createRoute({ getParentRoute: () => root, path: "/practice/$id", component: PracticeRoute }),
   createRoute({ getParentRoute: () => root, path: "/mistakes", component: MistakesPage }),
-  createRoute({
-    getParentRoute: () => root,
-    path: "/special",
-    component: () => <Placeholder page="special" />,
-  }),
+  createRoute({ getParentRoute: () => root, path: "/special", component: SpecialPage }),
   createRoute({ getParentRoute: () => root, path: "/sky", component: SkyPage }),
   createRoute({
     getParentRoute: () => root,

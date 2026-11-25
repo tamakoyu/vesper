@@ -27,6 +27,7 @@ export function SettingsPage() {
       <AppearanceSection />
       <ModelsSection />
       <NotesSection />
+      <MomoSection />
     </div>
   );
 }
@@ -107,6 +108,127 @@ function NotesSection() {
             : data?.vaultPath
               ? data.error
               : "还没设置")}
+      </p>
+    </section>
+  );
+}
+
+/* ───────────── 墨墨 ───────────── */
+
+interface MomoInfo {
+  tokenSet: boolean;
+  learnHarness: boolean;
+  sync: {
+    at: number | null;
+    progress: { finished: number; total: number } | null;
+    error: string;
+  } | null;
+  words: number;
+}
+
+/** 墨墨背单词：token 存系统钥匙串；同步下来的学习记录算拾星的词汇分，生词本里的词推过去 */
+function MomoSection() {
+  const { data } = useQuery({ queryKey: ["momo"], queryFn: () => api<MomoInfo>("/api/momo") });
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ["momo"] });
+  async function save(body: { token?: string; fromLearnHarness?: boolean }) {
+    setBusy("save");
+    setMsg(null);
+    try {
+      const r = await api<{ count: number }>("/api/momo/token", { method: "PUT", body });
+      setToken("");
+      setMsg({ ok: true, text: `连上了，墨墨里有 ${r.count.toLocaleString()} 个词` });
+      refresh();
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy("");
+    }
+  }
+  const s = data?.sync;
+  return (
+    <section className="sec-block">
+      <div className="sec-h">
+        <h2>墨墨背单词</h2>
+        <p>同步下来的学习记录算进拾星的词汇分；英语复盘里挑的生词推到墨墨的学习计划。</p>
+      </div>
+      {data?.tokenSet ? (
+        <div className="keyform">
+          <span className="muted">token 已存在系统钥匙串</span>
+          <button
+            className="btn sec sm"
+            type="button"
+            disabled={!!busy}
+            onClick={async () => {
+              setBusy("sync");
+              setMsg(null);
+              try {
+                const r = await api<{ words: number }>("/api/momo/sync", {
+                  method: "POST",
+                  body: { force: true },
+                });
+                setMsg({ ok: true, text: `已同步 ${r.words.toLocaleString()} 个词` });
+                refresh();
+              } catch (e) {
+                setMsg({ ok: false, text: (e as Error).message });
+              } finally {
+                setBusy("");
+              }
+            }}
+          >
+            {busy === "sync" ? "同步中…" : "立即同步"}
+          </button>
+          <button
+            className="btn txt sm danger"
+            type="button"
+            onClick={async () => {
+              await api("/api/momo/token", { method: "DELETE" });
+              refresh();
+            }}
+          >
+            去掉 token
+          </button>
+        </div>
+      ) : (
+        <form
+          className="keyform"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (token.trim()) void save({ token });
+          }}
+        >
+          <input
+            className="input"
+            type="password"
+            aria-label="墨墨开放平台 token"
+            autoComplete="off"
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+          />
+          <button className="btn sec sm" type="submit" disabled={!token.trim() || !!busy}>
+            {busy === "save" ? "检查中…" : "保存"}
+          </button>
+          {data?.learnHarness && (
+            <button
+              className="btn txt sm"
+              type="button"
+              disabled={!!busy}
+              onClick={() => save({ fromLearnHarness: true })}
+            >
+              用 LearnHarness 里填过的
+            </button>
+          )}
+        </form>
+      )}
+      <p className={`test ${msg ? (msg.ok ? "ok" : "bad") : ""}`}>
+        {msg?.text ??
+          (s?.at
+            ? `上次同步 ${new Date(s.at).toLocaleString("zh-CN")} · ${data?.words.toLocaleString()} 个词${s.error ? ` · 出错：${s.error}` : ""}`
+            : data?.tokenSet
+              ? "还没同步过"
+              : "")}
       </p>
     </section>
   );

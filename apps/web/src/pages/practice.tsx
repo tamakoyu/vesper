@@ -1067,9 +1067,24 @@ function Result({ set }: { set: PracticeSetView }) {
               开会话讲错题
             </button>
           )}
-          <button className="btn pri" type="button" onClick={() => navigate({ to: "/mistakes" })}>
-            去错题本
-          </button>
+          {set.subject === "英语" ? (
+            <button
+              className="btn pri"
+              type="button"
+              onClick={() => {
+                try {
+                  sessionStorage.setItem("vesper-open-review", set.id);
+                } catch {}
+                navigate({ to: "/special" });
+              }}
+            >
+              去复盘
+            </button>
+          ) : (
+            <button className="btn pri" type="button" onClick={() => navigate({ to: "/mistakes" })}>
+              去错题本
+            </button>
+          )}
         </div>
       </div>
     </div>

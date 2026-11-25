@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import type {
   BankIndex,
   Draft,
+  EnglishUnit,
   FsrsBefore,
   ManualMistake,
   MistakeItem,
@@ -13,6 +14,7 @@ import type {
   QuestionDetail,
   QuickRule,
   TodaySummary,
+  UnitReview,
 } from "@vesper/agent";
 import type { DataTopic } from "@vesper/server";
 import { api, socket, token } from "./api.ts";
@@ -22,9 +24,9 @@ const TOPIC_KEYS: Record<DataTopic, string[]> = {
   bank: ["bank", "question", "review-queue"],
   mistakes: ["mistakes", "bank", "question", "today"],
   score: ["score", "today", "sky"],
-  practice: ["practice", "bank", "today"],
+  practice: ["practice", "bank", "today", "english"],
   today: ["today"],
-  vocab: ["vocab", "english", "today"],
+  vocab: ["vocab", "english", "today", "momo"],
 };
 socket.on((m) => {
   if (m.type !== "data.changed") return;
@@ -295,6 +297,66 @@ export const after = (ms: number) => {
   if (d < 60) return `${Math.round(d / 7)} 周后`;
   return `${Math.round(d / 30)} 个月后`;
 };
+
+/* ───────── 英语 / 生词本 / 墨墨 ───────── */
+
+export interface EnglishData {
+  papers: { paper: string; year: number; units: Record<string, EnglishUnit> }[];
+  units: { key: string; part: string; minutes: number }[];
+  reviews: {
+    setId: string;
+    title: string;
+    at: number;
+    got: number | null;
+    total: number | null;
+    reviewed: boolean;
+    review: Record<string, UnitReview> | null;
+  }[];
+}
+export const useEnglish = () =>
+  useQuery({ queryKey: ["english"], queryFn: () => api<EnglishData>("/api/english") });
+export const reviewEnglish = (setId: string) =>
+  api<Record<string, UnitReview>>(`/api/english/review/${setId}`, { method: "POST", body: {} });
+export const englishDrill = (setId: string, unitId: string) =>
+  api<{ ids: string[]; title: string }>("/api/english/drill", {
+    method: "POST",
+    body: { setId, unitId },
+  });
+
+export interface VocabItem {
+  id: string;
+  word: string;
+  phonetic: string;
+  pos: string;
+  meaning: string;
+  contexts: { sentence: string; source?: string; meaning?: string; at: string }[];
+  pushedAt: number | null;
+  createdAt: number;
+}
+export const useVocab = () =>
+  useQuery({ queryKey: ["vocab"], queryFn: () => api<VocabItem[]>("/api/vocab") });
+export const addVocab = (words: UnitReview["vocab"], source: string) =>
+  api<{ added: number }>("/api/vocab", { method: "POST", body: { words, source } });
+export const deleteVocab = (id: string) => api(`/api/vocab/${id}`, { method: "DELETE" });
+export const pushVocab = (words?: string[]) =>
+  api<{ result: Record<string, string>; sent: number; added: number }>("/api/vocab/push", {
+    method: "POST",
+    body: words ? { words } : {},
+  });
+export interface MomoInfo {
+  tokenSet: boolean;
+  learnHarness: boolean;
+  sync: {
+    at: number | null;
+    progress: { finished: number; total: number } | null;
+    error: string;
+  } | null;
+  words: number;
+}
+export const useMomo = () =>
+  useQuery({ queryKey: ["momo"], queryFn: () => api<MomoInfo>("/api/momo") });
+export const syncMomo = () =>
+  api<{ words: number; at: number }>("/api/momo/sync", { method: "POST", body: { force: true } });
 
 /* ───────── 小工具 ───────── */
 
