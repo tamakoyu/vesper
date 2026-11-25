@@ -84,19 +84,18 @@ export function englishOverview(sqlite: DatabaseSync) {
     papers.set(paper, p);
     const key = String(q.part);
     const def = UNITS.find((u) => u.key === key);
-    const u =
-      p.units[key] ??
-      (p.units[key] = {
-        key,
-        unitId: String(q.mkey ?? `${paper}#${key}`),
-        ids: [],
-        minutes: def?.minutes ?? 15,
-        done: 0,
-        total: 0,
-        score: 0,
-        max: 0,
-        lastAt: null,
-      });
+    const u: EnglishUnit = p.units[key] ?? {
+      key,
+      unitId: String(q.mkey ?? `${paper}#${key}`),
+      ids: [],
+      minutes: def?.minutes ?? 15,
+      done: 0,
+      total: 0,
+      score: 0,
+      max: 0,
+      lastAt: null,
+    };
+    p.units[key] = u;
     u.ids.push(String(q.id));
     u.total++;
     const h = last.get(String(q.id));
