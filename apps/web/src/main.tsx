@@ -19,6 +19,7 @@ import { Placeholder } from "./pages/placeholder.tsx";
 import { PracticePage } from "./pages/practice.tsx";
 import { SessionPage } from "./pages/session.tsx";
 import { SettingsPage } from "./pages/settings.tsx";
+import { SkyPage } from "./pages/sky.tsx";
 import { TodayPage } from "./pages/today.tsx";
 import { cachedAppearance, queryClient } from "./queries.ts";
 import { Shell } from "./shell.tsx";
@@ -68,11 +69,7 @@ const routes = [
     path: "/special",
     component: () => <Placeholder page="special" />,
   }),
-  createRoute({
-    getParentRoute: () => root,
-    path: "/sky",
-    component: () => <Placeholder page="sky" />,
-  }),
+  createRoute({ getParentRoute: () => root, path: "/sky", component: SkyPage }),
   createRoute({
     getParentRoute: () => root,
     path: "/notes",

@@ -13,7 +13,11 @@
       "!**/migrations",
       "!**/*.gen.ts",
       "!**/__fixtures__",
-      "!packages/subject-packs/data"
+      "!packages/subject-packs/data",
+      "!apps/web/src/sky/vendor",
+      "!apps/web/src/sky/sky3d.js",
+      "!apps/web/src/sky/scene.js",
+      "!apps/web/src/sky/sky.css"
     ]
   },
   "formatter": {

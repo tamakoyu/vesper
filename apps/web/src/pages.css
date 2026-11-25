@@ -420,6 +420,17 @@ details.over summary::-webkit-details-marker {
   font: 300 17px var(--num);
 }
 
+/* ───────────── 拾星：星空永远是夜里（外面包着深色那一套令牌） ───────────── */
+.sky-wrap {
+  position: relative;
+  min-height: 0;
+  background: #010103;
+  color: var(--ink);
+}
+.sky-wrap > .sk {
+  height: 100%;
+}
+
 /* ───────────── 筛选 ───────────── */
 .filters {
   display: flex;

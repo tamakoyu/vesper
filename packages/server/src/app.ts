@@ -33,6 +33,7 @@ import { bankRoutes } from "./routes/bank.ts";
 import type { Ctx } from "./routes/ctx.ts";
 import { mistakeRoutes } from "./routes/mistakes.ts";
 import { practiceRoutes } from "./routes/practice.ts";
+import { skyRoutes } from "./routes/sky.ts";
 import { todayRoutes } from "./routes/today.ts";
 
 export interface AppOptions {
@@ -577,6 +578,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
   practiceRoutes(ctx, hub);
   mistakeRoutes(ctx);
   todayRoutes(ctx);
+  skyRoutes(ctx);
 
   // ── 前端静态文件（打包后的应用和 iPad 都从这里拿页面） ──
   if (opts.webRoot && existsSync(join(opts.webRoot, "index.html"))) {
