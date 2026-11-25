@@ -14,6 +14,7 @@ import { applyAppearance } from "@vesper/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BankPage } from "./pages/bank.tsx";
+import { MistakesPage } from "./pages/mistakes.tsx";
 import { Placeholder } from "./pages/placeholder.tsx";
 import { PracticePage } from "./pages/practice.tsx";
 import { SessionPage } from "./pages/session.tsx";
@@ -64,11 +65,7 @@ const routes = [
   createRoute({ getParentRoute: () => root, path: "/bank", component: BankPage }),
   createRoute({ getParentRoute: () => root, path: "/practice", component: () => <PracticePage /> }),
   createRoute({ getParentRoute: () => root, path: "/practice/$id", component: PracticeRoute }),
-  createRoute({
-    getParentRoute: () => root,
-    path: "/mistakes",
-    component: () => <Placeholder page="mistakes" />,
-  }),
+  createRoute({ getParentRoute: () => root, path: "/mistakes", component: MistakesPage }),
   createRoute({
     getParentRoute: () => root,
     path: "/special",

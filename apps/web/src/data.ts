@@ -5,6 +5,9 @@ import { useQuery } from "@tanstack/react-query";
 import type {
   BankIndex,
   Draft,
+  FsrsBefore,
+  ManualMistake,
+  MistakeItem,
   PackPreview,
   PracticeSetView,
   QuestionDetail,
@@ -173,7 +176,128 @@ export const abandonPractice = (id: string) =>
 export const resumePractice = (id: string) =>
   api(`/api/practice/${id}/resume`, { method: "POST", body: {} });
 
+/* ───────── 错题本 ───────── */
+
+export const useMistakes = (archived = false) =>
+  useQuery({
+    queryKey: ["mistakes", archived ? "archived" : "open"],
+    queryFn: () => api<MistakeItem[]>(`/api/mistakes${archived ? "?archived=1" : ""}`),
+  });
+export const mistakeIntervals = (id: string) =>
+  api<number[] | null>(`/api/mistakes/${id}/intervals`);
+export interface RedoCheck {
+  result: string | null;
+  feedback: string;
+  score: number;
+  max: number;
+  eventId: string | null;
+  answer: string | null;
+  analysis: string | null;
+}
+export const checkRedo = (
+  id: string,
+  body: {
+    choice?: string;
+    text?: string;
+    images?: { path: string; mime: string }[];
+    ink?: { strokes: number[][][]; width: number; height: number } | null;
+  },
+) => api<RedoCheck>(`/api/mistakes/${id}/check`, { method: "POST", body });
+export const correctRedo = (id: string, eventId: string | null, result: string) =>
+  api<{ eventId: string }>(`/api/mistakes/${id}/correct`, {
+    method: "POST",
+    body: { eventId, result },
+  });
+export const rateMistake = (id: string, rating: number, eventId: string | null) =>
+  api<{ due: number; before: FsrsBefore; reviewId: string }>(`/api/mistakes/${id}/rate`, {
+    method: "POST",
+    body: { rating, eventId },
+  });
+export const undoRate = (id: string, before: FsrsBefore, reviewId: string) =>
+  api(`/api/mistakes/${id}/rate/undo`, { method: "POST", body: { before, reviewId } });
+export const patchMistake = (
+  id: string,
+  body: {
+    errorType?: string | null;
+    diagnosis?: string | null;
+    topic?: string | null;
+    archived?: boolean;
+  },
+) => api(`/api/mistakes/${id}`, { method: "PATCH", body });
+export const deleteMistake = (id: string) => api(`/api/mistakes/${id}`, { method: "DELETE" });
+export interface GradingReport {
+  id: string;
+  sessionId: string;
+  title: string;
+  at: number;
+  wrong: number;
+  rows: { no: string; point: string; note: string; questionId: string; result: string | null }[];
+}
+export const useReports = (enabled: boolean) =>
+  useQuery({
+    queryKey: ["mistakes", "reports"],
+    queryFn: () => api<GradingReport[]>("/api/mistakes/reports"),
+    enabled,
+  });
+export interface OcrItem {
+  subject?: string;
+  topic?: string;
+  question?: string;
+  options?: { key: string; text: string }[];
+  correctAnswer?: string;
+  learnerAnswer?: string;
+}
+export const ocrMistake = (images: { path: string; mime: string }[], source: string) =>
+  api<{ items: OcrItem[] }>("/api/mistakes/ocr", { method: "POST", body: { images, source } });
+export const diagnoseMistake = (body: {
+  question: string;
+  learnerAnswer: string;
+  correctAnswer: string;
+  images: { path: string; mime: string }[];
+}) =>
+  api<{ errorType: string; diagnosis: string; correctAnswer: string }>("/api/mistakes/diagnose", {
+    method: "POST",
+    body,
+  });
+export const addMistake = (body: Partial<ManualMistake>) =>
+  api<{ id: string; questionId: string }>("/api/mistakes", { method: "POST", body });
+
+export const ERROR_TYPES = [
+  "概念不清",
+  "公式记错",
+  "计算失误",
+  "审题错误",
+  "方法选择",
+  "知识盲区",
+  "其他",
+];
+
+/** 多久以后：「明天」「3 天后」「2 周后」 */
+export const after = (ms: number) => {
+  const d = ms / 86_400_000;
+  if (d < 0.5) return "今天";
+  if (d < 1.5) return "明天";
+  if (d < 14) return `${Math.round(d)} 天后`;
+  if (d < 60) return `${Math.round(d / 7)} 周后`;
+  return `${Math.round(d / 30)} 个月后`;
+};
+
 /* ───────── 小工具 ───────── */
+
+/** 列表里只占一行的题干：行间公式变行内，去掉 \displaystyle，换行变空格 */
+export const oneLine = (stem: string, max = 140) => {
+  const t = stem
+    .replace(/\$\$([\s\S]+?)\$\$/g, (_, x: string) => `$${x.trim()}$`)
+    .replace(/\\displaystyle\s*/g, "")
+    .replace(/\\dfrac/g, "\\frac")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (t.length <= max) return t;
+  // 不在公式中间截断：截断点前的 $ 是奇数个就退到那个 $ 之前
+  let cut = t.slice(0, max);
+  if ((cut.match(/\$/g)?.length ?? 0) % 2) cut = cut.slice(0, cut.lastIndexOf("$"));
+  return `${cut}…`;
+};
 
 export const dayLabel = (ts: number) => {
   const d = new Date(ts);

@@ -24,6 +24,7 @@ export { buildSystemPrompt, RULES } from "./prompt.ts";
 export { PROMPTS } from "./prompts.gen.ts";
 export * from "./study/bank.ts";
 export * from "./study/llm.ts";
+export * from "./study/mistakes.ts";
 export * from "./study/pack.ts";
 export * from "./study/practice.ts";
 export { buildTools, loadPlan } from "./tools.ts";

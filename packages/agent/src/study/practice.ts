@@ -488,7 +488,7 @@ export function choiceOf(
 ) {
   const t = String(answer ?? "").trim();
   if (!t) return "";
-  const m = /^[(（]?([A-Ea-e]{1,5})[)）]?(?:[.．、:：\s]|$)/.exec(
+  const m = /^[(（]?([A-Ea-e]{1,5})[)）]?(?:[.．、:：。，,;；\s]|$)/.exec(
     t.replace(/[\s,，、]+(?=[A-Ea-e](?:[\s,，、]|$))/g, ""),
   );
   if (m?.[1]) return [...new Set(m[1].toUpperCase())].sort().join("");

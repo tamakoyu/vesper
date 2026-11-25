@@ -50,13 +50,18 @@ describe("选题", () => {
     expect(r).toMatchObject({ fresh: 3, recent: 1 });
     const only = selectQuestions(sqlite, { subject: "数学", count: 10, pick: "only" }, NOW);
     expect(only.ids).not.toContain("old");
-    const types = selectQuestions(sqlite, { subject: "数学", count: 10, pick: "prefer", types: ["填空"] }, NOW);
+    const types = selectQuestions(
+      sqlite,
+      { subject: "数学", count: 10, pick: "prefer", types: ["填空"] },
+      NOW,
+    );
     expect(types.ids).toEqual(["f1"]);
   });
 
   it("选择题答案规整", () => {
     expect(choiceOf("B")).toBe("B");
     expect(choiceOf("(C)")).toBe("C");
+    expect(choiceOf("A。0<t<π 时 0<sin t<t")).toBe("A");
     expect(choiceOf("C, A")).toBe("AC");
     expect(choiceOf("2", [{ key: "B", text: "2" }])).toBe("B");
     expect(choiceOf("")).toBe("");
@@ -66,7 +71,11 @@ describe("选题", () => {
 describe("交卷与纠正", () => {
   it("本地判选择和填空，解答题没模型时不记；做错的进错题本，纠正后跟着改", async () => {
     const { database, sqlite, deps } = setup();
-    const id = createSet(sqlite, { mode: "quick", subject: "数学", title: "快练", minutes: 0, ids: ["c1", "f1", "e1"] }, NOW);
+    const id = createSet(
+      sqlite,
+      { mode: "quick", subject: "数学", title: "快练", minutes: 0, ids: ["c1", "f1", "e1"] },
+      NOW,
+    );
     saveDraft(sqlite, id, { answers: { c1: { choice: "A" } }, ink: {}, elapsedSec: 10 });
     expect(getSet(sqlite, id).draft?.answers.c1?.choice).toBe("A");
     // 做题中拿不到答案
@@ -78,7 +87,14 @@ describe("交卷与纠正", () => {
       id,
       {
         answers: { c1: { choice: "A" }, f1: { text: "2" }, e1: { text: "证明见下" } },
-        ink: { e1: [[[1, 2, 0.5], [3, 4, 0.5]]] },
+        ink: {
+          e1: [
+            [
+              [1, 2, 0.5],
+              [3, 4, 0.5],
+            ],
+          ],
+        },
         inkSize: { width: 300, height: 400 },
         elapsedSec: 600,
       },
@@ -89,7 +105,11 @@ describe("交卷与纠正", () => {
     expect(res.items.e1?.result).toBeNull();
     expect(res.added).toBe(1);
     expect(res.got).toBe(5);
-    const events = sqlite.prepare("SELECT question_id q, result, ink_id FROM answer_events WHERE set_id = ? ORDER BY question_id").all(id);
+    const events = sqlite
+      .prepare(
+        "SELECT question_id q, result, ink_id FROM answer_events WHERE set_id = ? ORDER BY question_id",
+      )
+      .all(id);
     expect(events).toEqual([
       { q: "c1", result: "wrong", ink_id: null },
       { q: "f1", result: "correct", ink_id: null },
@@ -102,12 +122,18 @@ describe("交卷与纠正", () => {
     // 解答题自己判成部分对：补一条作答
     const r1 = await correctItem(database, id, "e1", "partial", NOW + 1);
     expect(r1.got).toBe(10);
-    expect(sqlite.prepare("SELECT result FROM answer_events WHERE question_id = 'e1'").get()).toEqual({ result: "partial" });
+    expect(
+      sqlite.prepare("SELECT result FROM answer_events WHERE question_id = 'e1'").get(),
+    ).toEqual({ result: "partial" });
     // 选择题纠正成对：这套题记的错题归档
     await correctItem(database, id, "c1", "correct", NOW + 2);
-    expect(sqlite.prepare("SELECT archived FROM mistakes WHERE question_id = 'c1'").get()).toEqual({ archived: 1 });
+    expect(sqlite.prepare("SELECT archived FROM mistakes WHERE question_id = 'c1'").get()).toEqual({
+      archived: 1,
+    });
     // 再改回错：错题回来
     await correctItem(database, id, "c1", "wrong", NOW + 3);
-    expect(sqlite.prepare("SELECT archived FROM mistakes WHERE question_id = 'c1'").get()).toEqual({ archived: 0 });
+    expect(sqlite.prepare("SELECT archived FROM mistakes WHERE question_id = 'c1'").get()).toEqual({
+      archived: 0,
+    });
   });
 });
