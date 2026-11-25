@@ -480,14 +480,3 @@ export async function addManualMistake(database: Database, m: ManualMistake, now
   });
   return { id, questionId: qid };
 }
-
-/** 错题考点的显示名：有主考细点用细点名 */
-export function mistakePoint(sqlite: DatabaseSync, qid: string) {
-  const l = sqlite
-    .prepare(
-      "SELECT tested FROM question_labels WHERE question_id = ? AND status != '需复核' ORDER BY ord LIMIT 1",
-    )
-    .get(qid) as { tested: string } | undefined;
-  const id = l ? json<string[]>(l.tested, [])[0] : undefined;
-  return id ? (POINT_BY_ID.get(id)?.name ?? null) : null;
-}

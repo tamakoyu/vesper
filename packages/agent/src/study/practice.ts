@@ -15,7 +15,13 @@ import {
   newId,
   POINT_BY_ID,
 } from "@vesper/core";
-import { type Database, loadScoreInputs, MistakesRepo, type SettingsRepo } from "@vesper/db";
+import {
+  type Database,
+  loadScoreInputs,
+  MistakesRepo,
+  readQuestionKnowledge,
+  type SettingsRepo,
+} from "@vesper/db";
 import type { ModelService } from "@vesper/models";
 import type { ImageRef } from "../files.ts";
 import { sameAnswer } from "../tools.ts";
@@ -171,24 +177,12 @@ function pointQuestions(
         // 章：考点 id 的前缀（「数学/高等数学/一元函数微分学」）
         id.startsWith(`${point}/`),
     );
-  const rows = sqlite
-    .prepare(
-      `SELECT q.id,
-         (SELECT json_group_array(point_id) FROM question_points p WHERE p.question_id = q.id AND p.relation = 'tested') legacy,
-         (SELECT json_group_array(json_object('t', json(l.tested), 's', l.status, 'p', l.pattern_id))
-            FROM question_labels l WHERE l.question_id = q.id) labels
-         FROM questions q WHERE q.subject = ?`,
-    )
-    .all(subject) as { id: string; legacy: string; labels: string }[];
+  // 和题库、会话、计分同一份标注（逐题核对表 → 重标结果 → 旧归类）
   const out: string[] = [];
-  for (const r of rows) {
-    const parts = (json<{ t: string[]; s: string; p: string | null }[]>(r.labels, []) ?? []).filter(
-      (l) => l.s !== "需复核",
-    );
-    const tested = parts.length ? parts.flatMap((l) => l.t) : json<string[]>(r.legacy, []);
-    if (!match(tested)) continue;
-    if (pattern && !parts.some((l) => l.p === pattern)) continue;
-    out.push(r.id);
+  for (const k of readQuestionKnowledge(sqlite, { subject })) {
+    if (!match(k.tested)) continue;
+    if (pattern && !k.patterns.includes(pattern)) continue;
+    out.push(k.id);
   }
   return out;
 }
@@ -381,21 +375,10 @@ export function getSet(sqlite: DatabaseSync, id: string): PracticeSetView {
   const r = setRow(sqlite, id);
   const submitted = r.status === "submitted";
   const result = json<{ draft?: Draft } & Partial<SetResult>>(r.result, {});
-  const testedOf = (qid: string) => {
-    const labels = sqlite
-      .prepare("SELECT tested, status FROM question_labels WHERE question_id = ?")
-      .all(qid) as { tested: string; status: string }[];
-    const ids = labels.length
-      ? labels.filter((l) => l.status !== "需复核").flatMap((l) => json<string[]>(l.tested, []))
-      : (
-          sqlite
-            .prepare(
-              "SELECT point_id FROM question_points WHERE question_id = ? AND relation = 'tested'",
-            )
-            .all(qid) as { point_id: string }[]
-        ).map((x) => x.point_id);
-    return [...new Set(ids)].map((p) => POINT_BY_ID.get(p)?.name ?? p.split("#").pop() ?? p);
-  };
+  const testedOf = (qid: string) =>
+    (readQuestionKnowledge(sqlite, { questionId: qid })[0]?.tested ?? []).map(
+      (p) => POINT_BY_ID.get(p)?.name ?? p.split("#").pop() ?? p,
+    );
   return {
     id,
     mode: r.mode as PracticeSetView["mode"],
@@ -782,13 +765,9 @@ export async function submitSet(
   return result;
 }
 
-function firstPoint(sqlite: DatabaseSync, qid: string) {
-  const l = sqlite
-    .prepare(
-      "SELECT tested FROM question_labels WHERE question_id = ? AND status != '需复核' ORDER BY ord LIMIT 1",
-    )
-    .get(qid) as { tested: string } | undefined;
-  const id = l ? json<string[]>(l.tested, [])[0] : undefined;
+/** 错题本里显示的考点名：主考的第一个细点（和题库同一份标注） */
+export function firstPoint(sqlite: DatabaseSync, qid: string) {
+  const id = readQuestionKnowledge(sqlite, { questionId: qid })[0]?.tested[0];
   return id ? (POINT_BY_ID.get(id)?.name ?? null) : null;
 }
 
