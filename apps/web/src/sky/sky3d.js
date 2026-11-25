@@ -107,7 +107,9 @@ export function mountScore(ctx, container, signal) {
   const feed = el("div", "sk-feed");
   const hint = el("div", "sk-hint");
   const tip = el("div", "sk-tip");
-  const panel = el("aside", "sk-panel");
+  const panelClose = el("button", { type: "button", class: "sk-x", "aria-label": "收起拾星详情", onclick: () => closePanel() }, "×");
+  const panelBody = el("div", "sk-panel-body");
+  const panel = el("aside", { class: "sk-panel", "aria-label": "拾星详情", inert: true }, panelClose, panelBody);
   const pop = el("div", "sk-pop");
   const sheet = el("div", "sk-sheet");
   const banner = el("div", "sk-banner");
@@ -221,7 +223,8 @@ export function mountScore(ctx, container, signal) {
       dir.normalize();
     }
     let to = v.target.clone().addScaledVector(dir, v.r);
-    const pw = level > 0 && cw >= 760 && root.classList.contains("sk-panel-on") ? Math.min(420, cw * 0.4) : 0;
+    const pw = level > 0 && !root.classList.contains("sk-narrow") && root.classList.contains("sk-panel-on")
+      ? cw - panel.offsetLeft : 0;
     if (pw) {
       const right = new THREE.Vector3().crossVectors(dir.clone().negate(), V(0, 1, 0)).normalize();
       const shift = (pw / 2 / cw) * 2 * v.r * Math.tan((50 * Math.PI) / 360) * (cw / ch);
@@ -771,11 +774,17 @@ export function mountScore(ctx, container, signal) {
   };
   const starOf = (id) => L.stars.find((x) => x.id === id);
   function openPanel(...kids) {
-    reset(panel, el("button", { type: "button", class: "sk-x", "aria-label": "收起", onclick: () => closePanel() }, "×"), el("div", "sk-panel-body", ...kids));
-    panel.scrollTop = 0;
+    reset(panelBody, ...kids);
+    panelBody.scrollTop = 0;
+    panel.inert = false;
     root.classList.add("sk-panel-on");
   }
-  function closePanel() { root.classList.remove("sk-panel-on"); redo = null; }
+  function closePanel() {
+    if (panel.contains(document.activeElement)) canvas.focus({ preventScroll: true });
+    panel.inert = true;
+    root.classList.remove("sk-panel-on");
+    redo = null;
+  }
   function state(l) {
     if (l.vocab) return [`掌握 ${pct(l.m)}`, l.m >= 0.8 ? "sk-st-good" : l.m >= 0.4 ? "sk-st-mid" : "sk-st-low"];
     if (!l.n) return ["未点亮", "sk-st-off"];
@@ -819,21 +828,21 @@ export function mountScore(ctx, container, signal) {
   }
   /** 先列 n 个，其余收进「再看几个」。 */
   const more = (rows, n, label) => (rows.length > n + 1 ? [...rows.slice(0, n), el("details", "sk-more", el("summary", null, label), ...rows.slice(n))] : rows);
-  function coveragePanel(subject, topic, leaves) {
+  function coveragePanel(subject, leaves) {
     if (!["数学", "408"].includes(subject)) return null;
     const content = el("div", "sk-list", el("p", "sk-note", "正在读取知识点…"));
     const panel = el("section", "sk-sec", el("h4", "sk-h", "考纲知识点"), content);
     ctx.call("score.coverage", { leaves }).then((points) => {
-      const needed = points.filter((p) => p.status !== "独立做对").length;
+      const mastered = points.filter((p) => p.status === "独立做对").length;
       // 未测、答错待复测的排前面；同状态按近 15 年真题题数从多到少
       const order = { 答错待复测: 0, 未测: 1, 已讲待测: 2, 部分做对: 3, 提示后做对: 4, 独立做对: 5 };
       const sorted = points.slice().sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9) || (b.recent || 0) - (a.recent || 0));
-      const rows = sorted.map((p) => el("div", "sk-chrow",
-        el("span", "sk-chrow-name", p.name.replace("（整理稿条目·待核）", ""), el("small", "sk-note", ` ${p.recent || 0}题${p.pending ? " · 待核" : p.extension ? " · 延伸" : ""}`)),
-        el("span", "sk-row-num", p.status),
-        p.question ? el("small", "sk-note", p.question) : null));
+      const rows = sorted.map((p) => el("div", "sk-coverage-row",
+        el("span", "sk-coverage-name", p.name.replace("（整理稿条目·待核）", "")),
+        el("span", "sk-coverage-status", p.status),
+        el("small", "sk-coverage-meta", `近 15 年 ${p.recent || 0} 题${p.pending ? " · 待核" : p.extension ? " · 延伸" : ""}${p.question ? ` · ${p.question}` : ""}`)));
       reset(content,
-        el("p", "sk-note", `${points.length} 项 · 待测 ${needed}`),
+        el("p", "sk-note", points.length ? `已独立做对 ${mastered} / ${points.length} 项` : "暂无对应的考纲知识点"),
         ...more(rows, 6, "查看全部知识点"));
     }, (err) => reset(content, errorBox(err)));
     return panel;
@@ -844,7 +853,7 @@ export function mountScore(ctx, container, signal) {
     const c = cs.c;
     openPanel(
       head(`${SUBJ[cs.subject].short} / ${MOD_SHORT[cs.module] || cs.module}`, cs.name, c.score, c.max),
-      coveragePanel(cs.subject, cs.name, c.leaves.map((l) => l.id)),
+      coveragePanel(cs.subject, c.leaves.map((l) => l.id)),
       el("section", "sk-sec", el("h4", "sk-h", `考点（${c.leaves.length}）`), ...c.leaves.slice().sort((a, b) => b.points - a.points).map(leafRow)));
   }
   function practiceIds(ids, subject, title) {
@@ -859,7 +868,7 @@ export function mountScore(ctx, container, signal) {
     const { s, l } = hit;
     if (l.vocab) { showVocab(hit); return; }
     const [stt, cls] = state(l);
-    const qinfo = el("div", "sk-list");
+    const qinfo = el("div", "sk-list", el("p", "sk-note", "正在查找真题…"));
     const forecast = (days) => {
       if (!l.last) return 0;
       const tt = (Date.now() - Date.parse(l.last)) / 86400000 + days;
@@ -874,7 +883,7 @@ export function mountScore(ctx, container, signal) {
         el("div", "sk-stat", el("span", null, "历年真题"), el("b", null, `${Math.round(l.realCount || 0)}`), el("small", null, "道"))),
       l.last ? el("p", "sk-note sk-facts", `上次 ${ago(l.last)} · ${l.due ? "该复习" : `复习 ${fmtDate(l.dueAt).slice(5)}`} · 30天后 ${f1(forecast(30))} · 90天后 ${f1(forecast(90))}`) : null,
       masteryBlock(l),
-      coveragePanel(s.key, l.name, [l.id]),
+      coveragePanel(s.key, [l.id]),
       el("section", "sk-sec", el("h4", "sk-h", "相关真题"), qinfo),
       el("section", "sk-sec",
         ev.length ? el("details", "sk-more",
@@ -885,11 +894,17 @@ export function mountScore(ctx, container, signal) {
             el("span", "sk-ev-label", e.label, e.note ? el("small", null, e.note) : null),
             el("b", e.delta >= 0 ? "sk-up" : "sk-down", `${e.delta >= 0 ? "+" : ""}${e.delta.toFixed(2)}`))))) : el("p", "sk-note", "还没有分数记录。")));
     ctx.call("score.questions", { leaf: l.id, limit: 10 }).then((r) => {
-      if (!r.total) { reset(qinfo, el("p", "sk-note", "0 道")); return; }
-      const rows = r.items.map((q) => { const kind = q.done ? (q.lastCorrect ? "good" : "bad") : "todo"; return el("button", { type: "button", class: "sk-row-btn sk-q", title: kind === "good" ? "做对过" : kind === "bad" ? "做错过" : "还没做", onclick: () => showPlanet(q, kind) },
-        el("i", `sk-orb sk-orb-${kind}`), el("span", "sk-row-name", `${q.paper} 第${q.number}题`), el("span", "sk-row-num", `${TIER_NAMES[q.d] || ""}  ${q.type}  ${q.score || "?"}分`)); });
+      if (!r.total) { reset(qinfo, el("p", "sk-note", "暂无相关真题")); return; }
+      const rows = r.items.map((q) => {
+        const kind = q.done ? (q.lastCorrect ? "good" : "bad") : "todo";
+        const status = kind === "good" ? "做对过" : kind === "bad" ? "做错过" : "还没做";
+        return el("button", { type: "button", class: "sk-row-btn sk-q", onclick: () => showPlanet(q, kind) },
+          el("i", { class: `sk-orb sk-orb-${kind}`, "aria-hidden": "true" }),
+          el("span", "sk-row-name", `${q.paper} 第 ${q.number} 题`),
+          el("span", "sk-q-meta", [TIER_NAMES[q.d], q.type, q.score != null ? `${q.score} 分` : null, status].filter(Boolean).join(" · ")));
+      });
       reset(qinfo, el("p", "sk-note", `${r.total} 道 · 做过 ${r.done}`), ...more(rows, 5, `再看 ${rows.length - 5} 道`));
-    }, () => reset(qinfo));
+    }, (err) => reset(qinfo, errorBox(err)));
   }
   /** 掌握度：一个数 + 一根进度条；有记录时可以展开，看各难度的预计做对率（建议练的那档亮一点）。 */
   function masteryBlock(l) {
@@ -915,10 +930,11 @@ export function mountScore(ctx, container, signal) {
   }
   function showPlanet(q, kind) {
     const st = nav.star;
+    redo = () => showPlanet(q, kind);
     openPanel(
       st ? el("button", { type: "button", class: "sk-link", onclick: () => showLeaf(st) }, `← ${st.leaf.name}`) : null,
       el("header", "sk-head", el("div", "sk-kicker", "相关真题"), el("h3", "sk-title", `${q.paper} 第${q.number}题`)),
-      el("div", "sk-stats",
+      el("div", "sk-stats sk-stats-question",
         el("div", "sk-stat", el("span", null, "题型"), el("b", null, q.type), el("small", null, "")),
         el("div", "sk-stat", el("span", null, "分值"), el("b", null, `${q.score || "?"}`), el("small", null, "分")),
         el("div", "sk-stat", el("span", null, "难度"), el("b", null, TIER_NAMES[q.d] || "—"), el("small", null, q.d ? `第 ${q.d} 档` : "")),
@@ -1056,21 +1072,21 @@ export function mountScore(ctx, container, signal) {
     pop.classList.add("sk-on");
   }
 
-  // ── 学习情况：三张图 ─────────────────────────────────
+  // ── 学习情况 ─────────────────────────────────
   const SVGNS = "http://www.w3.org/2000/svg";
   const svg = (tag, attrs = {}, ...kids) => { const n = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); kids.forEach((c) => c && n.append(c)); return n; };
   const txt = (s) => document.createTextNode(String(s));
-  let sheetTab = "trend", sheetSub = "数学";
+  let sheetTab = "daily", sheetSub = "数学";
   function closeSheet() { sheet.classList.remove("sk-on"); }
   function openSheet(tab) {
     if (tab) sheetTab = tab;
     closePop();
-    const tabs = [["trend", "分数走势"], ["changes", "全部变化"], ["chapters", "章节掌握"], ["daily", "每日学习"]];
+    const tabs = [["daily", "每日学习"], ["trend", "分数走势"], ["changes", "全部变化"], ["chapters", "章节掌握"]];
     const body = el("div", "sk-sheet-body");
     reset(sheet, el("div", "sk-sheet-card",
       el("div", "sk-sheet-top",
-        el("div", "sk-seg", ...tabs.map(([k, n]) => el("button", { type: "button", class: `sk-seg-b${k === sheetTab ? " sk-on" : ""}`, onclick: () => openSheet(k) }, n))),
-        el("button", { type: "button", class: "sk-x sk-x-inline", "aria-label": "关闭", onclick: closeSheet }, "×")),
+        el("div", "sk-seg", ...tabs.map(([k, n]) => el("button", { type: "button", class: `sk-seg-b${k === sheetTab ? " sk-on" : ""}`, "aria-pressed": String(k === sheetTab), onclick: () => openSheet(k) }, n))),
+        el("button", { type: "button", class: "sk-x", "aria-label": "关闭", onclick: closeSheet }, "×")),
       body));
     sheet.classList.add("sk-on");
     put(body, sheetTab === "trend" ? trendChart() : sheetTab === "changes" ? changeList() : sheetTab === "chapters" ? chapterChart() : heatmap());
@@ -1172,7 +1188,7 @@ export function mountScore(ctx, container, signal) {
     const W = 30 + cols * (S + G), H = 7 * (S + G) + 22;
     const g = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "sk-heat" });
     ["一", "", "三", "", "五", "", "日"].forEach((t, i) => t && g.append(svg("text", { x: 0, y: 22 + i * (S + G) + S - 4, class: "sk-axis" }, txt(t))));
-    const readout = el("div", "sk-readout", "移动鼠标查看每天学了多少");
+    const readout = el("div", "sk-readout");
     let lastMonth = -1;
     cells.forEach((c, i) => {
       const col = Math.floor(i / 7);
@@ -1194,8 +1210,7 @@ export function mountScore(ctx, container, signal) {
       el("div", "sk-sheet-head", el("div", null, el("div", "sk-kicker", "最近半年"), el("div", "sk-sheet-title", "每天的学习记录")),
         el("div", "sk-mini-stats", el("div", null, el("b", null, `${active}`), el("span", null, "学习天数")), el("div", null, el("b", null, `${streak}`), el("span", null, "连续天数")), el("div", null, el("b", null, `+${f1(gain)}`), el("span", null, "累计加分")))),
       el("div", "sk-heat-wrap", g), readout,
-      el("div", "sk-heat-legend", el("span", null, "少"), ...LV.map((l) => el("i", { style: `--l:${l}` })), el("span", null, "多")),
-      el("p", "sk-note", "一格是一天，越亮学得越多：会话结算的考点、做的题、错题重做每条算 1，墨墨每 25 个词算 1，按和最多那天的比例（开方）分 4 档。墨墨只记得每个词的首次学习和最近一次复习，所以更早的日子单词数会偏少。"));
+      el("div", "sk-heat-legend", el("span", null, "少"), ...LV.map((l) => el("i", { style: `--l:${l}` })), el("span", null, "多")));
   }
 
   // ── HUD ─────────────────────────────────────────────
@@ -1217,7 +1232,7 @@ export function mountScore(ctx, container, signal) {
     countUp(num, prevTotal ?? data.total, data.total);
     reset(tools,
       data.reviewCount ? el("button", { type: "button", class: "sk-pill sk-pill-due", onclick: showReview }, el("i"), `该复习 ${data.reviewCount}`) : null,
-      el("button", { type: "button", class: "sk-pill", onclick: () => openSheet() }, "学习情况"),
+      el("button", { type: "button", class: "sk-pill", onclick: () => openSheet("daily") }, "学习情况"),
       el("button", { type: "button", class: "sk-pill sk-pill-icon", "aria-label": "怎么读这片星系", title: "怎么读这片星系", onclick: (e) => { e.stopPropagation(); pop.classList.contains("sk-on") ? closePop() : openPop(); } }, "?"));
     reset(dock, ...data.subjects.map((s) => el("button", { type: "button", class: `sk-chip${nav.subject === s.key ? " sk-on" : ""}`, "data-key": s.key, onclick: () => go(1, { subject: s.key }) },
       el("span", "sk-chip-name", SUBJ[s.key].short), el("span", "sk-chip-num", el("b", null, f1(s.score)), `/${s.max}`), bar(s.score / s.max))));
@@ -1306,7 +1321,7 @@ export function mountScore(ctx, container, signal) {
         const fade = (t) => { if (signal.aborted) return; intro = clamp((t - t0) / 2600, 0, 1); if (intro < 1) requestAnimationFrame(fade); };
         requestAnimationFrame(fade);
       }
-      if (redo && root.classList.contains("sk-panel-on")) { const top = panel.scrollTop; redo(); panel.scrollTop = top; }
+      if (redo && root.classList.contains("sk-panel-on")) { const top = panelBody.scrollTop; redo(); panelBody.scrollTop = top; }
       if (sheet.classList.contains("sk-on")) openSheet();
     } catch (err) {
       if (!data) reset(veil, errorBox(err)); else toast(root, err.message, "error");

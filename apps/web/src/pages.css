@@ -605,6 +605,29 @@ details.over summary::-webkit-details-marker {
     opacity var(--t-fast) var(--ease),
     background var(--t-fast) var(--ease);
 }
+.cells .q {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  line-height: 1;
+}
+.cells .q-number,
+.cells .q-subnumber {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cells .q-subpart {
+  gap: 1px;
+  font-size: 10px;
+}
+.cells .q-subnumber {
+  font-size: 9px;
+}
 .cells .q:hover {
   border-color: var(--ink2);
   color: var(--ink);
@@ -1188,6 +1211,19 @@ details.material summary {
 .typo textarea:focus-visible {
   outline: none;
   border-color: var(--ink2);
+}
+.typo .edit-option {
+  display: grid;
+  grid-template-columns: 1.5em minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px;
+}
+.typo .edit-option textarea {
+  min-height: 54px;
+}
+.typo .edit-score {
+  width: 7rem;
+  margin-top: 10px;
 }
 .typo .pv {
   margin-top: 8px;

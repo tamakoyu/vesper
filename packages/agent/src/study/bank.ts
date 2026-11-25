@@ -63,7 +63,20 @@ export interface TypoItem {
 export interface TypoState {
   status: "fixed" | "dismissed";
   at: number;
-  before?: { stem: string; answer: string | null; analysis: string | null };
+  before?: {
+    stem: string;
+    answer: string | null;
+    analysis: string | null;
+    options?: string | null;
+    score?: number | null;
+  };
+}
+export interface QuestionEdit {
+  stem?: string;
+  answer?: string | null;
+  analysis?: string | null;
+  options?: { key: string; text: string }[];
+  score?: number | null;
 }
 export const TYPO_SETTING = "bank.typos";
 
@@ -422,7 +435,13 @@ export function questionDetail(
     knowledgeStatus: k?.status ?? "待核对",
     labels,
     legacy: { tested: named(k?.tested ?? []), methods: named(k?.methods ?? []) },
-    typo: typo ? { ...typo, ...(opts.typoState[id] ? { state: opts.typoState[id] } : {}) } : null,
+    typo:
+      typo || opts.typoState[id]
+        ? {
+            ...(typo ?? { questionId: id, paper: "", part: "整题", notes: [] }),
+            ...(opts.typoState[id] ? { state: opts.typoState[id] } : {}),
+          }
+        : null,
     history,
     mistake: m ? { id: m.id, due: m.due, reps: m.reps, errorType: m.error_type } : null,
   };
@@ -462,49 +481,81 @@ function logDecision(dataDir: string | undefined, entry: unknown) {
   appendFileSync(join(dir, "review-decisions.jsonl"), `${JSON.stringify(entry)}\n`);
 }
 
-/* ───────── 勘误：改题面 / 答案 / 解析，原文留底 ───────── */
+/* ───────── 编辑题目：保留上次修改前的内容 ───────── */
 
 export function fixTypo(
   sqlite: DatabaseSync,
   dataDir: string | undefined,
   id: string,
-  patch: { stem?: string; answer?: string | null; analysis?: string | null },
+  patch: QuestionEdit,
   now = Date.now(),
 ): TypoState {
-  const q = sqlite.prepare("SELECT stem, answer, analysis FROM questions WHERE id = ?").get(id) as
-    | { stem: string; answer: string | null; analysis: string | null }
-    | undefined;
+  const q = sqlite
+    .prepare("SELECT stem, answer, analysis, options, score FROM questions WHERE id = ?")
+    .get(id) as Required<NonNullable<TypoState["before"]>> | undefined;
   if (!q) throw new Error("找不到这道题");
-  const before = { stem: q.stem, answer: q.answer, analysis: q.analysis };
+  if (patch.stem !== undefined && typeof patch.stem !== "string") throw new Error("题干必须是文本");
+  if ([patch.answer, patch.analysis].some((text) => text != null && typeof text !== "string"))
+    throw new Error("答案和解析必须是文本或留空");
+  if (patch.score != null && (!Number.isFinite(patch.score) || patch.score < 0))
+    throw new Error("分值必须是非负数");
+  if (patch.options !== undefined) {
+    const original = json<QuestionEdit["options"]>(q.options, []) ?? [];
+    if (
+      !Array.isArray(patch.options) ||
+      patch.options.length !== original.length ||
+      patch.options.some(
+        (o, i) => o?.key !== original[i]?.key || typeof o?.text !== "string" || !o.text.trim(),
+      )
+    )
+      throw new Error("请保留原有选项编号并填完整各项内容");
+  }
   const next = {
     stem: patch.stem ?? q.stem,
     answer: patch.answer === undefined ? q.answer : patch.answer,
     analysis: patch.analysis === undefined ? q.analysis : patch.analysis,
+    options: patch.options === undefined ? q.options : JSON.stringify(patch.options),
+    score: patch.score === undefined ? q.score : patch.score,
   };
   if (!next.stem.trim()) throw new Error("题干不能是空的");
   sqlite
-    .prepare("UPDATE questions SET stem = ?, answer = ?, analysis = ?, updated_at = ? WHERE id = ?")
-    .run(next.stem, next.answer, next.analysis, now, id);
+    .prepare(
+      "UPDATE questions SET stem = ?, answer = ?, analysis = ?, options = ?, score = ?, updated_at = ? WHERE id = ?",
+    )
+    .run(next.stem, next.answer, next.analysis, next.options, next.score, now, id);
   if (dataDir) {
     const dir = join(dataDir, "relabel");
     mkdirSync(dir, { recursive: true });
     appendFileSync(
       join(dir, "typo-fixes.jsonl"),
-      `${JSON.stringify({ at: now, questionId: id, before, after: next })}\n`,
+      `${JSON.stringify({ at: now, questionId: id, before: q, after: next })}\n`,
     );
   }
-  return { status: "fixed", at: now, before };
+  return { status: "fixed", at: now, before: q };
 }
 
 /** 撤销勘误：恢复原文 */
 export function restoreText(
   sqlite: DatabaseSync,
   id: string,
-  before: { stem: string; answer: string | null; analysis: string | null },
+  before: NonNullable<TypoState["before"]>,
 ) {
   sqlite
-    .prepare("UPDATE questions SET stem = ?, answer = ?, analysis = ?, updated_at = ? WHERE id = ?")
-    .run(before.stem, before.answer, before.analysis, Date.now(), id);
+    .prepare(`UPDATE questions SET stem = ?, answer = ?, analysis = ?,
+      options = CASE WHEN ? THEN ? ELSE options END,
+      score = CASE WHEN ? THEN ? ELSE score END,
+      updated_at = ? WHERE id = ?`)
+    .run(
+      before.stem,
+      before.answer,
+      before.analysis,
+      Number("options" in before),
+      before.options ?? null,
+      Number("score" in before),
+      before.score ?? null,
+      Date.now(),
+      id,
+    );
 }
 
 /** 题库页筛选候选：本科目的全部细点（改成其他细点时用） */

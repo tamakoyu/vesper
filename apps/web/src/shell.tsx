@@ -8,6 +8,7 @@ import { Toasts } from "./motion.tsx";
 import { closeQuestion, QuestionSheet } from "./pages/question-sheet.tsx";
 import { useStoredFlag } from "./prefs.ts";
 import { useAppearance, useSessions } from "./queries.ts";
+import { SessionActions, type SessionMenu } from "./session-actions.tsx";
 
 const MENU = [
   { to: "/", label: "今日" },
@@ -56,6 +57,7 @@ export function Shell() {
   const navigate = useNavigate();
   const { data: sessions = [] } = useSessions();
   const [q, setQ] = useState("");
+  const [sessionMenu, setSessionMenu] = useState<SessionMenu | null>(null);
   const mac =
     (window.vesper?.platform ?? navigator.platform).toLowerCase().startsWith("darwin") ||
     /mac/i.test(navigator.platform);
@@ -155,7 +157,28 @@ export function Shell() {
                     to="/session/{-$id}"
                     params={{ id: s.id }}
                     className="si"
+                    aria-haspopup="menu"
                     aria-current={path === `/session/${s.id}` ? "true" : undefined}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setSessionMenu({
+                        session: s,
+                        anchor: e.currentTarget,
+                        x: e.clientX,
+                        y: e.clientY,
+                      });
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+                      e.preventDefault();
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      setSessionMenu({
+                        session: s,
+                        anchor: e.currentTarget,
+                        x: rect.left,
+                        y: rect.bottom,
+                      });
+                    }}
                   >
                     <span className="a">{s.title}</span>
                     <span className="b">{when(s.updatedAt)}</span>
@@ -183,6 +206,13 @@ export function Shell() {
         <Outlet />
         <QuestionSheet />
       </main>
+      <SessionActions
+        menu={sessionMenu}
+        closeMenu={() => setSessionMenu(null)}
+        onDeleted={(id) => {
+          if (path === `/session/${id}`) void newSession();
+        }}
+      />
       <Toasts />
       <Lightbox />
     </div>

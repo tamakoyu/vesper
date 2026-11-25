@@ -10,6 +10,7 @@ import type { AssistantMessage, Context, Message, Tool, ToolCall } from "@earend
 import { type AnswerResult, classifySubject, localDay, newId } from "@vesper/core";
 import {
   type Database,
+  DELETED_SESSION,
   type MessagePart,
   messages,
   questions,
@@ -224,7 +225,8 @@ export class SessionEngine {
     let sessionId = input.sessionId;
     if (sessionId) {
       const s = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
-      if (!s) return yield { type: "error", message: "会话不存在" };
+      if (!s || s.archivedFrom === DELETED_SESSION)
+        return yield { type: "error", message: "会话不存在" };
       if (s.archivedFrom) return yield { type: "error", message: "这是只读的存档会话，不能接着聊" };
     } else {
       const b = input.branch;
@@ -232,7 +234,8 @@ export class SessionEngine {
         ? await this.db.select().from(sessions).where(eq(sessions.id, b.parentId)).get()
         : undefined;
       if (b) {
-        if (!parent) return yield { type: "error", message: "主线会话不存在" };
+        if (!parent || parent.archivedFrom === DELETED_SESSION)
+          return yield { type: "error", message: "主线会话不存在" };
         if (parent.parentId) return yield { type: "error", message: "支线里不能再开支线" };
         if (!b.quote.trim()) return yield { type: "error", message: "没有选中文字" };
       }
@@ -703,7 +706,7 @@ export class SessionEngine {
   /** 会话页要的全部：消息（按块）、控件、计划图、当前阶段。 */
   async getSession(sessionId: string): Promise<SessionView | null> {
     const s = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
-    if (!s) return null;
+    if (!s || s.archivedFrom === DELETED_SESSION) return null;
     const rows = await this.db
       .select()
       .from(messages)
@@ -728,14 +731,16 @@ export class SessionEngine {
               .where(eq(sessions.parentId, s.id))
               .orderBy(asc(sessions.createdAt))
               .all()
-          ).map((b) => ({
-            id: b.id,
-            title: b.title,
-            quote: b.branchQuote ?? "",
-            fromMessageId: b.branchFromMessageId,
-            mergedAt: b.mergedAt?.getTime() ?? null,
-            updatedAt: b.updatedAt.getTime(),
-          })),
+          )
+            .filter((b) => b.archivedFrom !== DELETED_SESSION)
+            .map((b) => ({
+              id: b.id,
+              title: b.title,
+              quote: b.branchQuote ?? "",
+              fromMessageId: b.branchFromMessageId,
+              mergedAt: b.mergedAt?.getTime() ?? null,
+              updatedAt: b.updatedAt.getTime(),
+            })),
       messages: rows.map((r) => ({
         id: r.id,
         seq: r.seq,

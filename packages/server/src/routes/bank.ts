@@ -8,6 +8,7 @@ import {
   fixTypo,
   importPack,
   previewPack,
+  type QuestionEdit,
   questionDetail,
   readTypos,
   removeImported,
@@ -24,7 +25,7 @@ import type { Ctx } from "./ctx.ts";
 const WORK_FILES: Record<string, string> = { 数学: "relabel.db", 408: "relabel-408.db" };
 
 export function bankRoutes(ctx: Ctx) {
-  const { app, database, settings, dataDir, filesDir } = ctx;
+  const { app, database, dataDir, filesDir } = ctx;
   const sqlite = database.sqlite;
 
   // 重标工作库（只读）：复核时的甲、乙、裁决从这里取
@@ -42,11 +43,28 @@ export function bankRoutes(ctx: Ctx) {
         | { subject: string }
         | undefined
     )?.subject ?? "";
-  const typoState = () => settings.get<Record<string, TypoState>>(TYPO_SETTING, {});
+  const readTypoState = sqlite.prepare("SELECT value FROM settings WHERE key = ?");
+  const writeTypoState =
+    sqlite.prepare(`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`);
+  const typoState = (): Record<string, TypoState> =>
+    JSON.parse(String(readTypoState.get(TYPO_SETTING)?.value ?? "{}"));
+  const updateTypoState = (update: (all: Record<string, TypoState>) => void) => {
+    sqlite.exec("BEGIN IMMEDIATE");
+    try {
+      const all = typoState();
+      update(all);
+      writeTypoState.run(TYPO_SETTING, JSON.stringify(all), Date.now());
+      sqlite.exec("COMMIT");
+    } catch (err) {
+      sqlite.exec("ROLLBACK");
+      throw err;
+    }
+  };
 
   app.get<{ Querystring: { subject?: string } }>("/api/bank", async (req) => {
     const subject = req.query.subject || "数学";
-    return bankIndex(sqlite, subject, { typos: readTypos(dataDir), typoState: await typoState() });
+    return bankIndex(sqlite, subject, { typos: readTypos(dataDir), typoState: typoState() });
   });
 
   app.get<{ Querystring: { subject?: string } }>("/api/bank/points", async (req) =>
@@ -57,7 +75,7 @@ export function bankRoutes(ctx: Ctx) {
     const d = questionDetail(sqlite, req.params.id, {
       work: workOf(subjectOf(req.params.id)),
       typos: readTypos(dataDir),
-      typoState: await typoState(),
+      typoState: typoState(),
     });
     return d ?? reply.code(404).send({ error: "找不到这道题" });
   });
@@ -95,34 +113,37 @@ export function bankRoutes(ctx: Ctx) {
     },
   );
 
-  // 勘误：改题面 / 答案 / 解析（原文留底，可撤销）；或者标成不是笔误
+  // 编辑题目（原文留底，可撤销）；也可以把待勘误标成不是笔误。
   app.post<{
     Params: { id: string };
-    Body: { stem?: string; answer?: string | null; analysis?: string | null; dismiss?: boolean };
+    Body: QuestionEdit & { dismiss?: boolean };
   }>("/api/questions/:id/typo", async (req, reply) => {
-    const all = await typoState();
     try {
-      const state: TypoState = req.body?.dismiss
-        ? { status: "dismissed", at: Date.now() }
-        : fixTypo(sqlite, dataDir, req.params.id, {
-            ...(typeof req.body?.stem === "string" ? { stem: req.body.stem } : {}),
-            ...(req.body?.answer !== undefined ? { answer: req.body.answer } : {}),
-            ...(req.body?.analysis !== undefined ? { analysis: req.body.analysis } : {}),
-          });
-      await settings.set(TYPO_SETTING, { ...all, [req.params.id]: state });
-      ctx.changed("bank");
-      return state;
+      const { dismiss, ...patch } = req.body ?? {};
+      if (!dismiss && !Object.keys(patch).length)
+        return reply.code(400).send({ error: "没有修改内容" });
+      const id = req.params.id;
+      updateTypoState((all) => {
+        if (dismiss && (!subjectOf(id) || all[id]?.status === "fixed"))
+          throw new Error("这道题没有可略过的勘误");
+        all[id] = dismiss
+          ? { status: "dismissed", at: Date.now() }
+          : fixTypo(sqlite, dataDir, id, patch);
+      });
+      ctx.changed("bank", "practice", "mistakes");
+      return { ok: true };
     } catch (err) {
       return reply.code(400).send({ error: (err as Error).message });
     }
   });
   app.delete<{ Params: { id: string } }>("/api/questions/:id/typo", async (req) => {
-    const all = await typoState();
-    const st = all[req.params.id];
-    if (st?.before) restoreText(sqlite, req.params.id, st.before);
-    delete all[req.params.id];
-    await settings.set(TYPO_SETTING, all);
-    ctx.changed("bank");
+    const id = req.params.id;
+    updateTypoState((all) => {
+      const st = all[id];
+      if (st?.before) restoreText(sqlite, id, st.before);
+      delete all[id];
+    });
+    ctx.changed("bank", "practice", "mistakes");
     return { ok: true };
   });
 

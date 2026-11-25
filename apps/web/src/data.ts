@@ -12,6 +12,7 @@ import type {
   PackPreview,
   PracticeSetView,
   QuestionDetail,
+  QuestionEdit,
   QuickRule,
   TodaySummary,
   UnitReview,
@@ -79,10 +80,8 @@ export const reviewLabel = (
 export const undoReview = (id: string, before: ReviewBefore) =>
   api(`/api/questions/${id}/review/undo`, { method: "POST", body: { before } });
 
-export const fixTypo = (
-  id: string,
-  body: { stem?: string; answer?: string | null; analysis?: string | null; dismiss?: boolean },
-) => api(`/api/questions/${id}/typo`, { method: "POST", body });
+export const fixTypo = (id: string, body: QuestionEdit & { dismiss?: boolean }) =>
+  api(`/api/questions/${id}/typo`, { method: "POST", body });
 export const undoTypo = (id: string) => api(`/api/questions/${id}/typo`, { method: "DELETE" });
 
 export const packUrl = (subjects: string[], labels: boolean, adapted: boolean) =>

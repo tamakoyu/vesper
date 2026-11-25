@@ -302,7 +302,22 @@ export async function createApp(opts: AppOptions): Promise<App> {
   });
 
   // ── 会话 ──
+  const busySessions = new Map<AbortController, string>();
+  const widgetSession = opts.database.sqlite.prepare("SELECT session_id FROM widgets WHERE id = ?");
   app.get("/api/sessions", async () => chat.listSessions());
+  app.patch<{ Params: { id: string }; Body: { title?: string } }>(
+    "/api/sessions/:id",
+    async (req, reply) => {
+      const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
+      if (!title || title.length > 120)
+        return reply.code(400).send({ error: "请输入 1–120 字的会话名称" });
+      if (!chat.renameSession(req.params.id, title))
+        return reply.code(404).send({ error: "会话不存在" });
+      hub.broadcast({ type: "sessions.changed" });
+      hub.broadcast({ type: "data.changed", what: ["today", "mistakes"] });
+      return { title };
+    },
+  );
   app.get<{ Params: { id: string } }>("/api/sessions/:id/messages", async (req) =>
     chat.getMessages(req.params.id),
   );
@@ -471,9 +486,14 @@ export async function createApp(opts: AppOptions): Promise<App> {
       return reply.code(400).send({ error: (err as Error).message });
     }
   });
-  app.delete<{ Params: { id: string } }>("/api/sessions/:id", async (req) => {
-    await chat.deleteSession(req.params.id);
+  app.delete<{ Params: { id: string } }>("/api/sessions/:id", async (req, reply) => {
+    try {
+      chat.deleteSession(req.params.id, busySessions.values());
+    } catch (err) {
+      return reply.code(409).send({ error: (err as Error).message });
+    }
     hub.broadcast({ type: "sessions.changed" });
+    hub.broadcast({ type: "data.changed", what: ["today", "mistakes"] });
     return { ok: true };
   });
 
@@ -504,6 +524,13 @@ export async function createApp(opts: AppOptions): Promise<App> {
       const { requestId } = msg;
       const abort = new AbortController();
       running.set(requestId, abort);
+      const sessionId =
+        msg.type === "widget.answer"
+          ? widgetSession.get(String(msg.widgetId))?.session_id
+          : msg.type === "chat.send"
+            ? (msg.sessionId ?? msg.branch?.parentId)
+            : msg.sessionId;
+      if (typeof sessionId === "string") busySessions.set(abort, sessionId);
       const events =
         msg.type === "session.command"
           ? engine.command(
@@ -534,6 +561,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
       try {
         for await (const event of events) {
           if (event.type === "session") {
+            busySessions.set(abort, event.sessionId);
             hub.send(socket, { type: "chat.session", requestId, sessionId: event.sessionId });
             hub.broadcast({ type: "sessions.changed" });
           } else if (
@@ -553,6 +581,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
         });
       } finally {
         running.delete(requestId);
+        busySessions.delete(abort);
         hub.broadcast({ type: "sessions.changed" });
       }
     });

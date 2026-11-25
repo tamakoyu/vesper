@@ -6,6 +6,11 @@ import { useEffect, useRef, useState } from "react";
 import { drawStrokes, eraseAt, type Stroke } from "../ink.ts";
 import { toast } from "../motion.tsx";
 
+function paintInk(g: CanvasRenderingContext2D, el: HTMLElement, strokes: Stroke[]) {
+  const style = getComputedStyle(el);
+  drawStrokes(g, strokes, style.color, style.getPropertyValue("--bad").trim());
+}
+
 export function InkBoard({
   strokes,
   onChange,
@@ -21,7 +26,7 @@ export function InkBoard({
   const box = useRef<HTMLDivElement>(null);
   const cv = useRef<HTMLCanvasElement>(null);
   const drawing = useRef<Stroke | null>(null);
-  const [tool, setTool] = useState<"pen" | "eraser">("pen");
+  const [tool, setTool] = useState<"pen" | "red" | "eraser">("pen");
   const latest = useRef(strokes);
   latest.current = strokes;
 
@@ -38,8 +43,7 @@ export function InkBoard({
       const g = c.getContext("2d");
       if (!g) return;
       g.setTransform(d, 0, 0, d, 0, 0);
-      g.strokeStyle = getComputedStyle(el).color;
-      drawStrokes(g, latest.current);
+      paintInk(g, el, latest.current);
     };
     paint();
     const ro = new ResizeObserver(paint);
@@ -53,8 +57,7 @@ export function InkBoard({
     const g = c?.getContext("2d");
     if (!el || !c || !g) return;
     g.clearRect(0, 0, c.width, c.height);
-    g.strokeStyle = getComputedStyle(el).color;
-    drawStrokes(g, strokes);
+    paintInk(g, el, strokes);
   }, [strokes]);
 
   const pt = (e: React.PointerEvent) => {
@@ -63,6 +66,7 @@ export function InkBoard({
       Math.round((e.clientX - r.left) * 10) / 10,
       Math.round((e.clientY - r.top) * 10) / 10,
       Math.round((e.pressure || 0.5) * 100) / 100,
+      ...(tool === "red" ? [1] : []),
     ];
   };
   return (
@@ -75,6 +79,15 @@ export function InkBoard({
           onClick={() => setTool("pen")}
         >
           <i className="fillc" />笔
+        </button>
+        <button
+          className="tool-b"
+          type="button"
+          aria-pressed={tool === "red"}
+          onClick={() => setTool("red")}
+        >
+          <i className="fillc" style={{ color: "var(--bad)" }} />
+          红笔
         </button>
         <button
           className="tool-b"
@@ -131,8 +144,7 @@ export function InkBoard({
           const last = cur[cur.length - 1] as number[];
           const next = pt(e);
           cur.push(next);
-          g.strokeStyle = getComputedStyle(e.currentTarget).color;
-          drawStrokes(g, [[last, next]]);
+          paintInk(g, e.currentTarget, [[last, next]]);
         }}
         onPointerUp={() => {
           const cur = drawing.current;

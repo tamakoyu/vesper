@@ -1,10 +1,16 @@
-/** 手写笔迹：[x, y, 压感] 点列。屏幕上用字色画；交给模型时另画一张白底黑字的 PNG。 */
+/** 手写笔迹：[x, y, 压感, 红笔标记（可选）] 点列。旧笔迹没有红笔标记。 */
 export type Stroke = number[][];
 
-export function drawStrokes(g: CanvasRenderingContext2D, strokes: readonly Stroke[]) {
+export function drawStrokes(
+  g: CanvasRenderingContext2D,
+  strokes: readonly Stroke[],
+  pen: string,
+  red: string,
+) {
   g.lineCap = "round";
   g.lineJoin = "round";
-  for (const s of strokes)
+  for (const s of strokes) {
+    g.strokeStyle = s[0]?.[3] === 1 ? red : pen;
     for (let i = 1; i < s.length; i++) {
       const a = s[i - 1] as number[];
       const b = s[i] as number[];
@@ -14,9 +20,10 @@ export function drawStrokes(g: CanvasRenderingContext2D, strokes: readonly Strok
       g.lineTo(b[0] as number, b[1] as number);
       g.stroke();
     }
+  }
 }
 
-/** 笔迹 → 白底黑字 PNG（裁到写过的范围，留点边）；没写东西返回 null */
+/** 笔迹 → 白底 PNG（裁到写过的范围，留点边）；没写东西返回 null */
 export function strokesToBlob(strokes: readonly Stroke[]): Promise<Blob | null> {
   const pts = strokes.flat();
   if (pts.length < 2) return Promise.resolve(null);
@@ -35,8 +42,7 @@ export function strokesToBlob(strokes: readonly Stroke[]): Promise<Blob | null> 
   g.fillStyle = "#fff";
   g.fillRect(0, 0, c.width, c.height);
   g.setTransform(scale, 0, 0, scale, -x0 * scale, -y0 * scale);
-  g.strokeStyle = "#111";
-  drawStrokes(g, strokes);
+  drawStrokes(g, strokes, "#111", "#b91c1c");
   return new Promise((ok, no) =>
     c.toBlob((b) => (b ? ok(b) : no(new Error("手写转换失败"))), "image/png"),
   );

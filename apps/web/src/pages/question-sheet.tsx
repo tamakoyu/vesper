@@ -1,7 +1,7 @@
 /**
  * 题目详情：从右边推出来的一块面（题库、错题本、练习成绩单都用）。
  * 显示题面、答案解析、按小问的标注（主考点、方法、考法、来源、状态）、作答记录；
- * 需复核的小问可以采用甲 / 乙 / 改成其他细点；模型提到笔误的可以勘误（原文留底、可撤销）。
+ * 需复核的小问可以采用甲 / 乙 / 改成其他细点；题面可以编辑和撤销。
  */
 import type { QuestionDetail } from "@vesper/agent";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -170,7 +170,7 @@ function SheetBody({ q }: { q: QuestionDetail }) {
             )}
           </div>
         </details>
-        {q.typo && <TypoBox q={q} onDone={refresh} />}
+        <TypoBox q={q} onDone={refresh} />
         <Labels q={q} onDone={refresh} />
         {q.history.length > 0 && (
           <>
@@ -387,105 +387,178 @@ function Labels({ q, onDone }: { q: QuestionDetail; onDone: () => void }) {
 
 /* ───────── 勘误 ───────── */
 
-type Field = "stem" | "answer" | "analysis";
-const FIELD_NAME: Record<Field, string> = { stem: "题干", answer: "答案", analysis: "解析" };
+type TextField = "stem" | "answer" | "analysis";
+type Field = TextField | "options" | "score";
+const FIELD_NAME: Record<Field, string> = {
+  stem: "题干",
+  answer: "答案",
+  analysis: "解析",
+  options: "选项",
+  score: "分值",
+};
 
 function TypoBox({ q, onDone }: { q: QuestionDetail; onDone: () => void }) {
   const typo = q.typo;
   const [editing, setEditing] = useState(false);
   const [field, setField] = useState<Field>("stem");
-  const [text, setText] = useState<Record<Field, string>>({
-    stem: q.stem,
-    answer: q.answer ?? "",
-    analysis: q.analysis ?? "",
+  const [text, setText] = useState<Record<TextField, string>>({
+    stem: "",
+    answer: "",
+    analysis: "",
   });
+  const [options, setOptions] = useState<NonNullable<QuestionDetail["options"]>>([]);
+  const [score, setScore] = useState("");
   const [all, setAll] = useState(false);
-  if (!typo) return null;
-  if (typo.state)
-    return (
-      <div className="typo done">
-        <div className="h">
-          <span>
-            {typo.state.status === "fixed" ? "已勘误" : "已标为不是笔误"} ·{" "}
-            {dayLabel(typo.state.at)}
-          </span>
-          <span className="sp" />
-          <button className="btn txt sm" type="button" onClick={() => undoTypo(q.id).then(onDone)}>
-            {typo.state.status === "fixed" ? "恢复原文" : "撤销"}
-          </button>
-        </div>
-      </div>
-    );
+  const [busy, setBusy] = useState(false);
+  const notes = typo?.state ? [] : (typo?.notes ?? []);
+  const originalScore = q.score?.toString() ?? "";
+  const edit = () => {
+    setText({ stem: q.stem, answer: q.answer ?? "", analysis: q.analysis ?? "" });
+    setOptions(q.options ?? []);
+    setScore(originalScore);
+    setField("stem");
+    setEditing(true);
+  };
   if (!editing)
     return (
-      <div className="typo">
+      <div className={notes.length ? "typo" : "typo done"}>
         <div className="h">
-          <span>模型复核时提到可能有笔误{typo.part !== "整题" ? `（${typo.part}）` : ""}</span>
+          {notes.length > 0 && (
+            <span>模型复核时提到可能有笔误{typo?.part !== "整题" ? `（${typo?.part}）` : ""}</span>
+          )}
+          {typo?.state && (
+            <span>
+              {typo.state.status === "fixed" ? "已编辑" : "已标为不是笔误"} ·{" "}
+              {dayLabel(typo.state.at)}
+            </span>
+          )}
           <span className="sp" />
-          <button
-            className="btn txt sm"
-            type="button"
-            onClick={async () => {
-              await fixTypo(q.id, { dismiss: true });
-              onDone();
-              toast("已标为不是笔误", { undo: () => undoTypo(q.id).then(onDone) });
-            }}
-          >
-            不是笔误
-          </button>
-          <button className="btn sec sm" type="button" onClick={() => setEditing(true)}>
-            勘误
+          {typo?.state && (
+            <button
+              className="btn txt sm"
+              type="button"
+              onClick={() =>
+                undoTypo(q.id)
+                  .then(onDone)
+                  .catch((e: Error) => toast(e.message))
+              }
+            >
+              {typo.state.status === "fixed" ? "撤销上次编辑" : "撤销"}
+            </button>
+          )}
+          {notes.length > 0 && (
+            <button
+              className="btn txt sm"
+              type="button"
+              onClick={async () => {
+                try {
+                  await fixTypo(q.id, { dismiss: true });
+                  onDone();
+                  toast("已标为不是笔误", { undo: () => undoTypo(q.id).then(onDone) });
+                } catch (e) {
+                  toast((e as Error).message);
+                }
+              }}
+            >
+              不是笔误
+            </button>
+          )}
+          <button className="btn sec sm" type="button" onClick={edit}>
+            {notes.length ? "勘误" : "编辑题目"}
           </button>
         </div>
-        {(all ? typo.notes : typo.notes.slice(0, 1)).map((n) => (
+        {(all ? notes : notes.slice(0, 1)).map((n) => (
           <blockquote key={n}>
             <InlineRich text={n} />
           </blockquote>
         ))}
-        {!all && typo.notes.length > 1 && (
+        {!all && notes.length > 1 && (
           <button className="btn txt sm more" type="button" onClick={() => setAll(true)}>
-            另外 {typo.notes.length - 1} 条
+            另外 {notes.length - 1} 条
           </button>
         )}
       </div>
     );
+  const optionsChanged = options.some((o, i) => o.text !== q.options?.[i]?.text);
   const changed =
     text.stem !== q.stem ||
     text.answer !== (q.answer ?? "") ||
-    text.analysis !== (q.analysis ?? "");
+    text.analysis !== (q.analysis ?? "") ||
+    optionsChanged ||
+    score !== originalScore;
+  const fields: Field[] = [
+    "stem",
+    "answer",
+    "analysis",
+    ...(options.length ? ["options" as const] : []),
+    "score",
+  ];
   return (
     <div className="typo">
       <div className="h">
         <span className="seg">
-          {(["stem", "answer", "analysis"] as const).map((f) => (
+          {fields.map((f) => (
             <button key={f} type="button" aria-pressed={field === f} onClick={() => setField(f)}>
               {FIELD_NAME[f]}
             </button>
           ))}
         </span>
       </div>
-      <textarea
-        spellCheck={false}
-        aria-label={`${FIELD_NAME[field]}原文`}
-        value={text[field]}
-        onChange={(e) => setText({ ...text, [field]: e.target.value })}
-      />
-      <div className="pv">
-        <RichText text={text[field]} />
-      </div>
+      {field === "options" ? (
+        options.map((o, i) => (
+          <label className="edit-option" key={o.key}>
+            {o.key}
+            <textarea
+              spellCheck={false}
+              aria-label={`选项 ${o.key}`}
+              value={o.text}
+              onChange={(e) =>
+                setOptions(
+                  options.map((item, j) => (j === i ? { ...item, text: e.target.value } : item)),
+                )
+              }
+            />
+          </label>
+        ))
+      ) : field === "score" ? (
+        <input
+          className="input edit-score"
+          type="number"
+          min={0}
+          step="any"
+          aria-label="分值"
+          value={score}
+          onChange={(e) => setScore(e.target.value)}
+        />
+      ) : (
+        <>
+          <textarea
+            spellCheck={false}
+            aria-label={`${FIELD_NAME[field]}原文`}
+            value={text[field]}
+            onChange={(e) => setText({ ...text, [field]: e.target.value })}
+          />
+          <div className="pv">
+            <RichText text={text[field]} />
+          </div>
+        </>
+      )}
       <div className="acts">
-        <button className="btn txt sm" type="button" onClick={() => setEditing(false)}>
+        <button
+          className="btn txt sm"
+          type="button"
+          disabled={busy}
+          onClick={() => setEditing(false)}
+        >
           算了
         </button>
         <span className="sp" />
         <button
           className="btn pri sm"
           type="button"
+          disabled={busy || !changed}
           onClick={async () => {
-            if (!changed) {
-              toast("还没改");
-              return;
-            }
+            setBusy(true);
             try {
               await fixTypo(q.id, {
                 ...(text.stem !== q.stem ? { stem: text.stem } : {}),
@@ -493,16 +566,20 @@ function TypoBox({ q, onDone }: { q: QuestionDetail; onDone: () => void }) {
                 ...(text.analysis !== (q.analysis ?? "")
                   ? { analysis: text.analysis || null }
                   : {}),
+                ...(optionsChanged ? { options } : {}),
+                ...(score !== originalScore ? { score: score === "" ? null : Number(score) } : {}),
               });
               setEditing(false);
               onDone();
-              toast("已勘误，原文已留底", { undo: () => undoTypo(q.id).then(onDone) });
+              toast("已保存修改", { undo: () => undoTypo(q.id).then(onDone) });
             } catch (e) {
               toast((e as Error).message);
+            } finally {
+              setBusy(false);
             }
           }}
         >
-          保存勘误
+          保存修改
         </button>
       </div>
     </div>

@@ -5,16 +5,18 @@
    - 母题：刻度标尺（竖线＝下一档）、细线瞄准框（选中 / 悬停的星）、编号。
    - 按键：像仪器上的实体键——悬停只变亮，按下沉 1px（40ms 下、140ms 回）；不缩放、不上浮、不发光。
    - 动效 ≤ 320ms，只动 transform / opacity / 颜色；系统「减少动态效果」时全部关掉。 */
-/* 夕星：字色三档、细线、强调色都来自外面包着的主题（深色那一套，星空永远是夜里），这里只定义面板 */
-.sk { --panel: color-mix(in srgb, var(--surface) 94%, transparent);
+/* 面板背景沿用 LearnHarness 拾星的色值，独立于夕星的外观模板。 */
+.sk { --panel-base: #111215;
+  --panel: rgb(17 18 21 / 94%);
+  --panel-width: clamp(320px, 38%, 380px);
+  --panel-inset: 18px;
   --num: "SF Pro Display", "Helvetica Neue", "PingFang SC", sans-serif;
   --t-fast: 120ms; --t-in: 280ms; --t-out: 200ms;
   --ease: cubic-bezier(.25,.46,.45,.94); --ease-out: cubic-bezier(.2,.8,.2,1); --ease-in: cubic-bezier(.4,0,1,1);
   position: relative; height: 100%; min-height: 0; overflow: hidden; overflow: clip; background: #010103; color: var(--ink);
   font-family: "PingFang SC", -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   font-size: 14px; line-height: 1.55; user-select: none; -webkit-font-smoothing: antialiased; }
-.sk.sk-solid { --panel: var(--surface); }
-.sk button { font: inherit; color: inherit; }
+.sk.sk-solid { --panel: var(--panel-base); }
 .sk :focus-visible { outline: 1.5px solid var(--ink); outline-offset: 3px; }
 .sk .sk-total, .sk .sk-big b, .sk .sk-stat b, .sk .sk-row-num, .sk .sk-chip-num b, .sk .sk-proj b, .sk .sk-mini-stats b, .sk .sk-row-i { font-family: var(--num); font-variant-numeric: tabular-nums; }
 .sk-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
@@ -68,7 +70,7 @@
 
 /* 右上：工具——文字按钮 */
 .sk-tools { display: flex; gap: 2px; align-items: center; transition: margin var(--t-in) var(--ease-out); }
-.sk-panel-on .sk-tools { margin-right: min(400px, 40%); }
+.sk-panel-on .sk-tools { margin-right: var(--panel-width); }
 .sk-pill { height: 32px; padding: 0 10px; display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; border-radius: 6px; font-size: 13px; color: var(--ink2); cursor: pointer; transition: color var(--t-fast) var(--ease), transform 140ms var(--ease); }
 .sk-pill:hover { color: var(--ink); }
 .sk-pill:active { transform: translateY(1px); transition-duration: 40ms; }
@@ -78,7 +80,7 @@
 .sk-pill-due i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 
 /* 左下：四科——一条细线上的四个刻度位 */
-.sk-dock { position: absolute; left: 32px; bottom: 24px; display: flex; border-top: 1px solid var(--rule); transition: opacity var(--t-out); }
+.sk-dock { position: absolute; left: 32px; bottom: 24px; display: flex; transition: opacity var(--t-out); }
 .sk-chip { position: relative; width: 148px; padding: 12px 18px 2px 0; border: 0; background: none; cursor: pointer; text-align: left; display: flex; flex-direction: column; }
 .sk-chip + .sk-chip { padding-left: 18px; border-left: 1px solid var(--rule); }
 .sk-chip::after { content: ""; position: absolute; top: -1px; left: 0; right: 18px; height: 1px; background: var(--ink); transform: scaleX(0); transform-origin: left; transition: transform var(--t-out) var(--ease); }
@@ -108,24 +110,28 @@
 .sk-up { color: var(--ink); } .sk-down { color: var(--ink3); }
 
 /* 右侧面板：全页唯一的面 */
-.sk-panel { position: absolute; top: 18px; right: 18px; bottom: 18px; width: min(380px, 40%); border-radius: 12px; background: var(--panel); border: 1px solid var(--rule); box-shadow: 0 30px 60px -30px rgba(0,0,0,.85); overflow-y: auto; transform: translateX(calc(100% + 24px)); opacity: 0; visibility: hidden; transition: transform var(--t-out) var(--ease-in), opacity var(--t-out) var(--ease-in), visibility 0s linear var(--t-out); z-index: 3; user-select: text; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--ink) 18.0%, transparent) transparent; }
+.sk-panel { position: absolute; top: var(--panel-inset); right: var(--panel-inset); bottom: var(--panel-inset); width: var(--panel-width); display: grid; grid-template-rows: minmax(0, 1fr); border-radius: 12px; background: var(--panel); border: 1px solid var(--rule); box-shadow: var(--pop-shadow); overflow: hidden; transform: translateX(calc(100% + 24px)); opacity: 0; visibility: hidden; transition: transform var(--t-out) var(--ease-in), opacity var(--t-out) var(--ease-in), visibility 0s linear var(--t-out); z-index: 3; user-select: text; }
 .sk-panel-on .sk-panel { transform: none; opacity: 1; visibility: visible; transition: transform var(--t-in) var(--ease-out), opacity var(--t-in) var(--ease-out), visibility 0s; }
-.sk-panel-body { padding: 24px 26px 28px; }
-.sk-x { position: sticky; top: 12px; float: right; margin: 12px 12px 0 0; width: 32px; height: 32px; border-radius: 6px; border: 0; background: none; color: var(--ink2) !important; cursor: pointer; font-size: 18px; font-weight: 300; line-height: 1; z-index: 1; transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease); }
+.sk-panel-body { padding: 24px 24px 28px; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.sk-panel-body > .sk-head :is(.sk-kicker, .sk-title) { padding-right: 26px; }
+.sk-panel > .sk-x { position: absolute; top: 10px; right: 10px; background: var(--panel-base); }
+.sk-panel > .sk-x:hover { background: color-mix(in srgb, var(--ink) 8%, var(--panel-base)); }
+.sk-x { flex: none; width: 32px; height: 32px; border-radius: 6px; border: 0; background: none; color: var(--ink2); cursor: pointer; font-size: 18px; font-weight: 300; line-height: 1; z-index: 1; transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease); }
 .sk-x:hover { color: var(--ink) !important; background: color-mix(in srgb, var(--ink) 6.0%, transparent); }
-.sk-x-inline { position: static; float: none; margin: 0; }
-.sk-head { margin-bottom: 2px; }
+.sk-head { margin-bottom: 28px; }
 .sk-kicker { font-size: 12px; color: var(--ink3); margin-bottom: 4px; }
 .sk-due-c { color: var(--signal); }
 .sk-title { font-size: 20px; font-weight: 500; margin: 0; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; letter-spacing: .01em; }
 .sk-headline { display: flex; align-items: baseline; justify-content: space-between; margin-top: 20px; }
 .sk-big b { font-size: 44px; font-weight: 200; letter-spacing: -.02em; color: var(--ink); line-height: 1; } .sk-big span { color: var(--ink3); font: 300 14px var(--num); margin-left: 4px; }
 .sk-pct { font: 300 14px var(--num); color: var(--ink2); }
-.sk-head .sk-scale { margin-top: 12px; }
+.sk-head .sk-scale { height: 4px; margin-top: 14px; border: 0; border-radius: 2px; background: var(--rule); }
+.sk-head .sk-scale i { bottom: 0; height: 100%; border-radius: inherit; }
+.sk-head .sk-scale b { bottom: -3px; height: 10px; }
 .sk-bar { height: 1px; background: var(--rule); position: relative; }
 .sk-bar i { position: absolute; left: 0; top: 0; height: 1px; background: var(--ink); }
 .sk-bar-due i { background: var(--signal); }
-.sk-sec { margin-top: 26px; }
+.sk-sec { margin-top: 28px; }
 .sk-h { font-size: 12px; color: var(--ink3); margin: 0 0 4px; font-weight: 400; }
 .sk-h-due { color: var(--signal); }
 .sk-note { font-size: 12.5px; color: var(--ink2); line-height: 1.7; margin: 10px 0; }
@@ -137,23 +143,24 @@
 .sk-more[open] > summary::before { content: "−"; }
 .sk-more > summary:hover { color: var(--ink); }
 
-/* 模块（科目层）：细线分隔的一行摘要，点开看章节 */
-.sk-card { border-top: 1px solid var(--rule); }
-.sk-card:last-child { border-bottom: 1px solid var(--rule); }
-.sk-card > summary { list-style: none; cursor: pointer; padding: 11px 0 10px; display: grid; grid-template-columns: 1.2em minmax(0,1fr) auto; gap: 6px 4px; align-items: baseline; color: var(--ink2); transition: color var(--t-fast) var(--ease); }
+/* 模块之间用留白分隔，保留模块和章节各自的进度。 */
+.sk-card + .sk-card { margin-top: 6px; }
+.sk-card > summary { list-style: none; cursor: pointer; padding: 10px 0; display: grid; grid-template-columns: 1.2em minmax(0,1fr) auto; gap: 8px 4px; align-items: baseline; color: var(--ink2); transition: color var(--t-fast) var(--ease); }
 .sk-card > summary::-webkit-details-marker { display: none; }
 .sk-card > summary::before { content: "+"; color: var(--ink3); }
 .sk-card[open] > summary::before { content: "−"; }
 .sk-card > summary:hover, .sk-card[open] > summary { color: var(--ink); }
 .sk-card > summary .sk-bar { grid-column: 2 / -1; }
+.sk-panel-body .sk-bar { height: 3px; border-radius: 2px; overflow: hidden; }
+.sk-panel-body .sk-bar i { height: 100%; border-radius: inherit; }
 .sk-card-name { font-size: 13px; }
 .sk-card-rows { display: flex; flex-direction: column; padding: 0 0 8px 1.2em; }
 .sk-chrow { display: grid; grid-template-columns: minmax(0, 1fr) 60px 72px; align-items: center; gap: 10px; width: calc(100% + 16px); padding: 7px 8px; margin: 0 -8px; border: 0; border-radius: 6px; background: none; cursor: pointer; text-align: left; color: var(--ink2); transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
 .sk-chrow:hover { background: color-mix(in srgb, var(--ink) 4.5%, transparent); color: var(--ink); }
 .sk-chrow:active { background: color-mix(in srgb, var(--ink) 2.5%, transparent); }
-.sk-chrow-name { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sk-chrow-bar { height: 1px; background: var(--rule); position: relative; }
-.sk-chrow-bar i { position: absolute; left: 0; top: 0; height: 1px; background: currentColor; }
+.sk-chrow-name { font-size: 12.5px; overflow-wrap: anywhere; }
+.sk-chrow-bar { height: 3px; border-radius: 2px; background: var(--rule); overflow: hidden; }
+.sk-chrow-bar i { display: block; height: 100%; border-radius: inherit; background: currentColor; }
 .sk-row-num { font-size: 13px; color: inherit; text-align: right; white-space: nowrap; font-weight: 300; }
 .sk-row-num small { color: var(--ink3); font-size: 12px; margin-left: 1px; }
 /* 考点行：编号 / 名字 / 分数，下面一根 1px 进度线 */
@@ -165,18 +172,23 @@
 .sk-row-btn.sk-cur .sk-row-i { color: var(--ink); }
 .sk-row-btn .sk-bar { grid-column: 2 / -1; margin-top: 5px; }
 .sk-row-btn .sk-bar i { background: currentColor; }
-.sk-row-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sk-row-name { font-size: 13px; overflow-wrap: anywhere; }
 .sk-row-due { color: var(--signal); font-size: 12px; margin-left: 6px; }
-.sk-q { grid-template-columns: 16px minmax(0, 1fr) auto; }
+.sk-coverage-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; padding: 7px 0; align-items: baseline; }
+.sk-coverage-name { font-size: 13px; overflow-wrap: anywhere; }
+.sk-coverage-status { font-size: 12px; color: var(--ink2); }
+.sk-coverage-meta { grid-column: 1 / -1; font-size: 12px; color: var(--ink3); overflow-wrap: anywhere; }
+.sk-q { grid-template-columns: 14px minmax(0, 1fr); row-gap: 2px; }
+.sk-q-meta { grid-column: 2; font-size: 12px; color: var(--ink3); }
 /* 状态文字：不再是胶囊，只是一行小字；该复习用冰蓝 */
 .sk-st { font-size: 12.5px; color: var(--ink2); white-space: nowrap; font-weight: 400; }
 .sk-st-due { color: var(--signal); } .sk-st-good { color: var(--ink); } .sk-st-low, .sk-st-off { color: var(--ink3); }
 
-/* 三个数：细竖线隔开，不用小卡片 */
-.sk-stats { display: grid; grid-template-columns: repeat(3, 1fr); margin: 20px 0 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
-.sk-stat { display: flex; flex-direction: column; padding: 10px 0 11px; min-width: 0; }
-.sk-stat + .sk-stat { padding-left: 14px; border-left: 1px solid var(--rule); }
+/* 数值以列距分组，和上方的进度条留出空间。 */
+.sk-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; margin: 20px 0 0; }
+.sk-stat { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
 .sk-stat span { font-size: 12px; color: var(--ink3); } .sk-stat b { font-size: 18px; font-weight: 300; } .sk-stat small { font-size: 12px; color: var(--ink3); line-height: 1.45; }
+.sk-stats-question { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
 /* 按键：主键像实体键，次键是细线框；悬停只变亮，按下沉 1px */
 .sk-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 20px 0 4px; }
@@ -217,7 +229,7 @@
 .sk-mz-more:focus-visible { outline: 1.5px solid var(--ink); outline-offset: 3px; border-radius: 4px; }
 .sk-mz-more i { width: 5px; height: 5px; border-right: 1.2px solid currentColor; border-bottom: 1.2px solid currentColor; transform: translateY(-2px) rotate(45deg); transition: transform 200ms var(--ease); }
 .sk-mz-more[aria-expanded="true"] i { transform: translateY(1px) rotate(-135deg); }
-.sk-mz-rows { display: grid; row-gap: 12px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.sk-mz-rows { display: grid; row-gap: 12px; margin-top: 18px; }
 .sk-mz-rows[hidden] { display: none; }
 .sk-mz-row { display: grid; grid-template-columns: 56px 1fr 40px; align-items: center; column-gap: 14px; font-size: 13px; color: var(--ink2); }
 .sk-mz-name { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
@@ -241,7 +253,7 @@
 /* 问号弹层 / 横幅 / 学习情况：和面板同一种实色面 */
 .sk-pop { position: absolute; top: 64px; right: 28px; width: min(360px, calc(100% - 36px)); padding: 18px 20px 14px; border-radius: 12px; background: var(--panel); border: 1px solid var(--rule); box-shadow: 0 30px 60px -24px rgba(0,0,0,.85); z-index: 6; opacity: 0; visibility: hidden; transform: translateY(-4px); pointer-events: none; transition: opacity var(--t-out), transform var(--t-out) var(--ease-in), visibility 0s linear var(--t-out); user-select: text; max-height: calc(100% - 90px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--ink) 18.0%, transparent) transparent; }
 .sk-pop.sk-on { opacity: 1; visibility: visible; transform: none; pointer-events: auto; transition: opacity var(--t-out), transform var(--t-out) var(--ease-out), visibility 0s; }
-.sk-panel-on .sk-pop { right: calc(min(380px, 40%) + 32px); }
+.sk-panel-on .sk-pop { right: calc(var(--panel-width) + 32px); width: min(360px, calc(100% - var(--panel-width) - 48px)); }
 .sk-pop-h { font-size: 14px; font-weight: 500; }
 .sk-pop-p { font-size: 12.5px; line-height: 1.75; color: var(--ink2); margin: 8px 0; }
 .sk-pop-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 4px; }
@@ -276,7 +288,7 @@
 .sk-sheet.sk-on { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity var(--t-in), visibility 0s; }
 .sk-sheet-card { width: min(860px, 100%); max-height: 100%; overflow-y: auto; padding: 20px 26px 24px; border-radius: 12px; background: var(--panel); border: 1px solid var(--rule); box-shadow: 0 40px 100px -30px rgba(0,0,0,.9); transform: translateY(8px); transition: transform var(--t-in) var(--ease-out); user-select: text; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--ink) 18.0%, transparent) transparent; }
 .sk-sheet.sk-on .sk-sheet-card { transform: none; }
-.sk-sheet-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+.sk-sheet-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 14px; }
 .sk-seg { display: inline-flex; gap: 18px; flex-wrap: wrap; border-bottom: 1px solid var(--rule); }
 .sk-seg-b { position: relative; border: 0; background: none; padding: 6px 0 9px; font-size: 13px; color: var(--ink3); cursor: pointer; transition: color var(--t-fast) var(--ease); }
 .sk-seg-b:hover { color: var(--ink); }
@@ -346,10 +358,12 @@
 /* 窄窗口 */
 .sk-narrow .sk-top { left: 18px; right: 14px; flex-direction: column; gap: 6px; }
 .sk-narrow .sk-topleft { max-width: 100%; }
-.sk-narrow .sk-panel-on .sk-tools, .sk-narrow.sk-panel-on .sk-tools { margin-right: 0; }
+.sk-narrow.sk-panel-on .sk-tools { margin-right: 0; }
 .sk-narrow .sk-total { font-size: 42px; }
 .sk-narrow .sk-crumbs { margin-top: 12px; }
-.sk-narrow .sk-panel { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; height: 52%; transform: translateY(calc(100% + 20px)); }
+.sk-narrow .sk-panel { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; height: 56%; transform: translateY(calc(100% + 20px)); }
+.sk-narrow .sk-panel-body { padding: 18px 16px 22px; }
+.sk-narrow.sk-panel-on .sk-pop { right: 14px; width: min(360px, calc(100% - 28px)); }
 .sk-narrow.sk-panel-on .sk-panel { transform: none; }
 .sk-narrow.sk-panel-on .sk-dock { opacity: 0; pointer-events: none; }
 .sk-narrow .sk-feed { display: none; }
@@ -358,6 +372,9 @@
 .sk-narrow .sk-chip + .sk-chip { padding-left: 10px; }
 .sk-narrow .sk-chip-num b { font-size: 18px; }
 .sk-narrow .sk-hbar { grid-template-columns: 110px minmax(0, 1fr) 64px; }
+.sk-narrow .sk-sheet { padding: 12px; }
+.sk-narrow .sk-sheet-card { padding: 12px 16px 18px; }
+.sk-narrow .sk-sheet-top .sk-seg { gap: 0 12px; }
 .sk-mid .sk-panel-on .sk-dock, .sk-mid.sk-panel-on .sk-dock { opacity: 0; pointer-events: none; }
 
 @keyframes sk-draw { to { stroke-dashoffset: 0; } }

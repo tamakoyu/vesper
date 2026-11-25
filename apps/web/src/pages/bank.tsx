@@ -468,8 +468,11 @@ function Cell({
   picked: boolean;
   onClick: (e: React.MouseEvent) => void;
 }) {
+  const number = (q.number ?? "").trim().replace(/^0+(?=\d)/, "");
+  const subpart = /^(.+?)\s*[(（]\s*(\d+)\s*[)）]$/.exec(number);
   const cls = [
     "q",
+    subpart ? "q-subpart" : "",
     q.last ?? "",
     q.due ? "due" : "",
     q.review ? "rev" : "",
@@ -483,7 +486,8 @@ function Cell({
     <>
       {gap && <i className="gap" />}
       <button className={cls} type="button" aria-label={label} title={label} onClick={onClick}>
-        {String(q.number ?? "").replace(/^0+/, "")}
+        <span className="q-number">{subpart?.[1] ?? number}</span>
+        {subpart && <span className="q-subnumber">({subpart[2]})</span>}
       </button>
     </>
   );

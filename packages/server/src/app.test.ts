@@ -12,8 +12,7 @@ import type { ServerMessage } from "./hub.ts";
 const TOKEN = "t0ken";
 let app: App | undefined;
 
-async function make(filesDir?: string) {
-  const database = openDatabase(":memory:");
+async function make(filesDir?: string, database = openDatabase(":memory:")) {
   migrate(database.sqlite);
   app = await createApp({
     database,
@@ -30,6 +29,84 @@ const h = { "x-vesper-token": TOKEN, host: "127.0.0.1:4321" };
 afterEach(async () => {
   await app?.fastify.close();
   app = undefined;
+});
+
+describe("会话管理", () => {
+  it("重命名会话，删除主线和支线的对话时保留学习记录", async () => {
+    const db = openDatabase(":memory:");
+    try {
+      const f = await make(undefined, db);
+      db.sqlite.exec(`INSERT INTO sessions (id,title,parent_id,updated_at) VALUES
+        ('root','旧名称',NULL,1), ('branch','支线','root',1), ('other','其他会话',NULL,2);
+        INSERT INTO messages (id,session_id,seq,role,parts) VALUES
+        ('m1','root',1,'user','[]'), ('m2','branch',1,'user','[]'), ('m3','other',1,'user','[]');
+        INSERT INTO settlements (id,session_id,by,items,covers_up_to,settled_at)
+        VALUES ('result','root','user','[]',1,1);
+        INSERT INTO questions (id,subject,source,type,stem) VALUES ('q','数学','会话','解答','题干');
+        INSERT INTO answer_events (id,question_id,at,result,context,session_id)
+        VALUES ('answer','q',1,'correct','session','root');`);
+      const url = "/api/sessions/root";
+      const patch = (title: string) =>
+        f.inject({ method: "PATCH", url, headers: h, payload: { title } });
+      expect((await patch("  ")).statusCode).toBe(400);
+      expect((await patch(" 新名称 ")).json()).toEqual({ title: "新名称" });
+      expect((await f.inject({ url, headers: h })).json()).toMatchObject({ title: "新名称" });
+
+      expect((await f.inject({ method: "DELETE", url, headers: h })).statusCode).toBe(200);
+      expect((await f.inject({ url, headers: h })).statusCode).toBe(404);
+      expect((await f.inject({ url: "/api/sessions/branch", headers: h })).statusCode).toBe(404);
+      expect((await patch("试图恢复")).statusCode).toBe(404);
+      expect((await f.inject({ url: "/api/sessions", headers: h })).json()).toEqual([
+        { id: "other", title: "其他会话", updatedAt: 2 },
+      ]);
+      expect(db.sqlite.prepare("SELECT id FROM messages").all()).toEqual([{ id: "m3" }]);
+      expect(db.sqlite.prepare("SELECT session_id FROM settlements").get()).toEqual({
+        session_id: "root",
+      });
+      expect(db.sqlite.prepare("SELECT session_id FROM answer_events").get()).toEqual({
+        session_id: "root",
+      });
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("题库编辑", () => {
+  it("无勘误标记的题可修改选项和分值，再恢复原值", async () => {
+    const db = openDatabase(":memory:");
+    try {
+      const f = await make(undefined, db);
+      const options = [
+        { key: "A", text: "原选项" },
+        { key: "B", text: "另一项" },
+      ];
+      db.sqlite
+        .prepare(`INSERT INTO questions (id, subject, source, type, stem, options, score)
+          VALUES ('q1', '数学', '习题', '单选', '题干', ?, 5)`)
+        .run(JSON.stringify(options));
+      const url = "/api/questions/q1";
+      const editUrl = `${url}/typo`;
+      const edit = (payload: object) =>
+        f.inject({ method: "POST", url: editUrl, headers: h, payload });
+      const read = async () => (await f.inject({ url, headers: h })).json();
+      expect((await edit({ options: [{ key: "C", text: "错误编号" }] })).statusCode).toBe(400);
+      expect((await edit({ score: -2 })).statusCode).toBe(400);
+      expect(await read()).toMatchObject({ options, score: 5, typo: null });
+
+      const corrected = [{ key: "A", text: "改正选项" }, options[1]];
+      expect((await edit({ options: corrected, score: 4.5 })).statusCode).toBe(200);
+      expect(await read()).toMatchObject({
+        options: corrected,
+        score: 4.5,
+        typo: { state: { status: "fixed" } },
+      });
+      expect((await f.inject({ method: "DELETE", url: editUrl, headers: h })).statusCode).toBe(200);
+      expect(await read()).toMatchObject({ options, score: 5, typo: null });
+    } finally {
+      db.close();
+    }
+  });
 });
 
 describe("安全", () => {

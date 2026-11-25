@@ -364,10 +364,12 @@ export const mistakeReviews = sqliteTable(
 /* ═══════════════════════ 学习会话 ═══════════════════════ */
 
 export const PHASES = ["diagnose", "plan", "teach", "practice", "review", "settle"] as const;
+export const DELETED_SESSION = "deleted";
 
 /**
  * 学习会话。支线追问也是一个会话（parent_id + 分叉的消息 + 选中的那段文字）。
  * 从 LearnHarness 迁来的旧会话 archived_from = 'learnharness'，只读。
+ * 已删除的会话清空对话内容并保留 ID，供作答和结算记录引用。
  */
 export const sessions = sqliteTable(
   "sessions",
