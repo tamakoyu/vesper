@@ -33,7 +33,7 @@ export async function prepareImage(file: Blob): Promise<Blob> {
   const g = canvas.getContext("2d");
   if (!g) throw new Error("浏览器不支持画布");
   // JPEG 没有透明：先铺白底，免得透明的地方变黑
-  g.fillStyle = "#fff";
+  g.fillStyle = "#fff"; // theme-ok: 压缩照片的白底
   g.fillRect(0, 0, canvas.width, canvas.height);
   g.drawImage(bmp, 0, 0, canvas.width, canvas.height);
   bmp.close();

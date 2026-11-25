@@ -1,0 +1,10 @@
+/* 主题用到的字体，全部打包进应用（离线可用，Windows 上显示一致），按 unicode-range 分片，用到哪些字才读哪些。
+   授权：字体都是 SIL OFL 1.1，见 packages/ui/fonts/LICENSES.md。
+   - 夕星：Newsreader（拉丁衬线）+ 思源宋体（中文衬线）+ Inter（界面拉丁字母和数字）
+   - 夢番地：霞鹜文楷（标题）+ 霞鹜文楷屏幕版（AI 回复正文）
+   - スパークル：Inter */
+@import "@fontsource-variable/inter/index.css";
+@import "@fontsource-variable/newsreader/index.css";
+@import "@fontsource/noto-serif-sc/400.css";
+@import "lxgw-wenkai-webfont/lxgwwenkai-regular.css";
+@import "lxgw-wenkai-screen-webfont/lxgwwenkaigbscreen.css";

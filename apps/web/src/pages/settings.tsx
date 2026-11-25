@@ -236,101 +236,40 @@ function MomoSection() {
 
 /* ───────────── 外观 ───────────── */
 
-const SWATCH: Record<string, { light: [string, string, string]; dark: [string, string, string] }> =
-  {
-    guance: { light: ["#f6f5f1", "#1d1d1b", "#3d5d8a"], dark: ["#0d0e11", "#ecebe6", "#a9bfdf"] },
-    xizhao: { light: ["#f5f4ed", "#141413", "#b0522d"], dark: ["#262624", "#faf9f5", "#de8263"] },
-    zhiben: { light: ["#f7f4ec", "#1f2430", "#2f4a7a"], dark: ["#11161f", "#e6e8ee", "#9fb4dc"] },
-    shimo: { light: ["#eef0f1", "#1b1e20", "#2a7269"], dark: ["#111314", "#e4e7e8", "#72c2b5"] },
-    yehang: { light: ["#f0f0f2", "#1c1c22", "#5f56a0"], dark: ["#08090c", "#e8e8ec", "#aea6dc"] },
-  };
-
+/** 三套主题。每张卡片自己套上 data-theme，用那套主题的底色、标题字体和主色画缩略（docs/plan.md 6.3） */
 function AppearanceSection() {
   const { data: a } = useAppearance();
   if (!a) return null;
-  const save = async (patch: Partial<Appearance>) => {
-    const next = { ...a, ...patch };
+  const save = async (next: Appearance) => {
     queryClient.setQueryData(["appearance"], next);
     queryClient.setQueryData(["appearance"], await saveAppearance(next));
   };
   return (
     <section className="sec-block">
       <div className="sec-h">
-        <h2>外观</h2>
-        <p>每套配色只有一个强调色，用来标「现在该做的」。</p>
+        <h2>主题</h2>
       </div>
       <div className="themes">
-        {THEMES.map((t) => {
-          const sw = SWATCH[t.id];
-          return (
-            <button
-              key={t.id}
-              type="button"
-              className="th"
-              aria-pressed={a.theme === t.id}
-              onClick={() => save({ theme: t.id })}
-            >
-              <div className="sw">
-                {sw &&
-                  (["light", "dark"] as const).map((m) => (
-                    <div key={m} style={{ background: sw[m][0] }}>
-                      <b style={{ background: sw[m][1] }} />
-                      <i style={{ background: sw[m][2] }} />
-                    </div>
-                  ))}
-              </div>
-              <div className="nm">
-                {t.name}
-                <span>{t.note}</span>
-              </div>
-            </button>
-          );
-        })}
+        {THEMES.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            className="th"
+            aria-pressed={a.theme === t.id}
+            aria-label={t.name}
+            onClick={() => save({ theme: t.id })}
+          >
+            <div className="pv" data-theme={t.id}>
+              <b>{t.name}</b>
+              <span className="n">24</span>
+              <i className="bar">
+                <i />
+              </i>
+              <span className="btn pri sm">继续</span>
+            </div>
+          </button>
+        ))}
       </div>
-      <div className="row-f">
-        <span className="lbl">明暗</span>
-        <div className="seg">
-          {(
-            [
-              ["system", "跟随系统"],
-              ["light", "浅色"],
-              ["dark", "深色"],
-            ] as const
-          ).map(([v, label]) => (
-            <button
-              key={v}
-              type="button"
-              aria-pressed={a.mode === v}
-              onClick={() => save({ mode: v })}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-      {a.theme === "yehang" && (
-        <div className="row-f">
-          <span className="lbl">夜航的强调色</span>
-          <div className="seg">
-            {(
-              [
-                ["violet", "雾紫"],
-                ["slate", "青灰"],
-                ["none", "无色"],
-              ] as const
-            ).map(([v, label]) => (
-              <button
-                key={v}
-                type="button"
-                aria-pressed={a.accent === v}
-                onClick={() => save({ accent: v })}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
     </section>
   );
 }

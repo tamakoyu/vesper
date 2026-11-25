@@ -133,30 +133,20 @@ describe("安全", () => {
 });
 
 describe("外观", () => {
-  it("默认值、保存、坏值退回默认", async () => {
+  it("默认值、保存、旧值映射、坏值退回默认", async () => {
     const f = await make();
-    expect((await f.inject({ url: "/api/appearance", headers: h })).json()).toEqual({
-      theme: "guance",
-      mode: "system",
-      accent: "violet",
+    const get = async () => (await f.inject({ url: "/api/appearance", headers: h })).json();
+    const put = (payload: object) =>
+      f.inject({ method: "PUT", url: "/api/appearance", headers: h, payload });
+    expect(await get()).toEqual({ theme: "yuzutsu" });
+    await put({ theme: "sparkle" });
+    expect(await get()).toEqual({ theme: "sparkle" });
+    // 2026-11-25 以前的设置：夕照对应夕星，明暗和强调色丢掉
+    expect((await put({ theme: "xizhao", mode: "dark", accent: "violet" })).json()).toEqual({
+      theme: "yuzutsu",
     });
-    await f.inject({
-      method: "PUT",
-      url: "/api/appearance",
-      headers: h,
-      payload: { theme: "xizhao", mode: "dark" },
-    });
-    expect((await f.inject({ url: "/api/appearance", headers: h })).json()).toMatchObject({
-      theme: "xizhao",
-      mode: "dark",
-    });
-    const bad = await f.inject({
-      method: "PUT",
-      url: "/api/appearance",
-      headers: h,
-      payload: { theme: "rainbow" },
-    });
-    expect(bad.json().theme).toBe("guance");
+    expect((await put({ theme: "guance" })).json()).toEqual({ theme: "yuzutsu" });
+    expect((await put({ theme: "rainbow" })).json()).toEqual({ theme: "yuzutsu" });
   });
 });
 

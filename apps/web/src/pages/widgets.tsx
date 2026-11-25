@@ -631,10 +631,11 @@ function inkToBlob(strokes: Pt[][]): Promise<Blob> {
   c.width = Math.ceil(w * scale);
   c.height = Math.ceil(h * scale);
   const g = c.getContext("2d") as CanvasRenderingContext2D;
+  // theme-ok: 交给模型看的手写图永远白底黑字
   g.fillStyle = "#fff";
   g.fillRect(0, 0, c.width, c.height);
   g.setTransform(scale, 0, 0, scale, -x0 * scale, -y0 * scale);
-  g.strokeStyle = "#111";
+  g.strokeStyle = "#111"; // theme-ok: 判分图固定黑笔
   drawStrokes(g, strokes);
   return new Promise((ok, no) =>
     c.toBlob((b) => (b ? ok(b) : no(new Error("手写转换失败"))), "image/png"),

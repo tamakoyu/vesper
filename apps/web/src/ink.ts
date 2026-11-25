@@ -39,10 +39,11 @@ export function strokesToBlob(strokes: readonly Stroke[]): Promise<Blob | null> 
   c.width = Math.ceil(w * scale);
   c.height = Math.ceil(h * scale);
   const g = c.getContext("2d") as CanvasRenderingContext2D;
+  // theme-ok: 交给模型判分的图永远白底黑字（红笔保留红色），不随主题
   g.fillStyle = "#fff";
   g.fillRect(0, 0, c.width, c.height);
   g.setTransform(scale, 0, 0, scale, -x0 * scale, -y0 * scale);
-  drawStrokes(g, strokes, "#111", "#b91c1c");
+  drawStrokes(g, strokes, "#111", "#b91c1c"); // theme-ok: 判分图固定黑笔红笔
   return new Promise((ok, no) =>
     c.toBlob((b) => (b ? ok(b) : no(new Error("手写转换失败"))), "image/png"),
   );

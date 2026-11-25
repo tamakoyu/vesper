@@ -22,8 +22,11 @@
   min-height: 34px;
 }
 .ph h1 {
-  font-size: 22px;
-  font-weight: 500;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: var(--display-w);
+  letter-spacing: var(--display-track);
+  line-height: 1.3;
   margin: 0;
 }
 .ph .sp {
@@ -83,7 +86,7 @@ a.btn.off {
   border-bottom: 1px solid var(--rule);
 }
 .hero .days {
-  font: 200 64px / 0.9 var(--num);
+  font: var(--num-display-w) 64px / 0.9 var(--num-display);
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
 }
@@ -241,7 +244,7 @@ a.btn.off {
   margin-top: 4px;
 }
 .score b {
-  font: 200 34px / 1 var(--num);
+  font: var(--num-display-w) 34px / 1 var(--num-display);
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
@@ -420,11 +423,11 @@ details.over summary::-webkit-details-marker {
   font: 300 17px var(--num);
 }
 
-/* ───────────── 拾星：星空永远是夜里（外面包着深色那一套令牌） ───────────── */
+/* ───────────── 拾星：星空永远是夜里（外层 data-sky 换成这套主题自己的夜色） ───────────── */
 .sky-wrap {
   position: relative;
   min-height: 0;
-  background: #010103;
+  background: var(--bg);
   color: var(--ink);
 }
 .sky-wrap > .sk {
@@ -468,7 +471,7 @@ details.over summary::-webkit-details-marker {
   height: 26px;
   padding: 0 4px 0 10px;
   border: 1px solid var(--rule2);
-  border-radius: 7px;
+  border-radius: var(--r-md);
   font-size: 12px;
   background: var(--sel);
   max-width: 280px;
@@ -483,7 +486,7 @@ details.over summary::-webkit-details-marker {
   color: var(--ink3);
   width: 18px;
   height: 18px;
-  border-radius: 4px;
+  border-radius: var(--r-sm);
   cursor: pointer;
   display: grid;
   place-items: center;
@@ -513,7 +516,7 @@ details.over summary::-webkit-details-marker {
   list-style: none;
   background: var(--surface);
   border: 1px solid var(--rule2);
-  border-radius: 9px;
+  border-radius: var(--r-md);
   box-shadow: var(--pop-shadow);
   animation: sugg-in var(--t-enter) var(--e-enter);
 }
@@ -525,7 +528,7 @@ details.over summary::-webkit-details-marker {
 }
 .sugg-list > div {
   padding: 6px 10px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   font-size: 13px;
   cursor: pointer;
   display: flex;
@@ -592,7 +595,7 @@ details.over summary::-webkit-details-marker {
   position: relative;
   width: 26px;
   height: 26px;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
   background: none;
   padding: 0;
@@ -657,7 +660,7 @@ details.over summary::-webkit-details-marker {
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background: var(--signal);
+  background: var(--signal-fill);
 }
 .q.rev {
   border-style: dashed;
@@ -688,7 +691,7 @@ details.over summary::-webkit-details-marker {
 .bank-legend .q {
   width: 16px;
   height: 16px;
-  border-radius: 4px;
+  border-radius: var(--r-sm);
   pointer-events: none;
 }
 .selbar {
@@ -701,7 +704,7 @@ details.over summary::-webkit-details-marker {
   padding: 8px 8px 8px 16px;
   background: var(--surface);
   border: 1px solid var(--rule2);
-  border-radius: 11px;
+  border-radius: var(--r-lg);
   box-shadow: var(--pop-shadow);
   font-size: 13px;
   animation: sel-in var(--t-enter) var(--e-enter);
@@ -853,7 +856,7 @@ details.over summary::-webkit-details-marker {
   margin: 4px 0 14px;
   height: 118px;
   border: 1px dashed var(--rule2);
-  border-radius: 10px;
+  border-radius: var(--r-lg);
   background: none;
   display: grid;
   place-items: center;
@@ -895,7 +898,7 @@ details.over summary::-webkit-details-marker {
   height: 16px;
   margin: 0;
   border: 1px solid var(--rule3);
-  border-radius: 4px;
+  border-radius: var(--r-sm);
   cursor: pointer;
   display: grid;
   place-items: center;
@@ -980,7 +983,7 @@ details.over summary::-webkit-details-marker {
   height: 30px;
   border: 0;
   background: none;
-  border-radius: 7px;
+  border-radius: var(--r-md);
   cursor: pointer;
   color: var(--ink2);
   display: grid;
@@ -1030,9 +1033,9 @@ details.over summary::-webkit-details-marker {
 }
 .fig {
   border: 1px solid var(--rule);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   padding: 4px;
-  background: #fff;
+  background: #fff; /* theme-ok: 题目插图是白底扫描件，放在白纸上才不显脏 */
   cursor: zoom-in;
 }
 .fig img {
@@ -1148,8 +1151,10 @@ details.material summary {
   align-items: center;
   gap: 8px;
   padding: 6px 6px 6px 10px;
-  border: 1px solid var(--rule);
-  border-radius: 8px;
+  border: 1px solid var(--card-edge);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
 }
 .cand .c > span:first-child {
   font-size: 12px;
@@ -1171,9 +1176,11 @@ details.material summary {
 .typo {
   margin-top: 22px;
   padding: 12px 14px;
-  border: 1px solid var(--rule2);
-  border-radius: 10px;
+  border: 1px solid var(--card-edge);
+  border-radius: var(--r-lg);
   font-size: 13px;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
 }
 .typo.done {
   border-style: dashed;
@@ -1204,9 +1211,9 @@ details.material summary {
   resize: vertical;
   font: 13px / 1.6 var(--mono);
   padding: 8px 10px;
-  border: 1px solid var(--rule2);
-  border-radius: 8px;
-  background: transparent;
+  border: 1px solid var(--field-edge);
+  border-radius: var(--r-md);
+  background: var(--field-bg);
 }
 .typo textarea:focus-visible {
   outline: none;
@@ -1229,7 +1236,7 @@ details.material summary {
   margin-top: 8px;
   padding: 8px 10px;
   background: var(--hover);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   font-size: 14px;
   line-height: 1.8;
   max-height: 260px;
@@ -1302,10 +1309,12 @@ details.material summary {
 .step {
   display: inline-flex;
   align-items: center;
-  border: 1px solid var(--rule2);
-  border-radius: 8px;
+  border: 1px solid var(--card-edge);
+  border-radius: var(--r-md);
   height: 32px;
   width: max-content;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
 }
 .step button {
   width: 30px;
@@ -1314,7 +1323,7 @@ details.material summary {
   background: none;
   cursor: pointer;
   color: var(--ink2);
-  border-radius: 7px;
+  border-radius: var(--r-md);
 }
 .step button:hover {
   color: var(--ink);
@@ -1351,7 +1360,7 @@ details.material summary {
   padding-top: 10px;
 }
 .plan-box .big {
-  font: 200 40px / 1 var(--num);
+  font: var(--num-display-w) 40px / 1 var(--num-display);
   letter-spacing: -0.02em;
   margin-top: 8px;
 }
@@ -1491,7 +1500,7 @@ details.material summary {
   width: 34px;
   height: 30px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--r-md);
   background: none;
   cursor: pointer;
   font: 13px var(--num);
@@ -1576,9 +1585,9 @@ details.material summary {
   width: 100%;
   min-height: 140px;
   resize: vertical;
-  border: 1px solid var(--rule2);
-  border-radius: 8px;
-  background: transparent;
+  border: 1px solid var(--field-edge);
+  border-radius: var(--r-md);
+  background: var(--field-bg);
   padding: 10px 12px;
   font-size: 14px;
   line-height: 1.7;
@@ -1597,7 +1606,7 @@ details.material summary {
 }
 .photos .shot > button:first-child {
   border: 1px solid var(--rule);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   padding: 0;
   background: none;
   cursor: zoom-in;
@@ -1614,7 +1623,7 @@ details.material summary {
   top: 4px;
   width: 22px;
   height: 22px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   border: 0;
   background: var(--surface);
   color: var(--ink2);
@@ -1625,7 +1634,7 @@ details.material summary {
   min-width: 200px;
   flex: 1;
   border: 1px dashed var(--rule2);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   display: grid;
   place-items: center;
   font-size: 13px;
@@ -1669,7 +1678,7 @@ details.material summary {
   min-width: 28px;
   padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--r-md);
   background: none;
   cursor: pointer;
   font-size: 12px;
@@ -1707,7 +1716,7 @@ details.material summary {
   cursor: crosshair;
   color: var(--ink);
   min-height: 200px;
-  background: radial-gradient(circle, var(--rule2) 1px, transparent 1.2px) 0 0 / 24px 24px;
+  background: var(--paper-pat), var(--surface);
 }
 .board .canvas canvas {
   position: absolute;
@@ -1732,7 +1741,7 @@ details.material summary {
   padding: 0 24px;
 }
 .grading .big {
-  font: 200 44px var(--num);
+  font: var(--num-display-w) 44px var(--num-display);
   font-variant-numeric: tabular-nums;
 }
 .meter {
@@ -1761,7 +1770,7 @@ details.material summary {
   border-bottom: 1px solid var(--rule);
 }
 .result-h .big {
-  font: 200 56px / 0.9 var(--num);
+  font: var(--num-display-w) 56px / 0.9 var(--num-display);
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
 }
@@ -1838,7 +1847,7 @@ details.material summary {
   cursor: pointer;
   padding: 2px 4px;
   margin: -2px -4px;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   font-size: 13px;
   white-space: nowrap;
 }
@@ -1867,7 +1876,7 @@ details.material summary {
 .fix button {
   border: 1px solid var(--rule2);
   background: none;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   height: 24px;
   padding: 0 8px;
   cursor: pointer;
@@ -1903,9 +1912,11 @@ details.material summary {
   margin-left: 4px;
 }
 .redo {
-  border: 1px solid var(--rule2);
-  border-radius: 12px;
+  border: 1px solid var(--card-edge);
+  border-radius: var(--r-lg);
   margin-top: 18px;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
 }
 .redo-h {
   display: flex;
@@ -1941,10 +1952,12 @@ details.material summary {
 }
 .ink-box {
   height: 280px;
-  border: 1px solid var(--rule2);
-  border-radius: 8px;
+  border: 1px solid var(--card-edge);
+  border-radius: var(--r-md);
   overflow: hidden;
   display: grid;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
 }
 .input.wide {
   width: 100%;
@@ -1995,7 +2008,7 @@ details.material summary {
   gap: 1px;
   padding: 8px 10px;
   border: 1px solid var(--rule2);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: none;
   cursor: pointer;
   text-align: left;
@@ -2040,7 +2053,7 @@ details.material summary {
   align-self: center;
 }
 .mrow .d.due {
-  background: var(--signal);
+  background: var(--signal-fill);
 }
 .mrow .s {
   border: 0;
@@ -2203,7 +2216,7 @@ details.material summary {
   width: 100%;
   height: 28px;
   border: 1px solid var(--rule);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: none;
   cursor: pointer;
   font: 12px var(--num);

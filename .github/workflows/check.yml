@@ -22,6 +22,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      - name: 主题：前端不写死颜色、字体、圆角；文字对比度 ≥ 4.5
+        run: pnpm --filter @vesper/tools theme:lint && pnpm --filter @vesper/tools theme:contrast
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm --filter @vesper/web build

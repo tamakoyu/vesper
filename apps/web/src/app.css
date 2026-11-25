@@ -35,6 +35,7 @@ a {
   grid-template-rows: minmax(0, 1fr);
 }
 .nav {
+  background: var(--nav-bg);
   border-right: 1px solid var(--rule);
   padding: 16px 10px 10px;
   display: flex;
@@ -52,8 +53,7 @@ a {
   flex: none;
 }
 .brand b {
-  font-size: 16px;
-  font-weight: 500;
+  font: var(--display-w) 17px / 1 var(--font-display);
   letter-spacing: 0.04em;
 }
 .brand span {
@@ -61,11 +61,35 @@ a {
   color: var(--ink3);
   margin-left: auto;
 }
-.brand i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--ink);
+.brand .mk {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--ink);
+}
+.mk-yz,
+.mk-yb,
+.mk-sp {
+  display: none;
+}
+:root:not([data-theme]) .mk-yz,
+[data-theme="yuzutsu"] .mk-yz,
+[data-theme="yumebanchi"] .mk-yb,
+[data-theme="sparkle"] .mk-sp {
+  display: block;
+}
+.mk-yb {
+  width: 18px;
+  height: 16px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font:
+    400 10.5px / 14px "LXGW WenKai",
+    "Kaiti SC",
+    serif;
+  text-align: center;
 }
 .nmenu {
   display: grid;
@@ -80,7 +104,7 @@ a {
   height: 30px;
   padding: 0 10px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-md);
   background: none;
   color: var(--ink2);
   font-size: 13.5px;
@@ -98,8 +122,8 @@ a {
   background: var(--press);
 }
 .ni[aria-current="page"] {
-  color: var(--ink);
-  background: var(--sel);
+  color: var(--nav-on-ink);
+  background: var(--nav-on-bg);
   font-weight: 500;
 }
 .nsess {
@@ -135,7 +159,7 @@ a {
   margin: 0 0 10px;
   flex: none;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-md);
   background: none;
   color: var(--ink2);
   font-size: 13.5px;
@@ -218,7 +242,7 @@ a {
   display: block;
   width: 100%;
   padding: 6px 10px;
-  border-radius: 7px;
+  border-radius: var(--r-md);
   cursor: pointer;
   transition: background var(--t-fast) var(--ease);
 }
@@ -246,7 +270,7 @@ a {
   min-width: 132px;
   padding: 4px;
   border: 1px solid var(--rule);
-  border-radius: 9px;
+  border-radius: var(--r-md);
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--pop-shadow);
@@ -256,7 +280,7 @@ a {
   width: 100%;
   padding: 6px 10px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   background: none;
   text-align: left;
   font-size: 13px;
@@ -270,13 +294,13 @@ a {
   width: min(400px, calc(100vw - 32px));
   padding: 22px;
   border: 1px solid var(--rule);
-  border-radius: 12px;
+  border-radius: var(--r-lg);
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--pop-shadow);
 }
 .session-action::backdrop {
-  background: rgb(0 0 0 / 36%);
+  background: color-mix(in srgb, var(--ink) 36%, transparent);
 }
 .session-action h2 {
   margin: 0 0 14px;
@@ -411,8 +435,10 @@ a {
   flex: 1;
 }
 .chead h1 {
-  font-size: 17px;
-  font-weight: 500;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: var(--display-w);
+  letter-spacing: var(--display-track);
   margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -467,10 +493,10 @@ a {
 }
 .phases li.cur::after {
   right: 50%;
-  background: var(--signal);
+  background: var(--signal-fill);
 }
 .phases li.cur::before {
-  background: var(--signal);
+  background: var(--signal-fill);
   height: 7px;
   top: -3px;
 }
@@ -530,6 +556,7 @@ a {
   margin: 0 0 22px;
 }
 .m.ai {
+  font-family: var(--font-prose);
   font-size: 14.5px;
   line-height: 1.8;
 }
@@ -544,9 +571,10 @@ a {
 }
 .m.me .bub {
   max-width: 80%;
-  background: var(--sel);
-  padding: 8px 14px;
-  border-radius: 12px 12px 4px 12px;
+  background: var(--umsg-bg);
+  box-shadow: var(--umsg-shadow);
+  padding: var(--umsg-pad);
+  border-radius: var(--r-lg) var(--r-lg) var(--r-sm) var(--r-lg);
   font-size: 14px;
   white-space: pre-wrap;
 }
@@ -606,7 +634,7 @@ a {
   font: 0.9em var(--mono);
   padding: 0 4px;
   border: 1px solid var(--rule);
-  border-radius: 4px;
+  border-radius: var(--r-sm);
 }
 .rich pre {
   margin: 0 0 10px;
@@ -711,7 +739,7 @@ details.tool summary {
   align-items: center;
   gap: 8px;
   width: fit-content;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   padding: 2px 6px 2px 0;
   transition: color var(--t-fast) var(--ease);
 }
@@ -745,10 +773,12 @@ details.tool pre {
 
 /* 控件：会话里唯一带框的东西，1px 细线，不用阴影 */
 .ctl {
-  border: 1px solid var(--rule2);
-  border-radius: 10px;
+  border: 1px solid var(--card-edge);
+  border-radius: var(--r-lg);
   margin: 0 0 22px;
   overflow: hidden;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
 }
 .ctl-h {
   display: flex;
@@ -804,9 +834,9 @@ fieldset.chips {
   width: 100%;
   min-height: 40px;
   padding: 6px 12px 6px 10px;
-  border: 1px solid var(--rule);
-  border-radius: 8px;
-  background: transparent;
+  border: 1px solid var(--field-edge);
+  border-radius: var(--r-md);
+  background: var(--field-bg);
   cursor: pointer;
   transition:
     border-color var(--t-fast) var(--ease),
@@ -815,7 +845,7 @@ fieldset.chips {
 }
 .opt:hover {
   border-color: var(--rule3);
-  background: var(--hover);
+  box-shadow: inset 0 0 0 100px var(--hover);
 }
 .opt:active {
   transform: translateY(1px);
@@ -898,7 +928,7 @@ fieldset.chips {
   min-height: 32px;
   padding: 4px 12px;
   border: 1px solid var(--rule2);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: none;
   cursor: pointer;
   font-size: 13px;
@@ -935,9 +965,9 @@ fieldset.chips {
   width: 100%;
   min-height: 96px;
   resize: vertical;
-  border: 1px solid var(--rule2);
-  border-radius: 8px;
-  background: transparent;
+  border: 1px solid var(--field-edge);
+  border-radius: var(--r-md);
+  background: var(--field-bg);
   padding: 10px 12px;
   font-size: 14px;
   line-height: 1.7;
@@ -1087,7 +1117,7 @@ fieldset.chips {
   padding: 4px 6px 4px 14px;
   background: var(--surface);
   border: 1px solid var(--rule2);
-  border-radius: 10px;
+  border-radius: var(--r-lg);
   box-shadow: var(--pop-shadow);
   font-size: 13px;
   animation: toast-in var(--t-enter) var(--e-enter) both;
@@ -1102,7 +1132,7 @@ fieldset.chips {
   flex: none;
   border: 0;
   background: none;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   color: var(--ink3);
   font-size: 16px;
   cursor: pointer;
@@ -1139,9 +1169,10 @@ fieldset.chips {
 .composer .box {
   max-width: 720px;
   margin: 0 auto;
-  border: 1px solid var(--rule2);
-  border-radius: 12px;
-  background: var(--surface);
+  border: 1px solid var(--field-edge);
+  border-radius: var(--r-pill);
+  background: var(--field-bg);
+  box-shadow: var(--card-shadow);
   padding: 6px 6px 6px 14px;
   display: flex;
   align-items: flex-end;
@@ -1322,7 +1353,7 @@ fieldset.chips {
   margin: 0 -8px;
   padding: 10px 8px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-md);
   background: none;
   text-align: left;
   cursor: pointer;
@@ -1422,8 +1453,8 @@ fieldset.chips {
   z-index: 20;
   display: flex;
   background: var(--surface);
-  border: 1px solid var(--rule2);
-  border-radius: 9px;
+  border: 1px solid var(--card-edge);
+  border-radius: var(--r-md);
   padding: 3px;
   box-shadow: var(--pop-shadow);
   animation: pop var(--t-enter) var(--e-enter) both;
@@ -1473,7 +1504,7 @@ fieldset.chips {
   gap: 8px;
   padding: 6px 10px;
   border: 1px solid var(--rule2);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: var(--bg);
   font-size: 12.5px;
   cursor: pointer;
@@ -1498,11 +1529,11 @@ fieldset.chips {
   background: var(--ink2);
 }
 .node.cur {
-  border-color: var(--signal);
+  border-color: var(--signal-fill);
 }
 .node.cur .mk {
-  border-color: var(--signal);
-  background: linear-gradient(90deg, var(--signal) 50%, transparent 50%);
+  border-color: var(--signal-fill);
+  background: linear-gradient(90deg, var(--signal-fill) 50%, transparent 50%);
 }
 .node.weak .mk {
   border-style: dashed;
@@ -1585,8 +1616,10 @@ fieldset.chips {
   margin-right: auto;
 }
 .ptitle {
-  font-size: 22px;
-  font-weight: 500;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: var(--display-w);
+  letter-spacing: var(--display-track);
   margin: 0 auto 8px;
 }
 .sec-block {
@@ -1612,59 +1645,78 @@ fieldset.chips {
 }
 .themes {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 14px;
   margin-top: 16px;
 }
+/* 主题卡片：缩略图本身套着那套主题，底色、标题字、数字字体、主按钮都是那套的 */
 .th {
-  text-align: left;
-  border: 1px solid var(--rule2);
-  border-radius: 10px;
+  display: block;
+  width: 100%;
+  border: 0;
   padding: 0;
   background: none;
   cursor: pointer;
-  overflow: hidden;
-  transition: border-color var(--t-fast) var(--ease);
+  text-align: left;
+  border-radius: var(--r-lg);
+  transition: transform 140ms var(--ease);
 }
-.th:hover {
-  border-color: var(--rule3);
+.th:active {
+  transform: translateY(1px);
+  transition-duration: 40ms;
 }
-.th[aria-pressed="true"] {
-  border-color: var(--ink);
-}
-.th .sw {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  height: 50px;
-}
-.th .sw div {
+.th .pv {
   position: relative;
-}
-.th .sw b {
-  position: absolute;
-  left: 10px;
-  top: 10px;
-  width: 30px;
-  height: 3px;
-  border-radius: 2px;
-}
-.th .sw i {
-  position: absolute;
-  left: 10px;
-  bottom: 10px;
-  width: 20px;
-  height: 3px;
-  border-radius: 2px;
-}
-.th .nm {
-  padding: 7px 10px;
-  font-size: 13px;
+  height: 132px;
+  padding: 16px;
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--rule);
   display: flex;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+  transition: box-shadow var(--t-fast) var(--ease);
 }
-.th .nm span {
-  color: var(--ink3);
-  font-size: 12px;
+.th:hover .pv {
+  box-shadow: inset 0 0 0 1px var(--rule3);
+}
+.th[aria-pressed="true"] .pv {
+  box-shadow:
+    inset 0 0 0 1px var(--rule),
+    0 0 0 2px var(--bg),
+    0 0 0 3.5px var(--ink);
+}
+.th .pv b {
+  font: var(--display-w) 19px / 1.2 var(--font-display);
+  letter-spacing: var(--display-track);
+}
+.th .pv .n {
+  position: absolute;
+  right: 16px;
+  top: 12px;
+  font: var(--num-display-w) 30px / 1 var(--num-display);
+  font-variant-numeric: tabular-nums;
+}
+.th .pv .bar {
+  display: block;
+  width: 64%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--sunken);
+  overflow: hidden;
+}
+.th .pv .bar i {
+  display: block;
+  width: 62%;
+  height: 100%;
+  background: var(--signal-fill);
+}
+.th .pv .btn {
+  margin-top: auto;
+  align-self: flex-start;
+  pointer-events: none;
 }
 .row-f {
   display: flex;
@@ -1756,9 +1808,11 @@ fieldset.chips {
   gap: 8px;
   justify-items: start;
   padding: 10px 12px;
-  border: 1px solid var(--rule2);
-  border-radius: 8px;
+  border: 1px solid var(--card-edge);
+  border-radius: var(--r-md);
   font-size: 13px;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
 }
 .login-box p {
   margin: 0;
@@ -1782,11 +1836,13 @@ fieldset.chips {
 }
 .compat {
   margin-top: 12px;
-  border: 1px solid var(--rule2);
-  border-radius: 10px;
+  border: 1px solid var(--card-edge);
+  border-radius: var(--r-lg);
   padding: 14px 16px;
   display: grid;
   gap: 10px;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
 }
 .compat label {
   display: grid;
@@ -1908,7 +1964,7 @@ fieldset.chips {
   height: 72px;
   padding: 0;
   border: 1px solid var(--rule2);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   overflow: hidden;
   background: var(--surface);
   flex: none;
@@ -1976,7 +2032,7 @@ fieldset.chips {
   padding: 10px;
   background: var(--surface);
   border: 1px solid var(--rule2);
-  border-radius: 12px;
+  border-radius: var(--r-lg);
   box-shadow: var(--pop-shadow);
   animation: lb-in var(--t-enter) var(--e-enter) both;
 }
@@ -1985,7 +2041,7 @@ fieldset.chips {
   max-width: min(90vw, 1400px);
   max-height: calc(88vh - 60px);
   object-fit: contain;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
 }
 .lb-bar {
   display: flex;
@@ -2035,11 +2091,11 @@ fieldset.chips {
   position: relative;
   height: 220px;
   border: 1px solid var(--rule2);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   touch-action: none;
   cursor: crosshair;
   color: var(--ink);
-  background: repeating-linear-gradient(0deg, transparent 0 31px, var(--rule) 31px 32px);
+  background: var(--paper-pat), var(--surface);
 }
 .ink.off {
   cursor: default;
@@ -2066,7 +2122,7 @@ fieldset.chips {
   min-height: 120px;
   padding: 12px;
   border: 1px dashed var(--rule2);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   font-size: 12px;
 }
 .photo .pick-shot {
@@ -2084,7 +2140,7 @@ fieldset.chips {
   gap: 2px;
 }
 .sum b {
-  font: 300 26px / 1.1 var(--num);
+  font: var(--num-display-w) 26px / 1.1 var(--num-display);
   font-variant-numeric: tabular-nums;
 }
 .sum span {
@@ -2141,7 +2197,7 @@ fieldset.chips {
   background: none;
   padding: 3px 6px;
   margin: -3px -6px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   font: inherit;
   cursor: pointer;
   white-space: nowrap;
@@ -2179,6 +2235,11 @@ tr.rjrow .rj {
   border-style: dashed;
   background: transparent;
 }
+.btn.pri:not(.mbtn)[aria-disabled="true"] {
+  border: 1px dashed var(--rule2);
+  background: transparent;
+  box-shadow: none;
+}
 .settle-sum {
   display: block;
   font-size: 14px;
@@ -2206,7 +2267,7 @@ tr.rjrow .rj {
 }
 .roller {
   display: inline-flex;
-  font: 300 30px / 1 var(--num);
+  font: var(--num-display-w) 30px / 1 var(--num-display);
   color: var(--ink);
   font-variant-numeric: tabular-nums;
   font-feature-settings:
@@ -2271,7 +2332,7 @@ tr.rjrow .rj {
 .eval {
   height: 26px;
   border: 1px solid var(--rule2);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--ink2);
   font-size: 12px;
@@ -2338,7 +2399,7 @@ tr.rjrow .rj {
   height: 28px;
   flex: none;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-md);
   background: none;
   color: var(--ink3);
   cursor: pointer;
@@ -2421,7 +2482,7 @@ tr.rjrow .rj {
   font: 12px var(--mono);
   color: var(--ink2);
   border: 1px solid var(--rule);
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   padding: 1px 6px;
   overflow-wrap: anywhere;
 }
@@ -2505,7 +2566,7 @@ tr.rjrow .rj {
 }
 .rich .callout-warning,
 .rich .callout-important {
-  border-left-color: var(--signal);
+  border-left-color: var(--signal-fill);
 }
 .callout-t {
   font-size: 12px;
@@ -2518,7 +2579,7 @@ tr.rjrow .rj {
 }
 .rich mark {
   color: inherit;
-  background: color-mix(in srgb, var(--signal) 22%, transparent);
+  background: color-mix(in srgb, var(--signal-fill) 22%, transparent);
   border-radius: 3px;
   padding: 0 2px;
 }
@@ -2542,7 +2603,7 @@ tr.rjrow .rj {
   height: 30px;
   padding: 0 10px 0 8px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-md);
   background: none;
   color: var(--ink2);
   font-size: 13px;
@@ -2633,7 +2694,7 @@ tr.rjrow .rj {
   width: 72px;
   height: 72px;
   border: 1px solid var(--rule2);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   overflow: hidden;
   background: var(--surface);
   flex: none;
@@ -2674,7 +2735,7 @@ tr.rjrow .rj {
   height: 32px;
   padding: 0 6px 0 10px;
   border: 1px solid var(--rule2);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: var(--surface);
   font-size: 12.5px;
   color: var(--ink2);
@@ -2719,7 +2780,7 @@ tr.rjrow .rj {
   place-items: center;
   border: 0;
   background: none;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   color: var(--ink3);
   cursor: pointer;
   transition:
@@ -2787,7 +2848,7 @@ tr.rjrow .rj {
   gap: 6px;
   height: 32px;
   padding: 0 14px;
-  border-radius: 16px;
+  border-radius: var(--r-lg);
   border: 1px solid var(--rule2);
   background: var(--surface);
   color: var(--ink2);
@@ -2820,9 +2881,9 @@ tr.rjrow .rj {
   min-height: 40px;
   margin-top: 6px;
   padding: 4px 5px 4px 10px;
-  border: 1px solid var(--rule);
-  border-radius: 8px;
-  background: transparent;
+  border: 1px solid var(--field-edge);
+  border-radius: var(--r-md);
+  background: var(--field-bg);
   cursor: text;
   transition: border-color var(--t-fast) var(--ease);
 }
@@ -2937,7 +2998,7 @@ tr.rjrow .rj {
   font-weight: 600;
   padding: 6px 12px;
   border: 1px solid var(--ink3);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: var(--surface);
   white-space: nowrap;
 }
@@ -2956,7 +3017,7 @@ tr.rjrow .rj {
   font-size: 13px;
   padding: 4px 10px;
   border: 1px solid var(--rule2);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   white-space: nowrap;
 }

@@ -100,7 +100,7 @@ export function Shell() {
       )}
       <nav className="nav" aria-label="主导航" hidden={navOff}>
         <div className="brand">
-          <i aria-hidden="true" />
+          <BrandMark />
           <b>夕星</b>
           <span>Vesper</span>
           <button
@@ -216,5 +216,34 @@ export function Shell() {
       <Toasts />
       <Lightbox />
     </div>
+  );
+}
+
+/** 左栏顶上的小标记，三套主题各一个，按 data-theme 显示（docs/plan.md 6.3）：
+ *  夕星是地平线上一颗小星，夢番地是一块「夢」字门牌，スパークル是一颗四角星。 */
+function BrandMark() {
+  return (
+    <span className="mk" aria-hidden="true">
+      <svg className="mk-yz" aria-hidden="true" width="18" height="18" viewBox="0 0 20 20">
+        <line
+          x1="2"
+          y1="14.5"
+          x2="18"
+          y2="14.5"
+          stroke="currentColor"
+          strokeWidth="1.2"
+          strokeLinecap="round"
+          opacity=".5"
+        />
+        <circle cx="12.5" cy="8" r="2.4" fill="var(--star)" />
+      </svg>
+      <span className="mk-yb">夢</span>
+      <svg className="mk-sp" aria-hidden="true" width="18" height="18" viewBox="0 0 20 20">
+        <path
+          d="M10 1.5C10.6 6.6 13.4 9.4 18.5 10C13.4 10.6 10.6 13.4 10 18.5C9.4 13.4 6.6 10.6 1.5 10C6.6 9.4 9.4 6.6 10 1.5Z"
+          fill="var(--star)"
+        />
+      </svg>
+    </span>
   );
 }

@@ -8,7 +8,7 @@ import { toast } from "../motion.tsx";
 
 function paintInk(g: CanvasRenderingContext2D, el: HTMLElement, strokes: Stroke[]) {
   const style = getComputedStyle(el);
-  drawStrokes(g, strokes, style.color, style.getPropertyValue("--bad").trim());
+  drawStrokes(g, strokes, style.color, style.getPropertyValue("--pen-red").trim());
 }
 
 export function InkBoard({
@@ -86,7 +86,7 @@ export function InkBoard({
           aria-pressed={tool === "red"}
           onClick={() => setTool("red")}
         >
-          <i className="fillc" style={{ color: "var(--bad)" }} />
+          <i className="fillc" style={{ color: "var(--pen-red)" }} />
           红笔
         </button>
         <button

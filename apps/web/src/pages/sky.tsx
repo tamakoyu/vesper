@@ -92,7 +92,7 @@ export function SkyPage() {
     };
   }, []);
 
-  // 光环颜色跟着主题的强调色（深色那一套）
+  // 光环颜色跟着主题夜色里的主色（tokens.css 的 --sky-signal）
   useEffect(() => {
     void appearance;
     const el = box.current;
@@ -101,13 +101,5 @@ export function SkyPage() {
     if (c) RING.set(c);
   }, [appearance]);
 
-  return (
-    <div
-      className="sky-wrap"
-      ref={box}
-      data-theme={appearance?.theme ?? "guance"}
-      data-mode="dark"
-      data-accent={appearance?.accent ?? "violet"}
-    />
-  );
+  return <div className="sky-wrap" ref={box} data-sky="" />;
 }
