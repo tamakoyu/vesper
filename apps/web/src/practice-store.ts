@@ -10,6 +10,7 @@ export interface PracticeIntent {
   /** 按考点 / 细点出题（快练选题规则里填好） */
   subject?: string;
   point?: { id: string; name: string };
+  types?: string[];
   count?: number;
   title?: string;
 }

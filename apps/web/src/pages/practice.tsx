@@ -84,7 +84,7 @@ function Setup() {
     }
     if (p.subject) {
       setSubject(p.subject);
-      setTypes(TYPES[p.subject] ?? []);
+      setTypes(p.types?.length ? p.types : (TYPES[p.subject] ?? []));
     }
     if (p.point) setPoint(p.point);
     if (p.count) setCount(p.count);

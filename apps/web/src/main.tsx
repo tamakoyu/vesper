@@ -19,6 +19,7 @@ import { Placeholder } from "./pages/placeholder.tsx";
 import { PracticePage } from "./pages/practice.tsx";
 import { SessionPage } from "./pages/session.tsx";
 import { SettingsPage } from "./pages/settings.tsx";
+import { TodayPage } from "./pages/today.tsx";
 import { cachedAppearance, queryClient } from "./queries.ts";
 import { Shell } from "./shell.tsx";
 
@@ -54,11 +55,7 @@ function SessionRoute() {
 }
 
 const routes = [
-  createRoute({
-    getParentRoute: () => root,
-    path: "/",
-    component: () => <Placeholder page="today" />,
-  }),
+  createRoute({ getParentRoute: () => root, path: "/", component: TodayPage }),
   // 可选参数：新会话（/session）和已有会话（/session/xxx）是同一个组件，建好会话跳转时不会丢掉正在流式输出的回复
   createRoute({ getParentRoute: () => root, path: "/session/{-$id}", component: SessionRoute }),
   createRoute({ getParentRoute: () => root, path: "/settings", component: SettingsPage }),

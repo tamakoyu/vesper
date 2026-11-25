@@ -12,6 +12,7 @@ import type {
   PracticeSetView,
   QuestionDetail,
   QuickRule,
+  TodaySummary,
 } from "@vesper/agent";
 import type { DataTopic } from "@vesper/server";
 import { api, socket, token } from "./api.ts";
@@ -175,6 +176,19 @@ export const abandonPractice = (id: string) =>
   api(`/api/practice/${id}/abandon`, { method: "POST", body: {} });
 export const resumePractice = (id: string) =>
   api(`/api/practice/${id}/resume`, { method: "POST", body: {} });
+
+/* ───────── 今日 ───────── */
+
+export const useToday = () =>
+  useQuery({
+    queryKey: ["today"],
+    queryFn: () => api<TodaySummary>("/api/today"),
+    staleTime: 60_000,
+  });
+export const toggleTask = (body: { path: string; line: number; raw: string; done: boolean }) =>
+  api<{ raw: string }>("/api/today/task", { method: "POST", body });
+export const toggleDaily = (key: string, done: boolean) =>
+  api("/api/today/daily", { method: "POST", body: { key, done } });
 
 /* ───────── 错题本 ───────── */
 

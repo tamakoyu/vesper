@@ -163,7 +163,14 @@ function pointQuestions(
   pattern: string | undefined,
 ) {
   const match = (ids: string[]) =>
-    !point || ids.some((id) => id === point || POINT_BY_ID.get(id)?.leaf === point);
+    !point ||
+    ids.some(
+      (id) =>
+        id === point ||
+        POINT_BY_ID.get(id)?.leaf === point ||
+        // 章：考点 id 的前缀（「数学/高等数学/一元函数微分学」）
+        id.startsWith(`${point}/`),
+    );
   const rows = sqlite
     .prepare(
       `SELECT q.id,
