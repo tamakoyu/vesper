@@ -78,7 +78,7 @@ export interface QuestionEdit {
   options?: { key: string; text: string }[];
   score?: number | null;
 }
-export const TYPO_SETTING = "bank.typos";
+export { TYPO_SETTING } from "@vesper/db";
 
 /** 数据目录 relabel/typos.json：模型复核时提到的题面笔误（一题可能有几个小问，合并成一条） */
 export function readTypos(dataDir: string | undefined): TypoItem[] {

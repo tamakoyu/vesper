@@ -14,4 +14,4 @@ export { type LogMistakeInput, MistakesRepo } from "./repos/mistakes.ts";
 export { ScoreRepo } from "./repos/score.ts";
 export * from "./schema.ts";
 export { applyQuestionLabels, loadScoreInputs, SCORE_SETTING_KEYS } from "./score-inputs.ts";
-export { SettingsRepo } from "./settings.ts";
+export { SettingsRepo, TYPO_SETTING } from "./settings.ts";

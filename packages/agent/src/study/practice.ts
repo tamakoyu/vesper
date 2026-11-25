@@ -471,6 +471,10 @@ export function recentSets(sqlite: DatabaseSync, limit = 20) {
 
 /* ───────── 判分 ───────── */
 
+const EXPLICIT_CHOICE =
+  /(?:^|[。；;\n])\s*(?:正确选项|正确答案|故选)\s*[:：]?\s*([A-Ea-e]{1,5})[。.]?$/;
+const LEADING_ANSWER = /^\s*(?:正确选项|正确答案|答案)\s*[:：]\s*/;
+
 /** 选择题答案 → 规范的字母串（「AC」）；对不上返回空 */
 export function choiceOf(
   answer: string | null | undefined,
@@ -481,15 +485,27 @@ export function choiceOf(
   const m =
     /^(?:(?:答案(?:为|是)?|应选|选)\s*[:：]?\s*)?[(（]?([A-Ea-e]{1,5})[)）]?(?:[.．、:：。，,;；\s]|$)/.exec(
       t.replace(/[\s,，、]+(?=[A-Ea-e](?:[\s,，、]|$))/g, ""),
-    ) ?? /(?:^|[。；;\n])\s*(?:正确选项|正确答案|故选)\s*[:：]?\s*([A-Ea-e]{1,5})[。.]?$/.exec(t);
+    ) ?? EXPLICIT_CHOICE.exec(t);
   if (m?.[1]) {
     const keys = [...new Set(m[1].toUpperCase())].sort();
     if (!options || keys.every((k) => options.some((o) => o.key.toUpperCase() === k))) {
       return keys.join("");
     }
   }
-  const hit = options?.find((o) => o.text.trim() === t);
-  return hit ? hit.key.toUpperCase() : "";
+  const hits = options?.filter((o) => o.text.trim() === t);
+  return hits?.length === 1 ? (hits[0]?.key.toUpperCase() ?? "") : "";
+}
+
+/** 解析有明确答案标签时，可作为旧题的备用答案；解析中的选项讨论不参与匹配。 */
+export function correctChoiceOf(q: {
+  answer?: string | null;
+  analysis?: string | null;
+  options?: ExamQuestion["options"];
+}) {
+  const expected = choiceOf(q.answer, q.options);
+  if (expected || !q.analysis || !q.options?.length) return expected;
+  const leading = LEADING_ANSWER.test(q.analysis) ? q.analysis.replace(LEADING_ANSWER, "") : null;
+  return choiceOf(leading ?? EXPLICIT_CHOICE.exec(q.analysis.trim())?.[1], q.options);
 }
 
 export interface GradeDeps {
@@ -507,7 +523,7 @@ export async function gradeOne(
   const max = q.score || 1;
   const given = ans ?? {};
   if (CHOICE_TYPES.includes(q.type) && q.options?.length) {
-    const expected = choiceOf(q.answer, q.options);
+    const expected = correctChoiceOf(q);
     if (!expected)
       return { result: null, score: 0, max, feedback: "无法识别正确选项，未自动判分。" };
     const actual = choiceOf(given.choice);

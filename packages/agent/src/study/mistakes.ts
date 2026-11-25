@@ -10,7 +10,7 @@ import type { ImageRef } from "../files.ts";
 import { askJson } from "./llm.ts";
 import {
   type Answer,
-  choiceOf,
+  correctChoiceOf,
   type ExamQuestion,
   GENERAL_ERRORS,
   type GradeDeps,
@@ -130,7 +130,7 @@ function redoReference(q: ReturnType<typeof redoQuestion>["q"]) {
   return {
     answer: q.answer,
     analysis: q.analysis,
-    correctChoices: q.options?.length ? choiceOf(q.answer, q.options) : "",
+    correctChoices: q.options?.length ? correctChoiceOf(q) : "",
   };
 }
 
@@ -152,7 +152,7 @@ export async function checkRedo(
   const { m, q } = redoQuestion(sqlite, mistakeId);
   // 上次的错因也交给判分：看这次有没有改过来
   const analysis =
-    m.error_type || m.diagnosis
+    !q.options?.length && (m.error_type || m.diagnosis)
       ? `${q.analysis ?? ""}\n\n（学生上次的错因：${m.error_type ?? ""} ${m.diagnosis ?? ""}）`
       : q.analysis;
   const g = await gradeOne(deps, { ...q, analysis }, answer, signal);

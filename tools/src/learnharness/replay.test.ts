@@ -7,7 +7,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createScoreEngine, type Evaluation } from "@vesper/core";
-import { type Database, loadScoreInputs, migrate, openDatabase } from "@vesper/db";
+import {
+  type Database,
+  loadScoreInputs,
+  migrate,
+  openDatabase,
+  SettingsRepo,
+  TYPO_SETTING,
+} from "@vesper/db";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildFixture, FIXTURE_AT, FIXTURE_ROOT, GOLDEN_FILE } from "./fixture.ts";
 import { importLearnHarness } from "./import.ts";
@@ -72,9 +79,21 @@ describe("计分回放（合成数据，对插件原引擎的标准答案）", (
       expectGolden(engine.evaluate(FIXTURE_AT, { detail: false }), engine.collect().length);
     };
     run();
+    const edited = d.sqlite
+      .prepare(
+        "SELECT id FROM questions WHERE origin = 'mistakes.json' AND options IS NOT NULL LIMIT 1",
+      )
+      .get() as { id: string };
+    d.sqlite
+      .prepare("UPDATE questions SET answer = 'A', analysis = '复核解析' WHERE id = ?")
+      .run(edited.id);
+    await new SettingsRepo(d.db).set(TYPO_SETTING, { [edited.id]: { status: "fixed" } });
     const second = await importLearnHarness(d, { root: FIXTURE_ROOT, filesDir: null });
     expect(second.counts.answer_events?.added).toBe(0);
     expect(second.counts.answer_events?.updated).toBe(first.counts.answer_events?.added);
+    expect(
+      d.sqlite.prepare("SELECT answer, analysis FROM questions WHERE id = ?").get(edited.id),
+    ).toEqual({ answer: "A", analysis: "复核解析" });
     run();
   });
 

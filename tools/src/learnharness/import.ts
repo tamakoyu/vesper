@@ -39,6 +39,7 @@ import {
   scoreSnapshots,
   sessions,
   settlements,
+  TYPO_SETTING,
   vocab,
   widgets,
 } from "@vesper/db";
@@ -642,7 +643,15 @@ export async function importLearnHarness(
           at: d(ms(m.createdAt)),
         });
     }
-    await upsert("questions", questions, looseQ, questions.id, ids("questions"), byId);
+    const corrected = await new SettingsRepo(db).get<Record<string, { status: string }>>(
+      TYPO_SETTING,
+      {},
+    );
+    const knownQuestions = ids("questions");
+    const incomingLoose = looseQ.filter(
+      (q) => !knownQuestions.has(q.id as string) || corrected[q.id as string]?.status !== "fixed",
+    );
+    await upsert("questions", questions, incomingLoose, questions.id, knownQuestions, byId);
     const looseIds = looseQ.map((q) => q.id as string);
     await db
       .delete(questionPoints)

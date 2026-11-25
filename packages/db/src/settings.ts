@@ -2,6 +2,8 @@ import { eq } from "drizzle-orm";
 import type { Db } from "./client.ts";
 import { settings } from "./schema.ts";
 
+export const TYPO_SETTING = "bank.typos";
+
 /** 键值设置的读写。值是任意 JSON。密钥不要放这里，放钥匙串。 */
 export class SettingsRepo {
   constructor(private readonly db: Db) {}
