@@ -1,8 +1,10 @@
-/* 夕星设计令牌与基础样式。来源：docs/ui-sample.html（M0 定稿样板）。
-   用法：<html data-theme="guance" data-mode="light" data-accent="violet">，样式只引用这里的变量。 */
-/*    每套模板只定义：底色 bg、唯一的面 surface、字色三档、唯一强调色 signal。
-   细线、悬停底色、主按钮都从字色推出来，所以换模板时整体一致。
-   强调色 signal 只表示一件事：「现在该做的」（到期、当前阶段、进行中的节点）。 */
+/* 夕星设计令牌与基础样式。规格见 docs/plan.md 6.3，定稿样板 docs/theme-sample.html。
+   用法：<html data-theme="yuzutsu | yumebanchi | sparkle">。三套都是浅色，没有明暗模式；
+   拾星星空包在 [data-sky] 里，用这套主题自己的夜色。
+   样式只引用这里的变量。色值只取现成色板，每个值后面写出处，不自己调色。
+   文件分三段：① 不随主题变的 ② 每套主题的原始值 ③ 从原始值推出来的派生值。 */
+
+/* ═════════════════════ ① 不随主题变的 ═════════════════════ */
 :root {
   --ease: cubic-bezier(0.25, 0.46, 0.45, 0.94);
   --t-fast: 120ms;
@@ -15,145 +17,277 @@
   --t-enter: 220ms;
   --t-exit: 170ms;
   --t-move: 260ms;
-  --num: "SF Pro Display", "Helvetica Neue", "PingFang SC", sans-serif;
-  --sans: "PingFang SC", -apple-system, "Helvetica Neue", "Microsoft YaHei", sans-serif;
+  --num-base: "SF Pro Display", "Helvetica Neue", "PingFang SC", sans-serif;
+  --sans-base:
+    "PingFang SC", -apple-system, "Helvetica Neue", "Microsoft YaHei UI", "Microsoft YaHei",
+    sans-serif;
   --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
-}
-
-/* 拾星的夜色主题嵌在应用主题里，派生颜色也要在该作用域内计算。 */
-:root,
-[data-theme][data-mode] {
-  --rule: color-mix(in srgb, var(--ink) 12%, transparent);
-  --rule2: color-mix(in srgb, var(--ink) 24%, transparent);
-  --rule3: color-mix(in srgb, var(--ink) 45%, transparent);
-  --hover: color-mix(in srgb, var(--ink) 4.5%, transparent);
-  --press: color-mix(in srgb, var(--ink) 2.5%, transparent);
-  --sel: color-mix(in srgb, var(--ink) 7%, transparent);
-  --pri-bg: var(--ink);
-  --pri-ink: var(--bg);
-  --pri-hover: color-mix(in srgb, var(--ink) 86%, var(--bg));
-  --pri-press: color-mix(in srgb, var(--ink) 78%, var(--bg));
-}
-[data-mode="light"] {
-  --ok: #2f7a4f;
-  --warn: #8a5d00;
-  --bad: #b23a44;
-  --pri-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(0, 0, 0, 0.22),
-    0 1px 2px rgba(0, 0, 0, 0.18);
-  --pri-shadow-press: inset 0 1px 2px rgba(0, 0, 0, 0.3);
-  --pop-shadow: 0 16px 40px -16px rgba(30, 25, 20, 0.22), 0 2px 6px -2px rgba(30, 25, 20, 0.08);
+  /* 红笔和交给模型判分的手写图不随主题 */
+  --pen-red: #b91c1c;
   color-scheme: light;
 }
-[data-mode="dark"] {
+
+/* ═════════════════════ ② 每套主题的原始值 ═════════════════════ */
+
+/* 夕星（ゆうづつ）：照搬用户在 DeepSeek Harness 里用的 Claude 皮肤
+   （~/.dsh/skins/claude，aklnaaw/dsh-claude-theme，MIT；skin.css 的浅色 --dsw-* 值，patches.css 的字体和圆角）。
+   只改了对比度不够的两处：最弱文字用它的次要字色；主色当字用它的按下色，珊瑚原色只做填充。 */
+:root,
+[data-theme="yuzutsu"] {
+  --bg: #faf9f5; /* bg-base */
+  --surface: #ffffff; /* button-elevated-fill / input-major */
+  --sunken: #f5f0e8; /* bg-layer-1 = sidebar-fill */
+  --raised: #ffffff; /* menu */
+  --ink: #141413; /* label-primary */
+  --ink2: #3d3d3a; /* label-primary-dimmed */
+  --ink3: #6c6a64; /* label-secondary（tertiary #8e8b82 只有 3.2:1） */
+  --t-rule: #ebe6df; /* border-l1 */
+  --t-rule2: #e6dfd8; /* border-l2 = cl-hairline */
+  --t-rule3: rgb(20 20 19 / 0.14); /* border-l3 */
+  --t-hover: rgb(20 20 19 / 0.05); /* interactive-bg-hover */
+  --t-press: rgb(20 20 19 / 0.09); /* interactive-bg-active */
+  --t-sel: #efe9de; /* sidebar-nav-item-active */
+  --signal: #a9583e; /* cl-coral-active：主色当字用这个（4.8:1） */
+  --t-signal-fill: #d97757; /* cl-coral：按钮、竖条、进度、选中，只做填充 */
+  --signal-ink: #141413; /* label-primary-foreground：珊瑚底配深字 */
+  --star: #d97757;
+  --ok: #2f7a4f; /* 皮肤的 success 当字太浅，沿用 M0 */
+  --warn: #8a5d00;
+  --bad: #c64545; /* state-error-primary */
+  --shadow-rgb: 20 20 19;
+  --sel-k: 20%;
+
+  --sans: "Inter Variable", var(--sans-base);
+  --num: "Inter Variable", var(--num-base);
+  --font-display: "Newsreader Variable", "Noto Serif SC", "Songti SC", Georgia, serif;
+  --display-w: 400;
+  --display-track: -0.02em;
+  --num-display: "Newsreader Variable", Georgia, serif;
+  --num-display-w: 300;
+  --font-prose: "Newsreader Variable", "Noto Serif SC", "Songti SC", Georgia, serif;
+
+  --r-sm: 6px;
+  --r-md: 8px; /* cl-radius-md */
+  --r-lg: 12px; /* cl-radius-lg */
+  --r-pill: 26px; /* composer */
+
+  --nav-bg: var(--sunken);
+  --nav-on-bg: var(--t-sel);
+  --nav-on-ink: var(--ink);
+  --card-edge: var(--t-rule);
+  --card-shadow: 0 1px 3px rgb(20 20 19 / 0.06); /* shadow-lv1 */
+  --pop-shadow: 0 14px 38px rgb(20 20 19 / 0.12); /* shadow-lv3 */
+  --field-bg: var(--surface);
+  --field-edge: var(--t-rule2);
+  --link: var(--signal);
+  --umsg-bg: transparent; /* specific-bubble = 画布色：自己的话不加气泡 */
+  --umsg-pad: 0;
+  --umsg-shadow: none;
+  --tab-bar: var(--t-signal-fill);
+  --pri-bg: var(--t-signal-fill);
+  --pri-ink: var(--signal-ink);
+  --paper-pat: repeating-linear-gradient(180deg, transparent 0 35px, var(--t-rule) 35px 36px);
+
+  --sky-bg: #181715; /* 深色 bg-base（暖黑） */
+  --sky-surface: #1f1e1b; /* 深色 bg-layer-1 */
+  --sky-ink: #faf9f5;
+  --sky-ink2: #a09d96; /* 深色 label-secondary */
+  --sky-ink3: #8c8983; /* 深色 label-tertiary #a09d96d9 叠在底色上 */
+  --sky-signal: #e08a6a; /* 深色 brand-primary */
+}
+
+/* 夢番地：白纸笔记本 × 门牌。面不画边框，靠很柔的投影叠放 */
+[data-theme="yumebanchi"] {
+  --bg: #fafaf8;
+  --surface: #ffffff;
+  --sunken: #f1f1ed;
+  --raised: #ffffff;
+  --ink: #1c1d22;
+  --ink2: #4b4d55;
+  --ink3: #676971;
+  --t-rule: initial;
+  --t-rule2: initial;
+  --t-rule3: initial;
+  --t-hover: initial;
+  --t-press: initial;
+  --t-sel: initial;
+  --signal: #5654a2; /* 桔梗色（和色大辞典） */
+  --t-signal-fill: initial;
+  --signal-ink: #ffffff;
+  --star: var(--signal);
+  --ok: #2a744a;
+  --warn: #855a00;
+  --bad: #b23a44;
+  --shadow-rgb: 28 29 34;
+  --sel-k: 18%;
+
+  --sans: var(--sans-base);
+  --num: var(--num-base);
+  --font-display: "LXGW WenKai", "Kaiti SC", serif;
+  --display-w: 400;
+  --display-track: 0.02em;
+  --num-display: var(--num-base);
+  --num-display-w: 300;
+  --font-prose: "LXGW WenKai Screen", "Kaiti SC", var(--sans-base);
+
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-pill: 16px;
+
+  --nav-bg: var(--bg);
+  --nav-on-bg: var(--sel);
+  --nav-on-ink: var(--ink);
+  --card-edge: transparent;
+  --card-shadow:
+    0 0 0 1px rgb(28 29 34 / 0.04), 0 1px 0 rgb(28 29 34 / 0.04),
+    0 8px 22px -12px rgb(28 29 34 / 0.2);
+  --pop-shadow: 0 0 0 1px rgb(28 29 34 / 0.05), 0 24px 48px -20px rgb(28 29 34 / 0.32);
+  --field-bg: var(--sunken);
+  --field-edge: transparent;
+  --link: var(--ink);
+  --umsg-bg: var(--surface);
+  --umsg-pad: 8px 14px;
+  --umsg-shadow: var(--card-shadow);
+  --tab-bar: var(--ink);
+  --pri-bg: var(--ink);
+  --pri-ink: #ffffff;
+  --paper-pat: radial-gradient(circle, rgb(28 29 34 / 0.2) 1px, transparent 1.4px) 0 0 / 24px 24px;
+
+  --sky-bg: #121113; /* Radix mauveDark 1 */
+  --sky-surface: #1a191b; /* mauveDark 2 */
+  --sky-ink: #eeeef0; /* mauveDark 12 */
+  --sky-ink2: #b5b2bc; /* mauveDark 11 */
+  --sky-ink3: #93909b; /* mauveDark 10 与 11 按 6:4 混 */
+  --sky-signal: #baa7ff; /* Radix violetDark 11 */
+}
+
+/* スパークル：Radix slate 灰 + Kanagawa lotusBlue4。线条清楚、圆角最小、数字像时刻表 */
+[data-theme="sparkle"] {
+  --bg: #f9f9fb; /* Radix slate 2 */
+  --surface: #fcfcfd; /* slate 1 */
+  --sunken: #f0f0f3; /* slate 3 */
+  --raised: #ffffff;
+  --ink: #1c2024; /* slate 12 */
+  --ink2: #3e4248; /* slate 12 与 11 各半 */
+  --ink3: #60646c; /* slate 11 */
+  --t-rule: #e0e1e6; /* slate 5 */
+  --t-rule2: #cdced6; /* slate 7 */
+  --t-rule3: #b9bbc6; /* slate 8 */
+  --t-hover: #f0f0f3; /* slate 3 */
+  --t-press: #e8e8ec; /* slate 4 */
+  --t-sel: #e8e8ec; /* slate 4 */
+  --signal: #4d699b; /* Kanagawa lotusBlue4 */
+  --t-signal-fill: initial;
+  --signal-ink: #ffffff;
+  --star: var(--signal);
+  --ok: #2f7a4f;
+  --warn: #8a5d00;
+  --bad: #ca244d; /* Radix ruby 11 */
+  --shadow-rgb: 28 32 36;
+  --sel-k: 18%;
+
+  --sans: "Inter Variable", var(--sans-base);
+  --num: "Inter Variable", var(--num-base);
+  --font-display: "Inter Variable", var(--sans-base);
+  --display-w: 600;
+  --display-track: -0.01em;
+  --num-display: "Inter Variable", var(--num-base);
+  --num-display-w: 200;
+  --font-prose: var(--sans);
+
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 8px;
+  --r-pill: 8px;
+
+  --nav-bg: var(--surface);
+  --nav-on-bg: var(--t-sel);
+  --nav-on-ink: var(--ink);
+  --card-edge: var(--t-rule);
+  --card-shadow: none;
+  --pop-shadow: 0 14px 32px -18px rgb(28 32 36 / 0.3);
+  --field-bg: var(--surface);
+  --field-edge: var(--t-rule2);
+  --link: var(--signal);
+  --umsg-bg: var(--t-hover);
+  --umsg-pad: 8px 14px;
+  --umsg-shadow: none;
+  --tab-bar: var(--signal);
+  --pri-bg: var(--signal);
+  --pri-ink: var(--signal-ink);
+  --paper-pat:
+    linear-gradient(#f0f0f3 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(90deg, #f0f0f3 1px, transparent 1px) 0 0 / 24px 24px;
+
+  --sky-bg: #11131f; /* Radix indigoDark 1 */
+  --sky-surface: #141726; /* indigoDark 2 */
+  --sky-ink: #edeef0; /* slateDark 12 */
+  --sky-ink2: #b0b4ba; /* slateDark 11 */
+  --sky-ink3: #8e929a; /* slateDark 10 与 11 按 6:4 混 */
+  --sky-signal: #9eb1ff; /* Radix indigoDark 11 */
+}
+
+/* 拾星星空：换成这套主题自己的夜色。组件令牌在主题根上已经算成浅色的值，这里要按夜色重设一遍 */
+[data-sky] {
+  --bg: var(--sky-bg);
+  --surface: var(--sky-surface);
+  --sunken: var(--sky-bg);
+  --raised: var(--sky-surface);
+  --ink: var(--sky-ink);
+  --ink2: var(--sky-ink2);
+  --ink3: var(--sky-ink3);
+  --signal: var(--sky-signal);
+  --t-signal-fill: initial;
+  --signal-ink: var(--sky-bg);
+  --t-rule: initial;
+  --t-rule2: initial;
+  --t-rule3: initial;
+  --t-hover: initial;
+  --t-press: initial;
+  --t-sel: initial;
   --ok: #86c4a0;
   --warn: #d6b46e;
   --bad: #e8939a;
-  --pri-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.75), inset 0 -1px 0 rgba(0, 0, 0, 0.18),
-    0 1px 0 rgba(0, 0, 0, 0.5), 0 2px 6px -2px rgba(0, 0, 0, 0.6);
-  --pri-shadow-press: inset 0 1px 2px rgba(0, 0, 0, 0.28);
-  --pop-shadow: 0 30px 60px -30px rgba(0, 0, 0, 0.85);
+  --card-edge: var(--rule);
+  --card-shadow: none;
+  --pop-shadow: 0 30px 60px -30px rgb(0 0 0 / 0.85);
+  --field-bg: transparent;
+  --field-edge: var(--rule2);
+  --link: var(--sky-signal);
+  --pri-bg: var(--sky-ink);
+  --pri-ink: var(--sky-bg);
   color-scheme: dark;
 }
 
-/* 观测（默认）：和现在的拾星一致 */
-[data-theme="guance"][data-mode="light"] {
-  --bg: #f6f5f1;
-  --surface: #fdfcf9;
-  --ink: #1d1d1b;
-  --ink2: #54544f;
-  --ink3: #6d6c66;
-  --signal: #3d5d8a;
-}
-[data-theme="guance"][data-mode="dark"] {
-  --bg: #0d0e11;
-  --surface: #16171b;
-  --ink: #ecebe6;
-  --ink2: #a8a9ad;
-  --ink3: #818389;
-  --signal: #a9bfdf;
-}
-/* 夕照：偏 Claude 的暖色。浅色是象牙白纸 + 陶土橙，深色是暖炭灰 + 珊瑚橙；陶土橙压深一点，当字色时对比度也够 */
-[data-theme="xizhao"][data-mode="light"] {
-  --bg: #f5f4ed;
-  --surface: #faf9f5;
-  --ink: #141413;
-  --ink2: #3d3d3a;
-  --ink3: #6b6a64;
-  --signal: #b0522d;
-}
-[data-theme="xizhao"][data-mode="dark"] {
-  --bg: #262624;
-  --surface: #30302e;
-  --ink: #faf9f5;
-  --ink2: #c2c0b6;
-  --ink3: #9c9a92;
-  --signal: #de8263;
-}
-/* 纸本：像纸质笔记 */
-[data-theme="zhiben"][data-mode="light"] {
-  --bg: #f7f4ec;
-  --surface: #fdfbf6;
-  --ink: #1f2430;
-  --ink2: #4e5462;
-  --ink3: #676c78;
-  --signal: #2f4a7a;
-}
-[data-theme="zhiben"][data-mode="dark"] {
-  --bg: #11161f;
-  --surface: #192030;
-  --ink: #e6e8ee;
-  --ink2: #a6acb9;
-  --ink3: #868c99;
-  --signal: #9fb4dc;
-}
-/* 石墨：冷静、偏工具感 */
-[data-theme="shimo"][data-mode="light"] {
-  --bg: #eef0f1;
-  --surface: #f8f9fa;
-  --ink: #1b1e20;
-  --ink2: #4b5155;
-  --ink3: #62686d;
-  --signal: #2a7269;
-}
-[data-theme="shimo"][data-mode="dark"] {
-  --bg: #111314;
-  --surface: #1a1d1f;
-  --ink: #e4e7e8;
-  --ink2: #a2a8ab;
-  --ink3: #81878b;
-  --signal: #72c2b5;
-}
-/* 夜航：深夜刷题。强调色不再用琥珀，三个候选 */
-[data-theme="yehang"][data-mode="light"] {
-  --bg: #f0f0f2;
-  --surface: #f9f9fb;
-  --ink: #1c1c22;
-  --ink2: #4d4d57;
-  --ink3: #65656f;
-}
-[data-theme="yehang"][data-mode="dark"] {
-  --bg: #08090c;
-  --surface: #121319;
-  --ink: #e8e8ec;
-  --ink2: #a3a4ad;
-  --ink3: #80818b;
-}
-[data-theme="yehang"][data-mode="light"][data-accent="violet"] {
-  --signal: #5f56a0;
-}
-[data-theme="yehang"][data-mode="dark"][data-accent="violet"] {
-  --signal: #aea6dc;
-}
-[data-theme="yehang"][data-mode="light"][data-accent="slate"] {
-  --signal: #466574;
-}
-[data-theme="yehang"][data-mode="dark"][data-accent="slate"] {
-  --signal: #98b3bf;
-}
-[data-theme="yehang"][data-accent="none"] {
-  --signal: var(--ink);
+/* ═════════════════════ ③ 派生值（只从原始值推，不手写） ═════════════════════ */
+:root,
+[data-theme],
+[data-sky] {
+  /* 主题给了色阶就用色阶，没给就从字色推 */
+  --rule: var(--t-rule, color-mix(in srgb, var(--ink) 11%, transparent));
+  --rule2: var(--t-rule2, color-mix(in srgb, var(--ink) 22%, transparent));
+  --rule3: var(--t-rule3, color-mix(in srgb, var(--ink) 45%, transparent));
+  --hover: var(--t-hover, color-mix(in srgb, var(--ink) 4.5%, transparent));
+  --press: var(--t-press, color-mix(in srgb, var(--ink) 2.5%, transparent));
+  --sel: var(--t-sel, color-mix(in srgb, var(--ink) 7%, transparent));
+  --signal-fill: var(--t-signal-fill, var(--signal));
+  --signal-soft: color-mix(in srgb, var(--signal-fill) 12%, var(--surface));
+  --signal-hover: color-mix(in srgb, var(--signal) 85%, var(--ink));
+  --ok-soft: color-mix(in srgb, var(--ok) 10%, var(--surface));
+  --warn-soft: color-mix(in srgb, var(--warn) 10%, var(--surface));
+  --bad-soft: color-mix(in srgb, var(--bad) 10%, var(--surface));
+  --chart-1: color-mix(in srgb, var(--signal-fill) 25%, var(--surface));
+  --chart-2: color-mix(in srgb, var(--signal-fill) 45%, var(--surface));
+  --chart-3: color-mix(in srgb, var(--signal-fill) 65%, var(--surface));
+  --chart-4: color-mix(in srgb, var(--signal-fill) 85%, var(--surface));
+  --chart-5: var(--signal-fill);
+  --pri-hover: color-mix(in srgb, var(--pri-bg) 88%, var(--ink));
+  --pri-press: color-mix(in srgb, var(--pri-bg) 80%, var(--ink));
+  --pri-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.18), inset 0 -1px 0 rgb(0 0 0 / 0.2),
+    0 1px 2px rgb(var(--shadow-rgb) / 0.22);
+  --pri-shadow-press: inset 0 1px 2px rgb(0 0 0 / 0.28);
 }
 
 /* ───────────────────────── 基础 ───────────────────────── */
@@ -178,6 +312,7 @@ body {
   background: var(--bg);
   color: var(--ink);
   font: 14px / 1.6 var(--sans);
+  font-feature-settings: "cv11";
   -webkit-font-smoothing: antialiased;
   transition:
     background var(--t-in) var(--ease),
@@ -206,13 +341,8 @@ textarea {
 .sig {
   color: var(--signal);
 }
-/* 强调色设为「无色」时，靠虚下划线区分状态 */
-[data-accent="none"][data-theme="yehang"] .sig {
-  text-decoration: underline dotted;
-  text-underline-offset: 3px;
-}
 ::selection {
-  background: color-mix(in srgb, var(--signal) 28%, transparent);
+  background: color-mix(in srgb, var(--signal-fill) var(--sel-k), transparent);
 }
 #root {
   flex: 1;
@@ -224,7 +354,7 @@ textarea {
 .btn {
   height: 34px;
   padding: 0 14px;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
@@ -262,15 +392,16 @@ textarea {
   box-shadow: var(--pri-shadow-press);
 }
 .sec {
-  border-color: var(--rule2);
+  border-color: var(--field-edge);
+  background: var(--field-bg);
   color: var(--ink);
 }
 .sec:hover {
   border-color: var(--rule3);
-  background: var(--hover);
+  box-shadow: inset 0 0 0 100px var(--hover);
 }
 .sec:active {
-  background: var(--press);
+  box-shadow: inset 0 0 0 100px var(--press);
 }
 .txt {
   color: var(--ink2);
@@ -289,7 +420,7 @@ textarea {
   height: 28px;
   padding: 0 10px;
   font-size: 12px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
 }
 .btn[disabled] {
   color: var(--ink3);
@@ -311,15 +442,16 @@ textarea {
   display: inline-flex;
   gap: 2px;
   padding: 2px;
-  border: 1px solid var(--rule);
-  border-radius: 8px;
+  border: 1px solid var(--field-edge);
+  background: var(--field-bg);
+  border-radius: var(--r-md);
 }
 .seg button {
   font-size: 12px;
   color: var(--ink2);
   background: none;
   border: 0;
-  border-radius: 6px;
+  border-radius: calc(var(--r-md) - 2px);
   padding: 3px 10px;
   cursor: pointer;
   min-height: 26px;
@@ -337,12 +469,19 @@ textarea {
   background: var(--sel);
   color: var(--ink);
 }
+/* 底是凹面色的分段控件（夢番地），选中项用白底浮起来 */
+[data-theme="yumebanchi"] .seg button[aria-pressed="true"] {
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px rgb(var(--shadow-rgb) / 0.06),
+    0 1px 2px rgb(var(--shadow-rgb) / 0.08);
+}
 .input,
 .select {
   height: 34px;
-  border: 1px solid var(--rule2);
-  border-radius: 8px;
-  background: transparent;
+  border: 1px solid var(--field-edge);
+  border-radius: var(--r-md);
+  background: var(--field-bg);
   padding: 0 10px;
   font-size: 13px;
   min-width: 0;
@@ -359,6 +498,7 @@ textarea {
 .select:focus-visible {
   outline: none;
   border-color: var(--ink2);
+  box-shadow: 0 0 0 0.5px var(--ink2);
 }
 .select {
   appearance: none;
@@ -400,7 +540,7 @@ textarea {
   right: 10px;
   bottom: -1px;
   height: 1.5px;
-  background: var(--ink);
+  background: var(--tab-bar);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -411,4 +551,18 @@ textarea {
     transition: none !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* ───────────────────────── 随主题变的公用写法 ───────────────────────── */
+/* 链接 */
+.link,
+.rich a {
+  color: var(--link);
+}
+/* 卡片：夕星是白卡 + 发丝线 + 一层很淡的影，夢番地只靠投影，スパークル只用细线 */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--card-edge);
+  border-radius: var(--r-lg);
+  box-shadow: var(--card-shadow);
 }

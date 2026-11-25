@@ -1,19 +1,16 @@
 import type { Appearance } from "@vesper/core";
 
-const media = () =>
-  typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : undefined;
-
-/** 把外观设置写到 <html> 上。mode = system 时跟随系统，系统切换时自动跟着变。返回取消监听的函数。 */
+/** 把主题写到 <html data-theme> 上。三套主题都是浅色，不跟随系统明暗。返回空的清理函数，方便放进 useEffect。 */
 export function applyAppearance(a: Appearance, root: HTMLElement = document.documentElement) {
-  const set = () => {
-    const dark = a.mode === "dark" || (a.mode === "system" && media()?.matches === true);
-    root.dataset.theme = a.theme;
-    root.dataset.mode = dark ? "dark" : "light";
-    root.dataset.accent = a.accent;
-  };
-  set();
-  if (a.mode !== "system") return () => {};
-  const m = media();
-  m?.addEventListener("change", set);
-  return () => m?.removeEventListener("change", set);
+  root.dataset.theme = a.theme;
+  delete root.dataset.mode;
+  delete root.dataset.accent;
+  return () => {};
 }
+
+/** 每套主题的窗口底色，给 Electron 建窗口时用（和 tokens.css 的 --bg 一致） */
+export const THEME_BG: Record<Appearance["theme"], string> = {
+  yuzutsu: "#faf9f5",
+  yumebanchi: "#fafaf8",
+  sparkle: "#f9f9fb",
+};

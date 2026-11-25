@@ -1,0 +1,1073 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="yuzutsu" data-yz-pri="signal" data-yb-accent="kikyo" data-yb-prose="wenkai">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>夕星主题样板</title>
+<!-- 样板从 jsDelivr 取字体；应用里按 plan.md 6.3 打包进本地，不走网络 -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-sc@5.3.1/300.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-sc@5.3.1/400.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-sc@5.3.1/600.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/newsreader@5.3.0/index.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/inter@5.3.0/index.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-screen-webfont@1.7.0/lxgwwenkaigbscreen.css">
+<link rel="stylesheet" href="../apps/web/node_modules/katex/dist/katex.min.css">
+<script defer src="../apps/web/node_modules/katex/dist/katex.min.js"></script>
+<script defer src="../apps/web/node_modules/katex/dist/contrib/auto-render.min.js"></script>
+<style>
+/* ═════════════════════ 1. 不随主题变的 ═════════════════════ */
+:root {
+  --e-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --e-move: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --t-fast: 120ms;
+  --t-in: 280ms;
+  --sans: "PingFang SC", -apple-system, "Helvetica Neue", "Microsoft YaHei UI", sans-serif;
+  --num-base: "SF Pro Display", "Helvetica Neue", "PingFang SC", sans-serif;
+  --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  --pen-red: #c0392b; /* theme-ok: 红笔不随主题 */
+  color-scheme: light;
+}
+
+/* ═════════════════════ 2. 每套主题的原始值 ═════════════════════ */
+/* 色值都取自别人调好的色板，出处写在每行后面：
+   Radix Colors（github.com/radix-ui/colors，灰阶和强调色按官方建议成对使用）、
+   和色大辞典（colordic.org 的日本传统色）、Kanagawa Lotus、Rosé Pine Dawn。
+   自己只做一件事：Radix 文字色只有 11、12 两档，次要文字取两档各半。 */
+
+/* 夕星（ゆうづつ）：照搬用户在 DeepSeek Harness 里用的 Claude 皮肤
+   （~/.dsh/skins/claude，aklnaaw/dsh-claude-theme，MIT；skin.css 的 --dsw-* 浅色值和 patches.css 的字体、圆角）。
+   暖米色画布、衬线正文、珊瑚橙。只改了两处对比度不够的：最弱文字用它的次要字色，主色当字时用它的按下色。 */
+[data-theme="yuzutsu"] {
+  --bg: #faf9f5; /* bg-base */
+  --surface: #ffffff; /* button-elevated-fill / input-major / menu */
+  --sunken: #f5f0e8; /* bg-layer-1 = sidebar-fill */
+  --raised: #ffffff;
+  --ink: #141413; /* label-primary */
+  --ink2: #3d3d3a; /* label-primary-dimmed */
+  --ink3: #6c6a64; /* label-secondary（它的 tertiary #8e8b82 只有 3.2:1） */
+  --t-rule: #ebe6df; /* border-l1 */
+  --t-rule2: #e6dfd8; /* border-l2 = cl-hairline */
+  --t-rule3: rgb(20 20 19 / 0.14); /* border-l3 #14141324 */
+  --t-hover: rgb(20 20 19 / 0.05); /* interactive-bg-hover #1414130d */
+  --t-sel: #efe9de; /* sidebar-nav-item-active = bg-layer-2 */
+  --signal: #a9583e; /* cl-coral-active：主色当字用这个，4.8:1 */
+  --t-signal-fill: #d97757; /* cl-coral：按钮、竖条、进度、选中，只做填充 */
+  --signal-ink: #141413; /* label-primary-foreground：珊瑚底上用深字 */
+  --accent2: var(--signal);
+  --star: #d97757;
+  --ok: #2f7a4f; /* 皮肤的 success #5db872 当字只有 2.5:1，沿用 M0 的值 */
+  --warn: #8a5d00;
+  --bad: #c64545; /* state-error-primary */
+  --shadow-rgb: 20 20 19;
+  --sel-k: 20%;
+
+  --font-display: "Newsreader Variable", "Noto Serif SC", "Songti SC", Georgia, serif;
+  --display-w: 400;
+  --display-size: 26px;
+  --display-track: -0.02em;
+  --num-display: "Newsreader Variable", Georgia, serif;
+  --num-display-w: 300;
+  --num: "Inter Variable", var(--num-base);
+  --font-prose: "Newsreader Variable", "Noto Serif SC", "Songti SC", Georgia, serif;
+  --sans: "Inter Variable", "PingFang SC", "Microsoft YaHei UI", -apple-system, sans-serif;
+
+  --r-sm: 6px;
+  --r-md: 8px; /* cl-radius-md */
+  --r-lg: 12px; /* cl-radius-lg */
+  --r-pill: 26px; /* 输入框的胶囊 */
+
+  --nav-bg: var(--sunken);
+  --nav-edge: var(--t-rule);
+  --nav-on-bg: var(--t-sel);
+  --nav-on-ink: var(--ink);
+  --nav-on-bar: transparent;
+  --card-bg: var(--surface);
+  --card-edge: var(--t-rule);
+  --card-shadow: 0 1px 3px rgb(20 20 19 / 0.06); /* shadow-lv1 */
+  --pop-shadow: 0 14px 38px rgb(20 20 19 / 0.12), 0 0 0 1px var(--t-rule); /* shadow-lv3 */
+  --field-bg: var(--surface);
+  --field-edge: var(--t-rule2);
+  --sec-bg: var(--surface);
+  --sec-edge: var(--t-rule2);
+  --link: var(--signal);
+  --link-deco: underline;
+  --umsg-bg: transparent; /* specific-bubble = 画布色：用户的话不加气泡 */
+  --umsg-edge: transparent;
+  --umsg-shadow: none;
+  --tab-bar: var(--t-signal-fill);
+  --pri-bg: var(--t-signal-fill);
+  --pri-ink: var(--signal-ink);
+  --paper: #ffffff;
+  --paper-pat: repeating-linear-gradient(180deg, transparent 0 35px, var(--t-rule) 35px 36px);
+
+  --sky-bg: #181715; /* 皮肤深色 bg-base（暖黑） */
+  --sky-surface: #1f1e1b; /* bg-layer-1 */
+  --sky-ink: #faf9f5;
+  --sky-ink2: #a09d96; /* label-secondary */
+  --sky-ink3: #8c8983; /* label-tertiary #a09d96d9 叠在底色上 */
+  --sky-signal: #e08a6a; /* 深色 brand-primary */
+  --sky-name: "宵の空";
+}
+[data-yz-pri="ink"] [data-theme="yuzutsu"],
+[data-yz-pri="ink"][data-theme="yuzutsu"] {
+  --pri-bg: var(--ink); /* button-contrast-fill */
+  --pri-ink: #faf9f5;
+}
+
+/* 夢番地：白纸笔记本 × 门牌（这套用户说还行，只换主色候选） */
+[data-theme="yumebanchi"] {
+  --bg: #fafaf8;
+  --surface: #ffffff;
+  --sunken: #f1f1ed;
+  --raised: #ffffff;
+  --ink: #1c1d22;
+  --ink2: #4b4d55;
+  --ink3: #676971;
+  --signal: #5e4fa2;
+  --signal-ink: #ffffff;
+  --accent2: var(--ink2);
+  --star: var(--signal);
+  --ok: #2a744a;
+  --warn: #855a00;
+  --bad: #b23a44;
+  --shadow-rgb: 28 29 34;
+  --sel-k: 18%;
+
+  --font-display: "LXGW WenKai", "Kaiti SC", serif;
+  --display-w: 400;
+  --display-size: 25px;
+  --display-track: 0.02em;
+  --num-display: var(--num-base);
+  --num-display-w: 300;
+  --num: var(--num-base);
+  --font-prose: "LXGW WenKai Screen", "Kaiti SC", var(--sans);
+
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+
+  --nav-bg: var(--bg);
+  --nav-edge: transparent;
+  --nav-on-bg: var(--sel);
+  --nav-on-ink: var(--ink);
+  --nav-on-bar: transparent;
+  --card-bg: var(--surface);
+  --card-edge: transparent;
+  --card-shadow: 0 0 0 1px rgb(var(--shadow-rgb) / 0.04), 0 1px 0 rgb(var(--shadow-rgb) / 0.04),
+    0 8px 22px -12px rgb(var(--shadow-rgb) / 0.2);
+  --pop-shadow: 0 0 0 1px rgb(var(--shadow-rgb) / 0.05), 0 24px 48px -20px rgb(var(--shadow-rgb) / 0.32);
+  --field-bg: var(--sunken);
+  --field-edge: transparent;
+  --sec-bg: var(--sunken);
+  --sec-edge: transparent;
+  --link: var(--ink);
+  --link-deco: underline;
+  --umsg-bg: var(--surface);
+  --umsg-edge: transparent;
+  --umsg-shadow: var(--card-shadow);
+  --tab-bar: var(--ink);
+  --pri-bg: var(--ink);
+  --pri-ink: #ffffff;
+  --paper: #ffffff;
+  --paper-pat: radial-gradient(circle, rgb(var(--shadow-rgb) / 0.2) 1px, transparent 1.4px) 0 0 / 24px 24px;
+
+  --sky-bg: #121113; /* Radix mauveDark 1 */
+  --sky-surface: #1a191b; /* mauveDark 2 */
+  --sky-ink: #eeeef0; /* mauveDark 12 */
+  --sky-ink2: #b5b2bc; /* mauveDark 11 */
+  --sky-ink3: #93909b;
+  --sky-signal: #baa7ff; /* Radix violetDark 11 */
+  --sky-name: "夜の部屋";
+}
+[data-yb-accent="violet"] [data-theme="yumebanchi"], [data-yb-accent="violet"][data-theme="yumebanchi"] { --signal: #6550b9; /* Radix violet 11 */ }
+[data-yb-accent="kikyo"] [data-theme="yumebanchi"], [data-yb-accent="kikyo"][data-theme="yumebanchi"] { --signal: #5654a2; /* 桔梗色 */ }
+[data-yb-accent="sumire"] [data-theme="yumebanchi"], [data-yb-accent="sumire"][data-theme="yumebanchi"] { --signal: #7058a3; /* 菫色 */ }
+[data-yb-accent="edo"] [data-theme="yumebanchi"], [data-yb-accent="edo"][data-theme="yumebanchi"] { --signal: #745399; /* 江戸紫 */ }
+[data-yb-accent="lotus"] [data-theme="yumebanchi"], [data-yb-accent="lotus"][data-theme="yumebanchi"] { --signal: #624c83; /* Kanagawa lotusViolet4 */ }
+[data-yb-prose="sans"] [data-theme="yumebanchi"],
+[data-yb-prose="sans"][data-theme="yumebanchi"] {
+  --font-prose: var(--sans);
+}
+
+/* スパークル：Radix slate 灰 + Kanagawa lotusBlue4（用户 2026-11-25 选定：底色 slate 2、主色 lotusBlue4） */
+[data-theme="sparkle"] {
+  --bg: #f9f9fb; /* Radix slate 2 */
+  --surface: #fcfcfd; /* Radix slate 1 */
+  --sunken: #f0f0f3; /* slate 3 */
+  --raised: #ffffff;
+  --ink: #1c2024; /* Radix slate 12 */
+  --ink2: #3e4248; /* slate 12 与 11 各半 */
+  --ink3: #60646c; /* Radix slate 11 */
+  --t-rule: #e0e1e6; /* slate 5 */
+  --t-rule2: #cdced6; /* slate 7 */
+  --t-rule3: #b9bbc6; /* slate 8 */
+  --t-hover: #f0f0f3; /* slate 3 */
+  --t-sel: #e8e8ec; /* slate 4 */
+  --signal: #4d699b; /* Kanagawa lotusBlue4 */
+  --signal-ink: #ffffff;
+  --accent2: var(--ink2);
+  --star: var(--signal);
+  --ok: #2f7a4f;
+  --warn: #8a5d00;
+  --bad: #ca244d; /* Radix ruby 11 */
+  --shadow-rgb: 28 32 36;
+  --sel-k: 18%;
+
+  --font-display: "Inter Variable", "PingFang SC", -apple-system, sans-serif;
+  --display-w: 600;
+  --display-size: 22px;
+  --display-track: -0.01em;
+  --num-display: "Inter Variable", var(--num-base);
+  --num-display-w: 200;
+  --num: "Inter Variable", var(--num-base);
+  --font-prose: var(--sans);
+
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 8px;
+
+  --nav-bg: var(--surface);
+  --nav-edge: var(--t-rule);
+  --nav-on-bg: var(--t-sel);
+  --nav-on-ink: var(--ink);
+  --nav-on-bar: transparent;
+  --card-bg: var(--surface);
+  --card-edge: var(--t-rule);
+  --card-shadow: none;
+  --pop-shadow: 0 0 0 1px var(--t-rule), 0 14px 32px -18px rgb(var(--shadow-rgb) / 0.3);
+  --field-bg: var(--surface);
+  --field-edge: var(--t-rule2);
+  --sec-bg: var(--surface);
+  --sec-edge: var(--t-rule2);
+  --link: var(--signal);
+  --link-deco: none;
+  --umsg-bg: var(--t-hover);
+  --umsg-edge: transparent;
+  --umsg-shadow: none;
+  --tab-bar: var(--signal);
+  --pri-bg: var(--signal);
+  --pri-ink: var(--signal-ink);
+  --paper: #ffffff;
+  --paper-pat: linear-gradient(var(--t-hover) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(90deg, var(--t-hover) 1px, transparent 1px) 0 0 / 24px 24px;
+
+  --sky-bg: #11131f; /* Radix indigoDark 1 */
+  --sky-surface: #141726; /* indigoDark 2 */
+  --sky-ink: #edeef0; /* slateDark 12 */
+  --sky-ink2: #b0b4ba; /* slateDark 11 */
+  --sky-ink3: #8e929a; /* slateDark 11 与 10 */
+  --sky-signal: #9eb1ff; /* Radix indigoDark 11 */
+  --sky-name: "彗星の夜";
+}
+
+/* 拾星夜色：星空作用域里换成这套主题自己的夜 */
+[data-sky] {
+  --bg: var(--sky-bg);
+  --surface: var(--sky-surface);
+  --sunken: var(--sky-bg);
+  --raised: var(--sky-surface);
+  --ink: var(--sky-ink);
+  --ink2: var(--sky-ink2);
+  --ink3: var(--sky-ink3);
+  --signal: var(--sky-signal);
+  --signal-ink: var(--sky-bg);
+  --t-signal-fill: initial;
+  --t-rule: initial;
+  --t-rule2: initial;
+  --t-rule3: initial;
+  --t-hover: initial;
+  --t-sel: initial;
+  /* 组件令牌在主题根上已经算成浅色的值，星空里要按夜色重设 */
+  --card-bg: var(--surface);
+  --card-edge: var(--rule);
+  --card-shadow: none;
+  --field-bg: transparent;
+  --field-edge: var(--rule2);
+  --sec-bg: transparent;
+  --sec-edge: var(--rule2);
+  --pri-bg: var(--sky-ink);
+  --pri-ink: var(--sky-bg);
+  --link: var(--sky-signal);
+  color-scheme: dark;
+}
+
+/* ═════════════════════ 3. 派生值（只从原始值推，不手写） ═════════════════════ */
+:root,
+[data-theme],
+[data-sky] {
+  --rule: var(--t-rule, color-mix(in srgb, var(--ink) 11%, transparent));
+  --rule2: var(--t-rule2, color-mix(in srgb, var(--ink) 22%, transparent));
+  --rule3: var(--t-rule3, color-mix(in srgb, var(--ink) 45%, transparent));
+  --hover: var(--t-hover, color-mix(in srgb, var(--ink) 4.5%, transparent));
+  --press: color-mix(in srgb, var(--ink) 2.5%, transparent);
+  --sel: var(--t-sel, color-mix(in srgb, var(--ink) 7%, transparent));
+  --signal-fill: var(--t-signal-fill, var(--signal));
+  --signal-soft: color-mix(in srgb, var(--signal-fill) 12%, var(--surface));
+  --signal-hover: color-mix(in srgb, var(--signal) 88%, var(--ink));
+  --ok-soft: color-mix(in srgb, var(--ok) 10%, var(--surface));
+  --warn-soft: color-mix(in srgb, var(--warn) 10%, var(--surface));
+  --bad-soft: color-mix(in srgb, var(--bad) 10%, var(--surface));
+  --chart-1: color-mix(in srgb, var(--signal-fill) 25%, var(--surface));
+  --chart-2: color-mix(in srgb, var(--signal-fill) 45%, var(--surface));
+  --chart-3: color-mix(in srgb, var(--signal-fill) 65%, var(--surface));
+  --chart-4: color-mix(in srgb, var(--signal-fill) 85%, var(--surface));
+  --chart-5: var(--signal-fill);
+  --pri-hover: color-mix(in srgb, var(--pri-bg) 88%, var(--ink));
+  --pri-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), inset 0 -1px 0 rgb(0 0 0 / 0.22),
+    0 1px 2px rgb(var(--shadow-rgb) / 0.28);
+  --pri-shadow-press: inset 0 1px 2px rgb(0 0 0 / 0.3);
+}
+
+/* ═════════════════════ 基础 ═════════════════════ */
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--rule2) transparent; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; }
+body {
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--bg); color: var(--ink);
+  font: 14px / 1.6 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  transition: background var(--t-in) var(--ease), color var(--t-in) var(--ease);
+}
+button, input, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 1.5px solid var(--ink); outline-offset: 3px; }
+::selection { background: color-mix(in srgb, var(--signal-fill) var(--sel-k), transparent); }
+.n { font-family: var(--num); font-variant-numeric: tabular-nums; }
+.muted { color: var(--ink2); }
+.faint { color: var(--ink3); }
+.sig { color: var(--signal); }
+.link { color: var(--link); text-decoration: var(--link-deco); text-underline-offset: 3px; text-decoration-thickness: 1px; cursor: pointer; }
+.link:hover { text-decoration: underline; }
+
+.btn {
+  height: 34px; padding: 0 14px; border-radius: var(--r-md); font-size: 13px; font-weight: 500;
+  cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  user-select: none; white-space: nowrap; border: 1px solid transparent; background: transparent;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease), box-shadow 140ms var(--ease), transform 140ms var(--ease);
+}
+.btn:active { transform: translateY(1px); transition-duration: 40ms; }
+.pri { background: var(--pri-bg); color: var(--pri-ink); border: 0; box-shadow: var(--pri-shadow); }
+.pri:hover { background: var(--pri-hover); }
+.pri:active { box-shadow: var(--pri-shadow-press); }
+.sec { background: var(--sec-bg); border-color: var(--sec-edge); color: var(--ink); }
+.sec:hover { border-color: color-mix(in srgb, var(--sec-edge) 100%, var(--rule)); background: color-mix(in srgb, var(--sec-bg) 100%, transparent); box-shadow: inset 0 0 0 100px var(--hover); }
+.txt { color: var(--ink2); padding: 0 8px; }
+.txt:hover { color: var(--ink); }
+.txt.sig { color: var(--signal); }
+.txt.sig:hover { color: var(--signal-hover); }
+.sm { height: 28px; padding: 0 10px; font-size: 12px; border-radius: var(--r-sm); }
+
+.seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--r-md); background: var(--field-bg); box-shadow: inset 0 0 0 1px var(--field-edge); }
+.seg button { font-size: 12px; color: var(--ink2); background: none; border: 0; border-radius: calc(var(--r-md) - 2px); padding: 3px 10px; min-height: 26px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.seg button:hover { color: var(--ink); }
+.seg button[aria-pressed="true"] { background: var(--card-bg); color: var(--ink); box-shadow: 0 0 0 1px var(--rule), 0 1px 2px rgb(var(--shadow-rgb) / 0.08); }
+
+.field { position: relative; display: flex; align-items: center; }
+.input {
+  height: 36px; width: 100%; border: 0; border-radius: var(--r-md); background: var(--field-bg);
+  box-shadow: inset 0 0 0 1px var(--field-edge); padding: 0 40px 0 12px; font-size: 13px; outline: none;
+  transition: box-shadow var(--t-fast) var(--ease);
+}
+.input::placeholder { color: var(--ink3); }
+.input:hover { box-shadow: inset 0 0 0 1px var(--rule3); }
+.input:focus-visible { box-shadow: inset 0 0 0 1.5px var(--ink2); }
+.field .enter { position: absolute; right: 6px; width: 26px; height: 26px; border-radius: var(--r-sm); border: 0; background: none; color: var(--ink3); cursor: pointer; display: grid; place-items: center; }
+.field .enter:hover { color: var(--ink); background: var(--hover); }
+
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--rule); }
+.tabs button { border: 0; background: none; padding: 6px 10px 8px; font-size: 13px; color: var(--ink3); cursor: pointer; position: relative; }
+.tabs button:hover { color: var(--ink); }
+.tabs button[aria-selected="true"] { color: var(--ink); }
+.tabs button[aria-selected="true"]::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 1.5px; background: var(--tab-bar); }
+
+.card { background: var(--card-bg); border-radius: var(--r-lg); box-shadow: var(--card-shadow), inset 0 0 0 1px var(--card-edge); }
+
+/* ═════════════════════ 样板控制条（不属于应用） ═════════════════════ */
+.proto { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 8px 16px; font: 12px/1.4 var(--sans); color: #55555a; background: #fbfbfa; border-bottom: 1px dashed #c9c9c4; /* theme-ok: 样板控制条不随主题 */ }
+.proto b { font-weight: 600; color: #1d1d1f; margin-right: 6px; }
+.proto .grp { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.proto .opt { flex-wrap: wrap; }
+.proto .opt { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid #d8d8d3; border-radius: 7px; }
+.proto .opt button { white-space: nowrap; border: 0; background: none; padding: 3px 9px; border-radius: 5px; font-size: 12px; color: #55555a; cursor: pointer; min-height: 24px; }
+.proto .opt button[aria-pressed="true"] { background: #1d1d1f; color: #fff; }
+.proto .cand { display: none; }
+[data-theme="yumebanchi"] .proto .cand.yb, [data-theme="yuzutsu"] .proto .cand.yz, [data-theme="sparkle"] .proto .cand.sp { display: inline-flex; }
+.proto .opt .sw { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: -0.5px; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.15); }
+.proto .sp { flex: 1; }
+.proto .ctr { border: 1px solid #d8d8d3; background: #fff; border-radius: 7px; padding: 3px 10px; font-size: 12px; cursor: pointer; color: #1d1d1f; min-height: 26px; }
+.proto .ctr .bad-n { color: #b23a44; font-weight: 600; }
+
+/* ═════════════════════ 外壳 ═════════════════════ */
+.app { flex: 1; min-height: 0; display: grid; grid-template-columns: 232px minmax(0, 1fr); }
+.nav { background: var(--nav-bg); box-shadow: inset -1px 0 0 var(--nav-edge); padding: 16px 10px 12px; display: flex; flex-direction: column; min-height: 0; transition: background var(--t-in) var(--ease); }
+.brand { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; margin-bottom: 12px; }
+.brand .mk { width: 20px; height: 20px; flex: none; display: grid; place-items: center; color: var(--ink); }
+.brand b { font-family: var(--font-display); font-weight: var(--display-w); font-size: 17px; letter-spacing: 0.06em; }
+.brand .v { font: 12px var(--num); color: var(--ink3); margin-left: auto; }
+.mk-yz, .mk-yb, .mk-sp { display: none; }
+[data-theme="yuzutsu"] .mk-yz, [data-theme="yumebanchi"] .mk-yb, [data-theme="sparkle"] .mk-sp { display: block; }
+.mk-yb { width: 20px; height: 18px; border: 1px solid var(--ink); border-radius: 4px; font: 400 11px/16px "LXGW WenKai", "Kaiti SC", serif; text-align: center; }
+.nmenu { display: grid; gap: 2px; }
+.ni { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: var(--r-md); background: none; color: var(--ink2); font-size: 13.5px; text-align: left; cursor: pointer; transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.ni:hover { color: var(--ink); background: var(--hover); }
+.ni[aria-current="page"] { color: var(--nav-on-ink); background: var(--nav-on-bg); font-weight: 500; }
+.ni[aria-current="page"]::before { content: ""; position: absolute; left: -10px; top: 8px; bottom: 8px; width: 2px; border-radius: 0 2px 2px 0; background: var(--nav-on-bar); }
+.ni .c { margin-left: auto; font: 12px var(--num); font-variant-numeric: tabular-nums; color: var(--ink3); font-weight: 400; }
+.ni .c.sig { color: var(--signal); }
+/* 夕星的左栏是凹面色，主色字在上面只有 4.46:1，计数改成深字 + 主色小点 */
+[data-theme="yuzutsu"] .ni .c.sig { color: var(--ink2); display: inline-flex; align-items: center; gap: 6px; }
+[data-theme="yuzutsu"] .ni .c.sig::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--signal-fill); }
+.nsess { flex: 1; min-height: 0; margin-top: 14px; padding: 12px 10px 0; border-top: 1px solid var(--rule); font-size: 12px; color: var(--ink3); overflow: auto; }
+.nsess .si { padding: 6px 0; }
+.nsess .si b { display: block; font-weight: 400; font-size: 13px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nfoot { padding: 10px 0 0; border-top: 1px solid var(--rule); }
+
+.main { position: relative; min-height: 0; overflow: clip; background: var(--bg); transition: background var(--t-in) var(--ease); }
+.page { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; display: none; }
+.page.on { display: block; animation: enter var(--t-in) var(--e-enter); }
+@keyframes enter { from { opacity: 0; } to { opacity: 1; } }
+.wrap { max-width: 900px; margin: 0 auto; padding: 40px 40px 80px; }
+.wrap.wide { max-width: 1160px; }
+.ph { display: flex; align-items: center; gap: 14px; margin-bottom: 24px; }
+.ph h1 { font-family: var(--font-display); font-weight: var(--display-w); font-size: var(--display-size); letter-spacing: var(--display-track); margin: 0; line-height: 1.3; }
+.ph .sp { flex: 1; }
+.h2 { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 8px; }
+.h2 h2 { font-size: 15px; font-weight: 600; margin: 0; }
+.h2 .side { font-size: 12px; color: var(--ink3); }
+.lbl { font-size: 12px; color: var(--ink3); }
+.mark { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+
+/* ═════════════════════ 今日 ═════════════════════ */
+.hero { display: grid; grid-template-columns: auto 1fr auto; gap: 0 28px; align-items: end; padding-bottom: 26px; }
+.days { font-family: var(--num-display); font-weight: var(--num-display-w); font-size: 76px; line-height: 0.86; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.hero .t1 { font-family: var(--font-display); font-weight: var(--display-w); font-size: 19px; letter-spacing: var(--display-track); }
+.hero .t2 { font-size: 13px; color: var(--ink2); margin-top: 2px; }
+.stages { grid-column: 1 / -1; margin-top: 24px; display: grid; grid-template-columns: 26fr 30fr 22fr 14fr 8fr; border-top: 1px solid var(--rule2); }
+.stages div { padding: 8px 0 0; font-size: 12px; color: var(--ink3); position: relative; }
+.stages div.on { color: var(--ink); font-weight: 500; }
+.stages div.on::before { content: ""; position: absolute; left: 0; top: -1px; height: 2px; width: 62%; background: var(--signal-fill); }
+.stages div.done::before { content: ""; position: absolute; left: 0; right: 0; top: -1px; height: 1px; background: var(--ink3); }
+.tgrid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 20px; margin-top: 10px; }
+.blk { padding: 18px 20px; }
+.task { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--rule); }
+.task:first-of-type { border-top: 0; }
+.chk { width: 16px; height: 16px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px var(--rule3); display: grid; place-items: center; cursor: pointer; border: 0; background: none; padding: 0; }
+.chk[aria-checked="true"] { background: var(--ink); box-shadow: none; color: var(--surface); }
+.task.done .tt { color: var(--ink3); text-decoration: line-through; text-decoration-color: var(--rule3); }
+.task .tt { font-size: 13.5px; }
+.task .tm { font-size: 12px; color: var(--ink3); }
+.due { display: grid; gap: 14px; }
+.stat { display: flex; align-items: baseline; justify-content: space-between; }
+.stat .v { font-family: var(--num-display); font-weight: var(--num-display-w); font-size: 30px; line-height: 1; font-variant-numeric: tabular-nums; }
+.bar { height: 4px; border-radius: 2px; background: var(--sunken); overflow: hidden; margin-top: 8px; }
+.bar i { display: block; height: 100%; background: var(--chart-5); border-radius: 2px; }
+.sugg { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--rule); font-size: 13px; }
+.sugg .gap { font: 12px var(--num); color: var(--signal); margin-left: auto; font-variant-numeric: tabular-nums; }
+
+/* ═════════════════════ 会话 ═════════════════════ */
+.phase { display: flex; align-items: center; gap: 0; font-size: 12px; color: var(--ink3); margin: -8px 0 26px; }
+.phase span { display: inline-flex; align-items: center; gap: 6px; }
+.phase span + span::before { content: ""; width: 26px; height: 1px; background: var(--rule2); margin: 0 10px; }
+.phase .on { color: var(--signal); font-weight: 500; }
+.phase .on i { width: 6px; height: 6px; border-radius: 50%; background: var(--signal-fill); }
+.phase .done { color: var(--ink2); }
+.msg { margin: 0 0 22px; }
+.msg.ai { font-family: var(--font-prose); font-size: 15px; line-height: 1.85; }
+.msg.ai p { margin: 0 0 10px; }
+.msg.me { margin-left: auto; max-width: 72%; width: fit-content; padding: 10px 14px; border-radius: var(--r-lg); background: var(--umsg-bg); box-shadow: var(--umsg-shadow), inset 0 0 0 1px var(--umsg-edge); font-size: 14px; }
+.branch { text-decoration: underline; text-decoration-color: var(--accent2); text-decoration-thickness: 1.5px; text-underline-offset: 4px; cursor: pointer; }
+[data-theme="yumebanchi"] .branch { text-decoration-style: dotted; }
+.bmark { font: 500 11px/1 var(--sans); color: var(--accent2); margin-left: 4px; vertical-align: 2px; letter-spacing: 0.02em; }
+.qw { padding: 18px 20px; margin: 4px 0 26px; }
+.qw .qh { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+.qw .qh b { font-weight: 600; font-size: 13px; }
+.opts { display: grid; gap: 8px; margin: 12px 0 14px; }
+.opt { display: grid; grid-template-columns: 26px minmax(0, 1fr); align-items: center; gap: 8px; min-height: 42px; padding: 6px 12px; border-radius: var(--r-md); border: 0; background: var(--field-bg); box-shadow: inset 0 0 0 1px var(--field-edge); text-align: left; cursor: pointer; transition: box-shadow var(--t-fast) var(--ease), background var(--t-fast) var(--ease); }
+.opt:hover { box-shadow: inset 0 0 0 1px var(--rule3); }
+.opt .l { font: 500 13px var(--num); color: var(--ink2); width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; box-shadow: inset 0 0 0 1px var(--rule2); }
+.opt[aria-pressed="true"] { background: var(--signal-soft); box-shadow: inset 0 0 0 1.5px var(--signal-fill); }
+.opt[aria-pressed="true"] .l { background: var(--signal-fill); color: var(--signal-ink); box-shadow: none; }
+.qw .acts { display: flex; gap: 8px; justify-content: flex-end; }
+.compose { padding: 6px 0 0; }
+.compose .input { height: 44px; border-radius: var(--r-pill, var(--r-md)); padding-left: 16px; }
+.compose .enter { right: 9px; }
+
+/* ═════════════════════ 题库 ═════════════════════ */
+.bank { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 22px; align-items: start; }
+.cells { display: grid; grid-template-columns: 48px repeat(22, minmax(0, 1fr)); gap: 4px; align-items: center; font-size: 12px; }
+.cells .yr { color: var(--ink3); font: 12px var(--num); font-variant-numeric: tabular-nums; }
+.cells .hd { color: var(--ink3); font: 11px var(--num); text-align: center; }
+.cell { aspect-ratio: 1; border-radius: calc(var(--r-sm) - 1px); background: var(--sunken); display: grid; place-items: center; font-size: 10px; line-height: 1; border: 0; padding: 0; cursor: pointer; color: transparent; }
+.cell.ok { background: var(--ok-soft); color: var(--ok); }
+.cell.half { background: var(--warn-soft); color: var(--warn); }
+.cell.bad { background: var(--bad-soft); color: var(--bad); }
+.cell.due { box-shadow: inset 0 0 0 1.5px var(--signal-fill); }
+.cell.rev { box-shadow: inset 0 0 0 1px var(--ink3); background: repeating-linear-gradient(135deg, transparent 0 3px, var(--rule) 3px 4px); }
+.cell.cur { outline: 1.5px solid var(--ink); outline-offset: 1px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 14px; font-size: 12px; color: var(--ink2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend .cell { width: 14px; cursor: default; }
+.sheet { padding: 20px; position: sticky; top: 0; }
+.sheet h3 { font-family: var(--font-display); font-weight: var(--display-w); letter-spacing: var(--display-track); font-size: 18px; margin: 0 0 4px; }
+.sheet .stem { font-size: 14px; line-height: 1.8; margin: 12px 0 14px; }
+.kv { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 6px 10px; font-size: 13px; padding: 12px 0; border-top: 1px solid var(--rule); }
+.kv dt { color: var(--ink3); }
+.kv dd { margin: 0; }
+.chip { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: var(--r-sm); font-size: 12px; background: var(--sunken); color: var(--ink2); }
+.chip.sig { background: var(--signal-soft); color: var(--signal); }
+.hist { display: grid; gap: 6px; font-size: 13px; padding: 12px 0; border-top: 1px solid var(--rule); }
+.hist div { display: flex; gap: 10px; }
+.hist .d { font: 12px var(--num); color: var(--ink3); width: 44px; font-variant-numeric: tabular-nums; }
+.sheet .acts { display: flex; gap: 8px; padding-top: 14px; border-top: 1px solid var(--rule); }
+
+/* ═════════════════════ 练习 · 手写板 ═════════════════════ */
+.ptop { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.ptop .timer { font: 300 22px var(--num); font-variant-numeric: tabular-nums; margin-left: auto; }
+.qstem { font-size: 15px; line-height: 1.85; margin: 0 0 14px; font-family: var(--font-prose); }
+.board { position: relative; height: 380px; border-radius: var(--r-lg); background: var(--paper-pat), var(--paper); box-shadow: var(--card-shadow), inset 0 0 0 1px var(--card-edge); overflow: hidden; }
+[data-theme="yuzutsu"] .board { background-position: 0 18px; }
+.board svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.board .ink { fill: none; stroke: var(--ink); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.board .red { fill: none; stroke: var(--pen-red); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.btools { position: absolute; left: 12px; top: 12px; }
+.pen-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ink); }
+.pen-dot.r { background: var(--pen-red); }
+.pnav { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+.dots { display: flex; gap: 6px; margin: 0 auto; }
+.dots i { width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--ink3); }
+.dots i.f { background: var(--ink3); box-shadow: none; }
+.dots i.on { background: var(--signal-fill); box-shadow: none; }
+
+/* ═════════════════════ 错题本 ═════════════════════ */
+.mk-list { display: grid; gap: 14px; }
+.mrow { padding: 16px 20px; }
+.mrow .top { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--ink3); margin-bottom: 6px; }
+.mrow .stem { font-size: 14px; line-height: 1.8; }
+.fsrs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+.fsrs .btn { height: auto; padding: 8px 6px; flex-direction: column; gap: 1px; }
+.fsrs .btn small { font: 11.5px var(--num); color: var(--ink3); font-weight: 400; font-variant-numeric: tabular-nums; }
+.tag { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.tag.bad { color: var(--bad); }
+.tag.warn { color: var(--warn); }
+.tag.ok { color: var(--ok); }
+
+/* ═════════════════════ 拾星外框 ═════════════════════ */
+.skyp { position: absolute; inset: 0; background: var(--bg); color: var(--ink); }
+.skyp canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.skyp .hud { position: absolute; left: 32px; top: 28px; }
+.skyp .hud .tot { font-family: var(--num-display); font-weight: var(--num-display-w); font-size: 58px; line-height: 1; font-variant-numeric: tabular-nums; }
+.skyp .hud .sub { font-size: 12px; color: var(--ink2); margin-top: 6px; }
+.skyp .panel { position: absolute; right: 24px; top: 24px; width: 280px; padding: 18px; border-radius: var(--r-lg); background: var(--surface); box-shadow: 0 0 0 1px var(--rule), 0 24px 48px -24px rgb(0 0 0 / 0.7); }
+.skyp .panel h3 { font-family: var(--font-display); font-weight: var(--display-w); letter-spacing: var(--display-track); font-size: 17px; margin: 0 0 2px; }
+.skyp .row { display: flex; justify-content: space-between; font-size: 13px; padding: 7px 0; border-top: 1px solid var(--rule); }
+.skyp .ring-l { display: inline-flex; align-items: center; gap: 6px; color: var(--signal); }
+.skyp .ring-l i { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--signal); }
+.skyp .ctl { position: absolute; left: 32px; bottom: 26px; display: flex; gap: 8px; }
+.skyp .night { position: absolute; right: 28px; bottom: 24px; font-size: 12px; color: var(--ink3); }
+
+/* ═════════════════════ 设置 · 主题卡片 ═════════════════════ */
+.themes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.tcard { border: 0; padding: 0; cursor: pointer; text-align: left; background: none; border-radius: var(--r-lg); transition: transform 140ms var(--ease); }
+.tcard:active { transform: translateY(1px); }
+.tcard .pv { position: relative; height: 168px; border-radius: var(--r-lg); padding: 18px; background: var(--bg); color: var(--ink); box-shadow: inset 0 0 0 1px var(--rule); overflow: hidden; display: flex; flex-direction: column; gap: 10px; }
+.tcard[aria-pressed="true"] .pv { box-shadow: inset 0 0 0 1.5px var(--ink), 0 0 0 3px var(--bg), 0 0 0 4.5px var(--ink); }
+.tcard .pv .t { font-family: var(--font-display); font-weight: var(--display-w); letter-spacing: var(--display-track); font-size: 21px; line-height: 1.2; }
+.tcard .pv .n2 { font-family: var(--num-display); font-weight: var(--num-display-w); font-size: 34px; line-height: 1; font-variant-numeric: tabular-nums; margin-top: -2px; }
+.tcard .pv .bar { width: 64%; margin: 0; }
+.tcard .pv .btn { align-self: flex-start; margin-top: auto; pointer-events: none; }
+.tcard .pv .swatch { position: absolute; right: 18px; bottom: 18px; display: flex; gap: 4px; }
+.tcard .pv .swatch i { width: 12px; height: 12px; border-radius: 50%; }
+.tcard .nm { padding: 10px 2px 0; font-size: 13px; color: var(--ink); font-weight: 500; }
+.sgroup { margin-bottom: 36px; }
+
+/* ═════════════════════ 对比度 ═════════════════════ */
+.cpanel { position: fixed; right: 16px; top: 52px; bottom: 16px; width: 430px; z-index: 10; overflow: auto; padding: 18px 20px; border-radius: 12px; background: #fff; color: #1d1d1f; box-shadow: 0 0 0 1px #d8d8d3, 0 24px 48px -20px rgb(0 0 0 / 0.3); font: 12px/1.5 var(--sans); /* theme-ok: 样板工具 */ }
+.cpanel h3 { font-size: 13px; margin: 0 0 10px; }
+.cpanel table { width: 100%; border-collapse: collapse; margin-bottom: 18px; }
+.cpanel th, .cpanel td { padding: 4px 6px; text-align: left; border-bottom: 1px solid #ececea; font-weight: 400; }
+.cpanel th { color: #6a6a6e; }
+.cpanel td.v { font-family: var(--num-base); font-variant-numeric: tabular-nums; text-align: right; }
+.cpanel td.f { color: #b23a44; font-weight: 600; }
+.cpanel .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 6px; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.12); }
+
+@media (max-width: 900px) {
+  .app { grid-template-columns: 196px minmax(0, 1fr); }
+  .wrap { padding: 28px 22px 64px; }
+  .tgrid, .bank { grid-template-columns: minmax(0, 1fr); }
+  .themes { grid-template-columns: minmax(0, 1fr); }
+  .skyp .panel { display: none; }
+  .hero { grid-template-columns: auto 1fr; }
+  .hero > .btn { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+
+<div class="proto" role="toolbar" aria-label="样板控制">
+  <span class="grp"><b>主题</b>
+    <span class="opt" data-k="theme">
+      <button type="button" data-v="yuzutsu">夕星</button>
+      <button type="button" data-v="yumebanchi">夢番地</button>
+      <button type="button" data-v="sparkle">スパークル</button>
+    </span>
+  </span>
+  </span>
+  </span>
+  <span class="grp cand yz"><b>主按钮</b>
+    <span class="opt" data-k="yzPri">
+      <button type="button" data-v="signal">珊瑚底深字（皮肤原样）</button>
+      <button type="button" data-v="ink">墨底米白字</button>
+    </span>
+  </span>
+  <span class="grp cand yb"><b>主色</b>
+    <span class="opt" data-k="ybAccent">
+      <button type="button" data-v="now"><i class="sw" style="background:#5e4fa2"></i>现在的紫</button>
+      <button type="button" data-v="violet"><i class="sw" style="background:#6550b9"></i>Radix violet 11</button>
+      <button type="button" data-v="kikyo"><i class="sw" style="background:#5654a2"></i>桔梗色</button>
+      <button type="button" data-v="sumire"><i class="sw" style="background:#7058a3"></i>菫色</button>
+      <button type="button" data-v="edo"><i class="sw" style="background:#745399"></i>江戸紫</button>
+      <button type="button" data-v="lotus"><i class="sw" style="background:#624c83"></i>Kanagawa lotusViolet4</button>
+    </span>
+  </span>
+  <span class="grp cand yb"><b>AI 正文</b>
+    <span class="opt" data-k="ybProse">
+      <button type="button" data-v="wenkai">文楷</button>
+      <button type="button" data-v="sans">黑体</button>
+    </span>
+  </span>
+  </span>
+  </span>
+  <span class="sp"></span>
+  <button type="button" class="ctr" id="ctrBtn">对比度 <span id="ctrSum"></span></button>
+</div>
+
+<div class="app">
+  <nav class="nav" aria-label="导航">
+    <div class="brand">
+      <span class="mk">
+        <svg class="mk-yz" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><line x1="2" y1="14.5" x2="18" y2="14.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity=".55"/><circle cx="12.5" cy="8" r="2.4" fill="var(--star)"/></svg>
+        <span class="mk-yb" aria-hidden="true">夢</span>
+        <svg class="mk-sp" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1.5 C10.6 6.6 13.4 9.4 18.5 10 C13.4 10.6 10.6 13.4 10 18.5 C9.4 13.4 6.6 10.6 1.5 10 C6.6 9.4 9.4 6.6 10 1.5Z" fill="var(--signal)"/></svg>
+      </span>
+      <b>夕星</b><span class="v">0.2</span>
+    </div>
+    <div class="nmenu">
+      <button type="button" class="ni" data-p="today" aria-current="page">今日</button>
+      <button type="button" class="ni" data-p="session">学习会话</button>
+      <button type="button" class="ni" data-p="bank">题库</button>
+      <button type="button" class="ni" data-p="practice">练习</button>
+      <button type="button" class="ni" data-p="mistakes">错题本<span class="c sig">12</span></button>
+      <button type="button" class="ni" data-p="sky">拾星<span class="c">16.7</span></button>
+      <button type="button" class="ni" data-p="settings">设置</button>
+    </div>
+    <div class="nsess">
+      <div class="si"><b>泰勒公式求极限</b>今天 · 讲解</div>
+      <div class="si"><b>二重积分换序</b>昨天 · 已结算</div>
+      <div class="si"><b>进程同步与互斥</b>11 月 22 日</div>
+      <div class="si"><b>2025 英语一 Text 3 复盘</b>11 月 21 日</div>
+    </div>
+  </nav>
+
+  <main class="main">
+    <!-- ───────── 今日 ───────── -->
+    <section class="page on" id="p-today">
+      <div class="wrap">
+        <div class="hero">
+          <div class="days n">24</div>
+          <div>
+            <div class="t1">距考试还有 24 天</div>
+            <div class="t2">12 月 19 日 · 冲刺阶段第 3 周</div>
+          </div>
+          <button type="button" class="btn pri">继续：泰勒公式求极限</button>
+          <div class="stages">
+            <div class="done">基础</div><div class="done">强化</div><div class="done">真题</div><div class="on">冲刺</div><div>考前</div>
+          </div>
+        </div>
+        <div class="tgrid">
+          <div class="card blk">
+            <div class="h2"><h2>今日任务</h2><span class="side n">2 / 5</span></div>
+            <div class="task done"><button type="button" class="chk" role="checkbox" aria-checked="true" aria-label="完成"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 5.2 4.1 7.3 8 2.9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><span class="tt">数一 2023 真题整卷</span><span class="tm">数学</span></div>
+            <div class="task done"><button type="button" class="chk" role="checkbox" aria-checked="true" aria-label="完成"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 5.2 4.1 7.3 8 2.9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><span class="tt">背单词 120 个</span><span class="tm">英语</span></div>
+            <div class="task"><button type="button" class="chk" role="checkbox" aria-checked="false" aria-label="完成"></button><span class="tt">泰勒公式求极限 · 20 题</span><button type="button" class="btn txt sm sig">做题</button></div>
+            <div class="task"><button type="button" class="chk" role="checkbox" aria-checked="false" aria-label="完成"></button><span class="tt">页面置换算法复习</span><button type="button" class="btn txt sm">开会话</button></div>
+            <div class="task"><button type="button" class="chk" role="checkbox" aria-checked="false" aria-label="完成"></button><span class="tt">2024 英语一 新题型</span><button type="button" class="btn txt sm">做题</button></div>
+          </div>
+          <div class="due">
+            <div class="card blk">
+              <div class="stat"><span class="lbl">到期错题</span><span class="v sig">12</span></div>
+              <div class="stat" style="margin-top:14px"><span class="lbl">墨墨今日</span><span class="v">86<span class="faint" style="font-size:16px"> / 120</span></span></div>
+              <div class="bar"><i style="width:72%"></i></div>
+            </div>
+            <div class="card blk">
+              <div class="h2"><h2>建议先学</h2></div>
+              <div class="sugg"><span>多元函数极值</span><span class="gap">+1.8 分</span></div>
+              <div class="sugg"><span>虚拟内存管理</span><span class="gap">+1.4 分</span></div>
+              <div class="sugg"><span>级数收敛判别</span><span class="gap">+1.1 分</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────── 会话 ───────── -->
+    <section class="page" id="p-session">
+      <div class="wrap">
+        <div class="ph"><h1>泰勒公式求极限</h1><span class="sp"></span><button type="button" class="btn sec sm">整理到笔记</button><button type="button" class="btn sec sm">结算</button></div>
+        <div class="phase"><span class="done">测底</span><span class="on"><i></i>讲解</span><span>练习</span><span>结算</span></div>
+        <div class="msg ai">
+          <p>刚才那道题卡在展开到第几项。规则其实只有一条：<span class="branch">分子分母展开到同一阶，第一个不能抵消的项决定极限</span><span class="bmark">支线</span>。</p>
+          <p>比如 $\displaystyle\lim_{x\to0}\frac{e^x-1-x}{x^2}$，分母是 $x^2$，所以 $e^x$ 展开到二阶就够：</p>
+          <p>$$e^x = 1 + x + \frac{x^2}{2} + o(x^2) \quad\Rightarrow\quad \lim_{x\to0}\frac{\tfrac{x^2}{2}+o(x^2)}{x^2}=\frac12$$</p>
+          <p>你来试一道同类的。</p>
+        </div>
+        <div class="card qw">
+          <div class="qh"><b>选择题</b><span class="faint" style="font-size:12px">改编自 2021 数一 · 第 1 题</span></div>
+          <div>$\displaystyle\lim_{x\to0}\frac{\sin x - x}{x^3}$ 等于</div>
+          <div class="opts">
+            <button type="button" class="opt"><span class="l">A</span><span>$\tfrac16$</span></button>
+            <button type="button" class="opt" aria-pressed="true"><span class="l">B</span><span>$-\tfrac16$</span></button>
+            <button type="button" class="opt"><span class="l">C</span><span>$0$</span></button>
+            <button type="button" class="opt"><span class="l">D</span><span>$-\tfrac13$</span></button>
+          </div>
+          <div class="acts"><button type="button" class="btn txt sm">说一下思路</button><button type="button" class="btn pri sm">提交</button></div>
+        </div>
+        <div class="msg me">$\sin x$ 展开到三阶，$x - \tfrac{x^3}{6}$，减掉 $x$ 剩 $-\tfrac{x^3}{6}$。</div>
+        <div class="msg ai"><p><span class="mark sig">✓ 对</span>　而且你主动说出了展开到三阶的理由。下一道换成分母是 $x^4$ 的。</p></div>
+        <div class="compose">
+          <div class="field"><input class="input" aria-label="补充一句"><button type="button" class="enter" aria-label="发送"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M11.5 2.5v5.2a1.6 1.6 0 0 1-1.6 1.6H2.8m0 0 3-3m-3 3 3 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────── 题库 ───────── -->
+    <section class="page" id="p-bank">
+      <div class="wrap wide">
+        <div class="ph"><h1>题库</h1><span class="sp"></span>
+          <div class="seg"><button type="button" aria-pressed="true">数学一</button><button type="button">408</button><button type="button">英语一</button></div>
+        </div>
+        <div class="tabs" role="tablist" style="margin-bottom:18px"><button type="button" role="tab" aria-selected="true">真题</button><button type="button" role="tab">习题</button><button type="button" role="tab">需复核 <span class="n">22</span></button></div>
+        <div class="bank">
+          <div>
+            <div class="cells" id="cells"></div>
+            <div class="legend">
+              <span><i class="cell ok">✓</i>做对</span><span><i class="cell half">½</i>部分对</span><span><i class="cell bad">✗</i>做错</span><span><i class="cell due"></i>错题到期</span><span><i class="cell rev"></i>需复核</span><span><i class="cell"></i>没做</span>
+            </div>
+          </div>
+          <aside class="card sheet">
+            <span class="lbl">2024 数一 · 第 17 题 · 10 分</span>
+            <h3>由隐函数求极值</h3>
+            <div class="stem">设 $z=z(x,y)$ 由 $x^2+y^2+z^2-4z=0$ 确定，求 $z$ 的极值。</div>
+            <dl class="kv">
+              <dt>主考点</dt><dd><span class="chip sig">多元函数极值</span></dd>
+              <dt>方法</dt><dd><span class="chip">隐函数求导</span> <span class="chip">二阶判别</span></dd>
+              <dt>来源</dt><dd class="muted">两遍一致</dd>
+            </dl>
+            <div class="hist">
+              <div><span class="d">11/20</span><span class="tag warn">½ 部分对</span><span class="faint">漏判边界</span></div>
+              <div><span class="d">10/31</span><span class="tag bad">✗ 做错</span><span class="faint">二阶判别式算错</span></div>
+            </div>
+            <div class="acts"><button type="button" class="btn pri sm">做这题</button><button type="button" class="btn sec sm">加入练习</button><span class="sp" style="flex:1"></span><button type="button" class="btn txt sm">勘误</button></div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────── 练习 ───────── -->
+    <section class="page" id="p-practice">
+      <div class="wrap">
+        <div class="ptop">
+          <span class="lbl">快练 · 多元函数极值</span>
+          <span class="timer">18:42</span>
+        </div>
+        <p class="qstem">3. 求函数 $f(x,y)=x^3-3xy+y^3$ 的极值。</p>
+        <div class="board">
+          <svg id="ink" viewBox="0 0 860 380" preserveAspectRatio="xMinYMin meet" aria-hidden="true"></svg>
+          <div class="btools seg">
+            <button type="button" aria-pressed="true"><span class="pen-dot"></span>笔</button>
+            <button type="button"><span class="pen-dot r"></span>红笔</button>
+            <button type="button">橡皮</button>
+          </div>
+        </div>
+        <div class="pnav">
+          <button type="button" class="btn sec sm">上一题</button>
+          <div class="dots"><i class="f"></i><i class="f"></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i></div>
+          <button type="button" class="btn sec sm">下一题</button>
+          <button type="button" class="btn pri sm">交卷</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────── 错题本 ───────── -->
+    <section class="page" id="p-mistakes">
+      <div class="wrap">
+        <div class="ph"><h1>错题本</h1><span class="sp"></span>
+          <div class="seg"><button type="button" aria-pressed="true">今日重做 <span class="n">12</span></button><button type="button">全部</button><button type="button">讲题记录</button></div>
+        </div>
+        <div class="mk-list">
+          <div class="card mrow">
+            <div class="top"><span>2022 数一 · 第 6 题</span><span class="tag bad">✗ 概念不清</span><span style="margin-left:auto" class="n">第 3 次</span></div>
+            <div class="stem">设 $A$ 为 3 阶矩阵，$|A|=2$，则 $|2A^{*}|$ 等于</div>
+            <div class="fsrs">
+              <button type="button" class="btn sec">没会<small>1 分钟</small></button>
+              <button type="button" class="btn sec">吃力<small>10 分钟</small></button>
+              <button type="button" class="btn sec">会了<small>3 天</small></button>
+              <button type="button" class="btn sec">很熟<small>8 天</small></button>
+            </div>
+          </div>
+          <div class="card mrow">
+            <div class="top"><span>2023 408 · 第 27 题</span><span class="tag warn">! 粗心</span><span style="margin-left:auto" class="n">第 1 次</span></div>
+            <div class="stem">某系统采用页式虚拟存储，页大小 4 KB，逻辑地址 0x3A7F 对应的页号是</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────── 拾星 ───────── -->
+    <section class="page" id="p-sky">
+      <div class="skyp" data-sky>
+        <canvas id="sky"></canvas>
+        <div class="hud">
+          <div class="tot">16.7</div>
+          <div class="sub">数学一 · 照现在的掌握程度估计</div>
+        </div>
+        <div class="panel">
+          <span class="lbl">多元函数微分学</span>
+          <h3>多元函数极值</h3>
+          <div class="row"><span class="muted">分值</span><span class="n">4.2</span></div>
+          <div class="row"><span class="muted">现在得分</span><span class="n">2.4</span></div>
+          <div class="row"><span class="muted">记忆保持</span><span class="n">71%</span></div>
+          <div class="row"><span class="ring-l"><i></i>该复习</span><span class="n">3 道</span></div>
+          <div style="display:flex;gap:8px;margin-top:14px"><button type="button" class="btn pri sm">做这几道</button><button type="button" class="btn sec sm">作答记录</button></div>
+        </div>
+        <div class="ctl"><div class="seg"><button type="button" aria-pressed="true">考点</button><button type="button">细点</button><button type="button">学习情况</button></div></div>
+        <div class="night" id="nightName"></div>
+      </div>
+    </section>
+
+    <!-- ───────── 设置 ───────── -->
+    <section class="page" id="p-settings">
+      <div class="wrap">
+        <div class="ph"><h1>设置</h1></div>
+        <div class="sgroup">
+          <div class="h2"><h2>主题</h2></div>
+          <div class="themes" id="themes">
+            <button type="button" class="tcard" data-v="yuzutsu"><div class="pv" data-theme="yuzutsu"><div class="t">夕星</div><div class="n2">24</div><div class="bar"><i style="width:64%"></i></div><span class="btn pri sm">继续</span><span class="swatch"><i style="background:var(--ink)"></i><i style="background:var(--signal-fill)"></i></span></div><div class="nm">夕星</div></button>
+            <button type="button" class="tcard" data-v="yumebanchi"><div class="pv" data-theme="yumebanchi"><div class="t">夢番地</div><div class="n2">24</div><div class="bar"><i style="width:64%"></i></div><span class="btn pri sm">继续</span><span class="swatch"><i style="background:var(--ink)"></i><i style="background:var(--signal)"></i></span></div><div class="nm">夢番地</div></button>
+            <button type="button" class="tcard" data-v="sparkle"><div class="pv" data-theme="sparkle"><div class="t">スパークル</div><div class="n2">24</div><div class="bar"><i style="width:64%"></i></div><span class="btn pri sm">继续</span><span class="swatch"><i style="background:var(--ink)"></i><i style="background:var(--signal)"></i></span></div><div class="nm">スパークル</div></button>
+          </div>
+        </div>
+        <div class="sgroup">
+          <div class="h2"><h2>笔记库</h2></div>
+          <div class="field" style="max-width:520px"><input class="input" value="~/个人/study/考研" aria-label="笔记库位置"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<aside class="cpanel" id="cpanel" hidden></aside>
+
+<script>
+(() => {
+  const root = document.documentElement;
+  const KEY = "vesper-theme-sample-4";
+  const state = { theme: "yuzutsu", yzPri: "signal", ybAccent: "kikyo", ybProse: "wenkai", page: "today" };
+  try { Object.assign(state, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch {}
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} };
+
+  function apply() {
+    root.dataset.theme = state.theme;
+    for (const k of ["yzPri", "ybAccent", "ybProse"]) root.dataset[k] = state[k];
+    for (const g of document.querySelectorAll(".proto .opt")) {
+      for (const b of g.querySelectorAll("button")) b.setAttribute("aria-pressed", String(state[g.dataset.k] === b.dataset.v));
+    }
+    for (const c of document.querySelectorAll(".tcard")) c.setAttribute("aria-pressed", String(c.dataset.v === state.theme));
+    for (const n of document.querySelectorAll(".ni")) { if (n.dataset.p === state.page) n.setAttribute("aria-current", "page"); else n.removeAttribute("aria-current"); }
+    for (const p of document.querySelectorAll(".page")) p.classList.toggle("on", p.id === "p-" + state.page);
+    requestAnimationFrame(() => { drawSky(); contrast(); });
+    save();
+  }
+  document.querySelector(".proto").addEventListener("click", (e) => {
+    const b = e.target.closest(".opt button");
+    if (!b) return;
+    state[b.parentElement.dataset.k] = b.dataset.v;
+    apply();
+  });
+  document.querySelector(".nmenu").addEventListener("click", (e) => {
+    const b = e.target.closest(".ni");
+    if (!b) return;
+    state.page = b.dataset.p;
+    apply();
+  });
+  document.getElementById("themes").addEventListener("click", (e) => {
+    const b = e.target.closest(".tcard");
+    if (!b) return;
+    state.theme = b.dataset.v;
+    apply();
+  });
+  for (const o of document.querySelectorAll(".opt:not(.proto .opt)")) {
+    o.addEventListener("click", () => { for (const s of o.parentElement.children) s.setAttribute("aria-pressed", String(s === o)); });
+  }
+  for (const c of document.querySelectorAll(".chk")) {
+    c.addEventListener("click", () => {
+      const on = c.getAttribute("aria-checked") !== "true";
+      c.setAttribute("aria-checked", String(on));
+      c.innerHTML = on ? '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 5.2 4.1 7.3 8 2.9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' : "";
+      c.closest(".task").classList.toggle("done", on);
+    });
+  }
+  for (const s of document.querySelectorAll(".seg:not(.proto .seg)")) {
+    s.addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      for (const x of s.querySelectorAll("button")) x.setAttribute("aria-pressed", String(x === b));
+    });
+  }
+
+  // ── 题库格子：固定种子，换主题不变 ──
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const cells = document.getElementById("cells");
+  let html = '<span></span>';
+  for (let q = 1; q <= 22; q++) html += `<span class="hd">${q}</span>`;
+  for (let y = 2026; y >= 2013; y--) {
+    html += `<span class="yr">${y}</span>`;
+    for (let q = 1; q <= 22; q++) {
+      const r = rnd();
+      const k = y === 2024 && q === 17 ? "half cur" : y >= 2025 && r < 0.75 ? "" : r < 0.5 ? "ok" : r < 0.62 ? "half" : r < 0.74 ? "bad" : r < 0.8 ? "bad due" : r < 0.84 ? "rev" : "";
+      const sym = k.startsWith("ok") ? "✓" : k.startsWith("half") ? "½" : k.startsWith("bad") ? "✗" : "";
+      html += `<button type="button" class="cell ${k}" aria-label="${y} 第 ${q} 题">${sym}</button>`;
+    }
+  }
+  cells.innerHTML = html;
+
+  // ── 手写板：模拟几行手写笔迹 ──
+  const ink = document.getElementById("ink");
+  function scribble(x0, y0, len, s) {
+    let d = `M${x0} ${y0}`, x = x0;
+    let k = s;
+    while (x < x0 + len) {
+      k = (k * 9301 + 49297) % 233280;
+      const r = k / 233280;
+      const w = 7 + r * 9, h = 9 + r * 8;
+      d += ` c ${w * 0.3} ${-h} ${w * 0.9} ${-h} ${w} ${-h * 0.2}`;
+      d += ` s ${-w * 0.6} ${h * 0.9} ${w * 0.2} ${h * 0.5}`;
+      x += w * 1.2;
+      if (r > 0.86) { d += ` m ${10 + r * 8} 0`; x += 18; }
+    }
+    return d;
+  }
+  let svg = "";
+  const lines = [[40, 70, 360], [40, 124, 520], [70, 178, 430], [70, 232, 300], [40, 300, 250]];
+  lines.forEach(([x, y, l], i) => { svg += `<path class="ink" d="${scribble(x, y, l, i * 97 + 13)}"/>`; });
+  svg += `<path class="red" d="M610 110 l 14 16 l 30 -40"/>`;
+  svg += `<ellipse class="red" cx="200" cy="292" rx="120" ry="24" transform="rotate(-3 200 292)"/>`;
+  ink.innerHTML = svg;
+
+  // ── 拾星：静态星空，颜色读夜色令牌 ──
+  function drawSky() {
+    const c = document.getElementById("sky");
+    const box = c.parentElement;
+    if (!box.offsetWidth) return;
+    const dpr = devicePixelRatio || 1;
+    c.width = box.offsetWidth * dpr; c.height = box.offsetHeight * dpr;
+    const g = c.getContext("2d");
+    g.scale(dpr, dpr);
+    const cs = getComputedStyle(box);
+    const W = box.offsetWidth, H = box.offsetHeight;
+    g.fillStyle = cs.getPropertyValue("--sky-bg").trim(); g.fillRect(0, 0, W, H);
+    const ink = cs.getPropertyValue("--sky-ink").trim();
+    const ring = cs.getPropertyValue("--sky-signal").trim();
+    let s = 3;
+    const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 420; i++) {
+      g.globalAlpha = 0.15 + r() * 0.45; g.fillStyle = ink;
+      g.beginPath(); g.arc(r() * W, r() * H, r() * 0.9 + 0.2, 0, 7); g.fill();
+    }
+    const cx = W * 0.46, cy = H * 0.55;
+    g.globalAlpha = 0.18; g.strokeStyle = ink; g.lineWidth = 1;
+    for (const rr of [90, 170, 250]) { g.beginPath(); g.ellipse(cx, cy, rr * 1.6, rr * 0.55, -0.18, 0, 7); g.stroke(); }
+    const stars = [];
+    for (let i = 0; i < 26; i++) {
+      const a = r() * 7, d = 70 + r() * 240;
+      stars.push([cx + Math.cos(a) * d * 1.6, cy + Math.sin(a) * d * 0.55, 1.6 + r() * 3.4, 0.35 + r() * 0.65]);
+    }
+    for (const [x, y, rad, m] of stars) {
+      g.globalAlpha = m; g.fillStyle = ink;
+      g.beginPath(); g.arc(x, y, rad, 0, 7); g.fill();
+    }
+    g.globalAlpha = 1; g.strokeStyle = ring; g.lineWidth = 1.5;
+    for (const i of [2, 9, 17]) { const [x, y, rad] = stars[i]; g.beginPath(); g.arc(x, y, rad + 5, 0, 7); g.stroke(); }
+    document.getElementById("nightName").textContent = cs.getPropertyValue("--sky-name").replace(/"/g, "").trim();
+  }
+  addEventListener("resize", drawSky);
+
+  // ── 对比度：读当前主题的原始令牌实时算 ──
+  const hex = (v) => {
+    v = v.trim();
+    if (/^#[0-9a-f]{6}$/i.test(v)) return v;
+    if (/^#[0-9a-f]{3}$/i.test(v)) return "#" + [...v.slice(1)].map((c) => c + c).join("");
+    return null;
+  };
+  const lum = (h) => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0); };
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  function contrast() {
+    const cs = getComputedStyle(root);
+    const sky = getComputedStyle(document.querySelector("[data-sky]"));
+    const get = (k, from = cs) => {
+      let v = from.getPropertyValue(k).trim();
+      const m = v.match(/^var\((--[\w-]+)\)$/);
+      if (m) v = from.getPropertyValue(m[1]).trim();
+      return hex(v);
+    };
+    const bgs = [["底", "--bg"], ["面", "--surface"], ["凹面", "--sunken"]];
+    const fgs = [["主文字", "--ink"], ["次要", "--ink2"], ["最弱", "--ink3"], ["主色", "--signal"], ["辅色", "--accent2"], ["对", "--ok"], ["警告", "--warn"], ["错", "--bad"]];
+    let fails = 0;
+    const cell = (r) => { const f = r < 4.5; if (f) fails++; return `<td class="v${f ? " f" : ""}">${r.toFixed(2)}</td>`; };
+    let h = `<h3>当前主题：${{ yuzutsu: "夕星", yumebanchi: "夢番地", sparkle: "スパークル" }[state.theme]} · 文字 / 底（≥ 4.5）</h3><table><tr><th></th>${bgs.map((b) => `<th>${b[0]}</th>`).join("")}</tr>`;
+    for (const [n, k] of fgs) {
+      const fg = get(k);
+      if (!fg) continue;
+      if (k === "--accent2") continue;
+      h += `<tr><td><span class="sw" style="background:${fg}"></span>${n}</td>`;
+      for (const [, b] of bgs) {
+        const bg = get(b);
+        if (state.theme === "yuzutsu" && b === "--sunken" && (k === "--signal" || k === "--bad")) { h += `<td class="v" title="左栏里不放这种字">${ratio(fg, bg).toFixed(2)} 不用</td>`; continue; }
+        h += bg ? cell(ratio(fg, bg)) : "<td></td>";
+      }
+      h += "</tr>";
+    }
+    h += "</table><h3>实底上的字</h3><table>";
+    // 读令牌而不是读按钮的计算样式：切主题时按钮背景有过渡，读到的是中间色
+    const pbg = get("--pri-bg"), pfg = get("--pri-ink");
+    h += `<tr><td>主按钮</td>${cell(ratio(pfg, pbg))}</tr>`;
+    const fill = get("--t-signal-fill") || get("--signal");
+    h += `<tr><td>主色填充上的字（选中的选项）</td>${cell(ratio(get("--signal-ink"), fill))}</tr></table>`;
+    h += `<h3>拾星夜色</h3><table><tr><th></th><th>夜底</th><th>夜面</th></tr>`;
+    for (const [n, k] of [["主文字", "--sky-ink"], ["次要", "--sky-ink2"], ["最弱", "--sky-ink3"], ["光环", "--sky-signal"]]) {
+      const fg = get(k, sky);
+      h += `<tr><td><span class="sw" style="background:${fg}"></span>${n}</td>${cell(ratio(fg, get("--sky-bg", sky)))}${cell(ratio(fg, get("--sky-surface", sky)))}</tr>`;
+    }
+    h += "</table>";
+    document.getElementById("cpanel").innerHTML = h;
+    document.getElementById("ctrSum").innerHTML = fails ? `<span class="bad-n">${fails} 项不够</span>` : "全部 ≥ 4.5";
+  }
+  document.getElementById("ctrBtn").addEventListener("click", () => {
+    const p = document.getElementById("cpanel");
+    p.hidden = !p.hidden;
+  });
+
+  apply();
+  addEventListener("DOMContentLoaded", () => {});
+  const k = () => window.renderMathInElement && renderMathInElement(document.body, { delimiters: [{ left: "$$", right: "$$", display: true }, { left: "$", right: "$", display: false }], throwOnError: false });
+  if (window.renderMathInElement) k(); else addEventListener("load", k);
+})();
+</script>
+</body>
+</html>

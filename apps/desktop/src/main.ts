@@ -84,6 +84,8 @@ function startServer(): Promise<number> {
 
 function createWindow(port: number) {
   const mac = process.platform === "darwin";
+  // 不跟随系统深色：滚动条、表单控件、右键菜单都按浅色画
+  nativeTheme.themeSource = "light";
   win = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -91,7 +93,8 @@ function createWindow(port: number) {
     minHeight: 600,
     title: "夕星",
     show: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#0d0e11" : "#f6f5f1",
+    // 三套主题都是浅色（docs/plan.md 6.3）；窗口等页面按上次的主题画好第一帧才显示，这里只是兜底的默认主题底色
+    backgroundColor: "#faf9f5",
     ...(mac
       ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 16, y: 16 } }
       : {}),

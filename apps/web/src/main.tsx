@@ -1,3 +1,4 @@
+import "@vesper/ui/fonts.css";
 import "@vesper/ui/tokens.css";
 import "./app.css";
 import "./pages.css";

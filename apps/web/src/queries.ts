@@ -1,5 +1,5 @@
 import { QueryClient, useQuery } from "@tanstack/react-query";
-import { type Appearance, DEFAULT_APPEARANCE } from "@vesper/core";
+import { type Appearance, DEFAULT_APPEARANCE, normalizeAppearance } from "@vesper/core";
 import type {
   CompatibleProviderConfig,
   ModelRef,
@@ -49,7 +49,8 @@ const APPEARANCE_CACHE = "vesper-appearance";
 export function cachedAppearance(): Appearance {
   try {
     const raw = localStorage.getItem(APPEARANCE_CACHE);
-    if (raw) return { ...DEFAULT_APPEARANCE, ...JSON.parse(raw) };
+    // 旧版本存的是五套配色模板 + 明暗，读出来要换成现在的主题
+    if (raw) return normalizeAppearance(JSON.parse(raw));
   } catch {}
   return DEFAULT_APPEARANCE;
 }
