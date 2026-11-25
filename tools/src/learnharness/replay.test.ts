@@ -104,6 +104,8 @@ describe("计分回放（合成数据，对插件原引擎的标准答案）", (
         ]);
       }
       expect(d.sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+      d.sqlite.exec("DROP TABLE imported_grading_reports");
+      expect(loadScoreInputs(d.sqlite).reviews).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
