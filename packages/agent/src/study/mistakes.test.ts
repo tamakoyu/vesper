@@ -121,7 +121,6 @@ describe("错题本", () => {
     });
     await expect(
       addManualMistake(database, {
-        ...({} as never),
         subject: "英语",
         stem: "x",
         source: "",
