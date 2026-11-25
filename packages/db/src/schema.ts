@@ -324,6 +324,12 @@ export const mistakes = sqliteTable(
     errorType: text("error_type"), // 审题 / 概念 / 计算 / 方法 / 粗心 …
     source: text("source"), // 在哪里记下的：测底 / 学习模式 / 教学会话 / 快练 …
     diagnosis: text("diagnosis"),
+    // LearnHarness 的错题可能把题库里的填空题改成选择题作答。
+    redoVariant: text("redo_variant", { mode: "json" }).$type<{
+      stem: string;
+      options: { key: string; text: string }[];
+      answer: string;
+    }>(),
     // FSRS
     state: text("state", { enum: ["new", "learning", "review", "relearning"] }).notNull(),
     due: ms("due").notNull(),

@@ -62,6 +62,9 @@ describe("选题", () => {
     expect(choiceOf("B")).toBe("B");
     expect(choiceOf("(C)")).toBe("C");
     expect(choiceOf("A。0<t<π 时 0<sin t<t")).toBe("A");
+    expect(choiceOf("选 C：合成解析。")).toBe("C");
+    expect(choiceOf("用定义验证。正确选项 B。")).toBe("B");
+    expect(choiceOf("选 C：合成解析。", [{ key: "B", text: "2" }])).toBe("");
     expect(choiceOf("C, A")).toBe("AC");
     expect(choiceOf("2", [{ key: "B", text: "2" }])).toBe("B");
     expect(choiceOf("")).toBe("");

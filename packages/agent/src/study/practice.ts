@@ -478,10 +478,16 @@ export function choiceOf(
 ) {
   const t = String(answer ?? "").trim();
   if (!t) return "";
-  const m = /^[(（]?([A-Ea-e]{1,5})[)）]?(?:[.．、:：。，,;；\s]|$)/.exec(
-    t.replace(/[\s,，、]+(?=[A-Ea-e](?:[\s,，、]|$))/g, ""),
-  );
-  if (m?.[1]) return [...new Set(m[1].toUpperCase())].sort().join("");
+  const m =
+    /^(?:(?:答案(?:为|是)?|应选|选)\s*[:：]?\s*)?[(（]?([A-Ea-e]{1,5})[)）]?(?:[.．、:：。，,;；\s]|$)/.exec(
+      t.replace(/[\s,，、]+(?=[A-Ea-e](?:[\s,，、]|$))/g, ""),
+    ) ?? /(?:^|[。；;\n])\s*(?:正确选项|正确答案|故选)\s*[:：]?\s*([A-Ea-e]{1,5})[。.]?$/.exec(t);
+  if (m?.[1]) {
+    const keys = [...new Set(m[1].toUpperCase())].sort();
+    if (!options || keys.every((k) => options.some((o) => o.key.toUpperCase() === k))) {
+      return keys.join("");
+    }
+  }
   const hit = options?.find((o) => o.text.trim() === t);
   return hit ? hit.key.toUpperCase() : "";
 }
@@ -502,7 +508,8 @@ export async function gradeOne(
   const given = ans ?? {};
   if (CHOICE_TYPES.includes(q.type) && q.options?.length) {
     const expected = choiceOf(q.answer, q.options);
-    if (!expected) return { result: null, score: 0, max, feedback: "题库里没有这题的答案，没判分" };
+    if (!expected)
+      return { result: null, score: 0, max, feedback: "无法识别正确选项，未自动判分。" };
     const actual = choiceOf(given.choice);
     if (!actual) return { result: "wrong", score: 0, max, feedback: "没作答" };
     if (actual === expected) return { result: "correct", score: max, max, feedback: "" };

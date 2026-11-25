@@ -46,6 +46,7 @@ import { getTableColumns, inArray, sql } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { convertChat, convertTree, readChats } from "./chats.ts";
 import { mapSource } from "./legacy-inputs.ts";
+import { restoreMistakeVariants } from "./mistake-variants.ts";
 import { legacyBankEvents } from "./progress.ts";
 import { type LhCard, ms, pluginDataDir, readLhData } from "./read.ts";
 
@@ -909,6 +910,8 @@ export async function importLearnHarness(
       return true;
     });
     await upsert("mistakes", mistakes, uniqueMistakes, mistakes.id, ids("mistakes"), byId);
+    const restoredVariants = restoreMistakeVariants(sqlite, data.mistakes);
+    if (restoredVariants) note(`错题：保留 ${restoredVariants} 道题的选择版`);
     const keptMistakes = new Set(uniqueMistakes.map((m) => m.id));
     const writtenEvents = new Set(evRows.map((e) => e.id as string));
     await db

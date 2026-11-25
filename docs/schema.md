@@ -72,6 +72,7 @@
 | `answer_events.point_ids` | 这次作答实际考到的细知识点（会话里 AI 判的，原 bankLog / qlog 的 `pointIds`），计分优先用它 |
 | `answer_events.source_label` | 来源说明（快练 / 模考 / 教学会话 / 错题重做 …），只用于显示 |
 | `mistakes.topic`、`mistakes.source` | 错题本里显示的考点名、在哪里记下的 |
+| `mistakes.redo_variant` | LearnHarness 错题保存了选择版、所关联的题库原题没有选项时，保留重做用的题干、选项和答案。复习进度与作答仍关联原题 |
 | `practice_sets.result` | 交卷结果：总分、得分、用时、英语复盘（错因、讲解、生词、下一篇） |
 | `settlements.version` | 1 = 旧版结算：练习评估里已经包含那次会话的错题，计分时那些错题不再单算 |
 

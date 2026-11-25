@@ -269,6 +269,7 @@ function readStore(dir: string, name: string): { items?: unknown[]; value?: unkn
   return data;
 }
 const list = <T>(dir: string, name: string): T[] => (readStore(dir, name)?.items as T[]) ?? [];
+export const readLhMistakes = (dir: string) => list<LhMistake>(dir, "mistakes");
 const value = <T>(dir: string, name: string, defaults: T): T => ({
   ...defaults,
   ...((readStore(dir, name)?.value as object) ?? {}),
@@ -287,7 +288,7 @@ export function readLhData(dir: string): LhData {
     attempts: list(dir, "attempts"),
     bankLog: list(dir, "bankLog"),
     qlog: list(dir, "qlog"),
-    mistakes: list(dir, "mistakes"),
+    mistakes: readLhMistakes(dir),
     reviews: list(dir, "reviews"),
     settlements: list(dir, "settlements"),
     coverage: list(dir, "coverage"),
