@@ -145,6 +145,10 @@
   --pop-shadow: 0 0 0 1px rgb(28 29 34 / 0.05), 0 24px 48px -20px rgb(28 29 34 / 0.32);
   --field-bg: var(--sunken);
   --field-edge: transparent;
+  --option-bg: var(--surface);
+  --option-edge: var(--rule2);
+  --option-selected-bg: var(--signal-soft);
+  --option-selected-edge: var(--signal);
   --link: var(--ink);
   --umsg-bg: var(--surface);
   --umsg-pad: 8px 14px;
