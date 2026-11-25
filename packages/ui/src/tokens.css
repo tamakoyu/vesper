@@ -130,31 +130,28 @@
   --num-display-w: 300;
   --font-prose: "LXGW WenKai Screen", "Kaiti SC", var(--sans-base);
 
-  --r-sm: 8px;
-  --r-md: 12px;
-  --r-lg: 16px;
-  --r-pill: 16px;
+  /* 形状、分层、输入框和另外两套同一套写法（2026-11-25 同步）：圆角 6 / 8 / 12，
+     凹面色左栏 + 细线，白卡 + 细线 + 一层很淡的影，输入框白底细线；配色和字体保留夢番地自己的 */
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-pill: 12px;
 
-  --nav-bg: var(--bg);
+  --nav-bg: var(--sunken);
   --nav-on-bg: var(--sel);
   --nav-on-ink: var(--ink);
-  --card-edge: transparent;
-  --card-shadow:
-    0 0 0 1px rgb(28 29 34 / 0.04), 0 1px 0 rgb(28 29 34 / 0.04),
-    0 8px 22px -12px rgb(28 29 34 / 0.2);
-  --pop-shadow: 0 0 0 1px rgb(28 29 34 / 0.05), 0 24px 48px -20px rgb(28 29 34 / 0.32);
-  --field-bg: var(--sunken);
-  --field-edge: transparent;
-  --option-bg: var(--surface);
-  --option-edge: var(--rule2);
+  --card-edge: var(--rule);
+  --card-shadow: 0 1px 3px rgb(28 29 34 / 0.06);
+  --pop-shadow: 0 14px 38px rgb(28 29 34 / 0.12);
+  --field-bg: var(--surface);
+  --field-edge: var(--rule2);
+  /* 选中的选项用桔梗色（夢番地的配色） */
   --option-selected-bg: var(--signal-soft);
   --option-selected-edge: var(--signal);
-  --select-edge: var(--rule3);
-  --select-bg: var(--surface);
   --link: var(--ink);
-  --umsg-bg: var(--surface);
+  --umsg-bg: var(--hover);
   --umsg-pad: 8px 14px;
-  --umsg-shadow: var(--card-shadow);
+  --umsg-shadow: none;
   --tab-bar: var(--ink);
   --pri-bg: var(--ink);
   --pri-ink: #ffffff;
@@ -475,13 +472,6 @@ textarea {
   background: var(--sel);
   color: var(--ink);
 }
-/* 底是凹面色的分段控件（夢番地），选中项用白底浮起来 */
-[data-theme="yumebanchi"] .seg button[aria-pressed="true"] {
-  background: var(--surface);
-  box-shadow:
-    0 0 0 1px rgb(var(--shadow-rgb) / 0.06),
-    0 1px 2px rgb(var(--shadow-rgb) / 0.08);
-}
 .input,
 .select {
   height: 34px;
@@ -513,8 +503,7 @@ textarea {
   background:
     linear-gradient(45deg, transparent 50%, var(--ink2) 50%) right 14px center / 5px 5px no-repeat,
     linear-gradient(-45deg, transparent 50%, var(--ink2) 50%) right 9px center / 5px 5px no-repeat;
-  background-color: var(--select-bg, transparent);
-  border-color: var(--select-edge, var(--field-edge));
+  background-color: var(--field-bg);
 }
 .select option {
   background: var(--surface);

@@ -834,9 +834,9 @@ fieldset.chips {
   width: 100%;
   min-height: 40px;
   padding: 6px 12px 6px 10px;
-  border: 1px solid var(--option-edge, var(--field-edge));
+  border: 1px solid var(--field-edge);
   border-radius: var(--r-md);
-  background: var(--option-bg, var(--field-bg));
+  background: var(--field-bg);
   cursor: pointer;
   transition:
     border-color var(--t-fast) var(--ease),
