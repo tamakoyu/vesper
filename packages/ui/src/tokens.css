@@ -149,6 +149,8 @@
   --option-edge: var(--rule2);
   --option-selected-bg: var(--signal-soft);
   --option-selected-edge: var(--signal);
+  --select-edge: var(--rule3);
+  --select-bg: var(--surface);
   --link: var(--ink);
   --umsg-bg: var(--surface);
   --umsg-pad: 8px 14px;
@@ -511,6 +513,8 @@ textarea {
   background:
     linear-gradient(45deg, transparent 50%, var(--ink2) 50%) right 14px center / 5px 5px no-repeat,
     linear-gradient(-45deg, transparent 50%, var(--ink2) 50%) right 9px center / 5px 5px no-repeat;
+  background-color: var(--select-bg, transparent);
+  border-color: var(--select-edge, var(--field-edge));
 }
 .select option {
   background: var(--surface);
