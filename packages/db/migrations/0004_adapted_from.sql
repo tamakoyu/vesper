@@ -1,0 +1,1 @@
+ALTER TABLE `questions` ADD `adapted_from` text;

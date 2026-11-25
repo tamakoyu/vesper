@@ -1,0 +1,1195 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="xizhao" data-mode="light" data-accent="violet">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>夕星 M4 页面样板</title>
+<!-- 令牌和公用控件直接用应用里的那份，样板和实现不会走样 -->
+<link rel="stylesheet" href="../packages/ui/src/tokens.css">
+<link rel="stylesheet" href="../apps/web/node_modules/katex/dist/katex.min.css">
+<script defer src="../apps/web/node_modules/katex/dist/katex.min.js"></script>
+<script defer src="../apps/web/node_modules/katex/dist/contrib/auto-render.min.js"></script>
+<style>
+[hidden] { display: none !important; }
+/* ───────── 样板控制条（不属于应用） ───────── */
+.proto { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 16px; border-bottom: 1px dashed var(--rule2); font-size: 12px; color: var(--ink2); flex: none; }
+.proto b { font-weight: 500; color: var(--ink); margin-right: 4px; }
+.proto .accent-pick { display: none; }
+[data-theme="yehang"] .proto .accent-pick { display: inline-flex; }
+
+/* ───────── 外壳（同应用） ───────── */
+.app { flex: 1; min-height: 0; display: grid; grid-template-columns: 240px minmax(0, 1fr); }
+.nav { border-right: 1px solid var(--rule); padding: 16px 10px 10px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.brand { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; margin-bottom: 10px; }
+.brand b { font-size: 16px; font-weight: 500; letter-spacing: .04em; }
+.brand span { font: 12px var(--num); color: var(--ink3); margin-left: auto; }
+.brand i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); }
+.nmenu { display: grid; gap: 1px; }
+.ni { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 10px; border: 0; border-radius: 7px; background: none; color: var(--ink2); font-size: 13.5px; text-align: left; cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.ni:hover { color: var(--ink); background: var(--hover); }
+.ni[aria-current="page"] { color: var(--ink); background: var(--sel); font-weight: 500; }
+.ni .c { margin-left: auto; font: 12px var(--num); font-variant-numeric: tabular-nums; color: var(--ink3); font-weight: 400; display: inline-flex; align-items: center; gap: 5px; }
+.ni .c.sig { color: var(--signal); }
+.nsess { flex: 1; min-height: 0; margin-top: 12px; padding: 10px 10px 0; border-top: 1px solid var(--rule); font-size: 12px; color: var(--ink3); }
+.nsess .si { padding: 6px 0; }
+.nsess .si b { display: block; font-weight: 400; font-size: 13px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.main { position: relative; min-height: 0; overflow: clip; }
+.page { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; display: none; }
+.page.on { display: block; }
+.wrap { max-width: 880px; margin: 0 auto; padding: 36px 40px 72px; }
+.wrap.wide { max-width: 1120px; }
+.ph { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
+.ph h1 { font-size: 22px; font-weight: 500; margin: 0; }
+.ph .sp { flex: 1; }
+.h2 { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 6px; }
+.h2 h2 { font-size: 17px; font-weight: 500; margin: 0; }
+.h2 .side { font-size: 12px; color: var(--ink3); }
+.k { font-size: 12px; color: var(--ink2); }
+.btn.sm { height: 28px; }
+.stub { max-width: 560px; margin: 18vh auto 0; padding: 0 24px; }
+.stub h2 { font-size: 22px; font-weight: 500; margin: 0 0 6px; }
+.stub p { color: var(--ink2); margin: 0; }
+
+/* ───────── 今日 ───────── */
+.hero { display: grid; grid-template-columns: auto 1fr; gap: 0 28px; align-items: end; padding-bottom: 26px; border-bottom: 1px solid var(--rule); }
+.hero .days { font: 200 64px/.9 var(--num); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.hero .t1 { font-size: 17px; font-weight: 500; }
+.hero .t2 { font-size: 13px; color: var(--ink2); margin-top: 2px; }
+.stages { grid-column: 1 / -1; margin-top: 22px; position: relative; display: grid; grid-template-columns: 30fr 35fr 25fr 10fr; border-top: 1px solid var(--rule2); }
+.stages div { padding: 7px 0 0; font-size: 12px; color: var(--ink3); position: relative; }
+.stages div + div { padding-left: 8px; }
+.stages div + div::before { content: ""; position: absolute; left: 0; top: -1px; width: 1px; height: 5px; background: var(--rule3); }
+.stages div.done { color: var(--ink2); } .stages div.cur { color: var(--ink); }
+.stages .fill { position: absolute; left: 0; top: -1px; height: 1px; background: var(--ink); }
+.stages .now { position: absolute; top: -7px; width: 1px; height: 13px; background: var(--ink); }
+.stages .now span { position: absolute; left: 6px; top: -16px; font-size: 12px; white-space: nowrap; }
+.strip { display: grid; grid-template-columns: 1.2fr 1fr 1fr; border-bottom: 1px solid var(--rule); }
+.cell { padding: 20px 0 22px; min-width: 0; display: flex; flex-direction: column; }
+.cell + .cell { padding-left: 24px; margin-left: 24px; border-left: 1px solid var(--rule); }
+.cell .k { display: flex; justify-content: space-between; align-items: center; min-height: 28px; margin-bottom: 8px; }
+.cont { display: grid; gap: 8px; }
+.cont .pri { width: 100%; justify-content: space-between; height: 40px; }
+.cont .pri span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.cont .meta { font-size: 12px; color: var(--ink3); }
+.list .row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 10px; padding: 6px 0; }
+.list .row + .row { border-top: 1px solid var(--rule); }
+.list .row .a { font-size: 13.5px; }
+.list .row .a .n { font: 300 17px var(--num); margin-right: 4px; }
+.list .row .b { grid-column: 1; font-size: 12px; color: var(--ink3); }
+.list .row .btn { grid-row: 1 / span 2; grid-column: 2; }
+.mini { height: 1px; background: var(--rule2); margin: 6px 0 2px; position: relative; }
+.mini i { position: absolute; left: 0; top: 0; height: 1px; background: var(--ink); }
+.score { display: flex; align-items: baseline; gap: 6px; margin-top: 4px; }
+.score b { font: 200 34px/1 var(--num); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.score small { font: 300 14px var(--num); color: var(--ink3); }
+.proj { font-size: 12.5px; color: var(--ink2); }
+.proj em { font: 300 17px var(--num); font-style: normal; color: var(--ink); margin: 0 3px; }
+.blk { margin-top: 34px; }
+.prog b { font: 300 22px/1 var(--num); font-variant-numeric: tabular-nums; }
+.prog small { font: 300 13px var(--num); color: var(--ink3); margin-left: 4px; }
+.meter { position: relative; height: 9px; border-bottom: 1px solid var(--rule2); margin: 8px 0 4px;
+  background: repeating-linear-gradient(90deg, var(--rule2) 0 1px, transparent 1px 10%) bottom / 100% 4px no-repeat; }
+.meter i { position: absolute; left: 0; bottom: -1px; height: 1px; background: var(--ink); transition: width var(--t-in) var(--ease); }
+.tsec { margin-top: 24px; }
+.tsec-h { display: flex; align-items: baseline; gap: 10px; font-size: 12px; color: var(--ink2); padding-bottom: 2px; }
+.tsec-h .n { margin-left: auto; color: var(--ink3); }
+.task { display: grid; grid-template-columns: 18px 1fr auto; gap: 2px 12px; align-items: center; padding: 10px 8px; margin: 0 -8px; min-height: 46px; transition: background var(--t-fast) var(--ease); }
+.task:hover { background: var(--hover); }
+.task + .task { border-top: 1px solid var(--rule); }
+.task .tt { font-size: 14px; }
+.task .td { font-size: 12.5px; color: var(--ink2); }
+.task .tag { font-size: 12px; color: var(--signal); margin-left: 8px; }
+.task.done .tt, .task.done .td { color: var(--ink3); }
+.go { display: flex; gap: 4px; opacity: 0; transition: opacity var(--t-fast) var(--ease); }
+.task:hover .go, .task:focus-within .go, .sug:hover .go, .sug:focus-within .go { opacity: 1; }
+@media (hover: none) { .go { opacity: 1; } }
+.chk { appearance: none; width: 16px; height: 16px; margin: 0; border: 1px solid var(--rule3); border-radius: 4px; cursor: pointer; display: grid; place-items: center; background: transparent;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease); }
+.chk:hover { border-color: var(--ink2); }
+.chk:checked { background: var(--ink); border-color: var(--ink); }
+.chk:checked::after { content: ""; width: 8px; height: 4px; border: 1.5px solid var(--bg); border-top: 0; border-right: 0; transform: translateY(-1px) rotate(-45deg); }
+details.over { margin-top: 16px; font-size: 13px; color: var(--ink2); }
+details.over summary { cursor: pointer; list-style: none; }
+details.over summary::-webkit-details-marker { display: none; }
+.src { margin-top: 14px; font-size: 12px; color: var(--ink3); font-family: var(--mono); }
+/* 建议先学：横条长度 = 分值，实线 = 已掌握，剩下的空段就是 分值×(1−掌握度) */
+.sug { min-height: 58px; display: grid; grid-template-columns: 22px minmax(0, 1fr) 200px 56px 150px; align-items: center; gap: 0 14px; padding: 10px 8px; margin: 0 -8px; transition: background var(--t-fast) var(--ease); }
+.sug:hover { background: var(--hover); }
+.sug + .sug { border-top: 1px solid var(--rule); }
+.sug .rk { font: 12px var(--num); color: var(--ink3); }
+.sug .nm { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sug .nm small { display: block; font-size: 12px; color: var(--ink3); }
+.sug .bar { position: relative; height: 7px; margin-top: 4px; }
+.sug .bar small { position: absolute; left: 0; top: 10px; font: 12px var(--num); color: var(--ink3); white-space: nowrap; }
+.sug .go { justify-content: flex-end; }
+.sug .bar s { position: absolute; left: 0; top: 3px; height: 1px; background: var(--rule3); }
+.sug .bar s::after { content: ""; position: absolute; right: 0; top: -3px; width: 1px; height: 7px; background: var(--rule3); }
+.sug .bar i { position: absolute; left: 0; top: 2px; height: 3px; background: var(--ink2); }
+.sug .gain { text-align: right; font: 300 17px var(--num); font-variant-numeric: tabular-nums; }
+.sug-h { display: grid; grid-template-columns: 22px minmax(0, 1fr) 200px 56px 150px; gap: 0 14px; font-size: 12px; color: var(--ink3); padding: 0 0 4px; border-bottom: 1px solid var(--rule); }
+.sug-h span:nth-child(4) { text-align: right; }
+
+/* ───────── 题库 ───────── */
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-bottom: 14px; }
+.filters .input, .filters .select { height: 32px; font-size: 13px; }
+.filters .input { width: 150px; }
+.fsum { display: flex; align-items: baseline; gap: 14px; padding: 10px 0; border-top: 1px solid var(--rule); font-size: 13px; color: var(--ink2); }
+.fsum b { font: 300 20px var(--num); color: var(--ink); font-variant-numeric: tabular-nums; margin-right: 2px; }
+.fsum .sp { flex: 1; }
+.chip-f { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 10px; border: 1px solid var(--rule2); border-radius: 7px; font-size: 12px; color: var(--ink); background: var(--sel); }
+.chip-f button { border: 0; background: none; color: var(--ink3); width: 18px; height: 18px; border-radius: 4px; cursor: pointer; display: grid; place-items: center; }
+.chip-f button:hover { color: var(--ink); background: var(--hover); }
+.sugg { position: relative; }
+.sugg ul { position: absolute; z-index: 10; left: 0; top: 36px; min-width: 240px; max-height: 260px; overflow: auto; margin: 0; padding: 4px; list-style: none; background: var(--surface); border: 1px solid var(--rule2); border-radius: 9px; box-shadow: var(--pop-shadow); }
+.sugg li { padding: 6px 10px; border-radius: 6px; font-size: 13px; cursor: pointer; display: flex; justify-content: space-between; gap: 12px; }
+.sugg li small { color: var(--ink3); font: 12px var(--num); }
+.sugg li:hover, .sugg li.on { background: var(--sel); }
+.grid { display: grid; gap: 4px; margin-top: 4px; }
+.grow { display: grid; grid-template-columns: 54px 1fr auto; align-items: center; gap: 10px; }
+.grow .y { font: 13px var(--num); color: var(--ink2); background: none; border: 0; text-align: left; padding: 0; cursor: pointer; height: 26px; }
+.grow .y:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.grow .rs { font: 12px var(--num); color: var(--ink3); width: 44px; text-align: right; }
+.cells { display: flex; flex-wrap: wrap; gap: 3px; }
+.cells .gap { width: 8px; }
+.q { position: relative; width: 26px; height: 26px; border-radius: 5px; border: 1px solid var(--rule); background: none; padding: 0; cursor: pointer; font: 12px var(--num); color: var(--ink3); font-variant-numeric: tabular-nums;
+  transition: border-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease), background var(--t-fast) var(--ease); }
+.q:hover { border-color: var(--ink2); color: var(--ink); }
+.q.ok { background: color-mix(in srgb, var(--ink) 16%, transparent); border-color: transparent; color: var(--ink); }
+.q.half { background: linear-gradient(135deg, color-mix(in srgb, var(--ink) 16%, transparent) 50%, transparent 50%); color: var(--ink); }
+.q.bad { border-color: var(--bad); color: var(--bad); }
+.q.due::after { content: ""; position: absolute; right: 2px; top: 2px; width: 4px; height: 4px; border-radius: 50%; background: var(--signal); }
+.q.rev { border-style: dashed; border-color: var(--ink2); }
+.q.dim { opacity: .22; }
+.q.pick { outline: 1.5px solid var(--ink); outline-offset: 1px; }
+.q.cur { box-shadow: 0 0 0 1.5px var(--signal); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--rule); font-size: 12px; color: var(--ink2); }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.legend .q { width: 16px; height: 16px; border-radius: 4px; pointer-events: none; }
+.selbar { position: sticky; bottom: 16px; margin-top: 18px; display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; background: var(--surface); border: 1px solid var(--rule2); border-radius: 11px; box-shadow: var(--pop-shadow); font-size: 13px;
+  animation: in var(--t-enter) var(--e-enter); }
+.selbar .sp { flex: 1; }
+@keyframes in { from { opacity: 0; transform: translateY(6px); } }
+.qlist { width: 100%; border-collapse: collapse; font-size: 13px; }
+.qlist th { text-align: left; font-weight: 400; font-size: 12px; color: var(--ink3); padding: 6px 10px 6px 0; border-bottom: 1px solid var(--rule); }
+.qlist td { padding: 9px 10px 9px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+.qlist tr.r { cursor: pointer; transition: background var(--t-fast) var(--ease); }
+.qlist tr.r:hover { background: var(--hover); }
+.qlist .n { color: var(--ink2); white-space: nowrap; }
+.qlist .st { white-space: nowrap; color: var(--ink2); }
+.mk { display: inline-block; width: 1.1em; font-family: var(--num); }
+.mk.ok { color: var(--ok); } .mk.bad { color: var(--bad); }
+.todo-list .it { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 2px 14px; padding: 12px 8px; margin: 0 -8px; border-bottom: 1px solid var(--rule); cursor: pointer; transition: background var(--t-fast) var(--ease); }
+.todo-list .it:hover { background: var(--hover); }
+.todo-list .it b { font-weight: 500; font-size: 14px; }
+.todo-list .it span { font-size: 12.5px; color: var(--ink2); }
+.todo-list .it em { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-style: normal; font-size: 12px; color: var(--ink3); }
+.pack { display: grid; grid-template-columns: 1fr 1fr; gap: 0; border-top: 1px solid var(--rule); }
+.pack > section { padding: 22px 0; }
+.pack > section + section { padding-left: 28px; margin-left: 28px; border-left: 1px solid var(--rule); }
+.pack h3 { font-size: 15px; font-weight: 500; margin: 0 0 14px; }
+.opt-row { display: flex; align-items: center; gap: 10px; padding: 7px 0; font-size: 13.5px; }
+.opt-row .faint { margin-left: auto; font: 12px var(--num); }
+.drop { margin: 4px 0 14px; height: 118px; border: 1px dashed var(--rule2); border-radius: 10px; display: grid; place-items: center; font-size: 13px; color: var(--ink2); cursor: pointer; transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease); }
+.drop:hover { border-color: var(--rule3); background: var(--hover); }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; font-size: 13px; margin: 4px 0 16px; }
+.kv dt { color: var(--ink2); } .kv dd { margin: 0; text-align: right; font-family: var(--num); font-variant-numeric: tabular-nums; }
+
+/* 题目详情：从右边推出来的唯一一块浮面 */
+.sheet { position: absolute; top: 0; right: 0; bottom: 0; width: min(500px, 100%); background: var(--surface); border-left: 1px solid var(--rule2); box-shadow: var(--pop-shadow); z-index: 8;
+  display: flex; flex-direction: column; transform: translateX(100%); visibility: hidden;
+  transition: transform var(--t-exit) var(--e-exit), visibility 0s linear var(--t-exit); }
+.sheet:focus { outline: none; }
+.sheet.on { transform: none; visibility: visible; transition: transform var(--t-enter) var(--e-enter); }
+.sh-h { display: flex; align-items: center; gap: 10px; padding: 14px 16px 12px 22px; border-bottom: 1px solid var(--rule); flex: none; }
+.sh-h b { font-size: 15px; font-weight: 500; }
+.sh-h span { font-size: 12px; color: var(--ink3); }
+.sh-h .sp { flex: 1; }
+.x { width: 30px; height: 30px; border: 0; background: none; border-radius: 7px; cursor: pointer; color: var(--ink2); display: grid; place-items: center; }
+.x:hover { background: var(--hover); color: var(--ink); }
+.sh-b { flex: 1; overflow: auto; padding: 18px 22px 28px; }
+.sh-f { flex: none; display: flex; gap: 8px; align-items: center; padding: 12px 16px 12px 22px; border-top: 1px solid var(--rule); }
+.sh-f .sp { flex: 1; }
+.stem { font-size: 14.5px; line-height: 1.85; }
+.stem p { margin: 0 0 8px; }
+.opts-s { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 18px; margin: 6px 0 0; font-size: 14px; }
+.opts-s span b { font: 500 13px var(--num); color: var(--ink2); margin-right: 8px; }
+.sec-h { display: flex; align-items: baseline; gap: 10px; margin: 26px 0 8px; font-size: 12px; color: var(--ink2); }
+.sec-h b { font-weight: 500; font-size: 13px; color: var(--ink); }
+.sec-h .sp { flex: 1; }
+details.ans summary { cursor: pointer; list-style: none; font-size: 13px; color: var(--ink2); margin-top: 18px; display: inline-flex; gap: 6px; }
+details.ans summary::-webkit-details-marker { display: none; }
+details.ans summary::before { content: "›"; transition: transform var(--t-fast) var(--ease); }
+details.ans[open] summary::before { transform: rotate(90deg); }
+details.ans .body { font-size: 13.5px; line-height: 1.8; padding: 8px 0 0 12px; border-left: 1px solid var(--rule2); margin-top: 8px; }
+details.ans .body .faint { font-size: 12px; }
+.lab { border-top: 1px solid var(--rule); padding: 12px 0; display: grid; grid-template-columns: 44px 1fr; gap: 4px 10px; font-size: 13px; }
+.lab:last-of-type { border-bottom: 1px solid var(--rule); }
+.lab .pt { font: 13px var(--num); color: var(--ink2); padding-top: 1px; }
+.lab dl { margin: 0; display: grid; grid-template-columns: 44px 1fr; gap: 3px 8px; }
+.lab dt { color: var(--ink3); font-size: 12px; padding-top: 2px; }
+.lab dd { margin: 0; }
+.lab .meta { grid-column: 2; font-size: 12px; color: var(--ink3); display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.lab .meta .st-rev { color: var(--signal); display: inline-flex; align-items: center; gap: 5px; }
+.lab .meta .st-ok { color: var(--ink2); }
+.cand { grid-column: 2; display: grid; gap: 6px; margin-top: 8px; }
+.cand .c { display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 8px; padding: 6px 6px 6px 10px; border: 1px solid var(--rule); border-radius: 8px; }
+.cand .c > span:first-child { font-size: 12px; color: var(--ink3); }
+.cand .c small { display: block; font-size: 12px; color: var(--ink3); }
+.cand .why { font-size: 12px; color: var(--ink2); }
+.typo { margin-top: 22px; padding: 12px 14px; border: 1px solid var(--rule2); border-radius: 10px; font-size: 13px; }
+.typo .h { display: flex; align-items: center; gap: 8px; color: var(--ink2); font-size: 12px; }
+.typo .h .sp { flex: 1; }
+.typo blockquote { margin: 8px 0 0; padding: 0 0 0 10px; border-left: 1.5px solid var(--rule3); color: var(--ink2); line-height: 1.7; }
+.typo textarea { width: 100%; min-height: 110px; margin-top: 10px; resize: vertical; font: 13px/1.6 var(--mono); padding: 8px 10px; border: 1px solid var(--rule2); border-radius: 8px; background: transparent; }
+.typo textarea:focus-visible { outline: none; border-color: var(--ink2); }
+.typo .pv { margin-top: 8px; padding: 8px 10px; background: var(--hover); border-radius: 8px; font-size: 14px; line-height: 1.8; }
+.typo .acts { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+.hist .r { display: grid; grid-template-columns: 86px 1fr auto; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--rule); font-size: 13px; }
+.hist .r span:first-child { font: 12px var(--num); color: var(--ink3); padding-top: 1px; }
+
+/* ───────── 练习（快练 / 模考） ───────── */
+.setup { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 0 36px; }
+.form .fr { display: grid; grid-template-columns: 88px 1fr; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--rule); }
+.form .fr > label, .form .fr > span { font-size: 13px; color: var(--ink2); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { min-height: 30px; padding: 3px 12px; border: 1px solid var(--rule2); border-radius: 8px; background: none; cursor: pointer; font-size: 13px; transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease), transform 140ms var(--ease); }
+.chip:hover { border-color: var(--rule3); background: var(--hover); }
+.chip:active { transform: translateY(1px); transition-duration: 40ms; }
+.chip[aria-pressed="true"] { border-color: var(--ink); background: var(--sel); }
+.step { display: inline-flex; align-items: center; border: 1px solid var(--rule2); border-radius: 8px; height: 32px; }
+.step button { width: 30px; height: 30px; border: 0; background: none; cursor: pointer; color: var(--ink2); border-radius: 7px; }
+.step button:hover { color: var(--ink); background: var(--hover); }
+.step b { font: 400 14px var(--num); min-width: 30px; text-align: center; font-variant-numeric: tabular-nums; }
+.order { display: grid; gap: 2px; }
+.order label { display: flex; align-items: baseline; gap: 10px; padding: 5px 0; font-size: 13.5px; cursor: pointer; }
+.order label small { color: var(--ink3); font-size: 12px; }
+.order input { accent-color: var(--ink); }
+.plan-box { position: sticky; top: 0; padding-top: 4px; }
+.plan-box .big { font: 200 40px/1 var(--num); letter-spacing: -.02em; }
+.plan-box .big small { font: 300 14px var(--sans); color: var(--ink2); margin-left: 6px; letter-spacing: 0; }
+.plan-box .mix { margin: 14px 0; display: grid; gap: 6px; font-size: 13px; }
+.plan-box .mix div { display: flex; justify-content: space-between; border-bottom: 1px solid var(--rule); padding-bottom: 6px; }
+.plan-box .mix b { font: 400 13px var(--num); }
+.plan-box .pri { width: 100%; height: 40px; }
+.papers .p { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: center; padding: 9px 8px; margin: 0 -8px; border-bottom: 1px solid var(--rule); cursor: pointer; font-size: 13.5px; transition: background var(--t-fast) var(--ease); }
+.papers .p:hover { background: var(--hover); }
+.papers .p[aria-pressed="true"] { background: var(--sel); }
+.papers .p span { font-size: 12px; color: var(--ink3); font-family: var(--num); }
+
+/* 做题中：左边题号、中间题目、右边整套共用的手写板 */
+.exam { position: absolute; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.ebar { display: flex; align-items: center; gap: 14px; padding: 12px 20px; border-bottom: 1px solid var(--rule); }
+.ebar b { font-size: 15px; font-weight: 500; }
+.ebar .clock { font: 300 20px var(--num); font-variant-numeric: tabular-nums; }
+.ebar .sp { flex: 1; }
+.ebody { display: grid; grid-template-columns: 64px minmax(0, 1fr) minmax(300px, 40%); min-height: 0; }
+.qnav { border-right: 1px solid var(--rule); padding: 14px 0; overflow: auto; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.qnav button { width: 34px; height: 30px; border: 1px solid transparent; border-radius: 7px; background: none; cursor: pointer; font: 13px var(--num); color: var(--ink3); position: relative; transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.qnav button:hover { background: var(--hover); color: var(--ink); }
+.qnav button.done { color: var(--ink); }
+.qnav button.done::after { content: ""; position: absolute; left: 50%; bottom: 3px; width: 10px; margin-left: -5px; height: 1px; background: var(--ink2); }
+.qnav button[aria-current="true"] { border-color: var(--rule3); color: var(--ink); }
+.qnav button .r { position: absolute; right: -4px; top: -3px; font-size: 11px; }
+.qmain { overflow: auto; padding: 26px 36px 40px; }
+.qmain .qh { display: flex; gap: 10px; align-items: baseline; font-size: 12px; color: var(--ink3); margin-bottom: 10px; }
+.qmain .qh b { font: 400 20px var(--num); color: var(--ink); }
+.qmain .stem { max-width: 640px; }
+.opts { display: grid; gap: 6px; max-width: 640px; margin-top: 14px; }
+.opt { display: grid; grid-template-columns: 26px 1fr auto; align-items: center; gap: 8px; text-align: left; width: 100%; min-height: 42px; padding: 6px 12px 6px 10px; border: 1px solid var(--rule); border-radius: 8px; background: transparent; cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease), transform 140ms var(--ease); }
+.opt:hover { border-color: var(--rule3); background: var(--hover); }
+.opt:active { transform: translateY(1px); transition-duration: 40ms; }
+.opt .l { font: 500 13px var(--num); color: var(--ink2); }
+.opt[aria-pressed="true"] { border-color: var(--ink); background: var(--sel); }
+.opt[aria-pressed="true"] .l { color: var(--ink); }
+.opt .r { font-size: 12px; }
+.opt.right { border-color: var(--ok); } .opt.right .r { color: var(--ok); }
+.opt.wrong { border-color: var(--bad); } .opt.wrong .r { color: var(--bad); }
+.fillin { margin-top: 14px; max-width: 640px; }
+.fillin .input { width: 100%; height: 42px; font-size: 15px; }
+.mode { margin-top: 18px; max-width: 640px; }
+.mode .tabs { margin: 0 0 10px; }
+.ans-text { width: 100%; min-height: 120px; resize: vertical; border: 1px solid var(--rule2); border-radius: 8px; background: transparent; padding: 10px 12px; font-size: 14px; line-height: 1.7; }
+.ans-text:focus-visible { outline: none; border-color: var(--ink2); }
+.photo { height: 128px; border: 1px dashed var(--rule2); border-radius: 8px; display: grid; place-items: center; font-size: 13px; color: var(--ink2); cursor: pointer; }
+.photo:hover { border-color: var(--rule3); background: var(--hover); }
+.qfoot { display: flex; gap: 8px; margin-top: 26px; max-width: 640px; }
+.qfoot .sp { flex: 1; }
+.board { border-left: 1px solid var(--rule); display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; }
+.btools { display: flex; align-items: center; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--rule); font-size: 12px; color: var(--ink3); }
+.btools .sp { flex: 1; }
+.tool-b { height: 28px; min-width: 28px; padding: 0 8px; border: 1px solid transparent; border-radius: 7px; background: none; cursor: pointer; font-size: 12px; color: var(--ink2); display: inline-flex; align-items: center; gap: 6px; }
+.tool-b:hover { background: var(--hover); color: var(--ink); }
+.tool-b[aria-pressed="true"] { border-color: var(--rule2); background: var(--sel); color: var(--ink); }
+.tool-b i { width: 10px; height: 10px; border-radius: 50%; border: 1px solid currentColor; }
+.tool-b i.fillc { background: currentColor; }
+.canvas { position: relative; touch-action: none; cursor: crosshair;
+  background: radial-gradient(circle, var(--rule2) 1px, transparent 1.2px) 0 0 / 24px 24px; }
+.canvas canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.canvas .pg { position: absolute; right: 12px; bottom: 10px; font: 12px var(--num); color: var(--ink3); pointer-events: none; }
+.ink-box { position: relative; height: 220px; border: 1px solid var(--rule2); border-radius: 8px; overflow: hidden; }
+.ink-box .canvas { position: absolute; inset: 0; }
+/* 判分与成绩单 */
+.grading { max-width: 560px; margin: 16vh auto 0; text-align: center; }
+.grading .big { font: 200 44px var(--num); font-variant-numeric: tabular-nums; }
+.grading .meter { margin: 16px 0; }
+.result-h { display: grid; grid-template-columns: auto 1fr auto; gap: 0 24px; align-items: end; padding-bottom: 22px; border-bottom: 1px solid var(--rule); }
+.result-h .big { font: 200 56px/.9 var(--num); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.result-h .big small { font: 300 18px var(--num); color: var(--ink3); letter-spacing: 0; margin-left: 6px; }
+.result-h .t1 { font-size: 15px; font-weight: 500; }
+.result-h .t2 { font-size: 13px; color: var(--ink2); }
+.res { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+.res th { text-align: left; font-weight: 400; font-size: 12px; color: var(--ink3); padding: 10px 10px 6px 0; border-bottom: 1px solid var(--rule); }
+.res td { padding: 9px 10px 9px 0; border-bottom: 1px solid var(--rule); vertical-align: middle; }
+.res td.n { font-family: var(--num); color: var(--ink2); }
+.verdict { border: 0; background: none; cursor: pointer; padding: 2px 4px; margin: -2px -4px; border-radius: 5px; font-size: 13px; text-decoration: none; }
+.verdict:hover { text-decoration: underline dotted; text-underline-offset: 3px; background: var(--hover); }
+.verdict.ok { color: var(--ok); } .verdict.bad { color: var(--bad); } .verdict.half { color: var(--warn); }
+.fix { display: inline-flex; gap: 2px; align-items: center; font-size: 12px; }
+.fix button { border: 1px solid var(--rule2); background: none; border-radius: 6px; height: 24px; padding: 0 8px; cursor: pointer; font-size: 12px; }
+.fix button[aria-pressed="true"] { border-color: var(--ink); background: var(--sel); }
+.fix button:hover { border-color: var(--rule3); }
+.after { display: flex; align-items: center; gap: 10px; margin-top: 22px; font-size: 13px; color: var(--ink2); }
+.after .sp { flex: 1; }
+
+/* ───────── 错题本 ───────── */
+.redo { border: 1px solid var(--rule2); border-radius: 12px; margin-top: 18px; }
+.redo-h { display: flex; align-items: baseline; gap: 10px; padding: 12px 18px; border-bottom: 1px solid var(--rule); font-size: 12px; color: var(--ink3); }
+.redo-h b { font-weight: 500; color: var(--ink2); }
+.redo-h .sp { flex: 1; }
+.redo-b { padding: 18px 18px 20px; }
+.redo-f { display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-top: 1px solid var(--rule); font-size: 13px; }
+.redo-f .sp { flex: 1; }
+.verdict-line { font-size: 13.5px; line-height: 1.75; }
+.verdict-line b { font-weight: 500; }
+.verdict-line .ok { color: var(--ok); } .verdict-line .bad { color: var(--bad); }
+.rate { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 12px; }
+.rate button { display: grid; gap: 1px; padding: 8px 10px; border: 1px solid var(--rule2); border-radius: 8px; background: none; cursor: pointer; text-align: left; font-size: 13.5px;
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease), transform 140ms var(--ease); }
+.rate button small { font: 12px var(--num); color: var(--ink3); }
+.rate button:hover { border-color: var(--rule3); background: var(--hover); }
+.rate button:active { transform: translateY(1px); transition-duration: 40ms; }
+.mrow { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline; padding: 11px 8px; margin: 0 -8px; border-bottom: 1px solid var(--rule); cursor: pointer; transition: background var(--t-fast) var(--ease); }
+.mrow:hover { background: var(--hover); }
+.mrow .d { width: 5px; height: 5px; border-radius: 50%; align-self: center; }
+.mrow .d.due { background: var(--signal); }
+.mrow .s { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mrow .m { grid-column: 2; font-size: 12px; color: var(--ink3); }
+.mrow .w { grid-row: 1 / span 2; grid-column: 3; align-self: center; font-size: 12px; color: var(--ink3); text-align: right; }
+.mrow .w.sig { color: var(--signal); }
+.rev .rr { border-bottom: 1px solid var(--rule); }
+.rev summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 12px 0; }
+.rev summary::-webkit-details-marker { display: none; }
+.rev summary b { font-weight: 500; font-size: 14px; }
+.rev summary span { font-size: 12px; color: var(--ink3); }
+.rev summary em { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-style: normal; font: 13px var(--num); color: var(--ink2); }
+.rev table { margin: 0 0 14px; }
+.entry { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 0 28px; }
+.entry .shot { border: 1px solid var(--rule2); border-radius: 10px; aspect-ratio: 3 / 4; display: grid; place-items: center; font-size: 12px; color: var(--ink3); overflow: hidden;
+  background: repeating-linear-gradient(0deg, transparent 0 21px, var(--rule) 21px 22px); }
+.entry .shot p { margin: 0; padding: 18px; font-size: 12px; line-height: 22px; color: var(--ink2); font-family: "Kaiti SC", "STKaiti", var(--sans); }
+.entry .form .fr { grid-template-columns: 76px 1fr; }
+.entry textarea.input { height: auto; min-height: 80px; padding: 8px 10px; line-height: 1.6; resize: vertical; width: 100%; }
+.entry .input, .entry .select { width: 100%; }
+.pv-s { font-size: 14px; line-height: 1.8; padding: 6px 2px 0; color: var(--ink); }
+.pv-s:empty { display: none; }
+
+/* ───────── 提示条（docs/motion.md） ───────── */
+.toasts { position: fixed; right: 16px; bottom: 16px; z-index: 30; width: 320px; height: 0; }
+.toast { position: absolute; right: 0; width: 320px; display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 14px; background: var(--surface); border: 1px solid var(--rule2); border-radius: 10px; box-shadow: var(--pop-shadow); font-size: 13px;
+  animation: t-in var(--t-enter) var(--e-enter) both; }
+.toast.out { animation: t-out 190ms var(--e-exit) both; pointer-events: none; }
+.toast span { flex: 1; }
+@keyframes t-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes t-out { to { opacity: 0; transform: translateY(8px); } }
+/* 提交按钮：idle → 转圈 → 对勾 → 安静的文字 */
+.sbtn[data-s="load"] { color: transparent; }
+.sbtn[data-s="load"]::after { content: ""; position: absolute; inset: 0; margin: auto; width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--pri-ink) 35%, transparent); border-top-color: var(--pri-ink); animation: spin 900ms linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.sbtn[data-s="done"] { background: none; color: var(--ink3); box-shadow: none; pointer-events: none; }
+
+/* ───────── 窄窗口 ───────── */
+@media (max-width: 1080px) {
+  .ebody { grid-template-columns: 56px minmax(0, 1fr); }
+  .board { display: none; }
+  .board.peek { display: grid; position: absolute; right: 0; top: 0; bottom: 0; width: 360px; background: var(--surface); box-shadow: var(--pop-shadow); z-index: 5; }
+  .setup { grid-template-columns: 1fr; }
+  .plan-box { position: static; margin-top: 24px; }
+}
+@media (max-width: 900px) {
+  .app { grid-template-columns: 200px minmax(0, 1fr); }
+  .strip { grid-template-columns: 1fr 1fr; }
+  .cell:first-child { grid-column: 1 / -1; border-bottom: 1px solid var(--rule); }
+  .cell:nth-child(2) { padding-left: 0; margin-left: 0; border-left: 0; }
+  .sug { grid-template-columns: 22px minmax(0, 1fr) 56px; }
+  .sug .bar, .sug-h span:nth-child(3) { display: none; }
+  .sug .go { grid-column: 2 / -1; opacity: 1; }
+  .sug-h { grid-template-columns: 22px minmax(0, 1fr) 56px; }
+  .sug-h span:nth-child(5) { display: none; }
+  .pack { grid-template-columns: 1fr; }
+  .pack > section + section { padding-left: 0; margin-left: 0; border-left: 0; border-top: 1px solid var(--rule); }
+  .entry { grid-template-columns: 1fr; }
+  .entry .shot { aspect-ratio: auto; height: 160px; margin-bottom: 16px; }
+}
+@media (max-width: 720px) {
+  .app { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .nav { flex-direction: row; border-right: 0; border-bottom: 1px solid var(--rule); padding: 8px 12px; overflow-x: auto; }
+  .nav .brand, .nsess { display: none; }
+  .nmenu { display: flex; }
+  .ni { width: auto; flex: none; }
+  .wrap { padding: 24px 16px 56px; }
+  .strip { grid-template-columns: 1fr; }
+  .cell + .cell { padding-left: 0; margin-left: 0; border-left: 0; border-top: 1px solid var(--rule); }
+  .hero .days { font-size: 48px; }
+  .grow { grid-template-columns: 1fr; gap: 4px; }
+  .grow .rs { display: none; }
+  .qmain { padding: 20px 16px 32px; }
+  .ebar { flex-wrap: wrap; padding: 10px 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+
+<div class="proto" role="region" aria-label="样板控制">
+  <span><b>M4 样板</b>合成题，数据是虚构的 · 题库格子 ⌘ 点击可多选</span>
+  <span class="seg" id="themeSeg">
+    <button data-v="guance">观测</button><button data-v="xizhao" aria-pressed="true">夕照</button><button data-v="zhiben">纸本</button><button data-v="shimo">石墨</button><button data-v="yehang">夜航</button>
+  </span>
+  <span class="seg" id="modeSeg"><button data-v="light" aria-pressed="true">浅色</button><button data-v="dark">深色</button></span>
+  <span class="seg accent-pick" id="accSeg"><button data-v="violet" aria-pressed="true">雾紫</button><button data-v="slate">青灰</button><button data-v="none">无色</button></span>
+</div>
+
+<div class="app">
+  <nav class="nav" aria-label="主导航">
+    <div class="brand"><i aria-hidden="true"></i><b>夕星</b><span>Vesper</span></div>
+    <div class="nmenu">
+      <button class="ni" data-p="today" aria-current="page">今日</button>
+      <button class="ni" data-p="bank">题库</button>
+      <button class="ni" data-p="practice">练习</button>
+      <button class="ni" data-p="mistakes">错题本<span class="c sig"><i class="dot"></i><span id="navDue">6</span></span></button>
+      <button class="ni" data-p="special">专项</button>
+      <button class="ni" data-p="sky">拾星</button>
+      <button class="ni" data-p="notes">笔记</button>
+    </div>
+    <div class="nsess">
+      学习会话
+      <div class="si"><b>二重积分：极坐标与对称性</b>练习 · 40 分钟前</div>
+      <div class="si"><b>讲题 · 408 模拟卷</b>讲题 · 还没结算</div>
+      <div class="si"><b>页面置换算法</b>已结算 · 周五</div>
+    </div>
+  </nav>
+
+  <main class="main" id="main">
+    <!-- ═════════ 今日 ═════════ -->
+    <section class="page on" id="p-today" aria-label="今日">
+      <div class="wrap">
+        <div class="hero">
+          <div class="days n">27</div>
+          <div><div class="t1">天后初试</div><div class="t2">11 月 24 日 周二 · 初试 12 月 21 日</div></div>
+          <div class="stages" aria-label="备考阶段">
+            <div class="done">基础</div><div class="done">强化</div><div class="cur">冲刺</div><div>考前</div>
+            <i class="fill" style="width:72%"></i><i class="now" style="left:72%"><span>今天</span></i>
+          </div>
+        </div>
+
+        <div class="strip">
+          <section class="cell" aria-label="继续">
+            <div class="k">继续上次</div>
+            <div class="cont">
+              <button class="btn pri" data-toast="打开会话「二重积分：极坐标与对称性」"><span>二重积分：极坐标与对称性</span><span aria-hidden="true">→</span></button>
+              <div class="meta">练习阶段 · 40 分钟前 · 做了 3 题</div>
+            </div>
+          </section>
+          <section class="cell list" aria-label="到期">
+            <div class="k">到期</div>
+            <div class="row"><span class="a"><span class="n" id="dueN">6</span>道错题</span><button class="btn sec sm" data-go="mistakes">开始重做</button><span class="b">最早一道已过期 2 天</span></div>
+            <div class="row"><span class="a">墨墨 <span class="n">142</span><span class="faint n">/ 180</span></span><button class="btn txt sm" data-toast="打开墨墨背单词">打开</button>
+              <span class="b"><div class="mini"><i style="width:79%"></i></div>有效词汇 4,812 / 5,500</span></div>
+          </section>
+          <section class="cell" aria-label="拾星">
+            <div class="k">拾星 · 现在去考<button class="btn txt sm" data-go="sky">打开 →</button></div>
+            <div class="score"><b>162.4</b><small>/ 500</small></div>
+            <div class="proj">考试那天约<em>318</em><span class="faint n">（276–352）</span></div>
+            <div class="proj sig" style="margin-top:6px">4 个考点记忆掉到 85% 以下</div>
+          </section>
+        </div>
+
+        <section class="blk" aria-label="今日任务">
+          <div class="h2"><h2>今日任务</h2><span class="prog"><b class="n" id="doneN">3</b><small class="n" id="allN">/ 9</small></span></div>
+          <div class="meter"><i id="doneBar" style="width:33%"></i></div>
+          <div id="tasks"></div>
+          <details class="over"><summary>之前没完成的 2 项 ›</summary>
+            <div class="task"><input type="checkbox" class="chk" aria-label="完成"><div><div class="tt">线代：相似对角化 10 题</div><div class="td">11 月 22 日</div></div><div class="go"><button class="btn txt sm" data-toast="新会话：相似对角化">开会话</button><button class="btn sec sm" data-practice="相似对角化">做题</button></div></div>
+            <div class="task"><input type="checkbox" class="chk" aria-label="完成"><div><div class="tt">英语：2018 Text 3 复盘</div><div class="td">11 月 23 日</div></div><div class="go"><button class="btn sec sm" data-toast="打开英语专项 · 2018 Text 3">做题</button></div></div>
+          </details>
+          <div class="src">计划/2026-W48.md · 每日安排 · 周二</div>
+        </section>
+
+        <section class="blk" aria-label="建议先学">
+          <div class="h2"><h2>建议先学</h2></div>
+          <div class="sug-h"><span></span><span>考点</span><span>分值 · 已掌握</span><span>可提分</span><span></span></div>
+          <div id="sugs"></div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ═════════ 题库 ═════════ -->
+    <section class="page" id="p-bank" aria-label="题库">
+      <div class="wrap wide">
+        <div class="ph">
+          <h1>题库</h1>
+          <span class="seg" id="subjSeg"><button aria-pressed="true">数学一</button><button>408</button><button>英语一</button></span>
+          <span class="sp"></span>
+          <div class="tabs" role="tablist" id="bankTabs" style="margin:0;border:0">
+            <button role="tab" aria-selected="true" data-t="browse">浏览</button>
+            <button role="tab" aria-selected="false" data-t="todo">待处理 <span class="n sig" id="todoN">56</span></button>
+            <button role="tab" aria-selected="false" data-t="pack">题库包</button>
+          </div>
+        </div>
+
+        <div id="bt-browse">
+          <div class="filters">
+            <select class="select" id="fYear" aria-label="年份"><option value="">全部年份</option><option value="2020">2020 年以后</option><option value="2015">2015 年以后</option></select>
+            <div class="sugg"><input class="input" id="fPoint" placeholder="考点" autocomplete="off" aria-label="考点"><ul id="fPointS" hidden></ul></div>
+            <div class="sugg"><input class="input" id="fPat" placeholder="考法" autocomplete="off" aria-label="考法"><ul id="fPatS" hidden></ul></div>
+            <div class="sugg"><input class="input" id="fMeth" placeholder="方法" autocomplete="off" aria-label="方法"><ul id="fMethS" hidden></ul></div>
+            <select class="select" id="fState" aria-label="状态"><option value="">全部状态</option><option value="none">没做过</option><option value="bad">做错过</option><option value="due">错题到期</option><option value="rev">需复核</option></select>
+            <span id="fChips" style="display:contents"></span>
+          </div>
+          <div class="fsum">
+            <span><b id="sumAll">297</b>题</span><span>已做 <b id="sumDone">0</b></span><span id="sumHit" hidden>筛出 <b id="sumHitN">0</b></span>
+            <span class="sp"></span>
+            <span class="seg" id="viewSeg"><button data-v="grid" aria-pressed="true">格子</button><button data-v="list">列表</button></span>
+          </div>
+          <div id="gridView"><div class="grid" id="grid"></div>
+            <div class="legend">
+              <span><i class="q"></i>没做</span><span><i class="q ok"></i>做对</span><span><i class="q half"></i>部分对</span><span><i class="q bad"></i>做错</span><span><i class="q due"></i>错题到期</span><span><i class="q rev"></i>需复核</span>
+            </div>
+          </div>
+          <div id="listView" hidden><table class="qlist"><thead><tr><th>题</th><th>题型</th><th>主考点</th><th>考法</th><th>状态</th></tr></thead><tbody id="qlist"></tbody></table></div>
+          <div id="selbar"></div>
+        </div>
+
+        <div id="bt-todo" hidden>
+          <div class="seg" id="todoSeg" style="margin-bottom:10px"><button data-v="rev" aria-pressed="true">需复核 <span class="n">22</span></button><button data-v="typo">笔误 <span class="n">34</span></button></div>
+          <div class="todo-list" id="todoList"></div>
+        </div>
+
+        <div id="bt-pack" hidden>
+          <div class="pack">
+            <section>
+              <h3>导出</h3>
+              <div class="opt-row"><input type="checkbox" class="chk" checked id="ex1"><label for="ex1">数学一</label><span class="faint">2,870 题</span></div>
+              <div class="opt-row"><input type="checkbox" class="chk" checked id="ex2"><label for="ex2">408</label><span class="faint">846 题</span></div>
+              <div class="opt-row"><input type="checkbox" class="chk" id="ex3"><label for="ex3">英语一</label><span class="faint">1,144 题</span></div>
+              <div class="opt-row" style="margin-top:8px;border-top:1px solid var(--rule);padding-top:12px"><input type="checkbox" class="chk" checked id="ex4"><label for="ex4">按小问的标注和复核状态</label></div>
+              <div class="opt-row"><input type="checkbox" class="chk" checked id="ex5"><label for="ex5">教学卡与练习</label></div>
+              <div class="opt-row"><input type="checkbox" class="chk" checked id="ex6"><label for="ex6">改编题的出处</label></div>
+              <div class="opt-row"><input type="checkbox" class="chk" id="ex7"><label for="ex7">我的作答记录</label></div>
+              <div style="margin-top:16px"><button class="btn sec sbtn" id="exportBtn">导出题库包</button></div>
+            </section>
+            <section>
+              <h3>导入</h3>
+              <div class="drop" id="drop" tabindex="0" role="button">选择或拖入 .vpack 文件</div>
+              <div id="impPrev" hidden>
+                <dl class="kv">
+                  <dt>包</dt><dd style="font-family:var(--sans)">同学的数学一习题 · 11 月 20 日</dd>
+                  <dt>题目</dt><dd>1,203</dd>
+                  <dt>新增</dt><dd>980</dd>
+                  <dt>已有（按出处对上）</dt><dd>223</dd>
+                  <dt>按小问的标注</dt><dd>3,410</dd>
+                  <dt>你复核过的，保留你的</dt><dd>41</dd>
+                  <dt>改编题，保留出处</dt><dd>57</dd>
+                </dl>
+                <button class="btn pri sbtn" id="importBtn">导入 1,203 题</button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═════════ 练习 ═════════ -->
+    <section class="page" id="p-practice" aria-label="练习">
+      <div class="wrap" id="pr-setup">
+        <div class="ph"><h1>练习</h1><span class="seg" id="modeP"><button data-v="quick" aria-pressed="true">快练</button><button data-v="mock">模考</button></span></div>
+        <div class="setup">
+          <div class="form" id="quickForm">
+            <div class="fr"><span>科目</span><div class="chips" data-one><button class="chip" aria-pressed="true">数学一</button><button class="chip">408</button><button class="chip">英语一</button></div></div>
+            <div class="fr"><span>题型</span><div class="chips"><button class="chip" aria-pressed="true">单选</button><button class="chip" aria-pressed="true">填空</button><button class="chip" aria-pressed="true">解答</button></div></div>
+            <div class="fr"><span>题数</span><div class="step"><button aria-label="减一" id="nMinus">−</button><b id="nQ">10</b><button aria-label="加一" id="nPlus">+</button></div></div>
+            <div class="fr"><label for="pPoint">考点 / 考法</label><div class="sugg" style="max-width:320px"><input class="input" id="pPoint" style="width:100%" placeholder="全部" autocomplete="off"><ul id="pPointS" hidden></ul></div></div>
+            <div class="fr"><span>年份</span><div class="chips" data-one><button class="chip" aria-pressed="true">不限</button><button class="chip">近 10 年</button><button class="chip">2015 年以前</button></div></div>
+            <div class="fr" style="align-items:start"><span style="padding-top:5px">先出</span>
+              <div class="order">
+                <label><input type="radio" name="ord" checked value="fresh">没做过的优先<small>然后上次做错 → 上次做对 → 三天内刚做过</small></label>
+                <label><input type="radio" name="ord" value="only">只出没做过的</label>
+                <label><input type="radio" name="ord" value="wrong">只出上次做错的</label>
+                <label><input type="radio" name="ord" value="rand">完全随机</label>
+              </div>
+            </div>
+            <div class="fr"><span>限时</span><div class="chips" data-one><button class="chip" aria-pressed="true">不限</button><button class="chip">20 分钟</button><button class="chip">40 分钟</button></div></div>
+          </div>
+          <div class="form papers" id="mockForm" hidden>
+            <div class="fr" style="border:0;padding-top:0"><span>科目</span><div class="chips" data-one><button class="chip" aria-pressed="true">数学一</button><button class="chip">408</button><button class="chip">英语一</button></div></div>
+            <div id="paperList"></div>
+          </div>
+          <aside class="plan-box" aria-label="这一套">
+            <div class="k" style="margin-bottom:8px">这一套</div>
+            <div class="big n" id="planN">10<small>题</small></div>
+            <div class="mix" id="planMix"></div>
+            <button class="btn pri" id="startBtn">开始</button>
+          </aside>
+        </div>
+      </div>
+
+      <div class="exam" id="pr-exam" hidden>
+        <div class="ebar">
+          <b id="exTitle">快练 · 数学一</b><span class="faint n" id="exProg">0 / 10 已作答</span>
+          <span class="sp"></span>
+          <span class="clock n" id="clock" aria-label="已用时间">00:00</span>
+          <button class="btn txt sm only-narrow" id="boardPeek" hidden>手写板</button>
+          <button class="btn txt" id="quitBtn">放弃</button>
+          <button class="btn pri" id="handIn">交卷</button>
+        </div>
+        <div class="ebody">
+          <div class="qnav" id="qnav" aria-label="题号"></div>
+          <div class="qmain" id="qmain"></div>
+          <div class="board" id="board">
+            <div class="btools">
+              <button class="tool-b" aria-pressed="true" data-tool="pen"><i class="fillc"></i>笔</button>
+              <button class="tool-b" data-tool="red"><i class="fillc" style="color:var(--bad)"></i>红笔</button>
+              <button class="tool-b" data-tool="eraser"><i></i>橡皮</button>
+              <span class="sp"></span>
+              <button class="tool-b" id="undoInk" aria-label="撤销">撤销</button>
+              <button class="tool-b" id="clearInk">清空本页</button>
+            </div>
+            <div class="canvas" id="boardCanvas"><canvas></canvas><span class="pg" id="boardPg">第 1 题</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="wrap" id="pr-grade" hidden>
+        <div class="grading"><div class="k">判分</div><div class="big n" id="gradeN">0 / 10</div><div class="meter"><i id="gradeBar" style="width:0"></i></div><div class="faint" id="gradeQ" style="font-size:13px"></div></div>
+      </div>
+
+      <div class="wrap" id="pr-result" hidden>
+        <div class="result-h">
+          <div class="big n" id="resBig">7<small>/ 10</small></div>
+          <div><div class="t1">快练 · 数学一</div><div class="t2" id="resMeta">用时 23 分钟 · 11 月 24 日</div></div>
+          <div class="proj">拾星 <em class="n">+0.4</em></div>
+        </div>
+        <table class="res"><thead><tr><th style="width:36px">#</th><th>题</th><th>主考点</th><th>你的作答</th><th style="width:150px">结果</th><th style="width:60px">用时</th></tr></thead><tbody id="resRows"></tbody></table>
+        <div class="after"><span id="resNote">3 道进了错题本</span><span class="sp"></span><button class="btn txt" id="again">再来一套</button><button class="btn sec" data-toast="新会话：讲这套里做错的 3 题">开会话讲错题</button><button class="btn pri" data-go="mistakes">去错题本</button></div>
+      </div>
+    </section>
+
+    <!-- ═════════ 错题本 ═════════ -->
+    <section class="page" id="p-mistakes" aria-label="错题本">
+      <div class="wrap">
+        <div class="ph"><h1>错题本</h1><span class="sp"></span>
+          <div class="tabs" role="tablist" id="mTabs" style="margin:0;border:0">
+            <button role="tab" aria-selected="true" data-t="redo">今日重做 <span class="n sig" id="redoTab">6</span></button>
+            <button role="tab" aria-selected="false" data-t="all">全部 <span class="n faint">128</span></button>
+            <button role="tab" aria-selected="false" data-t="talk">讲题记录</button>
+            <button role="tab" aria-selected="false" data-t="entry">拍照录入</button>
+          </div>
+        </div>
+
+        <div id="mt-redo">
+          <div class="h2"><span class="prog"><b class="n" id="redoDone">0</b><small class="n">/ 6 今天到期</small></span></div>
+          <div class="meter"><i id="redoBar" style="width:0"></i></div>
+          <div id="redoCard"></div>
+        </div>
+
+        <div id="mt-all" hidden>
+          <div class="filters">
+            <select class="select" aria-label="科目"><option>全部科目</option><option>数学一</option><option>408</option></select>
+            <span class="seg" id="srcSeg"><button aria-pressed="true">全部来源</button><button>快练 / 模考</button><button>会话</button><button>讲题</button><button>纸质书</button></span>
+            <select class="select" aria-label="错因"><option>全部错因</option><option>概念不清</option><option>方法没想到</option><option>计算错误</option><option>审题</option></select>
+            <input class="input" placeholder="搜题目或考点" aria-label="搜索" style="width:160px">
+          </div>
+          <div id="mlist"></div>
+          <label class="opt-row faint" style="font-size:12px;margin-top:10px"><input type="checkbox" class="chk">显示已归档</label>
+        </div>
+
+        <div id="mt-talk" hidden><div class="rev" id="talkList"></div></div>
+
+        <div id="mt-entry" hidden>
+          <div class="entry">
+            <div class="shot" id="shot" role="button" tabindex="0">拍题目照片</div>
+            <div class="form" id="entryForm">
+              <div class="fr"><span>来源</span><input class="input" value="" placeholder="如：660 题 第 123 题" id="eSrc"></div>
+              <div class="fr"><span>科目</span><select class="select"><option>数学一</option><option>408</option></select></div>
+              <div class="fr" style="align-items:start"><span style="padding-top:8px">题干</span><div><textarea class="input" id="eStem"></textarea><div class="pv-s" id="eStemPv"></div></div></div>
+              <div class="fr"><span>正确答案</span><input class="input" id="eAns"></div>
+              <div class="fr" style="align-items:start"><span style="padding-top:8px">我的作答</span><textarea class="input" id="eMine" style="min-height:56px"></textarea></div>
+              <div class="fr"><span>错因</span><div class="chips" data-one><button class="chip">概念不清</button><button class="chip">方法没想到</button><button class="chip" aria-pressed="true">计算错误</button><button class="chip">审题</button></div></div>
+              <div style="display:flex;gap:8px;margin-top:16px"><button class="btn txt" id="eAI">AI 分析错因</button><span style="flex:1"></span><button class="btn pri sbtn" id="eSave">保存到错题本</button></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="page" id="p-special"><div class="stub"><h2>专项</h2><p>英语专项按题型刷真题、复盘、强化题和生词本，M4 后半做；数学、408 专项在 M5。</p></div></section>
+    <section class="page" id="p-sky"><div class="stub"><h2>拾星</h2><p>沿用现在的 3D 星系和四层下钻，颜色改读主题令牌。这一页不另出样板。</p></div></section>
+    <section class="page" id="p-notes"><div class="stub"><h2>笔记</h2><p>M5。</p></div></section>
+
+    <!-- 题目详情 -->
+    <aside class="sheet" id="sheet" aria-label="题目详情" aria-hidden="true" tabindex="-1">
+      <div class="sh-h"><b id="shTitle"></b><span id="shMeta"></span><span class="sp"></span><button class="x" id="shX" aria-label="关闭">✕</button></div>
+      <div class="sh-b" id="shBody"></div>
+      <div class="sh-f"><button class="btn pri" id="shDo">做这题</button><button class="btn sec" id="shTalk">开会话讲这题</button><span class="sp"></span><button class="btn txt" id="shAdd">加入练习</button></div>
+    </aside>
+  </main>
+</div>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+<script>
+/* ════════════════ 数据（合成题、虚构记录） ════════════════ */
+const POINTS = [
+  ['M101','幂指型极限','极限'],['M102','等价无穷小替换','极限'],['M103','无穷小的阶的比较','极限'],['M104','加减抵消与主项匹配','极限'],['M105','泰勒公式的应用','极限'],
+  ['M106','常用函数的麦克劳林公式','极限'],['M107','第二重要极限','极限'],['M110','间断点的类型','连续'],['M201','导数的定义','一元微分'],['M205','函数的单调性与极值','一元微分'],
+  ['M207','零点定理','一元微分'],['M208','罗尔定理','一元微分'],['M301','分部积分法','一元积分'],['M302','定积分的计算','一元积分'],['M401','二重积分的极坐标计算','多元积分'],
+  ['M402','积分区域的对称性','多元积分'],['M501','交错级数与莱布尼茨判别法','级数'],['M502','绝对收敛与条件收敛','级数'],['M601','二阶常系数齐次线性方程','微分方程'],['M701','矩阵的秩','线代'],['M801','正态分布','概率'],['M802','标准化与查表','概率'],
+];
+const PNAME = Object.fromEntries(POINTS.map(p => [p[0], p[1]]));
+const PATTERNS = ['由幂指型极限的值反求参数','判断无穷小的阶','分部积分求定积分','求单调区间与极值','证明方程在区间内有唯一实根','圆域上的二重积分用极坐标','判断交错级数的敛散性','求常系数齐次方程通解','求具体矩阵的秩','正态分布的对称性求概率'];
+const Q = [
+  { id:'s1', type:'单选', score:5, stem:'设 $\\displaystyle\\lim_{x\\to0}(1+ax)^{\\frac{1}{\\sin x}}=e^{2}$，则 $a=$', options:['$1$','$2$','$\\frac12$','$-2$'], answer:'B',
+    analysis:'取对数，$\\displaystyle\\lim_{x\\to0}\\frac{\\ln(1+ax)}{\\sin x}=\\lim_{x\\to0}\\frac{ax}{x}=a$，所以 $a=2$。',
+    labels:[{ part:'整题', tested:['M101'], methods:['M102','M107'], pattern:PATTERNS[0], src:'两遍一致', status:'草稿' }] },
+  { id:'s2', type:'填空', score:5, stem:'$\\displaystyle\\int_0^1 x e^{x}\\,dx=$ ______。', answer:'$1$', analysis:'分部积分：$\\int_0^1 xe^x dx=[xe^x]_0^1-\\int_0^1e^xdx=e-(e-1)=1$。',
+    labels:[{ part:'整题', tested:['M302'], methods:['M301'], pattern:PATTERNS[2], src:'裁决', status:'草稿' }] },
+  { id:'s3', type:'解答', score:10, stem:'设 $f(x)=x^3-3x+1$。<br>(1) 求 $f(x)$ 的单调区间与极值；<br>(2) 证明方程 $f(x)=0$ 在 $(0,1)$ 内恰有一个实根。', answer:'(1) 增区间 $(-\\infty,-1)$、$(1,+\\infty)$，减区间 $(-1,1)$；极大值 $f(-1)=3$，极小值 $f(1)=-1$。(2) 见解析。',
+    analysis:'(2) $f(0)=1>0$，$f(1)=-1<0$，由零点定理至少一个根；$f$ 在 $(0,1)$ 内单调减，所以恰有一个。',
+    labels:[
+      { part:'(1)', tested:['M205'], methods:[], pattern:PATTERNS[3], src:'两遍一致', status:'已复核' },
+      { part:'(2)', tested:['M207'], methods:['M205'], pattern:PATTERNS[4], src:'裁决（低把握）', status:'需复核', why:'两遍主考点不同，裁决低把握', cand:[['甲','M207','零点定理 + 单调性'],['乙','M208','把唯一性看成罗尔定理反证']] },
+    ], typo:{ notes:['题干 (2) 写的是 $(0,1)$，解析里出现 $(0,2)$，疑为解析笔误。','解析末句区间与题干不一致，不影响考点。'], raw:'设 $f(x)=x^3-3x+1$。\n(1) 求 $f(x)$ 的单调区间与极值；\n(2) 证明方程 $f(x)=0$ 在 $(0,1)$ 内恰有一个实根。' } },
+  { id:'s4', type:'单选', score:5, stem:'当 $x\\to0$ 时，$x-\\sin x$ 是 $x$ 的', options:['一阶无穷小','二阶无穷小','三阶无穷小','四阶无穷小'], answer:'C', analysis:'$x-\\sin x\\sim\\frac{x^3}{6}$。',
+    labels:[{ part:'整题', tested:['M103'], methods:['M106'], pattern:PATTERNS[1], src:'冲突组特征判定', status:'草稿' }] },
+  { id:'s5', type:'解答', score:10, stem:'计算 $\\displaystyle\\iint_D\\sqrt{x^2+y^2}\\,d\\sigma$，其中 $D=\\{(x,y)\\mid x^2+y^2\\le 2x\\}$。', answer:'$\\dfrac{32}{9}$', analysis:'极坐标 $r\\le 2\\cos\\theta$，$\\theta\\in[-\\frac\\pi2,\\frac\\pi2]$，原式 $=\\int_{-\\pi/2}^{\\pi/2}\\int_0^{2\\cos\\theta}r^2drd\\theta=\\frac{32}{9}$。',
+    labels:[{ part:'整题', tested:['M401'], methods:['M402'], pattern:PATTERNS[5], src:'模型复核', status:'草稿' }] },
+  { id:'s6', type:'单选', score:5, stem:'级数 $\\displaystyle\\sum_{n=1}^{\\infty}\\frac{(-1)^n}{\\sqrt n}$', options:['绝对收敛','条件收敛','发散','敛散性与 $n$ 的起点有关'], answer:'B', analysis:'莱布尼茨判别法收敛；$\\sum\\frac1{\\sqrt n}$ 发散，故条件收敛。',
+    labels:[{ part:'整题', tested:['M502'], methods:['M501'], pattern:PATTERNS[6], src:'两遍一致', status:'草稿' }] },
+  { id:'s7', type:'填空', score:5, stem:'微分方程 $y\'\'-3y\'+2y=0$ 的通解为 ______。', answer:'$y=C_1e^{x}+C_2e^{2x}$', analysis:'特征方程 $r^2-3r+2=0$，$r=1,2$。',
+    labels:[{ part:'整题', tested:['M601'], methods:[], pattern:PATTERNS[7], src:'两遍一致', status:'草稿' }] },
+  { id:'s8', type:'单选', score:5, stem:'矩阵 $A=\\begin{pmatrix}1&2\\\\2&4\\end{pmatrix}$ 的秩为', options:['$0$','$1$','$2$','$3$'], answer:'B', analysis:'第二行是第一行的 2 倍。',
+    labels:[{ part:'整题', tested:['M701'], methods:[], pattern:PATTERNS[8], src:'旧归类', status:'草稿' }] },
+  { id:'s9', type:'填空', score:5, stem:'设 $X\\sim N(1,4)$，则 $P\\{X<1\\}=$ ______。', answer:'$\\frac12$', analysis:'正态分布关于均值对称。',
+    labels:[{ part:'整题', tested:['M801'], methods:[], pattern:PATTERNS[9], src:'模型复核两轮未定', status:'需复核', why:'附图缺失，按题干文字推断', cand:[['甲','M801','用对称性直接得 1/2'],['乙','M802','标准化后查表']] }] },
+  { id:'s10', type:'单选', score:5, stem:'函数 $f(x)=\\dfrac{x^2-1}{x(x-1)}$ 的可去间断点是', options:['$x=0$','$x=1$','$x=-1$','没有'], answer:'B', analysis:'$x=1$ 处极限为 $2$，可去；$x=0$ 为无穷间断点。',
+    labels:[{ part:'整题', tested:['M110'], methods:[], pattern:'判断间断点类型', src:'两遍一致', status:'草稿' }] },
+];
+const QBY = Object.fromEntries(Q.map(q => [q.id, q]));
+
+/* 完成情况：12 年 × 22 题，固定种子 */
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const YEARS = Array.from({ length: 12 }, (_, i) => 2025 - i);
+const BANK = [];
+for (const y of YEARS) for (let n = 1; n <= 22; n++) {
+  const r = rnd(); const q = Q[Math.floor(rnd() * Q.length)];
+  const type = n <= 10 ? '单选' : n <= 16 ? '填空' : '解答';
+  const st = y > 2022 ? (r < .18 ? 'ok' : '') : r < .5 ? 'ok' : r < .6 ? 'half' : r < .72 ? 'bad' : '';
+  const due = st === 'bad' && rnd() < .45;
+  BANK.push({ key: y + '-' + n, year: y, n, type, q, st, due, rev: q.labels.some(l => l.status === '需复核') && rnd() < .3 });
+}
+
+/* ════════════════ 小工具 ════════════════ */
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const h = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
+const math = (el) => window.renderMathInElement?.(el, { delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }], throwOnError: false });
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+let slots = [];
+function toast(text, undo) {
+  if ($$('.toast span').some(s => s.textContent === text)) return;
+  let slot = 0; while (slots.includes(slot)) slot++; if (slot > 2) return; slots.push(slot);
+  const el = h(`<div class="toast" style="bottom:${slot * 52}px"><span></span>${undo ? '<button class="btn txt sm">撤销</button>' : ''}<button class="x" aria-label="关闭" style="width:24px;height:24px">✕</button></div>`);
+  $('span', el).textContent = text;
+  const close = () => { if (el.classList.contains('out')) return; el.classList.add('out'); const done = () => { el.remove(); slots = slots.filter(s => s !== slot); }; el.addEventListener('animationend', done, { once: true }); setTimeout(done, 500); };
+  if (undo) $('.btn', el).onclick = () => { undo(); close(); };
+  $('.x', el).onclick = close; setTimeout(close, 4200); $('#toasts').append(el);
+}
+/* 提交按钮：宽度锁死 → 转圈 → 对勾 → 安静的文字（docs/motion.md） */
+function submit(btn, doneText, wait = 900) {
+  return new Promise(ok => {
+    if (btn.dataset.s && btn.dataset.s !== 'idle') return;
+    btn.style.width = btn.offsetWidth + 'px'; btn.dataset.s = 'load'; btn.setAttribute('aria-busy', 'true');
+    setTimeout(() => { btn.dataset.s = 'done'; btn.removeAttribute('aria-busy'); btn.textContent = doneText; ok(); }, reduce ? 0 : wait);
+  });
+}
+const seg = (el, fn) => el.addEventListener('click', e => { const b = e.target.closest('button'); if (!b || !el.contains(b)) return; $$('button', el).forEach(x => x.setAttribute('aria-pressed', x === b)); fn?.(b.dataset.v, b); });
+function suggest(input, list, items, pick) {
+  const draw = () => {
+    const v = input.value.trim(); const hits = items.filter(i => !v || i[0].includes(v)).slice(0, 8);
+    list.innerHTML = hits.map((i, k) => `<li data-v="${i[0]}"${k === 0 ? ' class="on"' : ''}>${i[0]}<small>${i[1] ?? ''}</small></li>`).join('');
+    list.hidden = !hits.length || document.activeElement !== input;
+  };
+  input.addEventListener('focus', draw); input.addEventListener('input', draw);
+  input.addEventListener('blur', () => setTimeout(() => (list.hidden = true), 120));
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { const li = $('li.on', list); if (li) { pick(li.dataset.v); list.hidden = true; } } if (e.key === 'Escape') list.hidden = true; });
+  list.addEventListener('mousedown', e => { const li = e.target.closest('li'); if (li) { e.preventDefault(); pick(li.dataset.v); list.hidden = true; } });
+}
+
+/* ════════════════ 主题与导航 ════════════════ */
+const root = document.documentElement;
+seg($('#themeSeg'), v => (root.dataset.theme = v));
+seg($('#modeSeg'), v => (root.dataset.mode = v));
+seg($('#accSeg'), v => (root.dataset.accent = v));
+function go(p) {
+  $$('.ni').forEach(n => n.toggleAttribute('aria-current', n.dataset.p === p) || n.removeAttribute('aria-current'));
+  $$('.ni').forEach(n => n.dataset.p === p ? n.setAttribute('aria-current', 'page') : n.removeAttribute('aria-current'));
+  $$('.page').forEach(s => s.classList.toggle('on', s.id === 'p-' + p));
+  closeSheet();
+}
+$$('.ni').forEach(n => (n.onclick = () => go(n.dataset.p)));
+document.addEventListener('click', e => {
+  const g = e.target.closest('[data-go]'); if (g) go(g.dataset.go);
+  const t = e.target.closest('[data-toast]'); if (t) toast(t.dataset.toast);
+  const p = e.target.closest('[data-practice]'); if (p) { go('practice'); $('#pPoint').value = p.dataset.practice; drawPlan(); }
+});
+
+/* ════════════════ 今日 ════════════════ */
+const TASKS = [
+  ['数学一', [['二重积分：直角坐标与交换次序', '660 题第 9 章 1–20', true, ''], ['二重积分：极坐标与对称性', '', false, 'cont'], ['真题：二重积分 6 道', '2015–2024', false, 'both', '二重积分的极坐标计算']]],
+  ['408', [['页面置换算法复盘', '', true, ''], ['王道第 3 章选择题 21–40', '', false, 'do', '页面置换'], ['TCP 拥塞控制', '先讲后练', false, 'talk']]],
+  ['英语一', [['2019 Text 2 精读', '', true, ''], ['作文：图表类开头三句', '', false, 'talk'], ['背单词 180 个', '墨墨 142 / 180', false, '']]],
+];
+function drawTasks() {
+  $('#tasks').innerHTML = TASKS.map(([s, items]) => `<div class="tsec"><div class="tsec-h"><b>${s}</b><span class="n">${items.filter(i => i[2]).length}/${items.length}</span></div>${items.map(([t, d, done, act, pt], i) => {
+    const btns = act === 'cont' ? `<button class="btn sec sm" data-toast="打开会话「${t}」">继续会话</button>`
+      : act === 'both' ? `<button class="btn txt sm" data-toast="新会话：${t}">开会话</button><button class="btn sec sm" data-practice="${pt}">做题</button>`
+      : act === 'do' ? `<button class="btn txt sm" data-toast="新会话：${t}">开会话</button><button class="btn sec sm" data-practice="${pt}">做题</button>`
+      : act === 'talk' ? `<button class="btn sec sm" data-toast="新会话：${t}">开会话</button>` : '';
+    return `<div class="task${done ? ' done' : ''}"><input type="checkbox" class="chk" ${done ? 'checked' : ''} aria-label="完成：${t}"><div><div class="tt">${t}${act === 'cont' ? '<span class="tag">进行中</span>' : ''}</div>${d ? `<div class="td">${d}</div>` : ''}</div><div class="go">${btns}</div></div>`;
+  }).join('')}</div>`).join('');
+}
+drawTasks();
+$('#tasks').addEventListener('change', e => {
+  const t = e.target.closest('.task'); t.classList.toggle('done', e.target.checked);
+  const n = $$('#tasks .chk:checked').length; $('#doneN').textContent = n; $('#doneBar').style.width = (n / 9 * 100) + '%';
+});
+const SUGS = [['二重积分的极坐标计算', '多元积分', 6.2, .38], ['页面置换算法', '操作系统', 5.0, .41], ['泰勒公式的应用', '极限', 5.6, .52], ['TCP 拥塞控制', '计算机网络', 4.0, .35], ['相似对角化', '线代', 4.8, .55]]
+  .map(s => [...s, s[2] * (1 - s[3])]).sort((a, b) => b[4] - a[4]);
+const maxS = Math.max(...SUGS.map(s => s[2]));
+$('#sugs').innerHTML = SUGS.map(([n, c, sc, m, g], i) => `<div class="sug"><span class="rk">${String(i + 1).padStart(2, '0')}</span><div class="nm">${n}<small>${c}</small></div>
+  <div class="bar" title="分值 ${sc} · 已掌握 ${Math.round(m * 100)}%"><s style="width:${sc / maxS * 100}%"></s><i style="width:${sc / maxS * m * 100}%"></i><small>${sc} 分 · ${Math.round(m * 100)}%</small></div>
+  <div class="gain n">${g.toFixed(1)}</div>
+  <div class="go"><button class="btn txt sm" data-toast="新会话：${n}（先测底）">开会话</button><button class="btn sec sm" data-practice="${n}">做 5 题</button></div></div>`).join('');
+
+/* ════════════════ 题库 ════════════════ */
+const F = { year: '', point: '', pat: '', meth: '', state: '' };
+let picked = new Set(), view = 'grid';
+const match = b => {
+  if (F.year && b.year < +F.year) return false;
+  const L = b.q.labels;
+  if (F.point && !L.some(l => l.tested.some(t => PNAME[t] === F.point))) return false;
+  if (F.meth && !L.some(l => l.methods.some(t => PNAME[t] === F.meth))) return false;
+  if (F.pat && !L.some(l => l.pattern === F.pat)) return false;
+  if (F.state === 'none' && b.st) return false;
+  if (F.state === 'bad' && b.st !== 'bad') return false;
+  if (F.state === 'due' && !b.due) return false;
+  if (F.state === 'rev' && !b.rev) return false;
+  return true;
+};
+const active = () => Object.values(F).some(Boolean);
+function drawBank() {
+  const hit = BANK.filter(match);
+  $('#sumAll').textContent = BANK.length; $('#sumDone').textContent = BANK.filter(b => b.st).length;
+  $('#sumHit').hidden = !active(); $('#sumHitN').textContent = hit.length;
+  $('#grid').innerHTML = YEARS.map(y => {
+    const row = BANK.filter(b => b.year === y); const done = row.filter(b => b.st).length;
+    return `<div class="grow"><button class="y" data-year="${y}" title="选中这一年没做过的">${y}</button><div class="cells">${row.map(b =>
+      `${b.n === 11 || b.n === 17 ? '<i class="gap"></i>' : ''}<button class="q ${b.st}${b.due ? ' due' : ''}${b.rev ? ' rev' : ''}${active() && !match(b) ? ' dim' : ''}${picked.has(b.key) ? ' pick' : ''}" data-k="${b.key}" aria-label="${y} 第 ${b.n} 题，${({ ok: '做对', half: '部分对', bad: '做错', '': '没做' })[b.st]}${b.due ? '，错题到期' : ''}${b.rev ? '，有需复核的小问' : ''}">${b.n}</button>`).join('')}</div><span class="rs">${done}/22</span></div>`;
+  }).join('');
+  $('#qlist').innerHTML = hit.slice(0, 60).map(b => { const l = b.q.labels; return `<tr class="r" data-k="${b.key}"><td class="n">${b.year} 第 ${b.n} 题</td><td>${b.type}</td><td>${[...new Set(l.flatMap(x => x.tested.map(t => PNAME[t])))].join('、')}</td><td class="muted">${l[0].pattern}</td><td class="st">${b.st === 'ok' ? '<span class="mk ok">✓</span>做对' : b.st === 'bad' ? '<span class="mk bad">✗</span>做错' : b.st === 'half' ? '<span class="mk">½</span>部分' : '<span class="faint">没做</span>'}${b.rev ? ' · <span class="sig">需复核</span>' : ''}</td></tr>`; }).join('');
+  $('#fChips').innerHTML = Object.entries(F).filter(([k, v]) => v && ['point', 'pat', 'meth'].includes(k)).map(([k, v]) => `<span class="chip-f">${({ point: '考点', pat: '考法', meth: '方法' })[k]}：${v}<button data-clear="${k}" aria-label="去掉">✕</button></span>`).join('');
+  drawSel();
+}
+function drawSel() {
+  $('#selbar').innerHTML = picked.size ? `<div class="selbar"><span>已选 <b class="n">${picked.size}</b> 题</span><span class="sp"></span><button class="btn txt sm" id="selClear">清空</button><button class="btn pri sm" id="selGo">开始练习</button></div>` : '';
+  if (picked.size) { $('#selClear').onclick = () => { picked.clear(); drawBank(); }; $('#selGo').onclick = () => { go('practice'); startExam([...picked].map(k => BANK.find(b => b.key === k).q)); }; }
+}
+$('#grid').addEventListener('click', e => {
+  const y = e.target.closest('.y'); if (y) { BANK.filter(b => b.year === +y.dataset.year && !b.st).forEach(b => picked.add(b.key)); drawBank(); return; }
+  const c = e.target.closest('.q'); if (!c) return;
+  if (e.metaKey || e.ctrlKey || e.shiftKey) { picked.has(c.dataset.k) ? picked.delete(c.dataset.k) : picked.add(c.dataset.k); drawBank(); return; }
+  openSheet(BANK.find(b => b.key === c.dataset.k), c);
+});
+$('#qlist').addEventListener('click', e => { const r = e.target.closest('tr'); if (r) openSheet(BANK.find(b => b.key === r.dataset.k)); });
+$('#fChips').addEventListener('click', e => { const b = e.target.closest('[data-clear]'); if (b) { F[b.dataset.clear] = ''; ({ point: $('#fPoint'), pat: $('#fPat'), meth: $('#fMeth') })[b.dataset.clear].value = ''; drawBank(); } });
+$('#fYear').onchange = e => { F.year = e.target.value; drawBank(); };
+$('#fState').onchange = e => { F.state = e.target.value; drawBank(); };
+const cnt = (fn) => BANK.filter(fn).length;
+suggest($('#fPoint'), $('#fPointS'), POINTS.map(p => [p[1], cnt(b => b.q.labels.some(l => l.tested.includes(p[0]))) + ' 题']).filter(x => x[1] !== '0 题'), v => { F.point = v; $('#fPoint').value = ''; drawBank(); });
+suggest($('#fPat'), $('#fPatS'), [...new Set(Q.flatMap(q => q.labels.map(l => l.pattern)))].map(p => [p, cnt(b => b.q.labels.some(l => l.pattern === p)) + ' 题']), v => { F.pat = v; $('#fPat').value = ''; drawBank(); });
+suggest($('#fMeth'), $('#fMethS'), POINTS.filter(p => Q.some(q => q.labels.some(l => l.methods.includes(p[0])))).map(p => [p[1], cnt(b => b.q.labels.some(l => l.methods.includes(p[0]))) + ' 题']), v => { F.meth = v; $('#fMeth').value = ''; drawBank(); });
+seg($('#viewSeg'), v => { view = v; $('#gridView').hidden = v !== 'grid'; $('#listView').hidden = v !== 'list'; });
+seg($('#subjSeg'));
+function tabs(el, prefix) { el.addEventListener('click', e => { const b = e.target.closest('[role=tab]'); if (!b) return; $$('[role=tab]', el).forEach(x => x.setAttribute('aria-selected', x === b)); $$(`[id^="${prefix}"]`).forEach(p => (p.hidden = p.id !== prefix + b.dataset.t)); closeSheet(); }); }
+tabs($('#bankTabs'), 'bt-'); tabs($('#mTabs'), 'mt-');
+drawBank();
+
+/* 待处理：需复核 / 笔误 */
+const TODO = {
+  rev: [['2019 第 18 题', '(2)', '两遍主考点不同，裁决低把握', 's3'], ['2016 第 14 题', '整题', '附图缺失，按题干文字推断', 's9'], ['2022 第 20 题', '(1)', '题干和解析对不上', 's3'], ['2013 第 6 题', 'B', '目录里没有对应细点', 's9']],
+  typo: [['2019 第 18 题', '(2)', '解析区间写成 (0,2)', 's3'], ['2021 第 19 题', '整题', '题干首项疑为 dx', 's3'], ['2018 第 9 题', '整题', '解析 z 坐标与题干不一致', 's3']],
+};
+let todoMode = 'rev';
+const drawTodo = () => ($('#todoList').innerHTML = TODO[todoMode].map(([p, part, why, q], i) => `<div class="it" data-q="${q}" data-p="${p}"><b>${p} · ${part}</b><span>${why}</span><em>${todoMode === 'rev' ? '复核' : '勘误'} ›</em></div>`).join(''));
+seg($('#todoSeg'), v => { todoMode = v; drawTodo(); }); drawTodo();
+$('#todoList').addEventListener('click', e => { const it = e.target.closest('.it'); if (!it) return; const [y, n] = it.dataset.p.match(/\d+/g); openSheet({ year: +y, n: +n, type: QBY[it.dataset.q].type, q: QBY[it.dataset.q], st: '' }, null, todoMode === 'typo'); });
+
+/* 题库包 */
+$('#exportBtn').onclick = e => submit(e.currentTarget, '已导出').then(() => toast('已导出：数学一 + 408 · 3,716 题 · vesper-2026-11-24.vpack'));
+$('#drop').onclick = () => { $('#impPrev').hidden = false; $('#drop').textContent = '同学的数学一习题.vpack · 4.2 MB'; };
+$('#importBtn').onclick = e => submit(e.currentTarget, '已导入', 1400).then(() => toast('已导入 1,203 题，导入前已备份题库', () => toast('已撤销导入')));
+
+/* ════════════════ 题目详情 ════════════════ */
+let sheetFrom = null, cur = null;
+function labRow(l, qi) {
+  const pts = l.tested.map(t => PNAME[t]).join('、') || '<span class="faint">留空</span>';
+  const st = l.status === '需复核' ? `<span class="st-rev"><i class="dot"></i>需复核</span>` : l.status === '已复核' ? `<span class="st-ok">✓ 已复核</span>` : `<span>草稿</span>`;
+  const cand = l.status === '需复核' ? `<div class="cand"><div class="why">${l.why}</div>${l.cand.map(c => `<div class="c"><span>${c[0]}</span><div>${PNAME[c[1]]}<small>${c[2]}</small></div><button class="btn sec sm" data-adopt="${qi}|${c[1]}|${c[0]}">采用${c[0]}</button></div>`).join('')}
+    <div class="sugg"><input class="input" placeholder="改成其他细点" data-other="${qi}" style="width:100%;height:32px" autocomplete="off"><ul hidden></ul></div></div>` : '';
+  return `<div class="lab"><span class="pt">${l.part}</span><dl><dt>主考</dt><dd>${pts}</dd>${l.methods.length ? `<dt>方法</dt><dd class="muted">${l.methods.map(t => PNAME[t]).join(' · ')}</dd>` : ''}<dt>考法</dt><dd class="muted">${l.pattern}</dd></dl>
+    <div class="meta">${st}<span>来源：${l.src}</span></div>${cand}</div>`;
+}
+function openSheet(b, cell, focusTypo) {
+  cur = b; const q = b.q; sheetFrom = cell || document.activeElement;
+  $$('.q.cur').forEach(x => x.classList.remove('cur')); cell?.classList.add('cur');
+  $('#shTitle').textContent = `${b.year} 数学一 第 ${b.n} 题`; $('#shMeta').textContent = `${q.type} · ${q.score} 分`;
+  const hist = b.st ? [['11 月 20 日', '快练', b.st], ['10 月 31 日', '会话「极限复习」', 'bad']] : [];
+  $('#shBody').innerHTML = `<div class="stem" id="shStem">${q.stem}</div>${q.options ? `<div class="opts-s">${q.options.map((o, i) => `<span><b>${'ABCD'[i]}</b>${o}</span>`).join('')}</div>` : ''}
+    <details class="ans"><summary>答案与解析</summary><div class="body"><p style="margin:0 0 6px">答案：${q.answer}</p><p style="margin:0">${q.analysis}</p><p class="faint" style="margin:6px 0 0">解析为 AI 按标准答案补写 · 非官方</p></div></details>
+    ${q.typo ? `<div class="typo" id="typo"><div class="h"><span>模型复核时提到可能有笔误</span><span class="sp"></span><button class="btn txt sm" id="noTypo">不是笔误</button><button class="btn sec sm" id="fixTypo">勘误</button></div><blockquote>${q.typo.notes[0]}</blockquote></div>` : ''}
+    <div class="sec-h"><b>标注</b><span>按小问</span></div>
+    ${q.labels.map((l, i) => labRow(l, i)).join('')}
+    ${hist.length ? `<div class="sec-h"><b>作答记录</b></div><div class="hist">${hist.map(r => `<div class="r"><span>${r[0]}</span><span>${r[1]}</span><span>${r[2] === 'ok' ? '<span class="mk ok">✓</span>做对' : r[2] === 'half' ? '<span class="mk">½</span>部分对' : '<span class="mk bad">✗</span>做错'}</span></div>`).join('')}</div>` : ''}`;
+  math($('#shBody'));
+  $$('[data-other]').forEach(inp => suggest(inp, inp.nextElementSibling, POINTS.map(p => [p[1], p[2]]), v => adopt(+inp.dataset.other, POINTS.find(p => p[1] === v)[0], '其他细点')));
+  if (q.typo) wireTypo(q);
+  const s = $('#sheet'); s.classList.add('on'); s.setAttribute('aria-hidden', 'false');
+  setTimeout(() => (focusTypo ? $('#fixTypo') : s)?.focus({ preventScroll: true }), 30);
+  if (focusTypo) $('#typo')?.scrollIntoView({ block: 'center' });
+}
+function adopt(i, pid, who) {
+  const l = cur.q.labels[i]; const before = { ...l };
+  Object.assign(l, { tested: [pid], status: '已复核', src: who === '其他细点' ? '人工改成其他细点' : '人工采用' + who });
+  delete l.cand; openSheet(cur, $('.q.cur'));
+  toast(`${l.part} 主考改为「${PNAME[pid]}」，已复核`, () => { Object.assign(l, before); openSheet(cur, $('.q.cur')); });
+}
+$('#shBody').addEventListener('click', e => { const a = e.target.closest('[data-adopt]'); if (a) { const [i, pid, who] = a.dataset.adopt.split('|'); adopt(+i, pid, who); } });
+function wireTypo(q) {
+  $('#noTypo').onclick = () => { const t = q.typo; delete q.typo; $('#typo').remove(); toast('已标为不是笔误', () => { q.typo = t; openSheet(cur, $('.q.cur')); }); };
+  $('#fixTypo').onclick = () => {
+    const box = $('#typo'); box.innerHTML = `<div class="h"><span>改题面</span><span class="sp"></span></div><textarea spellcheck="false">${q.typo.raw}</textarea><div class="pv" id="pv"></div><div class="acts"><button class="btn txt sm" id="tyCancel">算了</button><span class="sp" style="flex:1"></span><button class="btn pri sm sbtn" id="tySave">保存勘误</button></div>`;
+    const ta = $('textarea', box), pv = $('#pv'); const upd = () => { pv.innerHTML = ta.value.replace(/\n/g, '<br>'); math(pv); }; ta.oninput = upd; upd(); ta.focus();
+    $('#tyCancel').onclick = () => openSheet(cur, $('.q.cur'));
+    $('#tySave').onclick = e => submit(e.currentTarget, '已保存', 600).then(() => { const old = q.stem; q.stem = ta.value.replace(/\n/g, '<br>'); const t = q.typo; delete q.typo; openSheet(cur, $('.q.cur')); toast('已勘误，原文已备份', () => { q.stem = old; q.typo = t; openSheet(cur, $('.q.cur')); }); });
+  };
+}
+function closeSheet() { const s = $('#sheet'); if (!s.classList.contains('on')) return; s.classList.remove('on'); s.setAttribute('aria-hidden', 'true'); $$('.q.cur').forEach(x => x.classList.remove('cur')); sheetFrom?.focus?.({ preventScroll: true }); }
+$('#shX').onclick = closeSheet;
+addEventListener('keydown', e => { if (e.key === 'Escape' && $('#sheet').classList.contains('on') && !e.target.closest('.sugg')) closeSheet(); });
+$('#shDo').onclick = () => { const q = cur.q; closeSheet(); go('practice'); startExam([q]); };
+$('#shTalk').onclick = () => toast(`新会话：讲 ${$('#shTitle').textContent}`);
+$('#shAdd').onclick = () => { if (cur.key) { picked.add(cur.key); drawBank(); } toast('已加入练习'); };
+
+/* ════════════════ 练习 ════════════════ */
+let nQ = 10, pmode = 'quick';
+function drawPlan() {
+  const ord = $('input[name=ord]:checked').value; const pt = $('#pPoint').value.trim();
+  const fresh = ord === 'only' ? nQ : ord === 'wrong' ? 0 : ord === 'rand' ? Math.round(nQ * .5) : Math.min(nQ, 7);
+  const wrong = ord === 'wrong' ? nQ : ord === 'only' ? 0 : ord === 'rand' ? Math.round(nQ * .2) : nQ - fresh;
+  $('#planN').innerHTML = `${pmode === 'mock' ? 22 : nQ}<small>题</small>`;
+  $('#planMix').innerHTML = pmode === 'mock' ? `<div><span>2023 数学一</span><b>180 分钟</b></div><div><span>没做过</span><b>22</b></div>`
+    : `${pt ? `<div><span>范围</span><b style="font-family:var(--sans)">${pt}</b></div>` : ''}<div><span>没做过</span><b>${fresh}</b></div><div><span>上次做错</span><b>${wrong}</b></div>${nQ - fresh - wrong > 0 ? `<div><span>做过的</span><b>${nQ - fresh - wrong}</b></div>` : ''}`;
+  $('#startBtn').textContent = pmode === 'mock' ? '开始模考' : '开始';
+}
+$('#nMinus').onclick = () => { nQ = Math.max(1, nQ - 1); $('#nQ').textContent = nQ; drawPlan(); };
+$('#nPlus').onclick = () => { nQ = Math.min(30, nQ + 1); $('#nQ').textContent = nQ; drawPlan(); };
+$$('input[name=ord]').forEach(r => (r.onchange = drawPlan));
+$('#pPoint').addEventListener('input', drawPlan);
+suggest($('#pPoint'), $('#pPointS'), [...POINTS.map(p => [p[1], '考点']), ...PATTERNS.map(p => [p, '考法'])], v => { $('#pPoint').value = v; drawPlan(); });
+$$('.chips').forEach(c => c.addEventListener('click', e => { const b = e.target.closest('.chip'); if (!b) return; if (c.hasAttribute('data-one')) $$('.chip', c).forEach(x => x.setAttribute('aria-pressed', x === b)); else b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); }));
+seg($('#modeP'), v => { pmode = v; $('#quickForm').hidden = v !== 'quick'; $('#mockForm').hidden = v !== 'mock'; drawPlan(); });
+$('#paperList').innerHTML = [2025, 2024, 2023, 2022, 2021, 2020].map((y, i) => `<div class="p" role="button" tabindex="0" aria-pressed="${i === 2}"><b style="font-weight:400">${y} 数学一</b><span>${i < 2 ? '没做过' : i === 2 ? '没做过' : `上次 ${[112, 98, 105][i - 3]} 分`}</span><span>${i === 3 ? '11 月 2 日' : ''}</span></div>`).join('');
+$('#paperList').addEventListener('click', e => { const p = e.target.closest('.p'); if (p) $$('.p', $('#paperList')).forEach(x => x.setAttribute('aria-pressed', x === p)); });
+drawPlan();
+
+let EX = null, clockT = 0;
+function startExam(qs) {
+  const list = qs || Array.from({ length: pmode === 'mock' ? 10 : nQ }, (_, i) => Q[i % Q.length]);
+  EX = { qs: list, i: 0, ans: list.map(() => null), ink: list.map(() => []), t0: Date.now() };
+  $('#pr-setup').hidden = true; $('#pr-result').hidden = true; $('#pr-grade').hidden = true; $('#pr-exam').hidden = false;
+  $('#exTitle').textContent = (pmode === 'mock' ? '模考 · 2023 数学一' : '快练 · 数学一'); clearInterval(clockT);
+  clockT = setInterval(() => { const s = Math.floor((Date.now() - EX.t0) / 1000); $('#clock').textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }, 1000);
+  drawQ(); sizeBoard();
+}
+$('#startBtn').onclick = () => startExam();
+function drawQNav() {
+  $('#qnav').innerHTML = EX.qs.map((q, i) => `<button class="${EX.ans[i] != null && EX.ans[i] !== '' ? 'done' : ''}" aria-current="${i === EX.i}" aria-label="第 ${i + 1} 题">${i + 1}</button>`).join('');
+  $('#exProg').textContent = `${EX.ans.filter(a => a != null && a !== '').length} / ${EX.qs.length} 已作答`;
+}
+function drawQ() {
+  const q = EX.qs[EX.i], i = EX.i; drawQNav();
+  const L = q.labels.map(l => l.tested.map(t => PNAME[t])).flat();
+  let ans = '';
+  if (q.type === '单选') ans = `<div class="opts">${q.options.map((o, k) => `<button class="opt" aria-pressed="${EX.ans[i] === 'ABCD'[k]}" data-c="${'ABCD'[k]}"><span class="l">${'ABCD'[k]}</span><span>${o}</span><span class="r"></span></button>`).join('')}</div>`;
+  else if (q.type === '填空') ans = `<div class="fillin"><input class="input" id="fillIn" value="${EX.ans[i] ?? ''}" aria-label="填空作答"></div>`;
+  else ans = `<div class="mode"><div class="tabs" role="tablist" id="ansTabs"><button role="tab" aria-selected="true" data-m="ink">手写</button><button role="tab" aria-selected="false" data-m="text">打字</button><button role="tab" aria-selected="false" data-m="photo">拍照</button></div>
+    <div data-pane="ink"></div><div data-pane="text" hidden><textarea class="ans-text" id="txtIn">${typeof EX.ans[i] === 'string' && EX.ans[i] !== '手写' ? EX.ans[i] : ''}</textarea></div><div data-pane="photo" hidden><div class="photo" role="button" tabindex="0">拍照或选图片</div></div></div>`;
+  $('#qmain').innerHTML = `<div class="qh"><b>${i + 1}</b><span>${q.type} · ${q.score} 分</span></div><div class="stem">${q.stem}</div>${ans}
+    <div class="qfoot"><button class="btn txt" id="prevQ" ${i === 0 ? 'disabled' : ''}>← 上一题</button><span class="sp"></span><button class="btn sec" id="nextQ">${i === EX.qs.length - 1 ? '检查一遍' : '下一题 →'}</button></div>`;
+  math($('#qmain'));
+  $$('.opt', $('#qmain')).forEach(b => (b.onclick = () => { EX.ans[i] = b.dataset.c; $$('.opt').forEach(x => x.setAttribute('aria-pressed', x === b)); drawQNav(); }));
+  $('#fillIn')?.addEventListener('input', e => { EX.ans[i] = e.target.value; drawQNav(); });
+  $('#txtIn')?.addEventListener('input', e => { EX.ans[i] = e.target.value; drawQNav(); });
+  $('#ansTabs')?.addEventListener('click', e => { const b = e.target.closest('[role=tab]'); if (!b) return; $$('[role=tab]', $('#ansTabs')).forEach(x => x.setAttribute('aria-selected', x === b)); $$('[data-pane]').forEach(p => (p.hidden = p.dataset.pane !== b.dataset.m)); });
+  $('#prevQ').onclick = () => { EX.i--; drawQ(); }; $('#nextQ').onclick = () => { if (EX.i < EX.qs.length - 1) { EX.i++; drawQ(); } };
+  $('#boardPg').textContent = `第 ${i + 1} 题`; redraw();
+}
+$('#qnav').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; EX.i = [...b.parentNode.children].indexOf(b); drawQ(); });
+
+/* 整套共用的手写板：一块板，每题一页，跟着题号翻页 */
+const cv = $('#boardCanvas canvas'), ctx = cv.getContext('2d'); let tool = 'pen', stroke = null;
+function sizeBoard() { const r = cv.getBoundingClientRect(); const d = devicePixelRatio || 1; cv.width = r.width * d; cv.height = r.height * d; ctx.setTransform(d, 0, 0, d, 0, 0); redraw(); }
+addEventListener('resize', () => EX && sizeBoard());
+function inkColor(t) { const cs = getComputedStyle(root); return t === 'red' ? cs.getPropertyValue('--bad') : cs.getPropertyValue('--ink'); }
+function redraw() {
+  if (!EX) return; ctx.clearRect(0, 0, cv.width, cv.height);
+  for (const s of EX.ink[EX.i]) { if (s.tool === 'eraser') continue; ctx.strokeStyle = inkColor(s.tool); ctx.lineCap = ctx.lineJoin = 'round'; ctx.beginPath(); s.pts.forEach((p, k) => { ctx.lineWidth = 1.2 + p[2] * 1.6; k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }); ctx.stroke(); }
+}
+cv.addEventListener('pointerdown', e => { if (!EX) return; cv.setPointerCapture(e.pointerId); const r = cv.getBoundingClientRect(); stroke = { tool, pts: [[e.clientX - r.left, e.clientY - r.top, e.pressure || .5]] }; if (tool !== 'eraser') EX.ink[EX.i].push(stroke); });
+cv.addEventListener('pointermove', e => { if (!stroke) return; const r = cv.getBoundingClientRect(); const p = [e.clientX - r.left, e.clientY - r.top, e.pressure || .5];
+  if (tool === 'eraser') { EX.ink[EX.i] = EX.ink[EX.i].filter(s => !s.pts.some(q => Math.hypot(q[0] - p[0], q[1] - p[1]) < 10)); } else stroke.pts.push(p); redraw(); });
+cv.addEventListener('pointerup', () => { if (stroke && tool !== 'eraser' && EX.qs[EX.i].type === '解答' && !EX.ans[EX.i]) { EX.ans[EX.i] = '手写'; drawQNav(); } stroke = null; });
+$$('.tool-b[data-tool]').forEach(b => (b.onclick = () => { tool = b.dataset.tool; $$('.tool-b[data-tool]').forEach(x => x.setAttribute('aria-pressed', x === b)); }));
+$('#undoInk').onclick = () => { EX.ink[EX.i].pop(); redraw(); };
+$('#clearInk').onclick = () => { const old = EX.ink[EX.i]; EX.ink[EX.i] = []; redraw(); toast(`已清空第 ${EX.i + 1} 题的手写`, () => { EX.ink[EX.i] = old; redraw(); }); };
+
+$('#quitBtn').onclick = () => { clearInterval(clockT); $('#pr-exam').hidden = true; $('#pr-setup').hidden = false; toast('已放弃这一套，作答没有保存', () => { $('#pr-setup').hidden = true; $('#pr-exam').hidden = false; }); };
+$('#handIn').onclick = () => {
+  const left = EX.ans.filter(a => a == null || a === '').length;
+  const b = $('#handIn');
+  if (left && b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = `还有 ${left} 题没做，交卷`; setTimeout(() => { b.dataset.confirm = ''; b.textContent = '交卷'; }, 3200); return; }
+  b.dataset.confirm = ''; b.textContent = '交卷'; clearInterval(clockT); grade();
+};
+function grade() {
+  $('#pr-exam').hidden = true; $('#pr-grade').hidden = false; let k = 0; const n = EX.qs.length;
+  const tick = () => { $('#gradeN').textContent = `${k} / ${n}`; $('#gradeBar').style.width = (k / n * 100) + '%'; $('#gradeQ').textContent = k < n ? `第 ${k + 1} 题 · ${EX.qs[k].type}${EX.qs[k].type === '解答' ? ' · 看手写' : ''}` : ''; if (k++ < n) setTimeout(tick, reduce ? 0 : EX.qs[k - 1]?.type === '解答' ? 520 : 160); else showResult(); };
+  tick();
+}
+function showResult() {
+  $('#pr-grade').hidden = true; $('#pr-result').hidden = false;
+  const R = EX.qs.map((q, i) => { const a = EX.ans[i]; const v = a == null || a === '' ? 'bad' : q.type === '单选' ? (a === q.answer ? 'ok' : 'bad') : q.type === '解答' ? 'half' : (i % 3 ? 'ok' : 'bad'); return { q, a, v }; });
+  EX.R = R; drawRes();
+}
+const VTXT = { ok: '✓ 对', half: '½ 部分对', bad: '✗ 错' };
+function drawRes() {
+  const R = EX.R, ok = R.filter(r => r.v === 'ok').length + R.filter(r => r.v === 'half').length * .5, bad = R.filter(r => r.v === 'bad').length;
+  $('#resBig').innerHTML = `${ok}<small>/ ${R.length}</small>`; $('#resNote').textContent = bad ? `${bad} 道进了错题本` : '没有新错题';
+  $('#resMeta').textContent = `用时 ${Math.max(1, +$('#clock').textContent.split(':')[0])} 分钟 · 11 月 24 日 · 答题记录已进拾星`;
+  $('#resRows').innerHTML = R.map((r, i) => `<tr><td class="n">${i + 1}</td><td>${r.q.type}</td><td class="muted">${[...new Set(r.q.labels.flatMap(l => l.tested.map(t => PNAME[t])))].join('、')}</td><td>${r.a == null || r.a === '' ? '<span class="faint">没作答</span>' : r.a === '手写' ? '<span class="muted">手写 1 页</span>' : r.a.length > 14 ? r.a.slice(0, 14) + '…' : r.a.replace(/</g, '&lt;')}</td>
+    <td data-i="${i}"><button class="verdict ${r.v}" aria-label="${VTXT[r.v]}，点一下纠正">${VTXT[r.v]}</button></td><td class="n faint">${1 + (i * 7) % 5}:${String((i * 23) % 60).padStart(2, '0')}</td></tr>`).join('');
+}
+$('#resRows').addEventListener('click', e => {
+  const td = e.target.closest('td[data-i]'); if (!td) return; const i = +td.dataset.i, r = EX.R[i];
+  if (e.target.closest('.verdict')) { td.innerHTML = `<span class="fix">${['ok', 'half', 'bad'].map(v => `<button data-v="${v}" aria-pressed="${r.v === v}">${({ ok: '对', half: '部分对', bad: '错' })[v]}</button>`).join('')}</span>`; $('button', td).focus(); return; }
+  const b = e.target.closest('.fix button'); if (!b) return; const old = r.v; r.v = b.dataset.v; drawRes();
+  if (old !== r.v) toast(`第 ${i + 1} 题已纠正为「${({ ok: '对', half: '部分对', bad: '错' })[r.v]}」· 拾星 ${r.v === 'ok' ? '+0.1' : '−0.1'}`, () => { r.v = old; drawRes(); });
+});
+$('#again').onclick = () => { $('#pr-result').hidden = true; $('#pr-setup').hidden = false; };
+
+/* ════════════════ 错题本 ════════════════ */
+const REDO = [
+  { q: 's1', src: '快练', meta: '2021 数学一 第 3 题', why: '取对数后把 $\\sin x$ 当成 $1$', type: '计算错误', last: 'A', n: 2 },
+  { q: 's4', src: '会话「极限复习」', meta: '2019 数学一 第 1 题', why: '只展开到二阶，抵消后以为是二阶', type: '方法没想到', last: 'B', n: 1 },
+  { q: 's5', src: '讲题', meta: '660 题 第 412 题', why: '极坐标下 $r$ 的上限写成了 $2$', type: '概念不清', last: '上限写成 2，结果 16/9', n: 0 },
+  { q: 's6', src: '模考', meta: '2018 数学一 第 4 题', why: '把条件收敛当成绝对收敛', type: '概念不清', last: 'A', n: 3 },
+  { q: 's10', src: '纸质书', meta: '1000 题 A 组 第 31 题', why: '没先约分', type: '审题', last: 'A', n: 1 },
+  { q: 's7', src: '快练', meta: '2016 数学一 第 12 题', why: '特征根写反', type: '计算错误', last: '$C_1e^{-x}+C_2e^{-2x}$', n: 0 },
+];
+let ri = 0;
+function drawRedo() {
+  $('#redoDone').textContent = ri; $('#redoBar').style.width = (ri / REDO.length * 100) + '%'; $('#redoTab').textContent = REDO.length - ri; $('#navDue').textContent = REDO.length - ri; $('#dueN').textContent = REDO.length - ri;
+  if (ri >= REDO.length) { $('#redoCard').innerHTML = `<div style="padding:48px 0;text-align:center;color:var(--ink2)">今天的错题做完了。下一批 11 月 26 日到期，3 道。</div>`; return; }
+  const m = REDO[ri], q = QBY[m.q];
+  const ans = q.type === '单选' ? `<div class="opts" style="margin-top:14px">${q.options.map((o, k) => `<button class="opt" data-c="${'ABCD'[k]}"><span class="l">${'ABCD'[k]}</span><span>${o}</span><span class="r"></span></button>`).join('')}</div>`
+    : `<div class="mode"><div class="tabs" role="tablist" id="rTabs"><button role="tab" aria-selected="${q.type === '解答'}" data-m="ink">手写</button><button role="tab" aria-selected="${q.type !== '解答'}" data-m="text">打字</button><button role="tab" aria-selected="false" data-m="photo">拍照</button></div>
+      <div data-pane="ink" ${q.type === '解答' ? '' : 'hidden'}><div class="ink-box"><div class="canvas" id="rInk"><canvas></canvas></div></div></div><div data-pane="text" ${q.type !== '解答' ? '' : 'hidden'}>${q.type === '填空' ? '<input class="input" id="rTxt" style="width:100%;height:42px">' : '<textarea class="ans-text" id="rTxt"></textarea>'}</div><div data-pane="photo" hidden><div class="photo" role="button" tabindex="0">拍照或选图片</div></div></div>`;
+  $('#redoCard').innerHTML = `<div class="redo"><div class="redo-h"><b>${m.meta}</b><span>${m.src}</span><span class="sp"></span><span>第 ${m.n + 1} 次重做</span></div>
+    <div class="redo-b"><div class="stem">${q.stem}</div>${ans}
+      <details class="ans"><summary>上次的作答与错因</summary><div class="body"><p style="margin:0 0 4px">上次：${m.last}</p><p style="margin:0">${m.type} · ${m.why}</p></div></details>
+      <div id="rVerdict"></div></div>
+    <div class="redo-f"><button class="btn txt" id="rPeek">直接看答案</button><span class="sp"></span><button class="btn txt" id="rSkip">跳过</button><button class="btn pri sbtn" id="rSubmit">提交答案</button></div></div>`;
+  math($('#redoCard'));
+  let pick = null;
+  $$('#redoCard .opt').forEach(b => (b.onclick = () => { if (b.closest('.done')) return; pick = b.dataset.c; $$('#redoCard .opt').forEach(x => x.setAttribute('aria-pressed', x === b)); }));
+  $('#rTabs')?.addEventListener('click', e => { const b = e.target.closest('[role=tab]'); if (!b) return; $$('[role=tab]', $('#rTabs')).forEach(x => x.setAttribute('aria-selected', x === b)); $$('#redoCard [data-pane]').forEach(p => (p.hidden = p.dataset.pane !== b.dataset.m)); });
+  if ($('#rInk')) miniInk($('#rInk canvas'));
+  $('#rSkip').onclick = () => { REDO.push(REDO.splice(ri, 1)[0]); drawRedo(); };
+  $('#rPeek').onclick = () => verdict(null, true);
+  $('#rSubmit').onclick = e => {
+    if (q.type === '单选' && !pick) { toast('先选一个选项'); return; }
+    submit(e.currentTarget, '已提交', q.type === '解答' ? 1300 : 700).then(() => verdict(q.type === '单选' ? pick === q.answer : q.type === '解答' ? 'half' : true));
+  };
+  function verdict(ok, self) {
+    $('.redo-f').hidden = true;
+    if (q.type === '单选' && !self) $$('#redoCard .opt').forEach(b => { b.parentNode.classList.add('done'); b.style.pointerEvents = 'none'; if (b.dataset.c === q.answer) { b.classList.add('right'); $('.r', b).textContent = '正确答案'; } else if (b.dataset.c === pick) { b.classList.add('wrong'); $('.r', b).textContent = '你的选择'; } });
+    const line = self ? `<b>答案：</b>${q.answer}。${q.analysis}` : ok === 'half' ? `<b class="bad">½ 部分对</b>　极坐标的上限这次写对了，最后一步 $\\int\\cos^3\\theta\\,d\\theta$ 算成了 $\\frac{2}{3}$。<button class="btn txt sm">纠正</button>` : ok ? `<b class="ok">✓ 做对了</b>　${q.analysis}` : `<b class="bad">✗ 还是错</b>　${q.analysis}<button class="btn txt sm">纠正</button>`;
+    $('#rVerdict').innerHTML = `<div class="verdict-line" style="margin-top:18px">${line}</div>
+      <div class="k" style="margin-top:16px">这次掌握得怎么样？</div><div class="rate" style="margin-top:8px">${[['没会', '明天', 1], ['吃力', '3 天后', 2], ['会了', '8 天后', 3], ['很熟', '21 天后', 4]].map(r => `<button data-r="${r[2]}">${r[0]}<small>${r[1]}</small></button>`).join('')}</div>`;
+    math($('#rVerdict'));
+    $$('.rate button').forEach(b => (b.onclick = () => { const was = ri; ri++; drawRedo(); toast(`下次 ${$('small', b).textContent}再出这题`, () => { ri = was; drawRedo(); }); }));
+  }
+}
+function miniInk(c) {
+  const x = c.getContext('2d'); const r = c.getBoundingClientRect(); const d = devicePixelRatio || 1; c.width = r.width * d; c.height = r.height * d; x.setTransform(d, 0, 0, d, 0, 0); let on = false;
+  c.onpointerdown = e => { on = true; c.setPointerCapture(e.pointerId); x.strokeStyle = getComputedStyle(root).getPropertyValue('--ink'); x.lineWidth = 2; x.lineCap = 'round'; x.beginPath(); x.moveTo(e.offsetX, e.offsetY); };
+  c.onpointermove = e => { if (!on) return; x.lineTo(e.offsetX, e.offsetY); x.stroke(); };
+  c.onpointerup = () => (on = false);
+}
+drawRedo();
+$$('.ni')[3].addEventListener('click', () => setTimeout(() => $('#rInk canvas') && miniInk($('#rInk canvas')), 0));
+
+const ALL = [...REDO.map((m, i) => [QBY[m.q].stem.replace(/<br>/g, ' ').replace(/\\displaystyle/g, '').replace(/\\dfrac/g, '\\frac'), `${m.meta} · ${m.src} · ${m.type} · 重做 ${m.n} 次`, i < 6 ? '今天到期' : '', true]),
+  ['函数 $f(x)=|x|$ 在 $x=0$ 处', '2015 数学一 第 2 题 · 快练 · 概念不清 · 重做 2 次', '11 月 28 日', false],
+  ['设 $A$ 为三阶实对称矩阵，特征值为 $1,1,2$', '讲题 · 王道模拟卷 3 · 方法没想到 · 重做 0 次', '11 月 30 日', false],
+  ['某进程页面访问串为 1,2,3,4,1,2,5,1,2,3,4,5，FIFO 缺页次数', '408 · 会话「页面置换算法」 · 计算错误 · 重做 1 次', '12 月 2 日', false]];
+$('#mlist').innerHTML = ALL.map(a => `<div class="mrow" role="button" tabindex="0"><i class="d${a[3] ? ' due' : ''}"></i><span class="s">${a[0]}</span><span class="m">${a[1]}</span><span class="w${a[3] ? ' sig' : ''}">${a[2]}</span></div>`).join('');
+math($('#mlist'));
+seg($('#srcSeg'));
+$('#mlist').addEventListener('click', e => { if (e.target.closest('.mrow')) openSheet({ year: 2021, n: 3, type: '单选', q: QBY.s1, st: 'bad', key: '2021-3' }); });
+
+const TALK = [['11 月 22 日 · 王道 408 模拟卷 3 选择题', '讲题会话 · 照片 2 张', 12, 3], ['11 月 19 日 · 660 题 第 9 章', '讲题会话 · 照片 1 张', 8, 2], ['11 月 12 日 · 2020 数学一 解答题', '讲题会话 · 手写', 6, 1]];
+$('#talkList').innerHTML = TALK.map(([t, s, n, w], k) => `<details class="rr"${k === 0 ? ' open' : ''}><summary><b>${t}</b><span>${s}</span><em>${n - w} / ${n}</em></summary>
+  <table class="res"><tbody>${Array.from({ length: Math.min(n, 6) }, (_, i) => { const bad = i < w; return `<tr><td class="n" style="width:36px">${i + 1}</td><td>${bad ? ['TLB 命中后仍需访问页表', '把 Belady 现象归到 LRU', '时间片轮转的平均周转时间'][i] ?? '算错了一步' : '—'}</td><td style="width:110px"><span class="verdict ${bad ? 'bad' : 'ok'}">${bad ? '✗ 进了错题本' : '✓ 对'}</span></td></tr>`; }).join('')}</tbody></table>
+  <div style="margin:-6px 0 14px"><button class="btn txt sm" data-toast="打开讲题会话">打开会话 →</button></div></details>`).join('');
+
+/* 拍照录入 */
+$('#shot').onclick = () => {
+  $('#shot').innerHTML = '<p>23. 设 f(x) 在 [0,1] 上连续，且 ∫₀¹ f(x)dx = 0，证明存在 ξ∈(0,1) 使 f(ξ) + ∫₀^ξ f(t)dt = 0 …<br><br>我：令 F(x)=∫₀ˣf，F(0)=F(1)=0，罗尔 → f(ξ)=0 ✗</p>';
+  $('#eSrc').value = '1000 题 B 组 第 23 题';
+  $('#eStem').value = '设 $f(x)$ 在 $[0,1]$ 上连续，且 $\\int_0^1 f(x)\\,dx=0$，证明存在 $\\xi\\in(0,1)$，使 $f(\\xi)+\\int_0^{\\xi}f(t)\\,dt=0$。';
+  $('#eAns').value = '令 $G(x)=e^{x}\\int_0^x f(t)\\,dt$，$G(0)=G(1)=0$，对 $G$ 用罗尔定理';
+  $('#eMine').value = '令 F(x)=∫₀ˣf，F(0)=F(1)=0，罗尔定理得 f(ξ)=0';
+  const pv = () => { $('#eStemPv').textContent = $('#eStem').value; math($('#eStemPv')); }; $('#eStem').oninput = pv; pv();
+  toast('已识别，检查一遍再保存');
+};
+$('#eAI').onclick = () => toast('错因：构造辅助函数时漏了 e^x 因子（方法没想到）');
+$('#eSave').onclick = e => submit(e.currentTarget, '已保存').then(() => toast('已保存到错题本 · 明天第一次重做'));
+
+addEventListener('load', () => { math(document.body); });
+</script>
+</body>
+</html>

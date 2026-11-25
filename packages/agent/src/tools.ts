@@ -282,6 +282,11 @@ async function issueQuestion(
       analysisSource: a.analysis ? "AI" : null,
       topics: a.topic ? [a.topic] : [],
       sessionId: ctx.sessionId,
+      adaptedFrom: provenance
+        ? { source: provenance.source, originalId: provenance.id, change: provenance.change }
+        : str(a.adaptedFrom).trim()
+          ? { source: str(a.adaptedFrom).trim() }
+          : null,
       createdAt: at,
     })
     .run();

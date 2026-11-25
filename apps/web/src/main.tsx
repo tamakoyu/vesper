@@ -1,5 +1,6 @@
 import "@vesper/ui/tokens.css";
 import "./app.css";
+import "./pages.css";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
   createRootRoute,
@@ -12,9 +13,15 @@ import {
 import { applyAppearance } from "@vesper/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { BankPage } from "./pages/bank.tsx";
+import { MistakesPage } from "./pages/mistakes.tsx";
 import { Placeholder } from "./pages/placeholder.tsx";
+import { PracticePage } from "./pages/practice.tsx";
 import { SessionPage } from "./pages/session.tsx";
 import { SettingsPage } from "./pages/settings.tsx";
+import { SkyPage } from "./pages/sky.tsx";
+import { SpecialPage } from "./pages/special.tsx";
+import { TodayPage } from "./pages/today.tsx";
 import { cachedAppearance, queryClient } from "./queries.ts";
 import { Shell } from "./shell.tsx";
 
@@ -39,40 +46,27 @@ function PageError({ error }: ErrorComponentProps) {
   );
 }
 
+function PracticeRoute() {
+  const { id } = useParams({ from: "/practice/$id" });
+  return <PracticePage id={id} />;
+}
+
 function SessionRoute() {
   const { id } = useParams({ from: "/session/{-$id}" });
   return <SessionPage id={id} />;
 }
 
 const routes = [
-  createRoute({
-    getParentRoute: () => root,
-    path: "/",
-    component: () => <Placeholder page="today" />,
-  }),
+  createRoute({ getParentRoute: () => root, path: "/", component: TodayPage }),
   // 可选参数：新会话（/session）和已有会话（/session/xxx）是同一个组件，建好会话跳转时不会丢掉正在流式输出的回复
   createRoute({ getParentRoute: () => root, path: "/session/{-$id}", component: SessionRoute }),
   createRoute({ getParentRoute: () => root, path: "/settings", component: SettingsPage }),
-  createRoute({
-    getParentRoute: () => root,
-    path: "/bank",
-    component: () => <Placeholder page="bank" />,
-  }),
-  createRoute({
-    getParentRoute: () => root,
-    path: "/mistakes",
-    component: () => <Placeholder page="mistakes" />,
-  }),
-  createRoute({
-    getParentRoute: () => root,
-    path: "/special",
-    component: () => <Placeholder page="special" />,
-  }),
-  createRoute({
-    getParentRoute: () => root,
-    path: "/sky",
-    component: () => <Placeholder page="sky" />,
-  }),
+  createRoute({ getParentRoute: () => root, path: "/bank", component: BankPage }),
+  createRoute({ getParentRoute: () => root, path: "/practice", component: () => <PracticePage /> }),
+  createRoute({ getParentRoute: () => root, path: "/practice/$id", component: PracticeRoute }),
+  createRoute({ getParentRoute: () => root, path: "/mistakes", component: MistakesPage }),
+  createRoute({ getParentRoute: () => root, path: "/special", component: SpecialPage }),
+  createRoute({ getParentRoute: () => root, path: "/sky", component: SkyPage }),
   createRoute({
     getParentRoute: () => root,
     path: "/notes",

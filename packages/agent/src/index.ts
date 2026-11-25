@@ -22,6 +22,15 @@ export {
 export { checkVault, listNotes, loadSpec } from "./notes.ts";
 export { buildSystemPrompt, RULES } from "./prompt.ts";
 export { PROMPTS } from "./prompts.gen.ts";
+export * from "./study/bank.ts";
+export * from "./study/english.ts";
+export * from "./study/llm.ts";
+export * from "./study/mistakes.ts";
+export * from "./study/momo.ts";
+export * from "./study/pack.ts";
+export * from "./study/practice.ts";
+export * from "./study/sky.ts";
+export * from "./study/today.ts";
 export { buildTools, loadPlan } from "./tools.ts";
 export * from "./types.ts";
 export type { WidgetAnswer } from "./widgets.ts";

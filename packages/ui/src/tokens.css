@@ -18,7 +18,11 @@
   --num: "SF Pro Display", "Helvetica Neue", "PingFang SC", sans-serif;
   --sans: "PingFang SC", -apple-system, "Helvetica Neue", "Microsoft YaHei", sans-serif;
   --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+}
 
+/* 拾星的夜色主题嵌在应用主题里，派生颜色也要在该作用域内计算。 */
+:root,
+[data-theme][data-mode] {
   --rule: color-mix(in srgb, var(--ink) 12%, transparent);
   --rule2: color-mix(in srgb, var(--ink) 24%, transparent);
   --rule3: color-mix(in srgb, var(--ink) 45%, transparent);

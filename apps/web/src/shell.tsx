@@ -5,12 +5,15 @@ import { useEffect, useMemo, useState } from "react";
 import { PanelIcon } from "./icons.tsx";
 import { Lightbox } from "./lightbox.tsx";
 import { Toasts } from "./motion.tsx";
+import { closeQuestion, QuestionSheet } from "./pages/question-sheet.tsx";
 import { useStoredFlag } from "./prefs.ts";
 import { useAppearance, useSessions } from "./queries.ts";
+import { SessionActions, type SessionMenu } from "./session-actions.tsx";
 
 const MENU = [
   { to: "/", label: "今日" },
   { to: "/bank", label: "题库" },
+  { to: "/practice", label: "练习" },
   { to: "/mistakes", label: "错题本" },
   { to: "/special", label: "专项" },
   { to: "/sky", label: "拾星" },
@@ -46,9 +49,15 @@ export function Shell() {
   useEffect(() => (appearance ? applyAppearance(appearance) : undefined), [appearance]);
 
   const path = useRouterState({ select: (s) => s.location.pathname });
+  // 换页面时收起题目详情
+  useEffect(() => {
+    void path;
+    closeQuestion();
+  }, [path]);
   const navigate = useNavigate();
   const { data: sessions = [] } = useSessions();
   const [q, setQ] = useState("");
+  const [sessionMenu, setSessionMenu] = useState<SessionMenu | null>(null);
   const mac =
     (window.vesper?.platform ?? navigator.platform).toLowerCase().startsWith("darwin") ||
     /mac/i.test(navigator.platform);
@@ -116,7 +125,9 @@ export function Shell() {
               key={m.to}
               to={m.to}
               className="ni"
-              aria-current={path === m.to ? "page" : undefined}
+              aria-current={
+                path === m.to || (m.to !== "/" && path.startsWith(`${m.to}/`)) ? "page" : undefined
+              }
             >
               {m.label}
             </Link>
@@ -146,7 +157,28 @@ export function Shell() {
                     to="/session/{-$id}"
                     params={{ id: s.id }}
                     className="si"
+                    aria-haspopup="menu"
                     aria-current={path === `/session/${s.id}` ? "true" : undefined}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setSessionMenu({
+                        session: s,
+                        anchor: e.currentTarget,
+                        x: e.clientX,
+                        y: e.clientY,
+                      });
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+                      e.preventDefault();
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      setSessionMenu({
+                        session: s,
+                        anchor: e.currentTarget,
+                        x: rect.left,
+                        y: rect.bottom,
+                      });
+                    }}
                   >
                     <span className="a">{s.title}</span>
                     <span className="b">{when(s.updatedAt)}</span>
@@ -172,7 +204,15 @@ export function Shell() {
       </nav>
       <main className="main">
         <Outlet />
+        <QuestionSheet />
       </main>
+      <SessionActions
+        menu={sessionMenu}
+        closeMenu={() => setSessionMenu(null)}
+        onDeleted={(id) => {
+          if (path === `/session/${id}`) void newSession();
+        }}
+      />
       <Toasts />
       <Lightbox />
     </div>

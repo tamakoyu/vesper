@@ -84,6 +84,8 @@ export const questions = sqliteTable(
     pointsEmpty: bool("points_empty").notNull().default(false), // AI 看过、判断没有可归的细知识点（纯计算练习、超纲题）
     sessionId: text("session_id"), // source = AI 生成 / 会话 时，出自哪个会话
     packId: text("pack_id"), // 从哪个题库包导入
+    /** 改编题的出处：改编自哪道题（显示用的说法 + 原题 id + 保留的考法和改动），题库包往返保留 */
+    adaptedFrom: json<{ source: string; originalId?: string; change?: string }>("adapted_from"),
     createdAt: createdAt(),
     updatedAt: ms("updated_at"),
     ...origin(),
@@ -362,10 +364,12 @@ export const mistakeReviews = sqliteTable(
 /* ═══════════════════════ 学习会话 ═══════════════════════ */
 
 export const PHASES = ["diagnose", "plan", "teach", "practice", "review", "settle"] as const;
+export const DELETED_SESSION = "deleted";
 
 /**
  * 学习会话。支线追问也是一个会话（parent_id + 分叉的消息 + 选中的那段文字）。
  * 从 LearnHarness 迁来的旧会话 archived_from = 'learnharness'，只读。
+ * 已删除的会话清空对话内容并保留 ID，供作答和结算记录引用。
  */
 export const sessions = sqliteTable(
   "sessions",

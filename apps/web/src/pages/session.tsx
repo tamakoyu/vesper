@@ -12,6 +12,7 @@ import { prefersReduced, Tabs, toast } from "../motion.tsx";
 import { useStoredFlag } from "../prefs.ts";
 import { useModels, useSessions } from "../queries.ts";
 import { lastContentAt, PHASE_NAMES, phaseTrack, visitedPhases } from "../session-model.ts";
+import { takeStart } from "../start-session.ts";
 import { AskPopup, BranchPane, type BranchTarget } from "./branches.tsx";
 import { PlanGraph } from "./plan-graph.tsx";
 import {
@@ -91,6 +92,14 @@ export function SessionPage({ id }: { id?: string | undefined }) {
       for (const x of cur) if (x.url) URL.revokeObjectURL(x.url);
       return [];
     });
+  }, [id]);
+
+  // 从别的页面带着开场白来的新会话：挂上就发
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在进入新会话时看一次
+  useEffect(() => {
+    if (id) return;
+    const t = takeStart();
+    if (t) conv.send(t);
   }, [id]);
 
   async function send() {

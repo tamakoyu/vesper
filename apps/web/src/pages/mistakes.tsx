@@ -1,0 +1,933 @@
+/**
+ * 错题本（docs/m4-sample.html）：今日重做（点选 / 手写 / 拍照，判分后自评，FSRS 排下次）、全部错题（来源和错因筛选）、
+ * 讲题记录（会话里的批改表）、拍照录入纸质书上的错题。
+ */
+
+import { Link } from "@tanstack/react-router";
+import type { MistakeItem } from "@vesper/agent";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  addMistake,
+  after,
+  checkRedo,
+  correctRedo,
+  dayLabel,
+  deleteMistake,
+  diagnoseMistake,
+  ERROR_TYPES,
+  mistakeIntervals,
+  type OcrItem,
+  ocrMistake,
+  oneLine,
+  patchMistake,
+  type RedoCheck,
+  rateMistake,
+  SUBJECTS,
+  undoRate,
+  useMistakes,
+  useQuestion,
+  useReports,
+} from "../data.ts";
+import { fileUrl, type ImageRef, uploadImage } from "../images.ts";
+import { type Stroke, strokesToBlob } from "../ink.ts";
+import { openImages } from "../lightbox.tsx";
+import { Tabs, toast } from "../motion.tsx";
+import { queryClient } from "../queries.ts";
+import { InlineRich, RichText } from "../rich-text.tsx";
+import { InkBoard } from "./ink-board.tsx";
+import { openQuestion } from "./question-sheet.tsx";
+
+type Tab = "redo" | "all" | "talk" | "entry";
+const CHOICE = ["单选", "多选", "完形", "阅读", "新题型"];
+
+export function MistakesPage() {
+  const [tab, setTab] = useState<Tab>("redo");
+  const { data: open = [] } = useMistakes(false);
+  const now = Date.now();
+  const dueN = open.filter((m) => m.due <= now).length;
+  return (
+    <div className="page">
+      <div className="wrap">
+        <div className="ph">
+          <h1>错题本</h1>
+          <span className="sp" />
+          <Tabs
+            label="错题本"
+            value={tab}
+            onChange={setTab}
+            tabs={[
+              {
+                id: "redo",
+                label: <>今日重做 {dueN > 0 && <span className="n sig">{dueN}</span>}</>,
+              },
+              {
+                id: "all",
+                label: (
+                  <>
+                    全部 <span className="n faint">{open.length}</span>
+                  </>
+                ),
+              },
+              { id: "talk", label: "讲题记录" },
+              { id: "entry", label: "拍照录入" },
+            ]}
+          />
+        </div>
+        {tab === "redo" && <Redo list={open} />}
+        {tab === "all" && <All list={open} />}
+        {tab === "talk" && <Reports />}
+        {tab === "entry" && <Entry onSaved={() => setTab("all")} />}
+      </div>
+    </div>
+  );
+}
+
+/* ═════════════ 今日重做 ═════════════ */
+
+function Redo({ list }: { list: MistakeItem[] }) {
+  // 进来时到期的那一批：评过的留在这里不再出现，新到期的下次进来再算
+  const [queue, setQueue] = useState<string[] | null>(null);
+  const [done, setDone] = useState(0);
+  useEffect(() => {
+    if (queue === null && list.length) {
+      const now = Date.now();
+      setQueue(list.filter((m) => m.due <= now).map((m) => m.id));
+    }
+  }, [list, queue]);
+  const byId = useMemo(() => new Map(list.map((m) => [m.id, m])), [list]);
+  const ids = queue ?? [];
+  const total = done + ids.length;
+  const cur = ids[0] ? byId.get(ids[0]) : undefined;
+  const next = list.filter((m) => m.due > Date.now()).sort((a, b) => a.due - b.due)[0];
+  return (
+    <>
+      <div className="h2">
+        <span className="prog">
+          <b className="n">{done}</b>
+          <small className="n">/ {total} 今天到期</small>
+        </span>
+      </div>
+      <div className="meter">
+        <i style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
+      </div>
+      {cur ? (
+        <RedoCard
+          key={cur.id}
+          m={cur}
+          onRated={() => {
+            setQueue((q) => (q ?? []).slice(1));
+            setDone((d) => d + 1);
+          }}
+          onUndo={() => {
+            setQueue((q) => [cur.id, ...(q ?? [])]);
+            setDone((d) => Math.max(0, d - 1));
+          }}
+          onSkip={() => setQueue((q) => [...(q ?? []).slice(1), cur.id])}
+        />
+      ) : (
+        <p className="empty muted">
+          今天的错题做完了。
+          {next ? `下一道 ${dayLabel(next.due)}到期。` : ""}
+        </p>
+      )}
+    </>
+  );
+}
+
+const RATES = [
+  [1, "没会"],
+  [2, "吃力"],
+  [3, "会了"],
+  [4, "很熟"],
+] as const;
+const FIX = [
+  ["correct", "对"],
+  ["partial", "部分对"],
+  ["wrong", "错"],
+] as const;
+const VERDICT: Record<string, { text: string; cls: string }> = {
+  correct: { text: "✓ 做对了", cls: "ok" },
+  hinted: { text: "½ 提示后对", cls: "half" },
+  partial: { text: "½ 部分对", cls: "half" },
+  careless: { text: "✗ 粗心", cls: "bad" },
+  wrong: { text: "✗ 还是错", cls: "bad" },
+};
+
+function RedoCard({
+  m,
+  onRated,
+  onUndo,
+  onSkip,
+}: {
+  m: MistakeItem;
+  onRated: () => void;
+  onUndo: () => void;
+  onSkip: () => void;
+}) {
+  const choice = CHOICE.includes(m.type) && !!m.options?.length;
+  const [pick, setPick] = useState("");
+  const [mode, setMode] = useState<"ink" | "text" | "photo">(m.type === "填空" ? "text" : "ink");
+  const [text, setText] = useState("");
+  const [ink, setInk] = useState<Stroke[]>([]);
+  const [photos, setPhotos] = useState<ImageRef[]>([]);
+  const [checking, setChecking] = useState(false);
+  const [res, setRes] = useState<RedoCheck | null>(null);
+  const [peek, setPeek] = useState(false);
+  const [fixing, setFixing] = useState(false);
+  const [iv, setIv] = useState<number[] | null>(null);
+  const { data: q } = useQuestion(peek ? m.questionId : null);
+  const boardBox = useRef<HTMLDivElement>(null);
+  const graded = !!res || peek;
+  useEffect(() => {
+    if (graded) void mistakeIntervals(m.id).then(setIv);
+  }, [graded, m.id]);
+
+  async function submit() {
+    if (checking) return;
+    if (choice && !pick) return toast("先选一个选项");
+    if (!choice && !text.trim() && !ink.length && !photos.length)
+      return toast("先写下作答、手写或拍照");
+    setChecking(true);
+    try {
+      const images = [...photos];
+      if (ink.length) {
+        const blob = await strokesToBlob(ink);
+        if (blob) images.push(await uploadImage(blob));
+      }
+      const c = boardBox.current?.querySelector("canvas");
+      setRes(
+        await checkRedo(m.id, {
+          ...(choice ? { choice: pick } : {}),
+          ...(text.trim() ? { text } : {}),
+          images,
+          ink: ink.length
+            ? { strokes: ink, width: c?.clientWidth ?? 0, height: c?.clientHeight ?? 0 }
+            : null,
+        }),
+      );
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setChecking(false);
+    }
+  }
+  async function rate(r: number) {
+    try {
+      const x = await rateMistake(m.id, r, res?.eventId ?? null);
+      onRated();
+      toast(`下次 ${after(x.due - Date.now())}再出这题`, {
+        undo: () => undoRate(m.id, x.before, x.reviewId).then(onUndo),
+      });
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  }
+  async function fix(result: string) {
+    setFixing(false);
+    if (!res) return;
+    const r = await correctRedo(m.id, res.eventId, result);
+    setRes({ ...res, result, eventId: r.eventId });
+  }
+  const answer = res?.answer ?? q?.answer ?? null;
+  const analysis = res?.analysis ?? q?.analysis ?? null;
+  const v = res?.result ? VERDICT[res.result] : null;
+  return (
+    <div className="redo">
+      <div className="redo-h">
+        <b>{m.where ?? m.topic ?? m.type}</b>
+        <span>{m.source}</span>
+        <span className="sp" />
+        <span>{m.reps ? `第 ${m.reps + 1} 次重做` : "第一次重做"}</span>
+      </div>
+      <div className="redo-b">
+        <div className="stem">
+          <RichText text={m.stem} />
+        </div>
+        {m.figures.length > 0 && (
+          <div className="figs">
+            {m.figures.map((f, i) => (
+              <button
+                key={f}
+                type="button"
+                className="fig"
+                onClick={() =>
+                  openImages(
+                    m.figures.map((p) => ({ path: p, mime: "image/jpeg" })),
+                    i,
+                  )
+                }
+              >
+                <img src={fileUrl(f)} alt={`插图 ${i + 1}`} />
+              </button>
+            ))}
+          </div>
+        )}
+        {choice ? (
+          <div className={`opts${graded ? " answered" : ""}`}>
+            {(m.options ?? []).map((o) => {
+              const right = graded && answer && answer.trim().toUpperCase().startsWith(o.key);
+              const wrongPick = graded && !right && pick === o.key;
+              return (
+                <button
+                  key={o.key}
+                  type="button"
+                  className={`opt${right ? " right" : ""}${wrongPick ? " wrong" : ""}${pick === o.key ? " pick" : ""}`}
+                  aria-pressed={pick === o.key}
+                  onClick={() => !graded && setPick(o.key)}
+                >
+                  <span className="l">{o.key}</span>
+                  <InlineRich text={o.text} />
+                  <span className="r">{right ? "正确答案" : wrongPick ? "你的选择" : ""}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          !graded && (
+            <div className="mode">
+              <Tabs
+                label="作答方式"
+                value={mode}
+                onChange={setMode}
+                tabs={[
+                  { id: "ink", label: "手写" },
+                  { id: "text", label: "打字" },
+                  { id: "photo", label: photos.length ? `拍照 · ${photos.length}` : "拍照" },
+                ]}
+              />
+              {mode === "ink" && (
+                <div className="ink-box" ref={boardBox}>
+                  <InkBoard strokes={ink} onChange={setInk} />
+                </div>
+              )}
+              {mode === "text" &&
+                (m.type === "填空" ? (
+                  <input
+                    className="input wide"
+                    aria-label="作答"
+                    value={text}
+                    onChange={(e) => setText(e.target.value)}
+                  />
+                ) : (
+                  <textarea
+                    className="ans-text"
+                    aria-label="作答"
+                    value={text}
+                    onChange={(e) => setText(e.target.value)}
+                  />
+                ))}
+              {mode === "photo" && (
+                <PhotoPicker images={photos} onChange={setPhotos} label="拍照或选图片" />
+              )}
+            </div>
+          )
+        )}
+        {(m.learnerAnswer || m.diagnosis) && (
+          <details className="ans">
+            <summary>上次的作答与错因</summary>
+            <div className="body">
+              {m.learnerAnswer && (
+                <p>
+                  上次：
+                  <InlineRich text={m.learnerAnswer} />
+                </p>
+              )}
+              {(m.errorType || m.diagnosis) && (
+                <p>
+                  {m.errorType ? `${m.errorType} · ` : ""}
+                  <InlineRich text={m.diagnosis ?? ""} />
+                </p>
+              )}
+            </div>
+          </details>
+        )}
+        {graded && (
+          <div className="verdict-line">
+            {res && (
+              <div className="vl">
+                {v ? <b className={v.cls}>{v.text}</b> : <b className="faint">没判</b>}
+                {fixing ? (
+                  <span className="fix">
+                    {FIX.map(([k, l]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        aria-pressed={res.result === k}
+                        onClick={() => fix(k)}
+                      >
+                        {l}
+                      </button>
+                    ))}
+                  </span>
+                ) : (
+                  <button className="btn txt sm" type="button" onClick={() => setFixing(true)}>
+                    {v ? "纠正" : "自己判"}
+                  </button>
+                )}
+              </div>
+            )}
+            {res?.feedback && <RichText text={res.feedback} />}
+            {(peek || res?.result !== "correct") && (answer || analysis) && (
+              <div className="key">
+                {answer && (
+                  <p>
+                    答案：
+                    <InlineRich text={answer} />
+                  </p>
+                )}
+                {analysis && <RichText text={analysis} />}
+              </div>
+            )}
+            <div className="k rate-k">这次掌握得怎么样？</div>
+            <div className="rate">
+              {RATES.map(([r, l]) => (
+                <button key={r} type="button" onClick={() => rate(r)}>
+                  {l}
+                  <small>{iv?.[r - 1] !== undefined ? after(iv[r - 1] as number) : "…"}</small>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+      {!graded && (
+        <div className="redo-f">
+          <button className="btn txt" type="button" onClick={() => setPeek(true)}>
+            直接看答案
+          </button>
+          <span className="sp" />
+          <button className="btn txt" type="button" onClick={onSkip}>
+            跳过
+          </button>
+          <button className="btn pri" type="button" onClick={submit}>
+            {checking ? "判分中…" : "提交答案"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PhotoPicker({
+  images,
+  onChange,
+  label,
+}: {
+  images: ImageRef[];
+  onChange: (x: ImageRef[]) => void;
+  label: string;
+}) {
+  const [uploading, setUploading] = useState(false);
+  return (
+    <div className="photos">
+      {images.map((img, i) => (
+        <span className="shot" key={img.path}>
+          <button type="button" onClick={() => openImages(images, i)}>
+            <img src={fileUrl(img.path)} alt={`照片 ${i + 1}`} />
+          </button>
+          <button
+            type="button"
+            className="x"
+            aria-label="去掉这张"
+            onClick={() => onChange(images.filter((x) => x !== img))}
+          >
+            ✕
+          </button>
+        </span>
+      ))}
+      <label className="photo">
+        {uploading ? "正在上传…" : label}
+        <input
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={async (e) => {
+            const files = [...(e.target.files ?? [])];
+            e.target.value = "";
+            if (!files.length) return;
+            setUploading(true);
+            try {
+              const refs: ImageRef[] = [];
+              for (const f of files) refs.push(await uploadImage(f));
+              onChange([...images, ...refs]);
+            } catch (err) {
+              toast((err as Error).message);
+            } finally {
+              setUploading(false);
+            }
+          }}
+        />
+      </label>
+    </div>
+  );
+}
+
+/* ═════════════ 全部 ═════════════ */
+
+const SOURCES = [
+  ["", "全部来源"],
+  ["练习", "快练 / 模考"],
+  ["会话", "会话"],
+  ["讲题", "讲题"],
+  ["拍照录入", "拍照录入"],
+] as const;
+const sourceKind = (s: string | null) => {
+  const t = s ?? "";
+  if (/快练|模考/.test(t)) return "练习";
+  if (/讲题/.test(t)) return "讲题";
+  if (/拍照录入|纸质书/.test(t)) return "拍照录入";
+  return "会话";
+};
+
+function All({ list }: { list: MistakeItem[] }) {
+  const [subject, setSubject] = useState("");
+  const [source, setSource] = useState("");
+  const [err, setErr] = useState("");
+  const [q, setQ] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
+  const { data: archived = [] } = useMistakes(true);
+  const rows = (showArchived ? archived : list).filter(
+    (m) =>
+      (!subject || m.subject === subject) &&
+      (!source || sourceKind(m.source) === source) &&
+      (!err || m.errorType === err) &&
+      (!q || `${m.stem} ${m.topic ?? ""} ${m.where ?? ""}`.includes(q)),
+  );
+  const now = Date.now();
+  const errs = [
+    ...new Set([...ERROR_TYPES, ...list.map((m) => m.errorType).filter(Boolean)]),
+  ] as string[];
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ["mistakes"] });
+  return (
+    <>
+      <div className="filters">
+        <select
+          className="select"
+          aria-label="科目"
+          value={subject}
+          onChange={(e) => setSubject(e.target.value)}
+        >
+          <option value="">全部科目</option>
+          {SUBJECTS.filter((s) => s.id !== "英语").map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+        <span className="seg">
+          {SOURCES.map(([v, l]) => (
+            <button key={v} type="button" aria-pressed={source === v} onClick={() => setSource(v)}>
+              {l}
+            </button>
+          ))}
+        </span>
+        <select
+          className="select"
+          aria-label="错因"
+          value={err}
+          onChange={(e) => setErr(e.target.value)}
+        >
+          <option value="">全部错因</option>
+          {errs.map((e) => (
+            <option key={e} value={e}>
+              {e}
+            </option>
+          ))}
+        </select>
+        <input
+          className="input"
+          placeholder="搜题目或考点"
+          aria-label="搜题目或考点"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          style={{ width: 160 }}
+        />
+      </div>
+      <div className="mlist">
+        {rows.map((m) => {
+          const due = m.due <= now;
+          return (
+            <div className="mrow" key={m.id}>
+              <i className={`d${due && !m.archived ? " due" : ""}`} />
+              <button type="button" className="s" onClick={() => openQuestion(m.questionId)}>
+                <InlineRich text={oneLine(m.stem)} />
+              </button>
+              <span className="m">
+                {[m.where, m.source, m.errorType, `重做 ${m.reps} 次`].filter(Boolean).join(" · ")}
+              </span>
+              <span className={`w${due && !m.archived ? " sig" : ""}`}>
+                {m.archived ? "已归档" : due ? "今天到期" : dayLabel(m.due)}
+              </span>
+              <span className="acts">
+                {m.archived ? (
+                  <>
+                    <button
+                      className="btn txt sm"
+                      type="button"
+                      onClick={() => patchMistake(m.id, { archived: false }).then(refresh)}
+                    >
+                      取消归档
+                    </button>
+                    <DeleteButton id={m.id} onDone={refresh} />
+                  </>
+                ) : (
+                  <button
+                    className="btn txt sm"
+                    type="button"
+                    onClick={async () => {
+                      await patchMistake(m.id, { archived: true });
+                      refresh();
+                      toast("已归档", {
+                        undo: () => patchMistake(m.id, { archived: false }).then(refresh),
+                      });
+                    }}
+                  >
+                    归档
+                  </button>
+                )}
+              </span>
+            </div>
+          );
+        })}
+        {!rows.length && <p className="empty faint">没有符合条件的错题</p>}
+      </div>
+      <label className="opt-row faint small" style={{ marginTop: 10 }}>
+        <input
+          type="checkbox"
+          className="chk"
+          checked={showArchived}
+          onChange={(e) => setShowArchived(e.target.checked)}
+        />
+        看已归档的
+      </label>
+    </>
+  );
+}
+
+/** 删除撤销不了：点一下变成「确定删除」，再点才删 */
+function DeleteButton({ id, onDone }: { id: string; onDone: () => void }) {
+  const [sure, setSure] = useState(false);
+  useEffect(() => {
+    if (!sure) return;
+    const t = setTimeout(() => setSure(false), 3000);
+    return () => clearTimeout(t);
+  }, [sure]);
+  return (
+    <button
+      className="btn txt sm danger"
+      type="button"
+      onClick={async () => {
+        if (!sure) return setSure(true);
+        await deleteMistake(id);
+        onDone();
+        toast("已删除这道错题（题目和作答记录还在）");
+      }}
+    >
+      {sure ? "确定删除" : "删除"}
+    </button>
+  );
+}
+
+/* ═════════════ 讲题记录 ═════════════ */
+
+function Reports() {
+  const { data = [], isLoading } = useReports(true);
+  if (isLoading) return <p className="faint">正在读…</p>;
+  if (!data.length) return <p className="empty faint">还没有讲题记录</p>;
+  return (
+    <div className="rev">
+      {data.map((r, k) => (
+        <details className="rr" key={r.id} open={k === 0}>
+          <summary>
+            <b>
+              {dayLabel(r.at)} · {r.title}
+            </b>
+            <span>
+              {r.rows.length} 题{r.wrong ? ` · 错 ${r.wrong} 题` : ""}
+            </span>
+            <em className="n">
+              {r.rows.length - r.wrong} / {r.rows.length}
+            </em>
+          </summary>
+          <table className="res">
+            <tbody>
+              {r.rows.map((row) => {
+                const bad = row.result === "wrong" || row.result === "careless";
+                return (
+                  <tr key={row.no}>
+                    <td className="n" style={{ width: 48 }}>
+                      {row.no}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="rowbtn"
+                        onClick={() => openQuestion(row.questionId)}
+                      >
+                        {row.point}
+                      </button>
+                      {bad && row.note && (
+                        <div className="fb">
+                          <InlineRich text={row.note} />
+                        </div>
+                      )}
+                    </td>
+                    <td style={{ width: 120 }}>
+                      <span className={`verdict ${bad ? "bad" : row.result ? "ok" : "none"}`}>
+                        {bad ? "✗ 进了错题本" : row.result ? "✓ 对" : "—"}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <Link className="btn txt sm" to="/session/{-$id}" params={{ id: r.sessionId }}>
+            打开会话 →
+          </Link>
+        </details>
+      ))}
+    </div>
+  );
+}
+
+/* ═════════════ 拍照录入 ═════════════ */
+
+function Entry({ onSaved }: { onSaved: () => void }) {
+  const [images, setImages] = useState<ImageRef[]>([]);
+  const [items, setItems] = useState<OcrItem[]>([]);
+  const [busy, setBusy] = useState<"" | "ocr" | "diag" | "save">("");
+  const [f, setF] = useState({
+    source: "",
+    subject: "数学",
+    topic: "",
+    stem: "",
+    options: "",
+    answer: "",
+    mine: "",
+    errorType: "",
+    diagnosis: "",
+  });
+  const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
+  const fill = (it: OcrItem) =>
+    set({
+      subject: it.subject && it.subject !== "英语" ? it.subject : f.subject,
+      topic: it.topic ?? "",
+      stem: it.question ?? "",
+      options: (it.options ?? []).map((o) => `${o.key}. ${o.text}`).join("\n"),
+      answer: it.correctAnswer ?? "",
+      mine: it.learnerAnswer ?? "",
+    });
+  const options = f.options
+    .split("\n")
+    .map((l) => /^\s*([A-E])[.．、:：\s]\s*(.+)$/.exec(l))
+    .filter((m): m is RegExpExecArray => !!m)
+    .map((m) => ({ key: m[1] as string, text: (m[2] as string).trim() }));
+  return (
+    <div className="entry">
+      <div>
+        <PhotoPicker images={images} onChange={setImages} label="拍题目照片" />
+        <button
+          className="btn sec"
+          type="button"
+          style={{ marginTop: 10, width: "100%" }}
+          disabled={!images.length}
+          onClick={async () => {
+            setBusy("ocr");
+            try {
+              const r = await ocrMistake(images, f.source);
+              setItems(r.items);
+              if (r.items[0]) fill(r.items[0]);
+              toast(
+                r.items.length > 1
+                  ? `认出 ${r.items.length} 道，先填了第 1 道`
+                  : "认好了，核对一遍再保存",
+              );
+            } catch (e) {
+              toast((e as Error).message);
+            } finally {
+              setBusy("");
+            }
+          }}
+        >
+          {busy === "ocr" ? "正在识别…" : "识别"}
+        </button>
+        {items.length > 1 && (
+          <div className="chips" style={{ marginTop: 8 }}>
+            {items.map((it, i) => (
+              <button
+                key={it.question ?? String(i)}
+                type="button"
+                className="chip"
+                onClick={() => fill(it)}
+              >
+                第 {i + 1} 道
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="form">
+        <div className="fr">
+          <span>来源</span>
+          <input
+            className="input"
+            value={f.source}
+            onChange={(e) => set({ source: e.target.value })}
+          />
+        </div>
+        <div className="fr">
+          <span>科目</span>
+          <div className="row-wrap">
+            <select
+              className="select"
+              value={f.subject}
+              onChange={(e) => set({ subject: e.target.value })}
+            >
+              <option>数学</option>
+              <option>408</option>
+              <option>政治</option>
+            </select>
+            <input
+              className="input"
+              value={f.topic}
+              placeholder="考点"
+              aria-label="考点"
+              onChange={(e) => set({ topic: e.target.value })}
+            />
+          </div>
+        </div>
+        <div className="fr top">
+          <span>题干</span>
+          <div>
+            <textarea
+              className="input area"
+              aria-label="题干"
+              value={f.stem}
+              onChange={(e) => set({ stem: e.target.value })}
+            />
+            {f.stem && (
+              <div className="pv-s">
+                <RichText text={f.stem} />
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="fr top">
+          <span>选项</span>
+          <textarea
+            className="input area short"
+            aria-label="选项，一行一个"
+            value={f.options}
+            onChange={(e) => set({ options: e.target.value })}
+          />
+        </div>
+        <div className="fr top">
+          <span>正确答案</span>
+          <textarea
+            className="input area short"
+            aria-label="正确答案"
+            value={f.answer}
+            onChange={(e) => set({ answer: e.target.value })}
+          />
+        </div>
+        <div className="fr top">
+          <span>我的作答</span>
+          <textarea
+            className="input area short"
+            aria-label="我的作答"
+            value={f.mine}
+            onChange={(e) => set({ mine: e.target.value })}
+          />
+        </div>
+        <div className="fr">
+          <span>错因</span>
+          <div className="chips">
+            {ERROR_TYPES.map((e) => (
+              <button
+                key={e}
+                type="button"
+                className="chip"
+                aria-pressed={f.errorType === e}
+                onClick={() => set({ errorType: f.errorType === e ? "" : e })}
+              >
+                {e}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="fr top">
+          <span>错在哪</span>
+          <textarea
+            className="input area short"
+            aria-label="错在哪"
+            value={f.diagnosis}
+            onChange={(e) => set({ diagnosis: e.target.value })}
+          />
+        </div>
+        <div className="entry-acts">
+          <button
+            className="btn txt"
+            type="button"
+            disabled={!f.stem.trim()}
+            onClick={async () => {
+              setBusy("diag");
+              try {
+                const d = await diagnoseMistake({
+                  question: [f.stem, f.options].filter(Boolean).join("\n"),
+                  learnerAnswer: f.mine,
+                  correctAnswer: f.answer,
+                  images,
+                });
+                set({
+                  errorType: ERROR_TYPES.includes(d.errorType) ? d.errorType : f.errorType,
+                  diagnosis: d.diagnosis || f.diagnosis,
+                  answer: f.answer || d.correctAnswer,
+                });
+              } catch (e) {
+                toast((e as Error).message);
+              } finally {
+                setBusy("");
+              }
+            }}
+          >
+            {busy === "diag" ? "正在分析…" : "AI 分析错因"}
+          </button>
+          <span className="sp" />
+          <button
+            className="btn pri"
+            type="button"
+            onClick={async () => {
+              if (!f.stem.trim()) return toast("先填题干");
+              setBusy("save");
+              try {
+                await addMistake({
+                  subject: f.subject,
+                  source: f.source,
+                  type: options.length ? "单选" : "解答",
+                  stem: f.stem,
+                  options,
+                  answer: f.answer,
+                  learnerAnswer: f.mine,
+                  errorType: f.errorType,
+                  diagnosis: f.diagnosis,
+                  topic: f.topic,
+                  images,
+                });
+                toast("已保存到错题本");
+                onSaved();
+              } catch (e) {
+                toast((e as Error).message);
+              } finally {
+                setBusy("");
+              }
+            }}
+          >
+            {busy === "save" ? "正在保存…" : "保存到错题本"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

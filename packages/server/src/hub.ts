@@ -1,5 +1,7 @@
 import type { WebSocket } from "ws";
 
+export type DataTopic = "bank" | "mistakes" | "score" | "practice" | "today" | "vocab";
+
 /** 服务端推给客户端的消息 */
 export type ServerMessage =
   | { type: "chat.session"; requestId: string; sessionId: string }
@@ -9,6 +11,11 @@ export type ServerMessage =
   | { type: "sessions.changed" }
   | { type: "appearance.changed" }
   | { type: "models.changed" }
+  /** 题库、错题、拾星等数据变了：页面按 what 重新拉 */
+  | { type: "data.changed"; what: DataTopic[] }
+  /** 交卷判分的进度；done 之后成绩在 GET /api/practice/:id */
+  | { type: "practice.progress"; setId: string; done: number; total: number; label: string }
+  | { type: "practice.done"; setId: string; error?: string }
   | { type: "login.event"; event: LoginEvent };
 
 /** 客户端发给服务端的消息 */

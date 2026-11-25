@@ -28,7 +28,14 @@ import {
 } from "@vesper/models";
 import Fastify, { type FastifyInstance } from "fastify";
 import { ChatService } from "./chat.ts";
-import { type ClientMessage, Hub, type LoginEvent } from "./hub.ts";
+import { type ClientMessage, type DataTopic, Hub, type LoginEvent } from "./hub.ts";
+import { bankRoutes } from "./routes/bank.ts";
+import type { Ctx } from "./routes/ctx.ts";
+import { englishRoutes } from "./routes/english.ts";
+import { mistakeRoutes } from "./routes/mistakes.ts";
+import { practiceRoutes } from "./routes/practice.ts";
+import { skyRoutes } from "./routes/sky.ts";
+import { todayRoutes } from "./routes/today.ts";
 
 export interface AppOptions {
   database: Database;
@@ -43,6 +50,8 @@ export interface AppOptions {
   dev?: boolean;
   /** 数据目录下的 files/：学生发来的图片存这里（不传就不能发图片） */
   filesDir?: string;
+  /** 数据目录：relabel/ 工作库、勘误清单、整库备份 */
+  dataDir?: string;
   logger?: boolean;
 }
 
@@ -293,7 +302,22 @@ export async function createApp(opts: AppOptions): Promise<App> {
   });
 
   // ── 会话 ──
+  const busySessions = new Map<AbortController, string>();
+  const widgetSession = opts.database.sqlite.prepare("SELECT session_id FROM widgets WHERE id = ?");
   app.get("/api/sessions", async () => chat.listSessions());
+  app.patch<{ Params: { id: string }; Body: { title?: string } }>(
+    "/api/sessions/:id",
+    async (req, reply) => {
+      const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
+      if (!title || title.length > 120)
+        return reply.code(400).send({ error: "请输入 1–120 字的会话名称" });
+      if (!chat.renameSession(req.params.id, title))
+        return reply.code(404).send({ error: "会话不存在" });
+      hub.broadcast({ type: "sessions.changed" });
+      hub.broadcast({ type: "data.changed", what: ["today", "mistakes"] });
+      return { title };
+    },
+  );
   app.get<{ Params: { id: string } }>("/api/sessions/:id/messages", async (req) =>
     chat.getMessages(req.params.id),
   );
@@ -462,9 +486,14 @@ export async function createApp(opts: AppOptions): Promise<App> {
       return reply.code(400).send({ error: (err as Error).message });
     }
   });
-  app.delete<{ Params: { id: string } }>("/api/sessions/:id", async (req) => {
-    await chat.deleteSession(req.params.id);
+  app.delete<{ Params: { id: string } }>("/api/sessions/:id", async (req, reply) => {
+    try {
+      chat.deleteSession(req.params.id, busySessions.values());
+    } catch (err) {
+      return reply.code(409).send({ error: (err as Error).message });
+    }
     hub.broadcast({ type: "sessions.changed" });
+    hub.broadcast({ type: "data.changed", what: ["today", "mistakes"] });
     return { ok: true };
   });
 
@@ -495,6 +524,13 @@ export async function createApp(opts: AppOptions): Promise<App> {
       const { requestId } = msg;
       const abort = new AbortController();
       running.set(requestId, abort);
+      const sessionId =
+        msg.type === "widget.answer"
+          ? widgetSession.get(String(msg.widgetId))?.session_id
+          : msg.type === "chat.send"
+            ? (msg.sessionId ?? msg.branch?.parentId)
+            : msg.sessionId;
+      if (typeof sessionId === "string") busySessions.set(abort, sessionId);
       const events =
         msg.type === "session.command"
           ? engine.command(
@@ -525,6 +561,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
       try {
         for await (const event of events) {
           if (event.type === "session") {
+            busySessions.set(abort, event.sessionId);
             hub.send(socket, { type: "chat.session", requestId, sessionId: event.sessionId });
             hub.broadcast({ type: "sessions.changed" });
           } else if (
@@ -544,10 +581,36 @@ export async function createApp(opts: AppOptions): Promise<App> {
         });
       } finally {
         running.delete(requestId);
+        busySessions.delete(abort);
         hub.broadcast({ type: "sessions.changed" });
       }
     });
   });
+
+  // ── 各页面（题库、练习、错题本、今日、拾星、英语） ──
+  const backedUp = new Set<string>();
+  const ctx: Ctx = {
+    app,
+    database: opts.database,
+    settings,
+    models,
+    secrets: opts.secrets,
+    dataDir: opts.dataDir,
+    filesDir: opts.filesDir,
+    changed: (...what: DataTopic[]) => hub.broadcast({ type: "data.changed", what }),
+    backup: (tag) => {
+      if (!opts.dataDir || backedUp.has(tag)) return;
+      const file = join(opts.dataDir, `vesper.db.${tag}-${Date.now()}`);
+      opts.database.sqlite.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+      backedUp.add(tag);
+    },
+  };
+  bankRoutes(ctx);
+  practiceRoutes(ctx, hub);
+  mistakeRoutes(ctx);
+  todayRoutes(ctx);
+  skyRoutes(ctx);
+  englishRoutes(ctx);
 
   // ── 前端静态文件（打包后的应用和 iPad 都从这里拿页面） ──
   if (opts.webRoot && existsSync(join(opts.webRoot, "index.html"))) {

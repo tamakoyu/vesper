@@ -1,5 +1,5 @@
-import { type Database, type MessagePart, messages, sessions } from "@vesper/db";
-import { asc, desc, eq, isNull } from "drizzle-orm";
+import { type Database, DELETED_SESSION, type MessagePart, messages, sessions } from "@vesper/db";
+import { and, asc, desc, eq, isNull, ne, or } from "drizzle-orm";
 
 export interface SessionSummary {
   id: string;
@@ -34,7 +34,12 @@ export class ChatService {
     const rows = await this.db
       .select({ id: sessions.id, title: sessions.title, updatedAt: sessions.updatedAt })
       .from(sessions)
-      .where(isNull(sessions.parentId))
+      .where(
+        and(
+          isNull(sessions.parentId),
+          or(isNull(sessions.archivedFrom), ne(sessions.archivedFrom, DELETED_SESSION)),
+        ),
+      )
       .orderBy(desc(sessions.updatedAt))
       .limit(200)
       .all();
@@ -59,9 +64,46 @@ export class ChatService {
       }));
   }
 
-  /** 删会话连同从它开出去的支线 */
-  async deleteSession(sessionId: string) {
-    await this.db.delete(sessions).where(eq(sessions.parentId, sessionId));
-    await this.db.delete(sessions).where(eq(sessions.id, sessionId));
+  renameSession(sessionId: string, title: string): boolean {
+    return (
+      this.database.sqlite
+        .prepare(`UPDATE sessions SET title = ? WHERE id = ?
+      AND archived_from IS NOT ?`)
+        .run(title, sessionId, DELETED_SESSION).changes > 0
+    );
+  }
+
+  /** 清除会话和支线的聊天内容。保留会话 ID，让作答与结算仍能对上。 */
+  deleteSession(sessionId: string, busy: Iterable<string>) {
+    const sqlite = this.database.sqlite;
+    sqlite.exec("BEGIN IMMEDIATE");
+    try {
+      const ids = sqlite
+        .prepare(`WITH RECURSIVE tree(id) AS (
+        SELECT id FROM sessions WHERE id = ?
+        UNION
+        SELECT s.id FROM sessions s JOIN tree t ON s.parent_id = t.id
+      ) SELECT id FROM tree`)
+        .all(sessionId) as { id: string }[];
+      const targets = new Set(ids.map(({ id }) => id));
+      for (const id of busy) {
+        if (targets.has(id)) throw new Error("会话正在处理消息，请停止回复或等它完成后再删除");
+      }
+      const jsonIds = JSON.stringify([...targets]);
+      for (const table of ["widgets", "messages", "plans", "session_phases"]) {
+        sqlite
+          .prepare(`DELETE FROM ${table} WHERE session_id IN (SELECT value FROM json_each(?))`)
+          .run(jsonIds);
+      }
+      sqlite
+        .prepare(`UPDATE sessions SET title = '', phase = NULL, pinned = 0, summary = NULL,
+        summary_up_to = NULL, branch_quote = NULL, branch_from_message_id = NULL, merged_at = NULL,
+        archived_from = ? WHERE id IN (SELECT value FROM json_each(?))`)
+        .run(DELETED_SESSION, jsonIds);
+      sqlite.exec("COMMIT");
+    } catch (err) {
+      sqlite.exec("ROLLBACK");
+      throw err;
+    }
   }
 }

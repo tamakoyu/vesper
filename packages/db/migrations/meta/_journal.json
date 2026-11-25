@@ -29,6 +29,13 @@
       "when": 1795488807119,
       "tag": "0003_question_labels",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1795527553980,
+      "tag": "0004_adapted_from",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,13 @@
 export * from "./client.ts";
+export {
+  applyDecision,
+  type Decision,
+  type LabelRow,
+  passParts,
+  REVIEWER,
+  replaceRows,
+  rowsOf,
+} from "./label-review.ts";
 export * from "./question-knowledge.ts";
 export { AnswersRepo, type RecordAnswerInput } from "./repos/answers.ts";
 export { type LogMistakeInput, MistakesRepo } from "./repos/mistakes.ts";
