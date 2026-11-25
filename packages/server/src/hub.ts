@@ -13,6 +13,9 @@ export type ServerMessage =
   | { type: "models.changed" }
   /** 题库、错题、拾星等数据变了：页面按 what 重新拉 */
   | { type: "data.changed"; what: DataTopic[] }
+  /** 交卷判分的进度；done 之后成绩在 GET /api/practice/:id */
+  | { type: "practice.progress"; setId: string; done: number; total: number; label: string }
+  | { type: "practice.done"; setId: string; error?: string }
   | { type: "login.event"; event: LoginEvent };
 
 /** 客户端发给服务端的消息 */

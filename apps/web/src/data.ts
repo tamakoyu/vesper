@@ -2,7 +2,14 @@
  * 各页面（题库、练习、错题本、今日、拾星、英语）的数据：查询、改动，以及服务端广播 data.changed 后按主题重新拉。
  */
 import { useQuery } from "@tanstack/react-query";
-import type { BankIndex, PackPreview, QuestionDetail } from "@vesper/agent";
+import type {
+  BankIndex,
+  Draft,
+  PackPreview,
+  PracticeSetView,
+  QuestionDetail,
+  QuickRule,
+} from "@vesper/agent";
 import type { DataTopic } from "@vesper/server";
 import { api, socket, token } from "./api.ts";
 import { queryClient } from "./queries.ts";
@@ -97,6 +104,74 @@ export const importPack = () =>
   }>("/api/bank/pack/import", { method: "POST", body: {} });
 export const removePack = (packId: string) =>
   api<{ removed: number }>(`/api/bank/pack/${packId}`, { method: "DELETE" });
+
+/* ───────── 练习 ───────── */
+
+export interface PracticeSummary {
+  id: string;
+  mode: string;
+  subject: string;
+  paper: string | null;
+  title: string;
+  status: string;
+  startedAt: number;
+  submittedAt: number | null;
+  count: number;
+  got: number | null;
+  total: number | null;
+}
+export const usePracticeList = () =>
+  useQuery({
+    queryKey: ["practice", "list"],
+    queryFn: () => api<PracticeSummary[]>("/api/practice"),
+  });
+export const usePracticeSet = (id: string | undefined) =>
+  useQuery({
+    queryKey: ["practice", "set", id],
+    queryFn: () => api<PracticeSetView>(`/api/practice/${id}`),
+    enabled: !!id,
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+export interface PaperInfo {
+  paper: string;
+  year: number;
+  count: number;
+  done: number;
+  last: { got: number; total: number; at: number } | null;
+}
+export const usePapers = (subject: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ["practice", "papers", subject],
+    queryFn: () => api<PaperInfo[]>(`/api/practice/papers?subject=${encodeURIComponent(subject)}`),
+    enabled,
+  });
+export const planPractice = (rule: Partial<QuickRule>) =>
+  api<{ count: number; pool: number; fresh: number; wrong: number; right: number; recent: number }>(
+    "/api/practice/plan",
+    { method: "POST", body: rule },
+  );
+export const createPractice = (body: {
+  mode: "quick" | "exam";
+  rule?: Partial<QuickRule>;
+  paper?: string;
+  ids?: string[];
+  title?: string;
+  subject?: string;
+  minutes?: number;
+}) => api<{ id: string }>("/api/practice", { method: "POST", body });
+export const saveDraft = (id: string, draft: Draft) =>
+  api(`/api/practice/${id}/draft`, { method: "PUT", body: { draft } });
+export const submitPractice = (id: string, draft: Draft) =>
+  api(`/api/practice/${id}/submit`, { method: "POST", body: { draft } });
+export const correctPractice = (id: string, questionId: string, result: string) =>
+  api<{ got: number; total: number; delta: number }>(`/api/practice/${id}/correct`, {
+    method: "POST",
+    body: { questionId, result },
+  });
+export const abandonPractice = (id: string) =>
+  api(`/api/practice/${id}/abandon`, { method: "POST", body: {} });
+export const resumePractice = (id: string) =>
+  api(`/api/practice/${id}/resume`, { method: "POST", body: {} });
 
 /* ───────── 小工具 ───────── */
 

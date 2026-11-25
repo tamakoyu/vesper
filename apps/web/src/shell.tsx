@@ -123,7 +123,9 @@ export function Shell() {
               key={m.to}
               to={m.to}
               className="ni"
-              aria-current={path === m.to ? "page" : undefined}
+              aria-current={
+                path === m.to || (m.to !== "/" && path.startsWith(`${m.to}/`)) ? "page" : undefined
+              }
             >
               {m.label}
             </Link>

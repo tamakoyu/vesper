@@ -1,0 +1,148 @@
+/**
+ * 手写板（练习整套共用、错题重做用）：只认笔和鼠标（手掌碰到的 touch 忽略），读压感。
+ * 笔迹由外面保管（每题一页），这里只负责画和改。
+ */
+import { useEffect, useRef, useState } from "react";
+import { drawStrokes, eraseAt, type Stroke } from "../ink.ts";
+import { toast } from "../motion.tsx";
+
+export function InkBoard({
+  strokes,
+  onChange,
+  page,
+  className = "",
+}: {
+  strokes: Stroke[];
+  onChange: (s: Stroke[]) => void;
+  /** 右下角的页名：「第 3 题」 */
+  page?: string;
+  className?: string;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const cv = useRef<HTMLCanvasElement>(null);
+  const drawing = useRef<Stroke | null>(null);
+  const [tool, setTool] = useState<"pen" | "eraser">("pen");
+  const latest = useRef(strokes);
+  latest.current = strokes;
+
+  useEffect(() => {
+    const el = box.current;
+    const c = cv.current;
+    if (!el || !c) return;
+    const paint = () => {
+      const r = el.getBoundingClientRect();
+      if (!r.width) return;
+      const d = devicePixelRatio || 1;
+      c.width = r.width * d;
+      c.height = r.height * d;
+      const g = c.getContext("2d");
+      if (!g) return;
+      g.setTransform(d, 0, 0, d, 0, 0);
+      g.strokeStyle = getComputedStyle(el).color;
+      drawStrokes(g, latest.current);
+    };
+    paint();
+    const ro = new ResizeObserver(paint);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  // 换页、撤销、清空：整张重画
+  useEffect(() => {
+    const el = box.current;
+    const c = cv.current;
+    const g = c?.getContext("2d");
+    if (!el || !c || !g) return;
+    g.clearRect(0, 0, c.width, c.height);
+    g.strokeStyle = getComputedStyle(el).color;
+    drawStrokes(g, strokes);
+  }, [strokes]);
+
+  const pt = (e: React.PointerEvent) => {
+    const r = (cv.current as HTMLCanvasElement).getBoundingClientRect();
+    return [
+      Math.round((e.clientX - r.left) * 10) / 10,
+      Math.round((e.clientY - r.top) * 10) / 10,
+      Math.round((e.pressure || 0.5) * 100) / 100,
+    ];
+  };
+  return (
+    <div className={`board ${className}`}>
+      <div className="btools">
+        <button
+          className="tool-b"
+          type="button"
+          aria-pressed={tool === "pen"}
+          onClick={() => setTool("pen")}
+        >
+          <i className="fillc" />笔
+        </button>
+        <button
+          className="tool-b"
+          type="button"
+          aria-pressed={tool === "eraser"}
+          onClick={() => setTool("eraser")}
+        >
+          <i />
+          橡皮
+        </button>
+        <span className="sp" />
+        <button
+          className="tool-b"
+          type="button"
+          disabled={!strokes.length}
+          onClick={() => onChange(strokes.slice(0, -1))}
+        >
+          撤销
+        </button>
+        <button
+          className="tool-b"
+          type="button"
+          disabled={!strokes.length}
+          onClick={() => {
+            const old = strokes;
+            onChange([]);
+            toast(`已清空${page ? `${page}的` : ""}手写`, { undo: () => onChange(old) });
+          }}
+        >
+          清空本页
+        </button>
+      </div>
+      <div
+        className="canvas"
+        ref={box}
+        onPointerDown={(e) => {
+          if (e.pointerType === "touch") return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          const p = pt(e);
+          if (tool === "eraser") onChange(eraseAt(strokes, p[0] as number, p[1] as number));
+          else drawing.current = [p];
+        }}
+        onPointerMove={(e) => {
+          if (tool === "eraser") {
+            if (e.buttons !== 1 || e.pointerType === "touch") return;
+            const p = pt(e);
+            const next = eraseAt(latest.current, p[0] as number, p[1] as number);
+            if (next.length !== latest.current.length) onChange(next);
+            return;
+          }
+          const cur = drawing.current;
+          const g = cv.current?.getContext("2d");
+          if (!cur || !g) return;
+          const last = cur[cur.length - 1] as number[];
+          const next = pt(e);
+          cur.push(next);
+          g.strokeStyle = getComputedStyle(e.currentTarget).color;
+          drawStrokes(g, [[last, next]]);
+        }}
+        onPointerUp={() => {
+          const cur = drawing.current;
+          drawing.current = null;
+          if (cur && cur.length > 1) onChange([...latest.current, cur]);
+        }}
+      >
+        <canvas ref={cv} role="img" aria-label={`手写板${page ? ` · ${page}` : ""}`} />
+        {page && <span className="pg n">{page}</span>}
+      </div>
+    </div>
+  );
+}
