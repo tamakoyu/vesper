@@ -722,7 +722,8 @@ export async function submitSet(
         (diffOf.get(q.id) as { level: number } | undefined)?.level ?? null,
       );
     it.eventId = eventId;
-    if ((it.result === "wrong" || it.result === "careless") && q.subject !== "英语") {
+    // 和插件一样：没全对（错、粗心、部分对）都进错题本
+    if (it.result !== "correct" && it.result !== "hinted" && q.subject !== "英语") {
       it.mistakeId = await mistakes.log({
         questionId: q.id,
         eventId,
@@ -829,7 +830,7 @@ export async function correctItem(
         "学生自己判的",
       );
   }
-  const wrong = result === "wrong" || result === "careless";
+  const wrong = result !== "correct" && result !== "hinted";
   if (wrong && !it.mistakeId && q.subject !== "英语") {
     it.mistakeId = await new MistakesRepo(database.db).log({
       questionId: qid,

@@ -934,7 +934,7 @@ function Result({ set }: { set: PracticeSetView }) {
   }
   const wrong = set.questions.filter((q) => {
     const it = r.items[q.id];
-    return it?.result === "wrong" || it?.result === "careless";
+    return !!it?.result && it.result !== "correct" && it.result !== "hinted";
   });
   const unjudged = set.questions.filter((q) => !r.items[q.id]?.result).length;
   return (

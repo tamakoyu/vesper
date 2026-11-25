@@ -125,6 +125,10 @@ describe("交卷与纠正", () => {
     expect(
       sqlite.prepare("SELECT result FROM answer_events WHERE question_id = 'e1'").get(),
     ).toEqual({ result: "partial" });
+    // 部分对也进错题本（和插件一样：没全对就进）
+    expect(sqlite.prepare("SELECT archived FROM mistakes WHERE question_id = 'e1'").get()).toEqual({
+      archived: 0,
+    });
     // 选择题纠正成对：这套题记的错题归档
     await correctItem(database, id, "c1", "correct", NOW + 2);
     expect(sqlite.prepare("SELECT archived FROM mistakes WHERE question_id = 'c1'").get()).toEqual({
