@@ -219,6 +219,8 @@ export interface LhReview {
     correct: boolean;
     score?: number | null;
     fullScore?: number | null;
+    mistakeId?: string | null;
+    errorType?: string;
     difficulty?: number | null;
   }[];
 }

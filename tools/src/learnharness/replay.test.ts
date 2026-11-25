@@ -3,7 +3,8 @@
  * （__fixtures__/golden.json，由 `pnpm --filter @vesper/tools fixture` 在装着插件的机器上生成）逐个考点一致。
  * 两条路都测：直接读 JSON，和导入数据库后从库里读。
  */
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createScoreEngine, type Evaluation } from "@vesper/core";
 import { type Database, loadScoreInputs, migrate, openDatabase } from "@vesper/db";
@@ -74,6 +75,38 @@ describe("计分回放（合成数据，对插件原引擎的标准答案）", (
     expect(second.counts.answer_events?.added).toBe(0);
     expect(second.counts.answer_events?.updated).toBe(first.counts.answer_events?.added);
     run();
+  });
+
+  it("整卷讲题按原 id 更新，保留缺失的会话归属和逐题得分", async () => {
+    d = openDatabase(":memory:");
+    migrate(d.sqlite);
+    const root = mkdtempSync(join(tmpdir(), "vesper-review-"));
+    const dir = pluginDataDir(root);
+    try {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "bank.json"), JSON.stringify({ version: 1, items: [] }));
+      const item = { number: "1", topic: "极限", correct: true, score: 4, fullScore: 5 };
+      const review = {
+        id: "old-id",
+        chatId: "old-chat",
+        createdAt: "2026-01-01",
+        subject: "数学",
+        items: [item],
+      };
+      for (const title of ["初稿", "订正"]) {
+        writeFileSync(
+          join(dir, "reviews.json"),
+          JSON.stringify({ version: 1, items: [{ ...review, title }] }),
+        );
+        await importLearnHarness(d, { root, filesDir: null });
+        expect(loadScoreInputs(d.sqlite).reviews).toMatchObject([
+          { id: review.id, chatId: review.chatId, title, items: [item] },
+        ]);
+      }
+      expect(d.sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("导入后的数量和对应关系", async () => {

@@ -5,7 +5,7 @@
  */
 import type { DatabaseSync } from "node:sqlite";
 import { type AnswerResult, fsrs, newId, POINT_BY_ID } from "@vesper/core";
-import { type Database, MistakesRepo } from "@vesper/db";
+import { type Database, type ImportedReviewItem, MistakesRepo } from "@vesper/db";
 import type { ImageRef } from "../files.ts";
 import { askJson } from "./llm.ts";
 import {
@@ -328,7 +328,7 @@ export function deleteMistake(sqlite: DatabaseSync, id: string) {
 /* ───────── 讲题记录：会话里的批改表 ───────── */
 
 export function gradingReports(sqlite: DatabaseSync) {
-  return (
+  const current = (
     sqlite
       .prepare(
         `SELECT w.id, w.session_id, w.payload, w.state, w.created_at, s.title
@@ -357,6 +357,7 @@ export function gradingReports(sqlite: DatabaseSync) {
       result: st.rows?.[i]?.result ?? null,
     }));
     return {
+      imported: false,
       id: String(w.id),
       sessionId: String(w.session_id),
       title: p.title || String(w.title ?? "讲题"),
@@ -365,6 +366,31 @@ export function gradingReports(sqlite: DatabaseSync) {
       wrong: rows.filter((r) => r.result === "wrong" || r.result === "careless").length,
     };
   });
+  const imported = (
+    sqlite
+      .prepare("SELECT * FROM imported_grading_reports ORDER BY created_at DESC, id LIMIT 100")
+      .all() as Row[]
+  ).map((r) => {
+    const rows = json<ImportedReviewItem[]>(r.items, []).map((item) => ({
+      no: item.number,
+      point: item.topic,
+      note: item.note,
+      questionId: item.questionId,
+      result: item.correct ? "correct" : "wrong",
+      score: item.score,
+      fullScore: item.fullScore,
+    }));
+    return {
+      imported: true,
+      id: String(r.id),
+      sessionId: r.session_id ? String(r.session_id) : null,
+      title: String(r.title),
+      at: Number(r.created_at),
+      rows,
+      wrong: rows.filter((item) => item.result === "wrong").length,
+    };
+  });
+  return [...current, ...imported].sort((a, b) => b.at - a.at).slice(0, 100);
 }
 
 /* ───────── 拍照录入 ───────── */

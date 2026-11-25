@@ -100,5 +100,11 @@ export const MIGRATIONS: readonly { tag: string; statements: readonly string[] }
     "statements": [
       "ALTER TABLE `questions` ADD `adapted_from` text;"
     ]
+  },
+  {
+    "tag": "0005_imported_grading_reports",
+    "statements": [
+      "CREATE TABLE `imported_grading_reports` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`session_id` text,\n\t`title` text NOT NULL,\n\t`subject` text NOT NULL,\n\t`created_at` integer DEFAULT (unixepoch('subsec') * 1000) NOT NULL,\n\t`items` text NOT NULL,\n\tFOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE set null\n);"
+    ]
   }
 ];

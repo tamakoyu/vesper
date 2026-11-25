@@ -638,7 +638,7 @@ function Reports() {
   return (
     <div className="rev">
       {data.map((r, k) => (
-        <details className="rr" key={r.id} open={k === 0}>
+        <details className="rr" key={`${r.imported}-${r.id}`} open={k === 0}>
           <summary>
             <b>
               {dayLabel(r.at)} · {r.title}
@@ -660,13 +660,17 @@ function Reports() {
                       {row.no}
                     </td>
                     <td>
-                      <button
-                        type="button"
-                        className="rowbtn"
-                        onClick={() => openQuestion(row.questionId)}
-                      >
-                        {row.point}
-                      </button>
+                      {row.questionId ? (
+                        <button
+                          type="button"
+                          className="rowbtn"
+                          onClick={() => row.questionId && openQuestion(row.questionId)}
+                        >
+                          {row.point}
+                        </button>
+                      ) : (
+                        row.point || "—"
+                      )}
                       {bad && row.note && (
                         <div className="fb">
                           <InlineRich text={row.note} />
@@ -675,7 +679,10 @@ function Reports() {
                     </td>
                     <td style={{ width: 120 }}>
                       <span className={`verdict ${bad ? "bad" : row.result ? "ok" : "none"}`}>
-                        {bad ? "✗ 进了错题本" : row.result ? "✓ 对" : "—"}
+                        {row.fullScore != null &&
+                          row.score != null &&
+                          `${row.score}/${row.fullScore} · `}
+                        {bad ? (r.imported ? "✗ 错" : "✗ 进了错题本") : row.result ? "✓ 对" : "—"}
                       </span>
                     </td>
                   </tr>
@@ -683,9 +690,11 @@ function Reports() {
               })}
             </tbody>
           </table>
-          <Link className="btn txt sm" to="/session/{-$id}" params={{ id: r.sessionId }}>
-            打开会话 →
-          </Link>
+          {r.sessionId && (
+            <Link className="btn txt sm" to="/session/{-$id}" params={{ id: r.sessionId }}>
+              打开会话 →
+            </Link>
+          )}
         </details>
       ))}
     </div>

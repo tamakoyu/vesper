@@ -19,6 +19,7 @@
 | `materials` | `bank.json` 的 `material`/`materialKey` + `engUnits.json` | 几道题共用的材料：英语文章、完形原文、408 综合题公共题干。现在每道题都复制一份，198 篇英语材料被存了 1144 次 |
 | `practice_sets` / `practice_set_items` | `attempts.json` | 快练 / 模考 / 专项的一组题、限时、整套共用的手写板 |
 | `question_tags` | `scoreMap.points[].methods` | 解题方法；M5 的母题题型也放这里（`kind = pattern`） |
+| `imported_grading_reports` | `reviews.json` | 旧讲题批改按原 ID 更新，保存会话、科目和逐题得分，可在错题本查看 |
 | `mistake_reviews` | `mistakes.json` 的 `history` | 每次复习的 FSRS 评分。作答内容和判分说明在对应的作答事件里 |
 | `widgets` | 新 | 会话里的控件和它当前的作答状态，方便查「还有哪些题没答」 |
 | `activity` | `activity.json` | 手动补记的学习时长。会话和刷题的时长从各自的表算 |
@@ -80,7 +81,7 @@
 - 错题指向一次作答（`first_event_id`）：同一会话已有 bankLog、或快练交卷时顺带进错题本的，指向那一条；否则新建一条「做错」（错因是计算失误 / 审题错误的记作 `careless`）。
 - 快练 / 模考里没作答的题不算做过；会话文件已经删掉的会话建一个空壳（`archived_from = learnharness`），作答和结算仍然归在它下面。
 - 墨墨 token 交给钥匙串（命令行导入时跳过，到设置里重新填）；模型配置不迁。
-- **暂不迁**：`pages.json` 的整卷页图（题目自己的图已迁，M4 看原卷时补表）、`reviews.json` 讲题批改（现在没有数据，M3 讲题做完后补）、`exportDrafts`。
+- **暂不迁**：`pages.json` 的整卷页图（题目自己的图已迁，M4 看原卷时补表）、`exportDrafts`。
 
 ## 6. 还没定、M1 再定的
 

@@ -241,12 +241,21 @@ export const patchMistake = (
 ) => api(`/api/mistakes/${id}`, { method: "PATCH", body });
 export const deleteMistake = (id: string) => api(`/api/mistakes/${id}`, { method: "DELETE" });
 export interface GradingReport {
+  imported: boolean;
   id: string;
-  sessionId: string;
+  sessionId: string | null;
   title: string;
   at: number;
   wrong: number;
-  rows: { no: string; point: string; note: string; questionId: string; result: string | null }[];
+  rows: {
+    no: string;
+    point: string;
+    note?: string;
+    questionId?: string | null;
+    result: string | null;
+    score?: number | null;
+    fullScore?: number | null;
+  }[];
 }
 export const useReports = (enabled: boolean) =>
   useQuery({
