@@ -222,13 +222,15 @@ function MomoSection() {
           )}
         </form>
       )}
-      <p className={`test ${msg ? (msg.ok ? "ok" : "bad") : ""}`}>
+      <p className={`test ${msg ? (msg.ok ? "ok" : "bad") : s?.error ? "bad" : ""}`}>
         {msg?.text ??
           (s?.at
             ? `上次同步 ${new Date(s.at).toLocaleString("zh-CN")} · ${data?.words.toLocaleString()} 个词${s.error ? ` · 出错：${s.error}` : ""}`
-            : data?.tokenSet
-              ? "还没同步过"
-              : "")}
+            : s?.error
+              ? `同步失败：${s.error}`
+              : data?.tokenSet
+                ? "还没同步过"
+                : "")}
       </p>
     </section>
   );

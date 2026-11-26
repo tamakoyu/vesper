@@ -4,6 +4,7 @@
  * 文档 https://open.maimemo.com/document（学习数据接口要在 App 里开启自动同步）。
  */
 import type { DatabaseSync } from "node:sqlite";
+import { setTimeout as pause } from "node:timers/promises";
 import { SCORE_SETTING_KEYS, type SettingsRepo } from "@vesper/db";
 
 const BASE = "https://open.maimemo.com/open/api/v1/memo/study";
@@ -14,7 +15,6 @@ class Fatal extends Error {}
 
 // 墨墨开放接口有频率限制：每次请求之间至少隔 400ms；被限流时等久一点再试
 let lastCall = 0;
-const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function call(
   token: string,
   name: string,
@@ -23,15 +23,17 @@ async function call(
 ): Promise<Record<string, unknown>> {
   let lastErr: Error | undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
+    signal?.throwIfAborted();
     const wait = lastCall + 400 - Date.now();
-    if (wait > 0) await pause(wait);
+    if (wait > 0) await pause(wait, undefined, { signal });
     lastCall = Date.now();
     try {
+      const timeout = AbortSignal.timeout(60_000);
       const res = await fetch(`${BASE}/${name}`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify(body ?? {}),
-        signal: signal ?? AbortSignal.timeout(60_000),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
       const data = (await res.json().catch(() => null)) as {
         success?: boolean;
@@ -47,7 +49,11 @@ async function call(
       if (err instanceof Fatal || signal?.aborted) throw err;
       lastErr = err as Error;
       const limited = /too many|rate|429/i.test(lastErr.message);
-      await pause(limited ? ([15_000, 45_000, 0][attempt] as number) : 1500 * (attempt + 1));
+      await pause(
+        limited ? ([15_000, 45_000, 0][attempt] as number) : 1500 * (attempt + 1),
+        undefined,
+        { signal },
+      );
     }
   }
   throw lastErr ?? new Error("连不上墨墨");
@@ -155,7 +161,7 @@ export async function syncMomo(
   settings: SettingsRepo,
   token: string | undefined,
   opts: { force?: boolean; signal?: AbortSignal } = {},
-): Promise<MomoSync & { words: number }> {
+): Promise<MomoSync & { words: number; refreshed?: true }> {
   const cur = await settings.get<MomoSync>(SCORE_SETTING_KEYS.momoSync, {
     at: null,
     checkedAt: null,
@@ -168,13 +174,14 @@ export async function syncMomo(
   const now = Date.now();
   const age = (t: number | null | undefined) => (t ? now - t : Number.POSITIVE_INFINITY);
   let prog: MomoSync["progress"] = null;
-  if (!opts.force && count()) {
+  if (!opts.force && count() && !cur.error) {
     if (age(cur.checkedAt ?? cur.at) < 10 * 60_000) return { ...cur, words: count() };
     try {
       prog =
         ((await call(token, "get_study_progress", {}, opts.signal))
           .progress as MomoSync["progress"]) ?? null;
     } catch {
+      opts.signal?.throwIfAborted();
       prog = null;
     }
     const same = (a: MomoSync["progress"], b: MomoSync["progress"]) =>
@@ -195,7 +202,7 @@ export async function syncMomo(
     ).map((r) => Number(r.next_study ?? 0));
     const records =
       (await fetchPlanned(token, prev, opts.signal).catch((e) => {
-        if (e instanceof Fatal) throw e;
+        if (e instanceof Fatal || opts.signal?.aborted) throw e;
         return null;
       })) ?? (await fetchAll(token, opts.signal));
     if (!prog)
@@ -205,6 +212,7 @@ export async function syncMomo(
             (): Record<string, unknown> => ({}),
           )
         ).progress as MomoSync["progress"]) ?? null;
+    opts.signal?.throwIfAborted();
     const ms = (s: string | null | undefined) => (s ? Date.parse(s) || null : null);
     sqlite.exec("BEGIN IMMEDIATE");
     try {
@@ -229,8 +237,9 @@ export async function syncMomo(
     }
     const v: MomoSync = { at: now, checkedAt: now, progress: prog, error: "" };
     await settings.set(SCORE_SETTING_KEYS.momoSync, v);
-    return { ...v, words: records.length };
+    return { ...v, words: records.length, refreshed: true };
   } catch (err) {
+    opts.signal?.throwIfAborted();
     const v: MomoSync = { ...cur, error: (err as Error).message, failedAt: now };
     await settings.set(SCORE_SETTING_KEYS.momoSync, v);
     if (!count()) throw err;

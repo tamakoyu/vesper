@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { migrate, openDatabase } from "@vesper/db";
+import { migrate, openDatabase, SCORE_SETTING_KEYS, SettingsRepo } from "@vesper/db";
 import { FAUX_PROVIDER, MemorySecretStore } from "@vesper/models";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp } from "./app.ts";
 import { sessionTitle } from "./chat.ts";
 import type { ServerMessage } from "./hub.ts";
@@ -29,6 +29,112 @@ const h = { "x-vesper-token": TOKEN, host: "127.0.0.1:4321" };
 afterEach(async () => {
   await app?.fastify.close();
   app = undefined;
+  vi.unstubAllGlobals();
+});
+
+describe("墨墨桌面启动同步", () => {
+  it("服务先可用，后台与同时手动触发合并，进度和词汇一起更新", async () => {
+    const db = openDatabase(":memory:");
+    migrate(db.sqlite);
+    const secrets = new MemorySecretStore();
+    await secrets.set("momo.token", "fixture-token");
+    const settings = new SettingsRepo(db.db);
+    await settings.set(SCORE_SETTING_KEYS.momoSync, {
+      at: Date.now() - 20 * 60_000,
+      checkedAt: Date.now() - 20 * 60_000,
+      progress: { finished: 1, total: 10 },
+      error: "",
+    });
+    const insert = db.sqlite.prepare(
+      "INSERT INTO momo_words (spelling, next_study, study_count) VALUES (?, ?, 1)",
+    );
+    for (let i = 0; i < 50; i++) insert.run(`word${i}`, Date.UTC(2030, 0, 1 + i));
+    let resolveProgress!: (response: Response) => void;
+    const progress = new Promise<Response>((resolve) => {
+      resolveProgress = resolve;
+    });
+    const fetchMomo = vi.fn((url: string) =>
+      url.endsWith("/get_study_progress")
+        ? progress
+        : Promise.resolve(
+            Response.json({
+              success: true,
+              data: { records: [{ voc_id: "new", voc_spelling: "updated" }] },
+            }),
+          ),
+    );
+    vi.stubGlobal("fetch", fetchMomo);
+    app = await createApp({ database: db, secrets, token: TOKEN, syncMomoOnStart: true });
+    const f = app.fastify;
+    const received = vi.fn();
+    f.addHook("preHandler", async (req) => {
+      if (req.url === "/api/momo/sync") received();
+    });
+    let manual: PromiseLike<unknown> | undefined;
+    try {
+      await f.listen({ host: "127.0.0.1", port: 0 });
+      await vi.waitFor(() => expect(fetchMomo).toHaveBeenCalledTimes(1));
+      expect((await f.inject({ url: "/api/health", headers: h })).statusCode).toBe(200);
+      expect((await f.inject({ url: "/api/momo", headers: h })).json()).toMatchObject({
+        words: 50,
+      });
+      const request = f
+        .inject({ method: "POST", url: "/api/momo/sync", headers: h, payload: { force: true } })
+        .then((response) => response);
+      manual = request;
+      await vi.waitFor(() => expect(received).toHaveBeenCalled());
+      resolveProgress(
+        Response.json({ success: true, data: { progress: { finished: 3, total: 10 } } }),
+      );
+      expect((await request).json()).toMatchObject({ words: 1 });
+      expect(fetchMomo).toHaveBeenCalledTimes(2);
+      expect((await f.inject({ url: "/api/momo", headers: h })).json()).toMatchObject({
+        words: 1,
+        sync: { progress: { finished: 3, total: 10 }, error: "" },
+      });
+    } finally {
+      resolveProgress(Response.json({ success: true }));
+      await manual;
+      await f.close();
+      app = undefined;
+      db.close();
+    }
+  });
+
+  it.each([true, false])("启动检查会跳过近期缓存或无 token（已配置 %s）", async (configured) => {
+    const db = openDatabase(":memory:");
+    migrate(db.sqlite);
+    const secrets = new MemorySecretStore();
+    if (configured) await secrets.set("momo.token", "fixture-token");
+    const readToken = vi.spyOn(secrets, "get");
+    const fetchMomo = vi.fn();
+    vi.stubGlobal("fetch", fetchMomo);
+    db.sqlite.exec("INSERT INTO momo_words (spelling, study_count) VALUES ('cached', 1)");
+    const settings = new SettingsRepo(db.db);
+    const now = Date.now();
+    await settings.set(SCORE_SETTING_KEYS.momoSync, {
+      at: now,
+      checkedAt: now,
+      progress: null,
+      error: "",
+    });
+    app = await createApp({ database: db, secrets, token: TOKEN, syncMomoOnStart: true });
+    const f = app.fastify;
+    try {
+      await f.listen({ host: "127.0.0.1", port: 0 });
+      await vi.waitFor(() => expect(readToken).toHaveBeenCalledWith("momo.token"));
+      expect(fetchMomo).not.toHaveBeenCalled();
+      expect((await f.inject({ url: "/api/momo", headers: h })).json()).toMatchObject({
+        tokenSet: configured,
+        words: 1,
+        sync: { checkedAt: now },
+      });
+    } finally {
+      await f.close();
+      app = undefined;
+      db.close();
+    }
+  });
 });
 
 describe("会话管理", () => {
