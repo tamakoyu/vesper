@@ -1,0 +1,1012 @@
+/* M5 样板新加的样式：专项（数学、408）和笔记页。外壳、页头、格子、详情侧栏、选项都直接用 app.css / pages.css。
+   只引用 tokens.css 里的令牌。实现时搬进 pages.css。 */
+
+[hidden] {
+  display: none !important;
+}
+
+/* ───────── 样板控制条（不属于应用） ───────── */
+.proto {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 16px;
+  border-bottom: 1px dashed var(--rule2);
+  font-size: 12px;
+  color: var(--ink2);
+  flex: none;
+}
+.proto b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.proto-sp {
+  flex: 1;
+}
+
+/* ───────── 专项：块切换那一行（同英语的题型小块） ───────── */
+.blocks {
+  align-items: center;
+  margin-bottom: 18px;
+}
+.blocks .seg {
+  flex: none;
+}
+.sbody {
+  min-height: 200px;
+}
+.st-err {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 24px 0;
+}
+.st-err p {
+  margin: 0;
+}
+
+/* 掌握度：一条细线 + 实心段，数字写在下面（同今日「建议先学」的条） */
+.mbar {
+  position: relative;
+  display: block;
+  height: 26px;
+}
+.mbar s {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 7px;
+  height: 1px;
+  background: var(--rule2);
+}
+.mbar i {
+  position: absolute;
+  left: 0;
+  top: 6px;
+  height: 3px;
+  background: var(--ink2);
+}
+.mbar small {
+  position: absolute;
+  left: 0;
+  top: 11px;
+  font: 12px var(--num);
+  color: var(--ink3);
+  white-space: nowrap;
+}
+
+/* ───────── 数学 ① 章节考点：章 → 考点 → 真题格子 ───────── */
+.pt-h,
+.pt-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 52px 92px 150px 104px;
+  gap: 0 14px;
+  align-items: center;
+}
+.pt-h {
+  font-size: 12px;
+  color: var(--ink3);
+  padding: 0 0 4px;
+  border-bottom: 1px solid var(--rule);
+}
+.pt-h .r,
+.pt-row .r {
+  text-align: right;
+}
+.pt-row {
+  min-height: 46px;
+  padding: 6px 8px;
+  margin: 0 -8px;
+  border-bottom: 1px solid var(--rule);
+  transition: background var(--t-fast) var(--ease);
+}
+.pt-row:hover {
+  background: var(--hover);
+}
+.pt-row:hover .go,
+.pt-row:focus-within .go {
+  opacity: 1;
+}
+.pt-row .n {
+  font-size: 13px;
+  color: var(--ink2);
+}
+.pt-row .mbar {
+  align-self: center;
+}
+.pt-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  border: 0;
+  background: none;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--ink);
+}
+.pt-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pt-name small {
+  font-size: 12px;
+  color: var(--ink3);
+  white-space: nowrap;
+}
+.pt-row.ch .pt-name {
+  font-weight: 500;
+}
+.pt-row.pt .pt-name {
+  padding-left: 20px;
+  font-size: 13.5px;
+}
+/* 展开箭头：只是一个 ›，展开时转 90° */
+.tw {
+  display: inline-block;
+  width: 12px;
+  flex: none;
+  color: var(--ink3);
+  font-style: normal;
+  transition: transform var(--t-fast) var(--ease);
+}
+.tw::before {
+  content: "›";
+}
+[aria-expanded="true"] > .tw {
+  transform: rotate(90deg);
+}
+.pt-qs {
+  padding: 10px 0 14px 28px;
+  border-bottom: 1px solid var(--rule);
+}
+.pt-qs .grid {
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 4px 24px;
+}
+.pt-qs .grow {
+  grid-template-columns: 76px 1fr;
+}
+.pt-qs .grow .y {
+  cursor: default;
+}
+.pt-qs .grow .y:hover {
+  text-decoration: none;
+  color: var(--ink2);
+}
+.pt-qs .bank-legend {
+  margin-top: 10px;
+}
+
+/* ───────── 数学 ② 母题：展开看方法卡、例题、变式 ───────── */
+.mt-list .tsec-h {
+  margin-top: 22px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--rule);
+}
+.mt-list .tsec-h:first-child {
+  margin-top: 0;
+}
+.mt-list .rr summary b .katex {
+  font-size: 1em;
+}
+.mt-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0 32px;
+  padding: 2px 0 8px;
+}
+.mt-body .k {
+  margin: 0 0 6px;
+}
+.steps {
+  margin: 0;
+  padding: 0 0 0 12px;
+  border-left: 1px solid var(--rule2);
+  list-style: none;
+  counter-reset: s;
+  font-size: 13.5px;
+  line-height: 1.75;
+}
+.steps li {
+  counter-increment: s;
+  display: grid;
+  grid-template-columns: 18px 1fr;
+}
+.steps li + li {
+  margin-top: 4px;
+}
+.steps li::before {
+  content: counter(s);
+  font: 12px / 1.9 var(--num);
+  color: var(--ink3);
+}
+.trap {
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: var(--ink2);
+}
+.trap b {
+  font-weight: 500;
+  color: var(--ink);
+  margin-right: 6px;
+}
+.qrows + .k {
+  margin-top: 14px;
+}
+.qrow {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) 24px;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 8px;
+  margin: 0 -8px;
+  width: calc(100% + 16px);
+  border: 0;
+  background: none;
+  border-radius: var(--r-sm);
+  text-align: left;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--ink);
+  transition: background var(--t-fast) var(--ease);
+}
+.qrow:hover {
+  background: var(--hover);
+}
+.qrow .src {
+  font-size: 12px;
+  color: var(--ink2);
+  white-space: nowrap;
+}
+.qrow .qs {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qrow .mk {
+  text-align: center;
+}
+.qrows .qrow + .qrow {
+  border-top: 1px solid var(--rule);
+  border-radius: 0;
+}
+.mt-f {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+/* ───────── 数学 ③ 计算：限时小题 ───────── */
+.calc-top {
+  margin-bottom: 26px;
+}
+.calc-top .cell {
+  padding-top: 0;
+}
+.calc .sug .go {
+  opacity: 1;
+}
+.drill {
+  max-width: 640px;
+  margin: 0 auto;
+}
+.dbar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rule);
+}
+.dbar b {
+  font-size: 15px;
+  font-weight: 500;
+}
+.dbar .sp {
+  flex: 1;
+}
+.dbar .clock {
+  font: 300 20px var(--num);
+  font-variant-numeric: tabular-nums;
+}
+.dbar .clock.low {
+  color: var(--signal);
+}
+.dcells {
+  margin: 14px 0 0;
+}
+.dq {
+  min-height: 140px;
+  display: grid;
+  place-items: center;
+  font-size: 20px;
+  padding: 18px 0 10px;
+  overflow-x: auto;
+}
+.drill .cfield input {
+  font: 16px var(--num);
+}
+.dfb {
+  min-height: 52px;
+  padding-top: 10px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 13.5px;
+}
+.dfb .sp {
+  flex: 1;
+}
+.dfb .ok {
+  color: var(--ok);
+}
+.dfb .bad {
+  color: var(--bad);
+}
+.dpre {
+  min-height: 28px;
+  padding: 6px 2px 0;
+  color: var(--ink2);
+}
+.dsum-acts {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.res .katex {
+  font-size: 1em;
+}
+
+/* ───────── 数学 ④ 公式定理：可以遮住结论自测 ───────── */
+.f-list .tsec-h {
+  margin-top: 22px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--rule);
+}
+.f-list .tsec-h:first-child {
+  margin-top: 0;
+}
+.frow {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr) auto;
+  gap: 4px 20px;
+  align-items: center;
+  min-height: 56px;
+  padding: 10px 8px;
+  margin: 0 -8px;
+  border-bottom: 1px solid var(--rule);
+  transition: background var(--t-fast) var(--ease);
+}
+.frow:hover {
+  background: var(--hover);
+}
+.fname {
+  border: 0;
+  background: none;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--ink);
+  line-height: 1.5;
+}
+.fname:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--rule3);
+  text-underline-offset: 3px;
+}
+.fbody {
+  min-width: 0;
+}
+.ftex {
+  overflow-x: auto;
+  overflow-y: hidden;
+  font-size: 15px;
+  padding: 2px 0;
+}
+.fcond {
+  font-size: 12px;
+  color: var(--ink3);
+  margin-top: 2px;
+}
+.fcond .katex {
+  font-size: 1.05em;
+}
+.fmask {
+  display: block;
+  width: min(320px, 100%);
+  height: 34px;
+  border: 1px dashed var(--rule3);
+  border-radius: var(--r-md);
+  background: none;
+  cursor: pointer;
+  transition:
+    border-color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease);
+}
+.fmask:hover {
+  border-color: var(--ink2);
+  background: var(--hover);
+}
+.fself {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.fself .chip {
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: 12px;
+}
+.fself .mk {
+  font-size: 12px;
+}
+.fin {
+  animation: fade-in var(--t-enter) var(--e-enter) both;
+}
+.fdisp {
+  overflow-x: auto;
+  padding: 4px 0 2px;
+  font-size: 15px;
+}
+.sheet p.plain {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.75;
+}
+.sheet .steps {
+  margin-top: 2px;
+}
+.sheet .chips .chip {
+  min-height: 28px;
+  font-size: 12px;
+}
+.sh-h .back {
+  margin-left: -8px;
+}
+
+/* ───────── 408 ① 刷题：考点 × 选择题 / 综合题 ───────── */
+.eng.cs {
+  margin-top: 6px;
+}
+.eng.cs th:first-child {
+  text-align: left;
+}
+.eng.cs thead th:nth-child(2),
+.eng.cs thead th:nth-child(3) {
+  width: 96px;
+}
+.eng.cs thead th:nth-child(4) {
+  width: 150px;
+  text-align: left;
+  padding-left: 18px;
+}
+.eng.cs td.m {
+  padding-left: 18px;
+}
+.eng.cs tr.chr th {
+  padding: 16px 0 4px;
+  font-size: 12px;
+  color: var(--ink2);
+  font-weight: 500;
+  border-bottom: 1px solid var(--rule);
+}
+.eng.cs tbody tr:not(.chr) th {
+  font-weight: 400;
+  color: var(--ink);
+  padding: 4px 10px 4px 0;
+}
+.ucell.none {
+  color: var(--ink3);
+  border-style: dashed;
+  cursor: default;
+}
+.ucell.none:hover {
+  border-color: var(--rule);
+}
+
+/* ───────── 408 ② 辨析：对照表 + 易错点 + 快速自测 ───────── */
+.px {
+  padding: 2px 0 8px;
+}
+.cmp-wrap {
+  overflow-x: auto;
+}
+.cmp {
+  border-collapse: collapse;
+  font-size: 13.5px;
+  min-width: 100%;
+}
+.cmp th,
+.cmp td {
+  text-align: left;
+  padding: 7px 16px 7px 0;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+.cmp thead th {
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--ink);
+}
+.cmp tbody th {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--ink3);
+  white-space: nowrap;
+  width: 1%;
+}
+.px .k {
+  margin: 16px 0 6px;
+}
+.traps {
+  margin: 0;
+  padding: 0 0 0 18px;
+  font-size: 13.5px;
+  line-height: 1.75;
+}
+.quiz .q {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+.quiz .qe {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--ink2);
+}
+.quiz-f {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.quiz-f .sp {
+  flex: 1;
+}
+
+/* ───────── 笔记页：文件树 | 正文（实时预览）| 反向链接、大纲 ───────── */
+.notes {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr) 270px;
+}
+.notes:has(> .nside[hidden]) {
+  grid-template-columns: 250px minmax(0, 1fr);
+}
+.notes {
+  min-height: 0;
+  position: relative;
+}
+.ntree {
+  border-right: 1px solid var(--rule);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 14px 10px 10px;
+}
+.nt-top {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  flex: none;
+}
+.nt-top .input {
+  flex: 1;
+  height: 30px;
+}
+.nt-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin-top: 10px;
+}
+.nt-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  font-size: 13px;
+  color: var(--ink2);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+.nt-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nt-row:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.nt-row.file {
+  color: var(--ink);
+}
+.nt-row[aria-current="true"] {
+  background: var(--sel);
+}
+.nt-hit {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.nt-hit:hover {
+  background: var(--hover);
+}
+.nt-hit b {
+  display: block;
+  font-size: 13px;
+  font-weight: 400;
+}
+.nt-hit small {
+  display: block;
+  font-size: 12px;
+  color: var(--ink3);
+  line-height: 1.6;
+}
+.nt-hit mark {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--signal-fill) 22%, transparent);
+  border-radius: 3px;
+  padding: 0 1px;
+}
+.nt-count {
+  font-size: 12px;
+  color: var(--ink3);
+  padding: 0 10px 6px;
+}
+.nt-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 10px 0;
+  border-top: 1px solid var(--rule);
+  font-size: 12px;
+  color: var(--ink2);
+}
+.nt-foot .sp {
+  flex: 1;
+}
+
+.ndoc {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.ndoc .chead {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rule);
+}
+.ndoc .chead h1 {
+  cursor: text;
+}
+.ren {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: var(--display-w);
+  height: 30px;
+  min-width: 0;
+  flex: 1;
+  max-width: 420px;
+}
+.nconf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 10px 28px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--warn-soft);
+  font-size: 13px;
+}
+.nconf b {
+  font-weight: 500;
+}
+.nconf .sp {
+  flex: 1;
+}
+.nconf-diff {
+  flex-basis: 100%;
+  margin: 2px 0 0;
+  padding: 2px 0 2px 12px;
+  border-left: 1.5px solid var(--rule3);
+  color: var(--ink2);
+  white-space: pre-wrap;
+  font: 12.5px / 1.6 var(--mono);
+}
+.nbody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.nin {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 22px 28px 120px;
+  font-family: var(--font-prose);
+  font-size: 15px;
+  line-height: 1.85;
+}
+.nin h2 {
+  font-size: 17px;
+  font-weight: 500;
+  margin: 22px 0 6px;
+}
+.nin h3 {
+  font-size: 15px;
+}
+/* 一块 = 一段 Markdown；点进去就地变成源码，离开再渲染（CodeMirror 实时预览的样子） */
+.nb-blk {
+  border-radius: var(--r-sm);
+  margin: 0 -8px;
+  padding: 0 8px;
+  cursor: text;
+}
+.nb-blk > :last-child {
+  margin-bottom: 0;
+}
+.nb-blk + .nb-blk {
+  margin-top: 10px;
+}
+.nsrc {
+  display: block;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--hover);
+  resize: none;
+  outline: none;
+  field-sizing: content;
+  font: 13.5px / 1.75 var(--mono);
+  color: var(--ink);
+}
+.nb-blk + .nsrc,
+.nsrc + .nb-blk {
+  margin-top: 10px;
+}
+.props {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 16px;
+  margin: 0 0 18px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--sans);
+  font-size: 12.5px;
+}
+.props dt {
+  color: var(--ink3);
+}
+.props dd {
+  margin: 0;
+  color: var(--ink2);
+}
+.nend {
+  height: 80px;
+  cursor: text;
+}
+.wikilink {
+  cursor: pointer;
+}
+.wikilink.missing {
+  color: var(--ink3);
+  text-decoration-style: dashed;
+}
+.task-li {
+  list-style: none;
+  margin-left: -20px;
+}
+.task-li input {
+  margin: 0 8px 0 0;
+  vertical-align: -1px;
+}
+.task-li.done {
+  color: var(--ink3);
+  text-decoration: line-through;
+  text-decoration-color: var(--rule3);
+}
+.nside .body {
+  font-size: 13px;
+}
+.bl + .bl {
+  margin-top: 14px;
+}
+.bl button {
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--ink);
+  text-align: left;
+}
+.bl button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--rule3);
+}
+.bl p {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--ink2);
+}
+.bl small {
+  display: block;
+  font-size: 12px;
+  color: var(--ink3);
+}
+.outline {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.outline button {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: none;
+  text-align: left;
+  padding: 4px 0;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--ink2);
+}
+.outline button:hover {
+  color: var(--ink);
+}
+.outline .l3 button {
+  padding-left: 14px;
+}
+.only-mid,
+.only-narrow-n {
+  display: none !important;
+}
+.nscrim {
+  display: none;
+}
+
+/* ───────── 窄窗口 ───────── */
+/* 反向链接栏：≤1180 时用 app.css 里会话右栏同一套抽屉（.rside / .rside.open），这里只收掉第三列 */
+@media (max-width: 1180px) {
+  .notes {
+    grid-template-columns: 220px minmax(0, 1fr);
+    overflow: clip;
+  }
+  .only-mid {
+    display: inline-flex !important;
+  }
+}
+@media (max-width: 900px) {
+  .pt-h,
+  .pt-row {
+    grid-template-columns: minmax(0, 1fr) 40px 110px 80px;
+  }
+  .pt-h span:nth-child(3),
+  .pt-row > :nth-child(3) {
+    display: none;
+  }
+  .mt-body {
+    grid-template-columns: 1fr;
+  }
+  .mt-body > div + div {
+    margin-top: 16px;
+  }
+  .frow {
+    grid-template-columns: 1fr auto;
+  }
+  .fbody {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+@media (max-width: 760px) {
+  .notes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ntree {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: min(280px, 100%);
+    background: var(--surface);
+    box-shadow: var(--pop-shadow);
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition:
+      transform var(--t-exit) var(--e-exit),
+      visibility 0s linear var(--t-exit);
+    z-index: 5;
+  }
+  .ntree.open {
+    transform: none;
+    visibility: visible;
+    transition: transform var(--t-enter) var(--e-enter);
+  }
+  .only-narrow-n {
+    display: inline-flex !important;
+  }
+  .ndoc .chead,
+  .nconf {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .nin {
+    padding: 18px 16px 100px;
+  }
+}
+@media (max-width: 720px) {
+  .pt-h,
+  .pt-row {
+    grid-template-columns: minmax(0, 1fr) 36px 64px;
+  }
+  .pt-h span:nth-child(5),
+  .pt-row .go {
+    display: none;
+  }
+  .pt-row .mbar small {
+    display: none;
+  }
+  .pt-qs {
+    padding-left: 8px;
+  }
+  /* pages.css 在 720 以下把题库格子行改成上下排，这里的行很短，保持左右排 */
+  .pt-qs .grow {
+    grid-template-columns: 76px 1fr;
+    gap: 10px;
+  }
+  .qrow {
+    grid-template-columns: 1fr 24px;
+  }
+  .qrow .src {
+    grid-column: 1;
+  }
+  .qrow .qs {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .qrow .mk {
+    grid-row: 1 / span 2;
+    grid-column: 2;
+  }
+  .eng.cs thead th:nth-child(4),
+  .eng.cs td.m {
+    display: none;
+  }
+  .eng.cs thead th:nth-child(2),
+  .eng.cs thead th:nth-child(3) {
+    width: 72px;
+  }
+  .result-h {
+    grid-template-columns: auto 1fr;
+  }
+  .result-h .dsum-acts {
+    grid-column: 1 / -1;
+    margin-top: 14px;
+  }
+}
