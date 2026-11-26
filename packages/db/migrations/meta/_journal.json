@@ -36,6 +36,20 @@
       "when": 1795527553980,
       "tag": "0004_adapted_from",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1795594050077,
+      "tag": "0005_imported_grading_reports",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1795617106464,
+      "tag": "0006_mistake_redo_variant",
+      "breakpoints": true
     }
   ]
 }

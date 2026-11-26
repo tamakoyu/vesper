@@ -34,13 +34,51 @@ function learnHarnessToken(): string {
   }
 }
 
-export function englishRoutes(ctx: Ctx) {
+export function englishRoutes(ctx: Ctx, syncOnStart: boolean) {
   const { app, database, models, settings, filesDir, secrets } = ctx;
   const sqlite = database.sqlite;
   const deps = { models, settings, filesDir };
   const token = async () => (await secrets.get(MOMO_TOKEN))?.trim() || undefined;
   const fail = (reply: { code: (n: number) => { send: (b: unknown) => unknown } }, err: unknown) =>
     reply.code(400).send({ error: (err as Error).message });
+
+  const shutdown = new AbortController();
+  let pending:
+    | { forced: boolean; result: Promise<Awaited<ReturnType<typeof syncMomo>> | null> }
+    | undefined;
+  function sync(force: boolean) {
+    const previous = pending;
+    if (previous && (!force || previous.forced)) return previous.result;
+    const result = (async () => {
+      const checked = await previous?.result.catch(() => null);
+      if (checked?.refreshed) return checked;
+      shutdown.signal.throwIfAborted();
+      const t = await token();
+      if (!t) return null;
+      try {
+        return await syncMomo(sqlite, settings, t, { force, signal: shutdown.signal });
+      } finally {
+        if (!shutdown.signal.aborted) ctx.changed("score", "today", "vocab");
+      }
+    })();
+    pending = { forced: force, result };
+    const clear = () => {
+      if (pending?.result === result) pending = undefined;
+    };
+    void result.then(clear, clear);
+    return result;
+  }
+  if (syncOnStart) {
+    app.addHook("onListen", async () => {
+      void sync(false).catch(() => {
+        if (!shutdown.signal.aborted) app.log.warn("墨墨启动同步失败");
+      });
+    });
+  }
+  app.addHook("onClose", async () => {
+    shutdown.abort();
+    await pending?.result.catch(() => {});
+  });
 
   app.get("/api/english", async () => ({
     ...englishOverview(sqlite),
@@ -143,11 +181,9 @@ export function englishRoutes(ctx: Ctx) {
   });
   app.post<{ Body: { force?: boolean } }>("/api/momo/sync", async (req, reply) => {
     try {
-      const r = await syncMomo(sqlite, settings, await token(), {
-        force: req.body?.force !== false,
-      });
+      const r = await sync(req.body?.force !== false);
+      if (!r) return reply.code(400).send({ error: "还没填墨墨 token" });
       if (r.error) return reply.code(400).send({ error: r.error });
-      ctx.changed("score", "today", "vocab");
       return { words: r.words, at: r.at };
     } catch (err) {
       return fail(reply, err);

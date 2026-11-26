@@ -50,6 +50,7 @@ port.on("message", async (e: { data: ToServer }) => {
         token: msg.token,
         webRoot: msg.webRoot,
         dev: msg.dev,
+        syncMomoOnStart: true,
         secrets,
         openExternal: (url) => post({ type: "open-external", url }),
       });

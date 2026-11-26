@@ -9,6 +9,7 @@ import {
   listMistakes,
   previewIntervals,
   rateMistake,
+  revealRedo,
   undoRate,
 } from "./mistakes.ts";
 
@@ -92,6 +93,32 @@ describe("错题本", () => {
     expect(sqlite.prepare("SELECT result FROM answer_events WHERE id = ?").get(r.eventId)).toEqual({
       result: "wrong",
     });
+  });
+
+  it("同一题库填空题的错题选择版，预览和提交都用该版本，历史仍指向原题", async () => {
+    const { database, sqlite, deps, id } = await setup();
+    sqlite.exec(`UPDATE questions SET type = '填空', options = NULL, answer = '2' WHERE id = 'c1'`);
+    const options = [
+      { key: "A", text: "1" },
+      { key: "B", text: "2" },
+    ];
+    const variant = { stem: "选择正确的数", options, answer: "选 B。计算结果为 2。" };
+    sqlite
+      .prepare("UPDATE mistakes SET redo_variant = ? WHERE id = ?")
+      .run(JSON.stringify(variant), id);
+
+    const [mistake] = listMistakes(sqlite);
+    expect(mistake).toMatchObject({ questionId: "c1", type: "单选", stem: variant.stem, options });
+    expect(mistake).not.toHaveProperty("answer");
+    expect(revealRedo(sqlite, id)).toMatchObject({ answer: variant.answer, correctChoices: "B" });
+    const checked = await checkRedo(database, deps, id, { choice: "B" }, null, NOW);
+    expect(checked).toMatchObject({ result: "correct", correctChoices: "B" });
+    expect(
+      sqlite
+        .prepare("SELECT question_id, answer_choice FROM answer_events WHERE id = ?")
+        .get(checked.eventId),
+    ).toEqual({ question_id: "c1", answer_choice: "B" });
+    database.close();
   });
 
   it("拍照录入：建题、记一次做错、进错题本；删除只删错题", async () => {

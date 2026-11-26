@@ -5,11 +5,12 @@
  */
 import type { DatabaseSync } from "node:sqlite";
 import { type AnswerResult, fsrs, newId, POINT_BY_ID } from "@vesper/core";
-import { type Database, MistakesRepo } from "@vesper/db";
+import { type Database, type ImportedReviewItem, MistakesRepo } from "@vesper/db";
 import type { ImageRef } from "../files.ts";
 import { askJson } from "./llm.ts";
 import {
   type Answer,
+  correctChoiceOf,
   type ExamQuestion,
   GENERAL_ERRORS,
   type GradeDeps,
@@ -17,6 +18,7 @@ import {
 } from "./practice.ts";
 
 type Row = Record<string, unknown>;
+type RedoVariant = NonNullable<typeof import("@vesper/db").mistakes.$inferSelect["redoVariant"]>;
 const json = <T>(v: unknown, d: T): T => {
   if (typeof v !== "string") return (v as T) ?? d;
   try {
@@ -69,14 +71,15 @@ export function listMistakes(sqlite: DatabaseSync, opts: { archived?: boolean } 
           WHERE m.archived = ? ORDER BY m.due`,
       )
       .all(opts.archived ? 1 : 0) as Row[]
-  ).map(
-    (r): MistakeItem => ({
+  ).map((r): MistakeItem => {
+    const variant = json<RedoVariant | null>(r.redo_variant, null);
+    return {
       id: String(r.id),
       questionId: String(r.question_id),
       subject: String(r.subject),
-      type: String(r.type),
-      stem: String(r.stem),
-      options: json(r.options, null),
+      type: variant ? "单选" : String(r.type),
+      stem: variant?.stem ?? String(r.stem),
+      options: variant?.options ?? json(r.options, null),
       where: whereOf(r),
       source: (r.source as string) ?? null,
       topic: (r.topic as string) ?? null,
@@ -91,8 +94,48 @@ export function listMistakes(sqlite: DatabaseSync, opts: { archived?: boolean } 
       archived: !!r.archived,
       createdAt: Number(r.created_at),
       figures: json<string[]>(r.figs, []),
-    }),
-  );
+    };
+  });
+}
+
+function redoQuestion(sqlite: DatabaseSync, mistakeId: string) {
+  const m = sqlite
+    .prepare(
+      `SELECT m.*, q.subject, q.type, q.stem, q.options, q.answer, q.analysis, q.score, q.paper, q.number, q.book,
+         (SELECT json_group_array(path) FROM question_assets a WHERE a.question_id = q.id AND a.kind != 'page') figs
+         FROM mistakes m JOIN questions q ON q.id = m.question_id WHERE m.id = ?`,
+    )
+    .get(mistakeId) as Row | undefined;
+  if (!m) throw new Error("找不到这道错题");
+  const variant = json<RedoVariant | null>(m.redo_variant, null);
+  const q: ExamQuestion & { answer: string | null; analysis: string | null } = {
+    id: String(m.question_id),
+    subject: String(m.subject),
+    paper: (m.paper as string) ?? null,
+    number: (m.number as string) ?? null,
+    book: (m.book as string) ?? null,
+    type: variant ? "单选" : String(m.type),
+    score: m.score == null ? null : Number(m.score),
+    stem: variant?.stem ?? String(m.stem),
+    options: variant?.options ?? json(m.options, null),
+    material: null,
+    figures: json<string[]>(m.figs, []),
+    answer: variant?.answer ?? (m.answer as string) ?? null,
+    analysis: variant ? null : ((m.analysis as string) ?? null),
+  };
+  return { m, q };
+}
+
+function redoReference(q: ReturnType<typeof redoQuestion>["q"]) {
+  return {
+    answer: q.answer,
+    analysis: q.analysis,
+    correctChoices: q.options?.length ? correctChoiceOf(q) : "",
+  };
+}
+
+export function revealRedo(sqlite: DatabaseSync, mistakeId: string) {
+  return redoReference(redoQuestion(sqlite, mistakeId).q);
 }
 
 /** 重做一道：判分、记一条作答事件（还没评分，评完才改 FSRS） */
@@ -106,31 +149,13 @@ export async function checkRedo(
   signal?: AbortSignal,
 ) {
   const sqlite = database.sqlite;
-  const m = sqlite
-    .prepare(
-      `SELECT m.*, q.subject, q.type, q.stem, q.options, q.answer, q.analysis, q.score, q.paper, q.number, q.book,
-         (SELECT json_group_array(path) FROM question_assets a WHERE a.question_id = q.id AND a.kind != 'page') figs
-         FROM mistakes m JOIN questions q ON q.id = m.question_id WHERE m.id = ?`,
-    )
-    .get(mistakeId) as Row | undefined;
-  if (!m) throw new Error("找不到这道错题");
-  const q: ExamQuestion & { answer: string | null; analysis: string | null } = {
-    id: String(m.question_id),
-    subject: String(m.subject),
-    paper: (m.paper as string) ?? null,
-    number: (m.number as string) ?? null,
-    book: (m.book as string) ?? null,
-    type: String(m.type),
-    score: m.score == null ? null : Number(m.score),
-    stem: String(m.stem),
-    options: json(m.options, null),
-    material: null,
-    figures: json<string[]>(m.figs, []),
-    answer: (m.answer as string) ?? null,
-    // 上次的错因也交给判分：看这次有没有改过来
-    analysis: `${(m.analysis as string) ?? ""}${m.error_type || m.diagnosis ? `\n\n（学生上次的错因：${m.error_type ?? ""} ${m.diagnosis ?? ""}）` : ""}`,
-  };
-  const g = await gradeOne(deps, q, answer, signal);
+  const { m, q } = redoQuestion(sqlite, mistakeId);
+  // 上次的错因也交给判分：看这次有没有改过来
+  const analysis =
+    !q.options?.length && (m.error_type || m.diagnosis)
+      ? `${q.analysis ?? ""}\n\n（学生上次的错因：${m.error_type ?? ""} ${m.diagnosis ?? ""}）`
+      : q.analysis;
+  const g = await gradeOne(deps, { ...q, analysis }, answer, signal);
   let inkId: string | null = null;
   if (ink?.strokes.length) {
     inkId = newId(now);
@@ -171,8 +196,7 @@ export async function checkRedo(
     score: g.score,
     max: g.max,
     eventId,
-    answer: q.answer,
-    analysis: (m.analysis as string) ?? null,
+    ...redoReference(q),
   };
 }
 
@@ -328,7 +352,7 @@ export function deleteMistake(sqlite: DatabaseSync, id: string) {
 /* ───────── 讲题记录：会话里的批改表 ───────── */
 
 export function gradingReports(sqlite: DatabaseSync) {
-  return (
+  const current = (
     sqlite
       .prepare(
         `SELECT w.id, w.session_id, w.payload, w.state, w.created_at, s.title
@@ -357,6 +381,7 @@ export function gradingReports(sqlite: DatabaseSync) {
       result: st.rows?.[i]?.result ?? null,
     }));
     return {
+      imported: false,
       id: String(w.id),
       sessionId: String(w.session_id),
       title: p.title || String(w.title ?? "讲题"),
@@ -365,6 +390,31 @@ export function gradingReports(sqlite: DatabaseSync) {
       wrong: rows.filter((r) => r.result === "wrong" || r.result === "careless").length,
     };
   });
+  const imported = (
+    sqlite
+      .prepare("SELECT * FROM imported_grading_reports ORDER BY created_at DESC, id LIMIT 100")
+      .all() as Row[]
+  ).map((r) => {
+    const rows = json<ImportedReviewItem[]>(r.items, []).map((item) => ({
+      no: item.number,
+      point: item.topic,
+      note: item.note,
+      questionId: item.questionId,
+      result: item.correct ? "correct" : "wrong",
+      score: item.score,
+      fullScore: item.fullScore,
+    }));
+    return {
+      imported: true,
+      id: String(r.id),
+      sessionId: r.session_id ? String(r.session_id) : null,
+      title: String(r.title),
+      at: Number(r.created_at),
+      rows,
+      wrong: rows.filter((item) => item.result === "wrong").length,
+    };
+  });
+  return [...current, ...imported].sort((a, b) => b.at - a.at).slice(0, 100);
 }
 
 /* ───────── 拍照录入 ───────── */

@@ -1,0 +1,1 @@
+ALTER TABLE `mistakes` ADD `redo_variant` text;

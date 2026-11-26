@@ -1964,71 +1964,161 @@ details.material summary {
   height: 42px;
   font-size: 15px;
 }
-.verdict-line {
-  margin-top: 18px;
-  font-size: 13.5px;
-  line-height: 1.75;
+.redo-result {
+  border-top: 1px solid var(--rule2);
+  font-size: 14px;
+  line-height: 1.65;
 }
-.verdict-line .vl {
+.redo-result-head {
   display: flex;
+  justify-content: space-between;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px 18px;
+  background: var(--hover);
 }
-.verdict-line b {
-  font-weight: 500;
+.redo-result h2 {
+  margin: 2px 0 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.35;
 }
-.verdict-line .ok {
+.redo-result h2.ok {
   color: var(--ok);
 }
-.verdict-line .bad {
+.redo-result h2.bad {
   color: var(--bad);
 }
-.verdict-line .half {
+.redo-result h2.half {
   color: var(--warn);
 }
-.verdict-line .key {
-  margin-top: 10px;
-  padding: 8px 0 0 12px;
-  border-left: 1px solid var(--rule2);
-}
-.verdict-line .key p {
+.redo-result h3,
+.redo-correction legend {
   margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
 }
-.rate-k {
-  margin-top: 16px;
+.redo-caption {
+  font-size: 12px;
+  color: var(--ink3);
+}
+.redo-action {
+  min-height: 36px;
+}
+.redo-action.sec {
+  border-color: var(--rule2);
+  background: var(--surface);
+}
+.redo-action.sec:hover:not(:disabled) {
+  border-color: var(--rule3);
+}
+.redo-action.sec[aria-pressed="true"] {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+  color: var(--signal);
+}
+.redo-correction {
+  min-width: 0;
+  margin: 14px 18px 0;
+  padding: 6px 0 12px;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+}
+.redo-correction-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.redo-correction-actions .sp {
+  flex: 1;
+}
+.redo-feedback {
+  margin: 14px 18px 0;
+}
+.redo-review {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 16px 22px;
+  padding: 16px 18px;
+}
+.redo-reference {
+  flex: 3 1 310px;
+  min-width: 0;
+}
+.redo-history {
+  flex: 2 1 220px;
+  min-width: 0;
+  padding-left: 14px;
+  border-left: 2px solid var(--rule2);
+}
+.redo-review .rich > :last-child,
+.redo-feedback .rich > :last-child {
+  margin-bottom: 0;
+}
+.redo-history .redo-caption:not(:first-child) {
+  margin-top: 6px;
+}
+.redo-keys {
+  display: flex;
+  gap: 6px;
+}
+.redo-keys span {
+  min-width: 28px;
+  padding: 4px 7px;
+  border-radius: var(--r-sm);
+  text-align: center;
+  font: 600 14px var(--num);
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+.redo-explanation:not(:first-child) {
+  margin-top: 12px;
+}
+.redo-rating {
+  padding: 14px 18px 16px;
+  border-top: 1px solid var(--rule);
 }
 .rate {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
-  margin-top: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 116px), 1fr));
+  gap: 8px;
 }
 .rate button {
   display: grid;
-  gap: 1px;
-  padding: 8px 10px;
+  gap: 2px;
+  min-height: 52px;
+  padding: 7px 11px;
   border: 1px solid var(--rule2);
   border-radius: var(--r-md);
-  background: none;
+  color: var(--ink);
+  background: var(--surface);
   cursor: pointer;
   text-align: left;
-  font-size: 13.5px;
+  font-size: 13px;
+  font-weight: 600;
   transition:
     border-color var(--t-fast) var(--ease),
     background var(--t-fast) var(--ease),
     transform 140ms var(--ease);
 }
 .rate button small {
-  font: 12px var(--num);
+  font: 12px var(--sans);
   color: var(--ink3);
 }
-.rate button:hover {
-  border-color: var(--rule3);
-  background: var(--hover);
+.rate button:hover:not(:disabled) {
+  border-color: var(--signal);
+  background: var(--signal-soft);
 }
-.rate button:active {
+.rate button:active:not(:disabled) {
   transform: translateY(1px);
   transition-duration: 40ms;
+}
+.rate button:disabled {
+  color: var(--ink3);
+  cursor: default;
 }
 .mlist {
   display: grid;

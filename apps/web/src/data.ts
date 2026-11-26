@@ -200,14 +200,18 @@ export const useMistakes = (archived = false) =>
   });
 export const mistakeIntervals = (id: string) =>
   api<number[] | null>(`/api/mistakes/${id}/intervals`);
-export interface RedoCheck {
+export interface RedoReference {
+  answer: string | null;
+  analysis: string | null;
+  correctChoices: string;
+}
+export const revealRedo = (id: string) => api<RedoReference>(`/api/mistakes/${id}/answer`);
+export interface RedoCheck extends RedoReference {
   result: string | null;
   feedback: string;
   score: number;
   max: number;
   eventId: string | null;
-  answer: string | null;
-  analysis: string | null;
 }
 export const checkRedo = (
   id: string,
@@ -241,12 +245,21 @@ export const patchMistake = (
 ) => api(`/api/mistakes/${id}`, { method: "PATCH", body });
 export const deleteMistake = (id: string) => api(`/api/mistakes/${id}`, { method: "DELETE" });
 export interface GradingReport {
+  imported: boolean;
   id: string;
-  sessionId: string;
+  sessionId: string | null;
   title: string;
   at: number;
   wrong: number;
-  rows: { no: string; point: string; note: string; questionId: string; result: string | null }[];
+  rows: {
+    no: string;
+    point: string;
+    note?: string;
+    questionId?: string | null;
+    result: string | null;
+    score?: number | null;
+    fullScore?: number | null;
+  }[];
 }
 export const useReports = (enabled: boolean) =>
   useQuery({

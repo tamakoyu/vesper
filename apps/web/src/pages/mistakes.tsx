@@ -21,11 +21,12 @@ import {
   oneLine,
   patchMistake,
   type RedoCheck,
+  type RedoReference,
   rateMistake,
+  revealRedo,
   SUBJECTS,
   undoRate,
   useMistakes,
-  useQuestion,
   useReports,
 } from "../data.ts";
 import { fileUrl, type ImageRef, uploadImage } from "../images.ts";
@@ -122,7 +123,9 @@ function Redo({ list }: { list: MistakeItem[] }) {
             setQueue((q) => [cur.id, ...(q ?? [])]);
             setDone((d) => Math.max(0, d - 1));
           }}
-          onSkip={() => setQueue((q) => [...(q ?? []).slice(1), cur.id])}
+          onSkip={
+            ids.length > 1 ? () => setQueue((q) => [...(q ?? []).slice(1), cur.id]) : undefined
+          }
         />
       ) : (
         <p className="empty muted">
@@ -162,7 +165,7 @@ function RedoCard({
   m: MistakeItem;
   onRated: () => void;
   onUndo: () => void;
-  onSkip: () => void;
+  onSkip: (() => void) | undefined;
 }) {
   const choice = CHOICE.includes(m.type) && !!m.options?.length;
   const [pick, setPick] = useState("");
@@ -171,19 +174,40 @@ function RedoCard({
   const [ink, setInk] = useState<Stroke[]>([]);
   const [photos, setPhotos] = useState<ImageRef[]>([]);
   const [checking, setChecking] = useState(false);
+  const [revealing, setRevealing] = useState(false);
   const [res, setRes] = useState<RedoCheck | null>(null);
-  const [peek, setPeek] = useState(false);
-  const [fixing, setFixing] = useState(false);
+  const [peek, setPeek] = useState<RedoReference | null>(null);
+  const [fixing, setFixing] = useState<string | null>(null);
+  const [savingFix, setSavingFix] = useState(false);
+  const [rating, setRating] = useState<number | null>(null);
+  const [wasCorrected, setWasCorrected] = useState(false);
   const [iv, setIv] = useState<number[] | null>(null);
-  const { data: q } = useQuestion(peek ? m.questionId : null);
   const boardBox = useRef<HTMLDivElement>(null);
-  const graded = !!res || peek;
+  const resultTitle = useRef<HTMLHeadingElement>(null);
+  const fixButton = useRef<HTMLButtonElement>(null);
+  const fixForm = useRef<HTMLFieldSetElement>(null);
+  const reference = res ?? peek;
+  const graded = !!reference;
+  const editing = fixing !== null;
   useEffect(() => {
-    if (graded) void mistakeIntervals(m.id).then(setIv);
+    if (!graded) return;
+    resultTitle.current?.focus();
+    void mistakeIntervals(m.id)
+      .then(setIv)
+      .catch((e: Error) => toast(e.message));
   }, [graded, m.id]);
+  useEffect(() => {
+    if (editing) {
+      const buttons = fixForm.current;
+      (
+        buttons?.querySelector<HTMLButtonElement>("[aria-pressed='true']") ??
+        buttons?.querySelector<HTMLButtonElement>("button")
+      )?.focus();
+    }
+  }, [editing]);
 
   async function submit() {
-    if (checking) return;
+    if (checking || revealing) return;
     if (choice && !pick) return toast("先选一个选项");
     if (!choice && !text.trim() && !ink.length && !photos.length)
       return toast("先写下作答、手写或拍照");
@@ -211,25 +235,59 @@ function RedoCard({
       setChecking(false);
     }
   }
+  async function showAnswer() {
+    if (checking || revealing) return;
+    setRevealing(true);
+    try {
+      setPeek(await revealRedo(m.id));
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setRevealing(false);
+    }
+  }
   async function rate(r: number) {
+    if (rating !== null || fixing !== null) return;
+    setRating(r);
     try {
       const x = await rateMistake(m.id, r, res?.eventId ?? null);
       onRated();
-      toast(`下次 ${after(x.due - Date.now())}再出这题`, {
+      toast(`${after(x.due - Date.now())}再出这题`, {
         undo: () => undoRate(m.id, x.before, x.reviewId).then(onUndo),
       });
     } catch (e) {
       toast((e as Error).message);
+      setRating(null);
     }
   }
-  async function fix(result: string) {
-    setFixing(false);
-    if (!res) return;
-    const r = await correctRedo(m.id, res.eventId, result);
-    setRes({ ...res, result, eventId: r.eventId });
+  function closeFix() {
+    setFixing(null);
+    fixButton.current?.focus();
   }
-  const answer = res?.answer ?? q?.answer ?? null;
-  const analysis = res?.analysis ?? q?.analysis ?? null;
+  async function saveFix() {
+    if (!res || !fixing || fixing === res.result || savingFix) return;
+    setSavingFix(true);
+    try {
+      const r = await correctRedo(m.id, res.eventId, fixing);
+      setRes({ ...res, result: fixing, eventId: r.eventId });
+      setWasCorrected(true);
+      closeFix();
+      toast("已保存判分");
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setSavingFix(false);
+    }
+  }
+  const correct = reference?.correctChoices ?? "";
+  const answer = reference?.answer?.trim();
+  const analysis = reference?.analysis?.trim();
+  const explanation = [
+    correct && answer && answer.toUpperCase() !== correct && answer !== analysis ? answer : null,
+    analysis && (correct || analysis !== answer) ? analysis : null,
+  ].filter((value): value is string => !!value);
+  const feedback = res?.feedback !== `正确答案：${correct}` ? res?.feedback : null;
+  const previous = !!res && !!(m.learnerAnswer || m.errorType || m.diagnosis);
   const v = res?.result ? VERDICT[res.result] : null;
   return (
     <div className="redo">
@@ -265,19 +323,37 @@ function RedoCard({
         {choice ? (
           <div className={`opts${graded ? " answered" : ""}`}>
             {(m.options ?? []).map((o) => {
-              const right = graded && answer && answer.trim().toUpperCase().startsWith(o.key);
-              const wrongPick = graded && !right && pick === o.key;
+              const picked = pick.includes(o.key);
+              const right = correct.includes(o.key.toUpperCase());
+              const wrongPick = !!res && !!correct && !right && picked;
               return (
                 <button
                   key={o.key}
                   type="button"
-                  className={`opt${right ? " right" : ""}${wrongPick ? " wrong" : ""}${pick === o.key ? " pick" : ""}`}
-                  aria-pressed={pick === o.key}
-                  onClick={() => !graded && setPick(o.key)}
+                  className={`opt${right ? " right" : ""}${wrongPick ? " wrong" : ""}${picked ? " pick" : ""}`}
+                  aria-pressed={picked}
+                  aria-disabled={graded || checking || revealing || undefined}
+                  tabIndex={graded ? -1 : undefined}
+                  onClick={() => {
+                    if (graded || checking || revealing) return;
+                    setPick(
+                      m.type === "多选" ? (picked ? pick.replace(o.key, "") : pick + o.key) : o.key,
+                    );
+                  }}
                 >
                   <span className="l">{o.key}</span>
                   <InlineRich text={o.text} />
-                  <span className="r">{right ? "正确答案" : wrongPick ? "你的选择" : ""}</span>
+                  <span className="r">
+                    {right
+                      ? "✓ 正确选项"
+                      : wrongPick
+                        ? "✗ 你的选择"
+                        : picked && !peek
+                          ? res
+                            ? "你的选择"
+                            : "已选"
+                          : ""}
+                  </span>
                 </button>
               );
             })}
@@ -322,84 +398,169 @@ function RedoCard({
             </div>
           )
         )}
-        {(m.learnerAnswer || m.diagnosis) && (
-          <details className="ans">
-            <summary>上次的作答与错因</summary>
-            <div className="body">
-              {m.learnerAnswer && (
-                <p>
-                  上次：
-                  <InlineRich text={m.learnerAnswer} />
-                </p>
+      </div>
+      {graded ? (
+        <section className="redo-result" aria-labelledby="redo-result-title">
+          <div className="redo-result-head">
+            <div>
+              <div className="redo-caption">{res ? "本次作答" : "直接看答案"}</div>
+              <h2 id="redo-result-title" ref={resultTitle} tabIndex={-1} className={v?.cls}>
+                {v?.text ?? (res ? "待自判" : "参考答案")}
+              </h2>
+              {wasCorrected && <span className="redo-caption">已手动判分</span>}
+            </div>
+            {res && (
+              <button
+                className="btn sec redo-action"
+                ref={fixButton}
+                type="button"
+                aria-expanded={editing}
+                aria-controls={editing ? "redo-correction" : undefined}
+                aria-disabled={rating !== null || savingFix}
+                onClick={() => {
+                  if (rating !== null || savingFix) return;
+                  if (editing) closeFix();
+                  else setFixing(res.result ?? "");
+                }}
+              >
+                {res.result ? "纠正判分" : "自己判分"}
+              </button>
+            )}
+          </div>
+          {res && editing && (
+            <fieldset
+              id="redo-correction"
+              className="redo-correction"
+              ref={fixForm}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && !savingFix) closeFix();
+              }}
+            >
+              <legend>判分改为</legend>
+              <div className="redo-correction-actions">
+                {FIX.map(([key, label]) => (
+                  <button
+                    key={key}
+                    className="btn sec redo-action"
+                    type="button"
+                    aria-pressed={fixing === key}
+                    disabled={savingFix}
+                    onClick={() => setFixing(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <span className="sp" />
+                <button
+                  className="btn txt redo-action"
+                  type="button"
+                  disabled={savingFix}
+                  onClick={closeFix}
+                >
+                  取消
+                </button>
+                <button
+                  className="btn pri redo-action"
+                  type="button"
+                  disabled={!fixing || fixing === res.result || savingFix}
+                  onClick={saveFix}
+                >
+                  {savingFix ? "保存中…" : "保存判分"}
+                </button>
+              </div>
+            </fieldset>
+          )}
+          {feedback && !wasCorrected && (
+            <div className="redo-feedback">
+              <RichText text={feedback} />
+            </div>
+          )}
+          {(correct || answer || analysis || previous) && (
+            <div className="redo-review">
+              {(correct || answer || analysis) && (
+                <section className="redo-reference">
+                  {(correct || answer) && (
+                    <>
+                      <h3>{correct ? "正确选项" : "参考答案"}</h3>
+                      {correct ? (
+                        <div className="redo-keys">
+                          {[...correct].map((key) => (
+                            <span key={key}>{key}</span>
+                          ))}
+                        </div>
+                      ) : (
+                        <RichText text={answer} />
+                      )}
+                    </>
+                  )}
+                  {explanation.length > 0 && (
+                    <div className="redo-explanation">
+                      <h3>解析</h3>
+                      {explanation.map((value) => (
+                        <RichText key={value} text={value} />
+                      ))}
+                    </div>
+                  )}
+                </section>
               )}
-              {(m.errorType || m.diagnosis) && (
-                <p>
-                  {m.errorType ? `${m.errorType} · ` : ""}
-                  <InlineRich text={m.diagnosis ?? ""} />
-                </p>
+              {previous && (
+                <section className="redo-history">
+                  <h3>上次记入错题本的作答与错因</h3>
+                  {m.learnerAnswer && <RichText text={m.learnerAnswer} />}
+                  {m.errorType && <div className="redo-caption">{m.errorType}</div>}
+                  {m.diagnosis && <RichText text={m.diagnosis} />}
+                </section>
               )}
             </div>
-          </details>
-        )}
-        {graded && (
-          <div className="verdict-line">
-            {res && (
-              <div className="vl">
-                {v ? <b className={v.cls}>{v.text}</b> : <b className="faint">没判</b>}
-                {fixing ? (
-                  <span className="fix">
-                    {FIX.map(([k, l]) => (
-                      <button
-                        key={k}
-                        type="button"
-                        aria-pressed={res.result === k}
-                        onClick={() => fix(k)}
-                      >
-                        {l}
-                      </button>
-                    ))}
-                  </span>
-                ) : (
-                  <button className="btn txt sm" type="button" onClick={() => setFixing(true)}>
-                    {v ? "纠正" : "自己判"}
-                  </button>
-                )}
-              </div>
-            )}
-            {res?.feedback && <RichText text={res.feedback} />}
-            {(peek || res?.result !== "correct") && (answer || analysis) && (
-              <div className="key">
-                {answer && (
-                  <p>
-                    答案：
-                    <InlineRich text={answer} />
-                  </p>
-                )}
-                {analysis && <RichText text={analysis} />}
-              </div>
-            )}
-            <div className="k rate-k">这次掌握得怎么样？</div>
+          )}
+          <div className="redo-rating">
+            <h3>这次掌握得怎么样？</h3>
             <div className="rate">
-              {RATES.map(([r, l]) => (
-                <button key={r} type="button" onClick={() => rate(r)}>
-                  {l}
-                  <small>{iv?.[r - 1] !== undefined ? after(iv[r - 1] as number) : "…"}</small>
-                </button>
-              ))}
+              {RATES.map(([r, label]) => {
+                const interval = iv?.[r - 1];
+                return (
+                  <button
+                    key={r}
+                    type="button"
+                    disabled={editing || rating !== null}
+                    onClick={() => rate(r)}
+                  >
+                    <span>{rating === r ? "保存中…" : label}</span>
+                    {interval !== undefined && <small>{after(interval)}再练</small>}
+                  </button>
+                );
+              })}
             </div>
           </div>
-        )}
-      </div>
-      {!graded && (
+        </section>
+      ) : (
         <div className="redo-f">
-          <button className="btn txt" type="button" onClick={() => setPeek(true)}>
-            直接看答案
+          <button
+            className="btn txt"
+            type="button"
+            aria-disabled={checking || revealing}
+            onClick={showAnswer}
+          >
+            {revealing ? "读取答案…" : "直接看答案"}
           </button>
           <span className="sp" />
-          <button className="btn txt" type="button" onClick={onSkip}>
-            跳过
-          </button>
-          <button className="btn pri" type="button" onClick={submit}>
+          {onSkip && (
+            <button
+              className="btn txt"
+              type="button"
+              disabled={checking || revealing}
+              onClick={onSkip}
+            >
+              跳过
+            </button>
+          )}
+          <button
+            className="btn pri"
+            type="button"
+            aria-busy={checking}
+            aria-disabled={checking || revealing}
+            onClick={submit}
+          >
             {checking ? "判分中…" : "提交答案"}
           </button>
         </div>
@@ -638,7 +799,7 @@ function Reports() {
   return (
     <div className="rev">
       {data.map((r, k) => (
-        <details className="rr" key={r.id} open={k === 0}>
+        <details className="rr" key={`${r.imported}-${r.id}`} open={k === 0}>
           <summary>
             <b>
               {dayLabel(r.at)} · {r.title}
@@ -660,13 +821,17 @@ function Reports() {
                       {row.no}
                     </td>
                     <td>
-                      <button
-                        type="button"
-                        className="rowbtn"
-                        onClick={() => openQuestion(row.questionId)}
-                      >
-                        {row.point}
-                      </button>
+                      {row.questionId ? (
+                        <button
+                          type="button"
+                          className="rowbtn"
+                          onClick={() => row.questionId && openQuestion(row.questionId)}
+                        >
+                          {row.point}
+                        </button>
+                      ) : (
+                        row.point || "—"
+                      )}
                       {bad && row.note && (
                         <div className="fb">
                           <InlineRich text={row.note} />
@@ -675,7 +840,10 @@ function Reports() {
                     </td>
                     <td style={{ width: 120 }}>
                       <span className={`verdict ${bad ? "bad" : row.result ? "ok" : "none"}`}>
-                        {bad ? "✗ 进了错题本" : row.result ? "✓ 对" : "—"}
+                        {row.fullScore != null &&
+                          row.score != null &&
+                          `${row.score}/${row.fullScore} · `}
+                        {bad ? (r.imported ? "✗ 错" : "✗ 进了错题本") : row.result ? "✓ 对" : "—"}
                       </span>
                     </td>
                   </tr>
@@ -683,9 +851,11 @@ function Reports() {
               })}
             </tbody>
           </table>
-          <Link className="btn txt sm" to="/session/{-$id}" params={{ id: r.sessionId }}>
-            打开会话 →
-          </Link>
+          {r.sessionId && (
+            <Link className="btn txt sm" to="/session/{-$id}" params={{ id: r.sessionId }}>
+              打开会话 →
+            </Link>
+          )}
         </details>
       ))}
     </div>

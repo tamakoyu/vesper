@@ -48,6 +48,8 @@ export interface AppOptions {
   openExternal?: (url: string) => void;
   /** 开发模式：带上不联网的假模型 */
   dev?: boolean;
+  /** 桌面应用冷启动后在后台同步墨墨 */
+  syncMomoOnStart?: boolean;
   /** 数据目录下的 files/：学生发来的图片存这里（不传就不能发图片） */
   filesDir?: string;
   /** 数据目录：relabel/ 工作库、勘误清单、整库备份 */
@@ -610,7 +612,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
   mistakeRoutes(ctx);
   todayRoutes(ctx);
   skyRoutes(ctx);
-  englishRoutes(ctx);
+  englishRoutes(ctx, opts.syncMomoOnStart ?? false);
 
   // ── 前端静态文件（打包后的应用和 iPad 都从这里拿页面） ──
   if (opts.webRoot && existsSync(join(opts.webRoot, "index.html"))) {

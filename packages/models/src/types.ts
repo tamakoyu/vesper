@@ -65,7 +65,7 @@ export type ChatEvent =
   | { type: "text"; delta: string }
   | { type: "thinking"; delta: string }
   | { type: "done"; usage: { input: number; output: number } }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string; contextOverflow?: boolean };
 
 /** 「测试连接」的结果 */
 export interface ConnectionTest {

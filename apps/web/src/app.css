@@ -827,7 +827,7 @@ fieldset.chips {
 }
 .opt {
   display: grid;
-  grid-template-columns: 26px 1fr auto;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
   text-align: left;
@@ -843,11 +843,11 @@ fieldset.chips {
     background var(--t-fast) var(--ease),
     transform 140ms var(--ease);
 }
-.opt:hover {
+.opts:not(.answered) .opt:hover {
   border-color: var(--rule3);
   box-shadow: inset 0 0 0 100px var(--hover);
 }
-.opt:active {
+.opts:not(.answered) .opt:active {
   transform: translateY(1px);
   transition-duration: 40ms;
 }
@@ -860,8 +860,8 @@ fieldset.chips {
 }
 /* 多选时选中、单选时正在提交：作答完以后改用对错的样子 */
 .opts:not(.answered) .opt[aria-pressed="true"] {
-  border-color: var(--ink2);
-  background: var(--sel);
+  border-color: var(--option-selected-edge, var(--ink2));
+  background: var(--option-selected-bg, var(--sel));
 }
 .opts.answered .opt {
   cursor: default;
@@ -872,12 +872,14 @@ fieldset.chips {
 }
 .opt.right {
   border-color: var(--ok);
+  background: var(--ok-soft);
 }
 .opt.right .r {
   color: var(--ok);
 }
 .opt.wrong {
   border-color: var(--bad);
+  background: var(--bad-soft);
 }
 .opt.wrong .r {
   color: var(--bad);

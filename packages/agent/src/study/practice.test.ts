@@ -3,6 +3,7 @@ import type { ModelService } from "@vesper/models";
 import { describe, expect, it } from "vitest";
 import {
   choiceOf,
+  correctChoiceOf,
   correctItem,
   createSet,
   getSet,
@@ -62,9 +63,24 @@ describe("选题", () => {
     expect(choiceOf("B")).toBe("B");
     expect(choiceOf("(C)")).toBe("C");
     expect(choiceOf("A。0<t<π 时 0<sin t<t")).toBe("A");
+    expect(choiceOf("选 C：合成解析。")).toBe("C");
+    expect(choiceOf("用定义验证。正确选项 B。")).toBe("B");
+    expect(choiceOf("选 C：合成解析。", [{ key: "B", text: "2" }])).toBe("");
     expect(choiceOf("C, A")).toBe("AC");
     expect(choiceOf("2", [{ key: "B", text: "2" }])).toBe("B");
     expect(choiceOf("")).toBe("");
+  });
+
+  it("只从有明确标签的解析回退，选项讨论和未列出的字母不用于判分", () => {
+    const options = [
+      { key: "A", text: "1" },
+      { key: "B", text: "2" },
+    ];
+    expect(correctChoiceOf({ options, analysis: "正确答案：B。由定义可得。" })).toBe("B");
+    expect(correctChoiceOf({ options, analysis: "逐项比较。正确选项 B。" })).toBe("B");
+    expect(correctChoiceOf({ options, analysis: "A。选项 A 的论证缺条件。" })).toBe("");
+    expect(correctChoiceOf({ options, analysis: "逐项比较。故选 C。" })).toBe("");
+    expect(correctChoiceOf({ options, answer: "A", analysis: "正确答案：B。" })).toBe("A");
   });
 });
 

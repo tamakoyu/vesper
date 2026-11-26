@@ -3,16 +3,25 @@
  * （__fixtures__/golden.json，由 `pnpm --filter @vesper/tools fixture` 在装着插件的机器上生成）逐个考点一致。
  * 两条路都测：直接读 JSON，和导入数据库后从库里读。
  */
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createScoreEngine, type Evaluation } from "@vesper/core";
-import { type Database, loadScoreInputs, migrate, openDatabase } from "@vesper/db";
+import {
+  type Database,
+  loadScoreInputs,
+  migrate,
+  openDatabase,
+  SettingsRepo,
+  TYPO_SETTING,
+} from "@vesper/db";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildFixture, FIXTURE_AT, FIXTURE_ROOT, GOLDEN_FILE } from "./fixture.ts";
 import { importLearnHarness } from "./import.ts";
 import { legacyScoreInputs } from "./legacy-inputs.ts";
+import { restoreMistakeVariants } from "./mistake-variants.ts";
 import type { OriginalResult } from "./original.ts";
-import { pluginDataDir, readLhData } from "./read.ts";
+import { pluginDataDir, readLhData, readLhMistakes } from "./read.ts";
 
 const golden = JSON.parse(readFileSync(GOLDEN_FILE, "utf8")) as OriginalResult & { at: string };
 
@@ -70,10 +79,122 @@ describe("计分回放（合成数据，对插件原引擎的标准答案）", (
       expectGolden(engine.evaluate(FIXTURE_AT, { detail: false }), engine.collect().length);
     };
     run();
+    const edited = d.sqlite
+      .prepare(
+        "SELECT id FROM questions WHERE origin = 'mistakes.json' AND options IS NOT NULL LIMIT 1",
+      )
+      .get() as { id: string };
+    d.sqlite
+      .prepare("UPDATE questions SET answer = 'A', analysis = '复核解析' WHERE id = ?")
+      .run(edited.id);
+    await new SettingsRepo(d.db).set(TYPO_SETTING, { [edited.id]: { status: "fixed" } });
     const second = await importLearnHarness(d, { root: FIXTURE_ROOT, filesDir: null });
     expect(second.counts.answer_events?.added).toBe(0);
     expect(second.counts.answer_events?.updated).toBe(first.counts.answer_events?.added);
+    expect(
+      d.sqlite.prepare("SELECT answer, analysis FROM questions WHERE id = ?").get(edited.id),
+    ).toEqual({ answer: "A", analysis: "复核解析" });
     run();
+  });
+
+  it("保留关联填空原题的错题选项，可单独补迁且不改复习进度", async () => {
+    d = openDatabase(":memory:");
+    migrate(d.sqlite);
+    const root = mkdtempSync(join(tmpdir(), "vesper-redo-"));
+    const dir = pluginDataDir(root);
+    try {
+      mkdirSync(dir, { recursive: true });
+      const bank = {
+        id: "fill",
+        type: "填空",
+        subject: "数学",
+        source: "真题",
+        stem: "填空原题",
+        answer: "2",
+      };
+      const variant = {
+        stem: "选择正确的数",
+        options: [
+          { key: "A", text: "1" },
+          { key: "B", text: "2" },
+        ],
+        answer: "B。",
+      };
+      const mistake = {
+        id: "redo",
+        bankId: bank.id,
+        subject: bank.subject,
+        question: variant.stem,
+        options: variant.options,
+        correctAnswer: variant.answer,
+        createdAt: "2026-01-01",
+        history: [],
+      };
+      for (const [name, item] of [
+        ["bank", bank],
+        ["mistakes", mistake],
+      ]) {
+        writeFileSync(join(dir, `${name}.json`), JSON.stringify({ version: 1, items: [item] }));
+      }
+      await importLearnHarness(d, { root, filesDir: null });
+      const saved = () =>
+        d?.sqlite
+          .prepare("SELECT question_id, reps, redo_variant FROM mistakes WHERE id = 'redo'")
+          .get();
+      expect(saved()).toEqual({
+        question_id: bank.id,
+        reps: 0,
+        redo_variant: JSON.stringify(variant),
+      });
+      expect(
+        d.sqlite.prepare("SELECT type, options, answer FROM questions WHERE id = 'fill'").get(),
+      ).toEqual({ type: "填空", options: null, answer: "2" });
+      d.sqlite.exec("UPDATE mistakes SET redo_variant = NULL, reps = 4 WHERE id = 'redo'");
+      const items = readLhMistakes(dir);
+      expect(restoreMistakeVariants(d.sqlite, items)).toBe(1);
+      expect(restoreMistakeVariants(d.sqlite, items)).toBe(0);
+      expect(saved()).toEqual({
+        question_id: bank.id,
+        reps: 4,
+        redo_variant: JSON.stringify(variant),
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("整卷讲题按原 id 更新，保留缺失的会话归属和逐题得分", async () => {
+    d = openDatabase(":memory:");
+    migrate(d.sqlite);
+    const root = mkdtempSync(join(tmpdir(), "vesper-review-"));
+    const dir = pluginDataDir(root);
+    try {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "bank.json"), JSON.stringify({ version: 1, items: [] }));
+      const item = { number: "1", topic: "极限", correct: true, score: 4, fullScore: 5 };
+      const review = {
+        id: "old-id",
+        chatId: "old-chat",
+        createdAt: "2026-01-01",
+        subject: "数学",
+        items: [item],
+      };
+      for (const title of ["初稿", "订正"]) {
+        writeFileSync(
+          join(dir, "reviews.json"),
+          JSON.stringify({ version: 1, items: [{ ...review, title }] }),
+        );
+        await importLearnHarness(d, { root, filesDir: null });
+        expect(loadScoreInputs(d.sqlite).reviews).toMatchObject([
+          { id: review.id, chatId: review.chatId, title, items: [item] },
+        ]);
+      }
+      expect(d.sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+      d.sqlite.exec("DROP TABLE imported_grading_reports");
+      expect(loadScoreInputs(d.sqlite).reviews).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("导入后的数量和对应关系", async () => {

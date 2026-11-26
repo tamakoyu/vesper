@@ -16,6 +16,7 @@ import {
   coverage,
   type Database,
   dailyDone,
+  importedGradingReports,
   importRuns,
   materials,
   messages,
@@ -38,6 +39,7 @@ import {
   scoreSnapshots,
   sessions,
   settlements,
+  TYPO_SETTING,
   vocab,
   widgets,
 } from "@vesper/db";
@@ -45,6 +47,7 @@ import { getTableColumns, inArray, sql } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { convertChat, convertTree, readChats } from "./chats.ts";
 import { mapSource } from "./legacy-inputs.ts";
+import { restoreMistakeVariants } from "./mistake-variants.ts";
 import { legacyBankEvents } from "./progress.ts";
 import { type LhCard, ms, pluginDataDir, readLhData } from "./read.ts";
 
@@ -209,6 +212,7 @@ export async function importLearnHarness(
     for (const r of data.qlog) ref(r.chatId, ms(r.at));
     for (const m of data.mistakes) ref(m.chatId, ms(m.createdAt));
     for (const s of data.settlements) ref(s.chatId, ms(s.at), s.title);
+    for (const r of data.reviews) ref(r.chatId, ms(r.createdAt), r.title);
     for (const c of data.coverage) ref(c.chatId, ms(c.at));
     for (const [id, r] of refs)
       chatRows.push({
@@ -639,7 +643,15 @@ export async function importLearnHarness(
           at: d(ms(m.createdAt)),
         });
     }
-    await upsert("questions", questions, looseQ, questions.id, ids("questions"), byId);
+    const corrected = await new SettingsRepo(db).get<Record<string, { status: string }>>(
+      TYPO_SETTING,
+      {},
+    );
+    const knownQuestions = ids("questions");
+    const incomingLoose = looseQ.filter(
+      (q) => !knownQuestions.has(q.id as string) || corrected[q.id as string]?.status !== "fixed",
+    );
+    await upsert("questions", questions, incomingLoose, questions.id, knownQuestions, byId);
     const looseIds = looseQ.map((q) => q.id as string);
     await db
       .delete(questionPoints)
@@ -907,6 +919,8 @@ export async function importLearnHarness(
       return true;
     });
     await upsert("mistakes", mistakes, uniqueMistakes, mistakes.id, ids("mistakes"), byId);
+    const restoredVariants = restoreMistakeVariants(sqlite, data.mistakes);
+    if (restoredVariants) note(`错题：保留 ${restoredVariants} 道题的选择版`);
     const keptMistakes = new Set(uniqueMistakes.map((m) => m.id));
     const writtenEvents = new Set(evRows.map((e) => e.id as string));
     await db
@@ -1089,8 +1103,29 @@ export async function importLearnHarness(
       await upsert("model_usage", modelUsage, rows, modelUsage.id, ids("model_usage"), byId);
     }
     if (Object.keys(data.exportDrafts).length) note("note_exports：未导出的笔记草稿没有迁移");
-    if (data.reviews.length)
-      note(`reviews：${data.reviews.length} 条讲题批改记录没有迁移（M3 讲题做完后补）`);
+    const reviewMistakes = new Map(mistakeRows.map((m) => [m.id, m]));
+    await upsert(
+      "imported_grading_reports",
+      importedGradingReports,
+      data.reviews.map((review) => ({
+        id: review.id || `lh-review:${review.chatId || review.createdAt}`,
+        sessionId: review.chatId || null,
+        title: review.title || "讲题",
+        subject: review.subject,
+        createdAt: d(ms(review.createdAt)),
+        items: (review.items ?? []).map((item) => {
+          const mistake = item.mistakeId ? reviewMistakes.get(item.mistakeId) : undefined;
+          return {
+            ...item,
+            questionId: mistake?.questionId ?? null,
+            note: mistake?.diagnosis || item.errorType || "",
+          };
+        }),
+      })),
+      importedGradingReports.id,
+      ids("imported_grading_reports"),
+      byId,
+    );
     if (existsSync(join(dataDir, "pages.json")))
       note(
         "pages：整卷页图（pages.json 和它引用的图片）没有迁移，题目自己的图已经迁了（M4 题库页看原卷时补）",

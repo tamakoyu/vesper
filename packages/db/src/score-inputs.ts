@@ -243,6 +243,23 @@ export function loadScoreInputs(
   for (const r of all(sqlite, "SELECT date, value FROM score_snapshots WHERE scope = 'vocab'"))
     vocabHistory[String(r.date)] = Number(r.value);
 
+  // score:diff 也能只读打开 A2 之前的备份，这些库还没有旧讲题表。
+  const hasReports = sqlite
+    .prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'imported_grading_reports'",
+    )
+    .get();
+  const importedReviews = hasReports
+    ? all(sqlite, "SELECT * FROM imported_grading_reports ORDER BY rowid").map((r) => ({
+        id: String(r.id),
+        chatId: str(r.session_id),
+        subject: String(r.subject),
+        title: String(r.title),
+        createdAt: Number(r.created_at),
+        items: json<ScoreInputs["reviews"][number]["items"]>(r.items, []),
+      }))
+    : [];
+
   const examDate = setting<string>(sqlite, SCORE_SETTING_KEYS.examDate);
   const vocabTarget = setting<number>(sqlite, SCORE_SETTING_KEYS.vocabTarget);
   return {
@@ -253,7 +270,7 @@ export function loadScoreInputs(
     bankEvents,
     mistakes,
     loose,
-    reviews: [],
+    reviews: importedReviews,
     settlements,
     momo,
     localVocab,

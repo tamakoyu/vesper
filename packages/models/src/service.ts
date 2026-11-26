@@ -12,6 +12,7 @@ import {
   fauxProvider,
   fauxText,
   getSupportedThinkingLevels,
+  isContextOverflow,
   type Model,
   type MutableModels,
 } from "@earendil-works/pi-ai";
@@ -265,7 +266,11 @@ export class ModelService {
   async *stream(
     ref: ModelRef,
     context: Context,
-    opts: { signal?: AbortSignal; onMessage?: (m: AssistantMessage) => void } = {},
+    opts: {
+      signal?: AbortSignal;
+      maxTokens?: number;
+      onMessage?: (m: AssistantMessage) => void;
+    } = {},
   ): AsyncGenerator<ChatEvent> {
     const model = this.getModel(ref);
     if (!model) {
@@ -274,20 +279,27 @@ export class ModelService {
     }
     if (ref.provider === FAUX_PROVIDER) this.queueFauxReply(context);
     // 槽位设了思考等级就按它来（模型不支持这一档时就近换一档）；没设保持模型自己的默认
-    const signal = opts.signal ? { signal: opts.signal } : {};
+    const options = {
+      ...(opts.signal ? { signal: opts.signal } : {}),
+      ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
+    };
     const level = ref.thinking ? clampThinkingLevel(model, ref.thinking) : undefined;
     const s =
       level === undefined
-        ? this.models.stream(model, context, signal)
+        ? this.models.stream(model, context, options)
         : this.models.streamSimple(model, context, {
-            ...signal,
+            ...options,
             ...(level !== "off" ? { reasoning: level } : {}),
           });
     for await (const ev of s) {
       if (ev.type === "text_delta") yield { type: "text", delta: ev.delta };
       else if (ev.type === "thinking_delta") yield { type: "thinking", delta: ev.delta };
       else if (ev.type === "error") {
-        yield { type: "error", message: explainError(ev.error.errorMessage ?? "模型返回了错误") };
+        yield {
+          type: "error",
+          message: explainError(ev.error.errorMessage ?? "模型返回了错误"),
+          ...(isContextOverflow(ev.error, model.contextWindow) ? { contextOverflow: true } : {}),
+        };
         return;
       }
     }

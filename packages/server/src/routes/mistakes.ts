@@ -13,6 +13,7 @@ import {
   ocrMistake,
   previewIntervals,
   rateMistake,
+  revealRedo,
   undoRate,
   updateMistake,
 } from "@vesper/agent";
@@ -32,6 +33,13 @@ export function mistakeRoutes(ctx: Ctx) {
   app.get<{ Params: { id: string } }>("/api/mistakes/:id/intervals", async (req) =>
     previewIntervals(sqlite, req.params.id),
   );
+  app.get<{ Params: { id: string } }>("/api/mistakes/:id/answer", async (req, reply) => {
+    try {
+      return revealRedo(sqlite, req.params.id);
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
 
   app.post<{
     Params: { id: string };

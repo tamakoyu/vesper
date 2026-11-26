@@ -9,7 +9,7 @@
  * - 迁移来的行带 origin（来源文件）和 origin_id（原 id），唯一索引保证迁移可以重复执行。
  * - 图片等大文件放在数据目录 files/ 下，库里只存相对路径。
  */
-import type { SettlementItem } from "@vesper/core";
+import type { ReviewRecord, SettlementItem } from "@vesper/core";
 import { sql } from "drizzle-orm";
 import {
   index,
@@ -324,6 +324,12 @@ export const mistakes = sqliteTable(
     errorType: text("error_type"), // 审题 / 概念 / 计算 / 方法 / 粗心 …
     source: text("source"), // 在哪里记下的：测底 / 学习模式 / 教学会话 / 快练 …
     diagnosis: text("diagnosis"),
+    // LearnHarness 的错题可能把题库里的填空题改成选择题作答。
+    redoVariant: text("redo_variant", { mode: "json" }).$type<{
+      stem: string;
+      options: { key: string; text: string }[];
+      answer: string;
+    }>(),
     // FSRS
     state: text("state", { enum: ["new", "learning", "review", "relearning"] }).notNull(),
     due: ms("due").notNull(),
@@ -345,6 +351,22 @@ export const mistakes = sqliteTable(
     uniqueIndex("mistakes_origin").on(t.origin, t.originId),
   ],
 );
+
+/** LearnHarness 独立保存的整张讲题批改表。错题的 FSRS 自评另存 mistake_reviews。 */
+export type ImportedReviewItem = ReviewRecord["items"][number] & {
+  mistakeId?: string | null;
+  errorType?: string;
+  questionId?: string | null;
+  note?: string;
+};
+export const importedGradingReports = sqliteTable("imported_grading_reports", {
+  id: id(),
+  sessionId: text("session_id").references(() => sessions.id, { onDelete: "set null" }),
+  title: text("title").notNull(),
+  subject: text("subject").notNull(),
+  createdAt: createdAt(),
+  items: json<ImportedReviewItem[]>("items").notNull(),
+});
 
 /** 错题的每次复习：评分 + 指向那次作答事件。 */
 export const mistakeReviews = sqliteTable(
