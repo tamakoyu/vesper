@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="yuzutsu">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>M5 专项与笔记样板 · 夕星</title>
+  <link rel="stylesheet" href="../packages/ui/node_modules/@fontsource-variable/inter/index.css">
+  <link rel="stylesheet" href="../packages/ui/node_modules/@fontsource-variable/newsreader/index.css">
+  <link rel="stylesheet" href="../packages/ui/node_modules/@fontsource/noto-serif-sc/400.css">
+  <link rel="stylesheet" href="../packages/ui/node_modules/lxgw-wenkai-webfont/lxgwwenkai-regular.css">
+  <link rel="stylesheet" href="../packages/ui/node_modules/lxgw-wenkai-screen-webfont/lxgwwenkaigbscreen.css">
+  <link rel="stylesheet" href="../packages/ui/src/tokens.css">
+  <link rel="stylesheet" href="../apps/web/node_modules/katex/dist/katex.min.css">
+  <link rel="stylesheet" href="m5/sample.css">
+  <script defer src="../apps/web/node_modules/katex/dist/katex.min.js"></script>
+  <script defer src="m5/fixtures.js"></script>
+  <script defer src="m5/sample.js"></script>
+  <script defer src="m5/notes.js"></script>
+</head>
+<body>
+<div class="workbench">
+  <aside>
+    <div class="brand"><span aria-hidden="true">✦</span> 夕星 <small>Vesper</small></div>
+    <nav aria-label="样板页面" id="nav"></nav>
+    <div class="review">
+      <strong>M5 样板</strong><small>虚构数据</small>
+      <label>主题<select class="select" id="theme"><option value="yuzutsu">夕星</option><option value="yumebanchi">夢番地</option><option value="sparkle">スパークル</option></select></label>
+      <label>页面状态<select class="select" id="state"><option>正常</option><option>加载中</option><option>空数据</option><option>出错</option></select></label>
+    </div>
+  </aside>
+  <main id="main"><div id="content"></div></main>
+</div>
+<dialog id="exercise" aria-labelledby="exercise-title"><div id="exercise-content"></div></dialog>
+</body>
+</html>
