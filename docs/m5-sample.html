@@ -1,35 +1,83 @@
 <!doctype html>
 <html lang="zh-CN" data-theme="yuzutsu">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>M5 专项与笔记样板 · 夕星</title>
-  <link rel="stylesheet" href="../packages/ui/node_modules/@fontsource-variable/inter/index.css">
-  <link rel="stylesheet" href="../packages/ui/node_modules/@fontsource-variable/newsreader/index.css">
-  <link rel="stylesheet" href="../packages/ui/node_modules/@fontsource/noto-serif-sc/400.css">
-  <link rel="stylesheet" href="../packages/ui/node_modules/lxgw-wenkai-webfont/lxgwwenkai-regular.css">
-  <link rel="stylesheet" href="../packages/ui/node_modules/lxgw-wenkai-screen-webfont/lxgwwenkaigbscreen.css">
-  <link rel="stylesheet" href="../packages/ui/src/tokens.css">
-  <link rel="stylesheet" href="../apps/web/node_modules/katex/dist/katex.min.css">
-  <link rel="stylesheet" href="m5/sample.css">
-  <script defer src="../apps/web/node_modules/katex/dist/katex.min.js"></script>
-  <script defer src="m5/fixtures.js"></script>
-  <script defer src="m5/sample.js"></script>
-  <script defer src="m5/notes.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>夕星 M5 页面样板</title>
+<!-- 字体、令牌、外壳和页面样式直接用应用里的那几份（和 main.tsx 的引入顺序一样），样板和实现不会走样 -->
+<link rel="stylesheet" href="../packages/ui/node_modules/@fontsource-variable/inter/index.css">
+<link rel="stylesheet" href="../packages/ui/node_modules/@fontsource-variable/newsreader/index.css">
+<link rel="stylesheet" href="../packages/ui/node_modules/@fontsource/noto-serif-sc/400.css">
+<link rel="stylesheet" href="../packages/ui/node_modules/lxgw-wenkai-webfont/lxgwwenkai-regular.css">
+<link rel="stylesheet" href="../packages/ui/node_modules/lxgw-wenkai-screen-webfont/lxgwwenkaigbscreen.css">
+<link rel="stylesheet" href="../packages/ui/src/tokens.css">
+<link rel="stylesheet" href="../apps/web/src/app.css">
+<link rel="stylesheet" href="../apps/web/src/pages.css">
+<link rel="stylesheet" href="../apps/web/node_modules/katex/dist/katex.min.css">
+<!-- M5 新加的部分（只引用令牌） -->
+<link rel="stylesheet" href="m5/m5.css">
+<script defer src="../apps/web/node_modules/katex/dist/katex.min.js"></script>
+<script defer src="m5/data.js"></script>
+<script defer src="m5/app.js"></script>
 </head>
 <body>
-<div class="workbench">
-  <aside>
-    <div class="brand"><span aria-hidden="true">✦</span> 夕星 <small>Vesper</small></div>
-    <nav aria-label="样板页面" id="nav"></nav>
-    <div class="review">
-      <strong>M5 样板</strong><small>虚构数据</small>
-      <label>主题<select class="select" id="theme"><option value="yuzutsu">夕星</option><option value="yumebanchi">夢番地</option><option value="sparkle">スパークル</option></select></label>
-      <label>页面状态<select class="select" id="state"><option>正常</option><option>加载中</option><option>空数据</option><option>出错</option></select></label>
-    </div>
-  </aside>
-  <main id="main"><div id="content"></div></main>
+<!-- 样板控制条：不属于应用 -->
+<div class="proto" role="region" aria-label="样板控制">
+  <b>M5 样板</b><span class="faint">虚构数据，刷新后重置</span>
+  <span class="proto-sp"></span>
+  <span>主题</span>
+  <span class="seg" id="p-theme">
+    <button type="button" data-v="yuzutsu" aria-pressed="true">夕星</button>
+    <button type="button" data-v="yumebanchi" aria-pressed="false">夢番地</button>
+    <button type="button" data-v="sparkle" aria-pressed="false">スパークル</button>
+  </span>
+  <span>状态</span>
+  <span class="seg" id="p-state">
+    <button type="button" data-v="ok" aria-pressed="true">正常</button>
+    <button type="button" data-v="loading" aria-pressed="false">加载中</button>
+    <button type="button" data-v="empty" aria-pressed="false">空</button>
+    <button type="button" data-v="error" aria-pressed="false">出错</button>
+  </span>
+  <button class="btn sec sm" type="button" id="p-ext" hidden>模拟：笔记在外面被改了</button>
 </div>
-<dialog id="exercise" aria-labelledby="exercise-title"><div id="exercise-content"></div></dialog>
+
+<div id="root">
+  <div class="app">
+    <nav class="nav" aria-label="主导航">
+      <div class="brand">
+        <span class="mk" aria-hidden="true">
+          <svg class="mk-yz" width="18" height="18" viewBox="0 0 20 20"><line x1="2" y1="14.5" x2="18" y2="14.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity=".5"/><circle cx="12.5" cy="8" r="2.4" fill="var(--star)"/></svg>
+          <span class="mk-yb">夢</span>
+          <svg class="mk-sp" width="18" height="18" viewBox="0 0 20 20"><path d="M10 1.5C10.6 6.6 13.4 9.4 18.5 10C13.4 10.6 10.6 13.4 10 18.5C9.4 13.4 6.6 10.6 1.5 10C6.6 9.4 9.4 6.6 10 1.5Z" fill="var(--star)"/></svg>
+        </span>
+        <b>夕星</b>
+        <span>Vesper</span>
+        <button class="icon-btn" type="button" aria-label="收起左栏（⌘\）" title="收起左栏（⌘\）"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><line x1="6" x2="6" y1="3" y2="13" stroke="currentColor" stroke-width="1.3"/></svg></button>
+      </div>
+      <button class="new-sess" type="button"><span class="plus" aria-hidden="true"></span>新会话<kbd>⌘N</kbd></button>
+      <div class="nmenu" id="menu"></div>
+      <section class="nsess" aria-label="学习会话">
+        <div class="nsess-h"><span>学习会话</span></div>
+        <input class="input search" placeholder="搜索会话" aria-label="搜索会话">
+        <div class="scroll">
+          <div class="grp">今天</div>
+          <a class="si" href="#"><span class="a">泰勒公式求极限：展开到几阶</span><span class="b">10:42</span></a>
+          <div class="grp">本周</div>
+          <a class="si" href="#"><span class="a">带我复习特征值</span><span class="b">11 月 24 日</span></a>
+          <a class="si" href="#"><span class="a">PV 操作：生产者消费者</span><span class="b">11 月 23 日</span></a>
+        </div>
+      </section>
+      <div class="nb">
+        <div class="st"><i aria-hidden="true"></i>iPad 未连接</div>
+        <a class="ni" href="#">设置</a>
+      </div>
+    </nav>
+    <main class="main" id="main">
+      <div class="page" id="page"></div>
+      <aside class="sheet" id="sheet" aria-label="详情" aria-hidden="true" tabindex="-1"></aside>
+    </main>
+  </div>
+</div>
+<div class="toasts" id="toasts"></div>
 </body>
 </html>
