@@ -3,12 +3,17 @@
  * 数据在 data/ 下，最初由 tools/src/extract-plugin-pack.ts 从 learnharness-kaoyan 插件导出，之后直接改 JSON。
  * 校验：pnpm --filter @vesper/subject-packs test
  */
+
+import contrastJson from "../data/concept-contrast-408.json" with { type: "json" };
 import frameJson from "../data/frame.json" with { type: "json" };
+import calculationJson from "../data/math-calculation.json" with { type: "json" };
+import formulasJson from "../data/math-formulas.json" with { type: "json" };
 import outlineJson from "../data/outline.json" with { type: "json" };
 import pointsJson from "../data/points.json" with { type: "json" };
 import syllabusJson from "../data/syllabus.json" with { type: "json" };
 import verifiedJson from "../data/verified.json" with { type: "json" };
 import wordlistJson from "../data/wordlist/kaoyan-words.json" with { type: "json" };
+import type { ConceptContrast408, MathCalculation, MathFormula } from "./specialty.ts";
 
 /** 计分用的大科目（题目、考点 id 的第一段）。 */
 export const PACK_SUBJECTS = ["数学", "408", "英语", "政治"] as const;
@@ -63,6 +68,10 @@ export const FRAME = frameJson as unknown as {
   english: FrameSubjectDef;
   politics: FrameSubjectDef;
 };
+
+export const MATH_CALCULATION: MathCalculation[] = calculationJson;
+export const MATH_FORMULAS: MathFormula[] = formulasJson;
+export const CONCEPT_CONTRAST_408: ConceptContrast408[] = contrastJson;
 
 /** 逐题核过的知识点：`科目/年份/题号` → 知识点正式名。 */
 export const VERIFIED = verifiedJson as Record<string, { tested: string[]; methods?: string[] }>;

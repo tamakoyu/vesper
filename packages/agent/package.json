@@ -18,6 +18,7 @@
     "@vesper/core": "workspace:*",
     "@vesper/db": "workspace:*",
     "@vesper/models": "workspace:*",
+    "@vesper/subject-packs": "workspace:*",
     "drizzle-orm": "^0.45.4"
   }
 }

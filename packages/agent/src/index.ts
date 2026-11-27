@@ -30,6 +30,7 @@ export * from "./study/momo.ts";
 export * from "./study/pack.ts";
 export * from "./study/practice.ts";
 export * from "./study/sky.ts";
+export * from "./study/specialty.ts";
 export * from "./study/today.ts";
 export { buildTools, loadPlan } from "./tools.ts";
 export * from "./types.ts";
