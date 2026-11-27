@@ -69,9 +69,9 @@ export const FRAME = frameJson as unknown as {
   politics: FrameSubjectDef;
 };
 
-export const MATH_CALCULATION: MathCalculation[] = calculationJson;
+export const MATH_CALCULATION = calculationJson as MathCalculation[];
 export const MATH_FORMULAS: MathFormula[] = formulasJson;
-export const CONCEPT_CONTRAST_408: ConceptContrast408[] = contrastJson;
+export const CONCEPT_CONTRAST_408 = contrastJson as ConceptContrast408[];
 
 /** 逐题核过的知识点：`科目/年份/题号` → 知识点正式名。 */
 export const VERIFIED = verifiedJson as Record<string, { tested: string[]; methods?: string[] }>;

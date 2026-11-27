@@ -42,7 +42,7 @@
 
 ## M5 专项数据
 
-`chapterId` 使用考纲路径 `科目/模块/章`。`pointIds` 使用 `科目/模块/章/考点#细知识点正式名`，可在 `points.json` 里查。`patternIds` 使用 M3 的考法 ID。题库引用一律写 SQLite 的 `questions.id`。各文件中的条目 ID 和自编题 ID 应各自唯一，内容通过人工复核后再写进科目包。
+`chapterId` 使用考纲路径 `科目/模块/章`。`pointIds` 使用 `科目/模块/章/考点#细知识点正式名`，可在 `points.json` 里查。`patternIds` 使用 M3 的考法 ID。题库引用一律写 SQLite 的 `questions.id`。各文件中的条目 ID 和自编题 ID 应各自唯一，内容须核对成立条件、解法和答案后再写进科目包。
 
 - `data/teaching-cards.json` 的数学教学卡可加 `specialty`，含 `chapterId`、`exampleQuestionId` 和 `variantQuestionIds`。卡片 `id` 就是考法 ID。继续用 `parts[].routes` 的识别信号、方法、前置与步骤，以及 `probes` 的易错诊断。例题与变式指向同一考法下不同的题库题。原有 `papers` 继续用卷名和题号。
 - `data/math-formulas.json` 每条含 `id`、`chapterId`、`name`、`latex`、`conditions`、`derivation`、`pointIds`、`questionIds`。`latex` 填公式正文，推导按步骤写。无额外条件或相关真题时，相应数组可留空。
@@ -57,4 +57,4 @@ pnpm --filter @vesper/tools specialty:check --db /绝对路径/题库副本.db
 pnpm --filter @vesper/tools specialty:check --db /绝对路径/题库副本.db --dir /绝对路径/草稿 --file teaching-cards.json
 ```
 
-公开测试用 `--structure-only` 对应的规则核对格式、考纲和文件内部关系。带题库副本运行时，还会核对 M3 考法、题目 ID 和选题条件。报错会带文件名与字段路径。公式条件、推导和解答仍需人工审阅。
+公开测试用 `--structure-only` 对应的规则核对格式、考纲和文件内部关系。带题库副本运行时，还会核对 M3 考法、题目 ID 和选题条件。报错会带文件名与字段路径。还需另行核对公式条件、推导和解答。
