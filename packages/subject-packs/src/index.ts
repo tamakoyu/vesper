@@ -94,3 +94,9 @@ export { default as TEACHING_DRILLS } from "../data/teaching-drills.json" with {
 export { default as TEACHING_DRILLS_408 } from "../data/teaching-drills-408.json" with {
   type: "json",
 };
+export type {
+  ConceptContrast408,
+  MathCalculation,
+  MathFormula,
+  MathMotherQuestion,
+} from "./specialty.ts";

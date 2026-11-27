@@ -1,6 +1,6 @@
 # @vesper/subject-packs
 
-科目包数据：考纲、知识点、分值框架、题型；以后还有母题、公式定理、概念辨析。见 [docs/plan.md](../../docs/plan.md) 第 6.2 节。
+科目包保存考纲、知识点、分值框架、题型和专项数据。见 [docs/plan.md](../../docs/plan.md) 第 6.2 节。
 
 | 文件                                                    | 内容                                                                           |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -39,3 +39,22 @@
 | 2013 年第 9 题  | 第二批新增。目标为导数的定义与隐函数求导，导数定义和洛必达两条路线都以隐函数的概念为前置。两组练习分别区分“没先求 f(0)”和“求导漏乘 y′”。 |
 
 当前五份草稿覆盖函数基础与极限计算，共 4 组练习。后续沿用此标准扩大样本、记录分歧，达到复核条件后再更新正式归类。
+
+## M5 专项数据
+
+`chapterId` 使用考纲路径 `科目/模块/章`。`pointIds` 使用 `科目/模块/章/考点#细知识点正式名`，可在 `points.json` 里查。`patternIds` 使用 M3 的考法 ID。题库引用一律写 SQLite 的 `questions.id`。各文件中的条目 ID 和自编题 ID 应各自唯一，内容通过人工复核后再写进科目包。
+
+- `data/teaching-cards.json` 的数学教学卡可加 `specialty`，含 `chapterId`、`exampleQuestionId` 和 `variantQuestionIds`。卡片 `id` 就是考法 ID。继续用 `parts[].routes` 的识别信号、方法、前置与步骤，以及 `probes` 的易错诊断。例题与变式指向同一考法下不同的题库题。原有 `papers` 继续用卷名和题号。
+- `data/math-formulas.json` 每条含 `id`、`chapterId`、`name`、`latex`、`conditions`、`derivation`、`pointIds`、`questionIds`。`latex` 填公式正文，推导按步骤写。无额外条件或相关真题时，相应数组可留空。
+- `data/math-calculation.json` 每组含 `id`、`chapterId`、`name`、`source`。`source.kind` 为 `bank` 时用 `patternIds` 匹配题库中有答案的数学填空题，可用 `questionIds` 指定子集。`source.kind` 为 `authored` 时填 `questions`，每题有 `id`、`pointIds`、`stem`、`answer` 和 `analysis`。答案写可直接输入的最简形式。
+- `data/concept-contrast-408.json` 每组含 `id`、`chapterId`、`name`、`concepts`、`dimensions`、`pitfalls`、`selfTests`。每个概念有 `name` 和 `pointIds`。每个维度有 `name`，`cells` 按 `concepts` 的顺序逐列填写。自测用 `{ "kind": "bank", "questionId": "…" }` 引用 408 单选题，也可写 `kind: "authored"`，字段与计算自编题相同，另填 `options`（`key`、`text`），`answer` 写正确选项的字母键。
+
+校验可一次运行四个文件，也可用 `--file` 指定其中一个。用 `--dir` 指向待审草稿目录，省略时使用科目包数据目录。
+
+```sh
+pnpm --filter @vesper/tools specialty:check --structure-only
+pnpm --filter @vesper/tools specialty:check --db /绝对路径/题库副本.db
+pnpm --filter @vesper/tools specialty:check --db /绝对路径/题库副本.db --dir /绝对路径/草稿 --file teaching-cards.json
+```
+
+公开测试用 `--structure-only` 对应的规则核对格式、考纲和文件内部关系。带题库副本运行时，还会核对 M3 考法、题目 ID 和选题条件。报错会带文件名与字段路径。公式条件、推导和解答仍需人工审阅。
