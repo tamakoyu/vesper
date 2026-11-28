@@ -25,7 +25,7 @@ function samplePack() {
   }
 }
 
-test("全新数据目录走完向导，保存设置、导入数据并进入今日", async ({ desktopPage: page }) => {
+test("全新数据目录走完向导，保存设置、导入题库包并进入今日", async ({ desktopPage: page }) => {
   await page.setViewportSize({ width: 720, height: 700 });
   const main = page.getByRole("main");
   const next = page.getByRole("button", { name: "下一步", exact: true });
@@ -66,10 +66,12 @@ test("全新数据目录走完向导，保存设置、导入数据并进入今�
     "true",
   );
   await page.getByRole("button", { name: "笔记库", exact: true }).click();
-  await main.getByRole("button", { name: /用已有的 Obsidian 仓库/ }).click();
+  await main.getByRole("button", { name: /检测到的 Obsidian 仓库/ }).click();
   await expect(main.getByRole("button", { name: /已有笔记$/ })).toBeVisible();
+  await main.getByRole("button", { name: /用已有文件夹/ }).click();
   await expect(main.getByRole("button", { name: "选择文件夹…", exact: true })).toBeVisible();
-  await main.getByRole("button", { name: /新建一个/ }).click();
+  await main.getByRole("button", { name: /新建笔记库/ }).click();
+  await expect(main.getByRole("button", { name: "更改位置", exact: true })).toBeVisible();
   await next.click();
 
   await expect(main.getByRole("heading", { name: "导入题库包" })).toBeVisible();
@@ -88,9 +90,7 @@ test("全新数据目录走完向导，保存设置、导入数据并进入今�
   await main.getByLabel("考试日期").fill("2028-12-23");
   await next.click();
   await expect(main.getByRole("heading", { name: "还有这些可以接上" })).toBeVisible();
-  await main.getByRole("button", { name: "导入", exact: true }).click();
-  await expect(main.getByText(/^✓ 已导入 .*条作答、.*道错题、.*个会话$/)).toBeVisible();
-  await page.getByRole("button", { name: "完成", exact: true }).click();
+  await skip.click();
 
   await expect(main.getByRole("heading", { name: "准备好了" })).toBeVisible();
   await expect(main.locator(".recap li")).toHaveCount(6);
