@@ -1901,7 +1901,7 @@ fieldset.chips {
 /* ───────────── 窄窗口 ───────────── */
 @media (max-width: 760px) {
   .app {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
   .nav {
@@ -1915,12 +1915,13 @@ fieldset.chips {
     overflow-y: hidden;
     scrollbar-width: none;
   }
-  .nav .brand,
+  .nav .brand > :not(.icon-btn),
   .nav .new-sess,
   .nav .nsess,
   .nav .nb .st {
     display: none;
   }
+  .brand,
   .nmenu,
   .nb {
     display: contents;
@@ -2432,15 +2433,43 @@ tr.rjrow .rj {
   left: 12px;
   z-index: 10;
 }
-.app.nav-off .chead {
-  padding-left: 56px;
+@media (max-width: 760px) {
+  .brand .icon-btn {
+    margin: 0;
+  }
+  /* 窄屏导航在顶部，收起后只在第一行留展开按钮，内容区占满第二行。 */
+  .nav-show {
+    position: static;
+    margin: 6px 12px;
+  }
+}
+@media (max-width: 760px) and (any-pointer: coarse) {
+  .brand .icon-btn,
+  .nav-show {
+    width: 44px;
+    height: 44px;
+  }
 }
 [data-platform="darwin"] .nav-show {
   left: 80px;
   top: 10px;
 }
-[data-platform="darwin"] .app.nav-off .chead {
-  padding-left: 120px;
+[data-platform="darwin"] .brand .icon-btn,
+[data-platform="darwin"] .nav-show {
+  -webkit-app-region: no-drag;
+}
+@media (width > 760px) {
+  .app.nav-off .chead {
+    padding-left: 56px;
+  }
+  [data-platform="darwin"] .app.nav-off .chead {
+    padding-left: 120px;
+  }
+}
+@media (max-width: 760px) {
+  [data-platform="darwin"] .nav-show {
+    margin-left: 80px;
+  }
 }
 /* 右栏收起后，标题栏右边的按钮可以再展开（窄窗口时它一直在，开抽屉） */
 .side-toggle {
