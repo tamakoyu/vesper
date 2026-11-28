@@ -1183,6 +1183,7 @@ T0–T5 的细节见 6.3 节。2026-11-25 已在 `theme` 分支做完 T0–T4，
 - 本地复跑先执行 `pnpm --filter @vesper/desktop exec install-electron`（已有 Electron 二进制时可跳过），再执行 `pnpm --filter @vesper/desktop build` 和 `pnpm --filter @vesper/desktop e2e`。无需下载 Playwright 浏览器。
 - 沙箱中桌面构建、`pnpm lint`、`pnpm typecheck` 和 Playwright 的三条用例发现检查均通过。实际运行 `pnpm test` 时，墨墨的 3 项监听测试返回 `EPERM`。用 `pnpm -r --no-bail test` 跑完其余包，共 244 项通过，1 项未启用的局域网集成测试跳过。桌面 Vitest 确认排除了 `e2e/`。另用 Fastify 进程内请求验证了合成题判对并获得 2/2、三套主题写回、假模型连接和拾星概览。
 - macOS 沙箱里三条用例均尝试启动 Electron，进程在建窗前以 `SIGABRT` 退出。另测 `127.0.0.1` 监听返回 `EPERM`。已生成失败报告，未进入页面，因此没有截图。桌面界面实际运行由 Claude 在沙箱外复跑，Ubuntu CI 结果待首次运行。改动留在 `codex/e5` worktree，由 Claude 审查后提交。
+
 ##### E1/E2 实施结果
 
 - Windows 使用系统标题栏和原生菜单。前端从 preload 读取平台，红绿灯留位和拖动区只在 macOS 桌面窗口启用。Windows 任务栏使用与 NSIS 快捷方式相同的应用 ID。重复启动时恢复并聚焦已有窗口。本地服务由拿到单实例锁的进程启动。
