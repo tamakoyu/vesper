@@ -85,6 +85,7 @@ type Listener = (m: ServerMessage) => void;
 class Socket {
   private ws: WebSocket | undefined;
   private readonly listeners = new Set<Listener>();
+  private readonly connectionListeners = new Set<() => void>();
   private readonly queue: ClientMessage[] = [];
   private retry = 0;
 
@@ -101,6 +102,7 @@ class Socket {
     this.ws = ws;
     ws.onopen = () => {
       this.retry = 0;
+      for (const notify of this.connectionListeners) notify();
       for (const m of this.queue.splice(0)) ws.send(JSON.stringify(m));
     };
     ws.onmessage = (e) => {
@@ -108,6 +110,7 @@ class Socket {
       for (const l of this.listeners) l(msg);
     };
     ws.onclose = (event) => {
+      for (const notify of this.connectionListeners) notify();
       if (isLanClient && event.code === 1008) {
         requirePairing();
         return;
@@ -131,6 +134,15 @@ class Socket {
       this.listeners.delete(l);
     };
   }
+
+  isConnected = () => this.ws?.readyState === WebSocket.OPEN;
+
+  onConnection = (listener: () => void) => {
+    this.connectionListeners.add(listener);
+    return () => {
+      this.connectionListeners.delete(listener);
+    };
+  };
 }
 
 export const socket = new Socket();

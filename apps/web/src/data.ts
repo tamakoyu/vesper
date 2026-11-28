@@ -137,6 +137,8 @@ export const usePracticeSet = (id: string | undefined) =>
     queryFn: () => api<PracticeSetView>(`/api/practice/${id}`),
     enabled: !!id,
     staleTime: Number.POSITIVE_INFINITY,
+    // 重新打开同一套练习时，从电脑和 iPad 共用的草稿读取。
+    refetchOnMount: "always",
   });
 export interface PaperInfo {
   paper: string;

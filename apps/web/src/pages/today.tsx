@@ -6,7 +6,8 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { PlanTask, TodaySummary } from "@vesper/agent";
 import { useState } from "react";
-import { toggleDaily, toggleTask, useToday } from "../data.ts";
+import { isLanClient } from "../api.ts";
+import { toggleDaily, toggleTask, usePracticeList, useToday } from "../data.ts";
 import { toast } from "../motion.tsx";
 import { useGoPractice } from "../practice-store.ts";
 import { queryClient } from "../queries.ts";
@@ -42,13 +43,29 @@ export function TodayPage() {
     );
   if (!t) return <div className="page" />;
   return (
-    <div className="page">
+    <div className={isLanClient ? "page ipad-today" : "page"}>
       <div className="wrap">
         <Hero t={t} />
+        {isLanClient && <ResumePractice />}
         <Strip t={t} />
-        <Tasks t={t} />
+        {!isLanClient && <Tasks t={t} />}
         <Suggest t={t} />
       </div>
+    </div>
+  );
+}
+
+function ResumePractice() {
+  const { data } = usePracticeList();
+  const pending = data?.filter((set) => set.status === "doing");
+  if (!pending?.length) return null;
+  return (
+    <div className="resume">
+      {pending.map(({ id, title }) => (
+        <Link className="btn sec" key={id} to="/practice/$id" params={{ id }}>
+          继续：{title}
+        </Link>
+      ))}
     </div>
   );
 }
@@ -94,36 +111,38 @@ function Strip({ t }: { t: TodaySummary }) {
   const momoToday = t.momo && t.momo.total > 0;
   return (
     <div className="strip">
-      <section className="cell" aria-label="继续">
-        <div className="k">继续上次</div>
-        {t.last ? (
-          <div className="cont">
-            <button
-              className="btn pri"
-              type="button"
-              onClick={() => navigate({ to: "/session/{-$id}", params: { id: t.last?.id } })}
-            >
-              <span>{t.last.title}</span>
-              <span aria-hidden="true">→</span>
-            </button>
-            <div className="meta">
-              {t.last.phase ? `${PHASE[t.last.phase] ?? t.last.phase} · ` : ""}
-              {ago(t.last.updatedAt)}
+      {!isLanClient && (
+        <section className="cell" aria-label="继续">
+          <div className="k">继续上次</div>
+          {t.last ? (
+            <div className="cont">
+              <button
+                className="btn pri"
+                type="button"
+                onClick={() => navigate({ to: "/session/{-$id}", params: { id: t.last?.id } })}
+              >
+                <span>{t.last.title}</span>
+                <span aria-hidden="true">→</span>
+              </button>
+              <div className="meta">
+                {t.last.phase ? `${PHASE[t.last.phase] ?? t.last.phase} · ` : ""}
+                {ago(t.last.updatedAt)}
+              </div>
             </div>
-          </div>
-        ) : (
-          <div className="cont">
-            <button
-              className="btn pri"
-              type="button"
-              onClick={() => navigate({ to: "/session/{-$id}", params: { id: undefined } })}
-            >
-              <span>开一个学习会话</span>
-              <span aria-hidden="true">→</span>
-            </button>
-          </div>
-        )}
-      </section>
+          ) : (
+            <div className="cont">
+              <button
+                className="btn pri"
+                type="button"
+                onClick={() => navigate({ to: "/session/{-$id}", params: { id: undefined } })}
+              >
+                <span>开一个学习会话</span>
+                <span aria-hidden="true">→</span>
+              </button>
+            </div>
+          )}
+        </section>
+      )}
       <section className="cell list" aria-label="到期">
         <div className="k">到期</div>
         <div className="row">
@@ -183,9 +202,11 @@ function Strip({ t }: { t: TodaySummary }) {
       <section className="cell" aria-label="拾星">
         <div className="k">
           拾星 · 现在去考
-          <Link className="btn txt sm" to="/sky">
-            打开 →
-          </Link>
+          {!isLanClient && (
+            <Link className="btn txt sm" to="/sky">
+              打开 →
+            </Link>
+          )}
         </div>
         {t.score ? (
           <>
@@ -363,13 +384,15 @@ function Suggest({ t }: { t: TodaySummary }) {
           </div>
           <div className="gain n">{s.gain.toFixed(1)}</div>
           <div className="go">
-            <button
-              className="btn txt sm"
-              type="button"
-              onClick={() => startSession(`【学习】${s.subject}：${s.name}（先测底）`)}
-            >
-              开会话
-            </button>
+            {!isLanClient && (
+              <button
+                className="btn txt sm"
+                type="button"
+                onClick={() => startSession(`【学习】${s.subject}：${s.name}（先测底）`)}
+              >
+                开会话
+              </button>
+            )}
             {(s.subject === "数学" || s.subject === "408") && (
               <button
                 className="btn sec sm"
