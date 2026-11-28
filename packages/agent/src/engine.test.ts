@@ -127,7 +127,10 @@ describe("学习会话引擎（假模型）", () => {
     const widget = issued.find((e) => e.type === "widget");
     if (widget?.widget.kind !== "blank") throw new Error("未打开复验题");
     const response = await drain(engine.answer(widget.widget.id, { text: "-8" }));
-    expect(response).toContainEqual({ type: "done", usage: { input: 0, output: 0 } });
+    expect(response).toContainEqual({
+      type: "done",
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    });
     expect(response.find((e) => e.type === "text")?.delta).toContain("分母首项");
     expect(
       response

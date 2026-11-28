@@ -29,6 +29,7 @@ import {
 import Fastify, { type FastifyInstance } from "fastify";
 import { ChatService } from "./chat.ts";
 import { type ClientMessage, type DataTopic, Hub, type LoginEvent } from "./hub.ts";
+import { appendModelTrace, writeModelUsage } from "./model-usage.ts";
 import { bankRoutes } from "./routes/bank.ts";
 import type { Ctx } from "./routes/ctx.ts";
 import { englishRoutes } from "./routes/english.ts";
@@ -37,6 +38,7 @@ import { practiceRoutes } from "./routes/practice.ts";
 import { skyRoutes } from "./routes/sky.ts";
 import { specialtyRoutes } from "./routes/specialty.ts";
 import { todayRoutes } from "./routes/today.ts";
+import { usageRoutes } from "./routes/usage.ts";
 
 export interface AppOptions {
   database: Database;
@@ -68,10 +70,32 @@ const ALLOWED_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 export async function createApp(opts: AppOptions): Promise<App> {
   const settings = new SettingsRepo(opts.database.db);
+  const hub = new Hub();
+  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 2 * 1024 * 1024 });
+  const traceDir = process.env.VESPER_TRACE_MODEL === "1" ? opts.dataDir : undefined;
   const models = new ModelService({
     secrets: opts.secrets,
     compatible: await settings.get<CompatibleProviderConfig[]>("models.compatible", []),
     withFaux: opts.dev ?? false,
+    onUsage: async (record) => {
+      try {
+        await writeModelUsage(opts.database, record);
+        hub.broadcast({ type: "data.changed", what: ["usage"] });
+      } catch (err) {
+        app.log.warn({ err }, "模型用量记录失败");
+      }
+    },
+    ...(traceDir
+      ? {
+          onTrace: (record) => {
+            try {
+              appendModelTrace(traceDir, record);
+            } catch {
+              app.log.warn("模型请求留档失败");
+            }
+          },
+        }
+      : {}),
   });
   const chat = new ChatService(opts.database);
   const engine = new SessionEngine({
@@ -80,9 +104,6 @@ export async function createApp(opts: AppOptions): Promise<App> {
     settings,
     ...(opts.filesDir ? { filesDir: opts.filesDir } : {}),
   });
-  const hub = new Hub();
-
-  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 2 * 1024 * 1024 });
 
   // ── 安全：只接受本机的 Host（防 DNS 重绑定），接口要带启动时的令牌 ──
   app.addHook("onRequest", async (req, reply) => {
@@ -615,6 +636,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
   todayRoutes(ctx);
   skyRoutes(ctx);
   englishRoutes(ctx, opts.syncMomoOnStart ?? false);
+  usageRoutes(ctx);
 
   // ── 前端静态文件（打包后的应用和 iPad 都从这里拿页面） ──
   if (opts.webRoot && existsSync(join(opts.webRoot, "index.html"))) {

@@ -98,6 +98,7 @@ function* transcript(prefix: HistoryEntry[], vision: boolean): Generator<string 
 export async function summarize(
   models: ModelService,
   ref: ModelRef,
+  sessionId: string,
   model: Model<string>,
   previous: string | null,
   prefix: HistoryEntry[],
@@ -108,7 +109,7 @@ export async function summarize(
   const parts = transcript(prefix, model.input.includes("image"));
   let part = parts.next();
   let summary = previous ?? "";
-  const usage = { input: 0, output: 0 };
+  const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   while (!part.done) {
     signal?.throwIfAborted();
     let text = summary ? `旧摘要：\n${summary}\n\n新增历史：\n` : "早期历史：\n";
@@ -154,6 +155,9 @@ export async function summarize(
       },
       {
         maxTokens,
+        slot: "main",
+        purpose: "compaction",
+        sessionId,
         ...(signal ? { signal } : {}),
         onMessage: (m) => {
           complete = m.stopReason === "stop";
@@ -165,6 +169,8 @@ export async function summarize(
       if (event.type === "done") {
         usage.input += event.usage.input;
         usage.output += event.usage.output;
+        usage.cacheRead += event.usage.cacheRead;
+        usage.cacheWrite += event.usage.cacheWrite;
       }
     }
     if (!complete || !next.trim()) throw new Error("模型未返回完整摘要");

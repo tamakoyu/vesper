@@ -60,11 +60,31 @@ export interface ProviderInfo {
   models: { id: string; name: string; vision: boolean; thinking: ThinkingLevel[] }[];
 }
 
+/** pi-ai 把未缓存输入、缓存读、缓存写分开计数。 */
+export interface TokenUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+export type ModelPurpose =
+  | "session"
+  | "branch"
+  | "compaction"
+  | "notes"
+  | "grade"
+  | "diagnose"
+  | "mistake_diagnose"
+  | "english_review"
+  | "english_drill"
+  | "ocr";
+
 /** 推给前端的流式事件 */
 export type ChatEvent =
   | { type: "text"; delta: string }
   | { type: "thinking"; delta: string }
-  | { type: "done"; usage: { input: number; output: number } }
+  | { type: "done"; usage: TokenUsage }
   | { type: "error"; message: string; contextOverflow?: boolean };
 
 /** 「测试连接」的结果 */

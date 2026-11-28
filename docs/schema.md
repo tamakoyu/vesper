@@ -88,3 +88,15 @@
 
 - 原生模块：better-sqlite3（计划里写的）还是 Node 自带的 `node:sqlite`。后者不用 electron-rebuild，但 Electron 自带的 Node 版本里它是否稳定，要在 M1 打包时验证。
 - 旧会话的完整格式要读 LearnHarness 的 `chats/` 才知道，M2 写迁移工具时再细化 `messages.parts` 的转换。
+
+## 7. A6-R 模型用量（迁移 0007、0008）
+
+`model_usage` 对每次模型流式调用记录一行。`input_tokens` 是 pi-ai 拆分后的未缓存输入，`cached_tokens` 是缓存读，`cache_write_tokens` 是缓存写。Completions 取原始 `prompt_tokens`、Responses 取原始 `input_tokens` 存为 `context_tokens`，两者都包含缓存读写，正常情况下等于拆分后的三项之和。`context_window` 取请求模型的目录值。
+
+Completions 的 `completion_tokens_details.reasoning_tokens` 与 Responses 的 `output_tokens_details.reasoning_tokens` 经 pi-ai 映射为 `usage.reasoning`，写入 `reasoning_tokens`。推理已含在 `output_tokens` 中。缓存、推理分项或总输入未报告时留空，明确报告的零原样保留。ChatGPT 订阅沿用 `openai` 提供商的 OAuth 和 `openai-responses` 适配器。OAuth 刷新、模型列表及连接测试均跳过用量记录。
+
+主线和支线的 Responses 请求各用自己的会话 ID 作为前缀缓存键。独立调用、摘要、整理笔记和 Completions 沿用自动缓存。
+
+`breakdown` 是适配前输入的估算，字段为 `system`、`tools`、`history`、`toolResults`、`images`、`current`。A3 摘要请求把待整理内容计入历史，嵌入主线请求的早期摘要也属于历史。`ok` 表示模型流是否正常结束，`stop_reason` 保留结束原因，`ms` 记录耗时。旧行的 `purpose` 使用 `unknown`，原先缺少的明细留空。
+
+调试留档由 `VESPER_TRACE_MODEL=1` 启用，文件写到数据目录的 `traces/YYYY-MM-DD.jsonl`。每行保存适配前的完整请求和适配器返回的用量，图片块记录格式、字节数、SHA-256 和能识别的尺寸。

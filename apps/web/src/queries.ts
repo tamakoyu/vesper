@@ -7,7 +7,7 @@ import type {
   SLOTS,
   SlotConfig,
 } from "@vesper/models";
-import type { ChatMessage, SessionSummary } from "@vesper/server";
+import type { ChatMessage, SessionSummary, UsageDetail, UsageGroup } from "@vesper/server";
 import { api, socket } from "./api.ts";
 
 export const queryClient = new QueryClient({
@@ -32,6 +32,22 @@ export interface ModelsInfo {
 
 export const useModels = () =>
   useQuery({ queryKey: ["models"], queryFn: () => api<ModelsInfo>("/api/models") });
+
+export const useUsage = (days: number) =>
+  useQuery({
+    queryKey: ["usage", days],
+    queryFn: () => api<UsageGroup[]>(`/api/usage?days=${days}`),
+  });
+
+export const useMainSessionUsage = (id: string | undefined) =>
+  useQuery({
+    queryKey: ["usage", "session", id],
+    queryFn: async () =>
+      (
+        await api<UsageDetail[]>(`/api/usage/session/${encodeURIComponent(id ?? "")}?latest=main`)
+      )[0] ?? null,
+    enabled: !!id,
+  });
 
 export const useSessions = () =>
   useQuery({ queryKey: ["sessions"], queryFn: () => api<SessionSummary[]>("/api/sessions") });

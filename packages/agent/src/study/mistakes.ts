@@ -427,6 +427,7 @@ export async function ocrMistake(
 ) {
   if (!images.length) throw new Error("先拍题目照片");
   const res = await askJson(deps, {
+    purpose: "ocr",
     slot: "main",
     system: `你在帮考研学生录入纸质书上做错的题。识别照片里的题目（可能多道），公式用 LaTeX（$...$）。
 输出 JSON：{"items":[{"subject":"数学|408|英语|政治","topic":"考点","question":"题干 Markdown（不含选项）","options":[{"key":"A","text":"选项内容（不带字母）"}],"correctAnswer":"照片里能看到的答案或解析，没有就留空","learnerAnswer":"照片里学生的手写作答，没有就留空"}]}。
@@ -444,6 +445,7 @@ export async function diagnoseMistake(
   signal?: AbortSignal,
 ) {
   const res = await askJson(deps, {
+    purpose: "mistake_diagnose",
     slot: "main",
     system: `分析考研题的错因。数学式子用 $...$。输出 JSON：{"errorType":"从 ${GENERAL_ERRORS.join("、")} 中选","diagnosis":"错在哪、为什么错","correctAnswer":"没提供时给出正确答案和关键步骤"}`,
     text: `题目：${d.question}\n学生作答：${d.learnerAnswer || "（没提供）"}\n参考答案：${d.correctAnswer || "（没提供）"}`,

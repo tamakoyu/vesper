@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { type Appearance, THEMES } from "@vesper/core";
-import type { ConnectionTest, ProviderInfo, SlotId } from "@vesper/models";
+import type { ConnectionTest, ModelPurpose, ProviderInfo, SlotId } from "@vesper/models";
 // 只引常量：从包入口引会把模型库整个打进网页
 import { THINKING_LEVELS, type ThinkingLevel } from "@vesper/models/types";
 import { useEffect, useRef, useState } from "react";
@@ -18,6 +18,7 @@ import {
   setModelCaps,
   useAppearance,
   useModels,
+  useUsage,
 } from "../queries.ts";
 
 export function SettingsPage() {
@@ -397,7 +398,104 @@ function ModelsSection() {
         ))}
       </div>
       <AddCompatible presets={data.presets} />
+      <UsageSection />
     </section>
+  );
+}
+
+const PURPOSE_LABELS: Record<ModelPurpose | "unknown", string> = {
+  session: "主线会话",
+  branch: "支线会话",
+  compaction: "会话摘要",
+  notes: "整理笔记",
+  grade: "判分",
+  diagnose: "选择题错因",
+  mistake_diagnose: "录入错题分析",
+  english_review: "英语复盘",
+  english_drill: "英语强化",
+  ocr: "照片识别",
+  unknown: "未知",
+};
+const usageNumber = new Intl.NumberFormat("zh-CN");
+const usageRate = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 });
+
+function UsageSection() {
+  const [days, setDays] = useState(7);
+  const { data, isLoading, isError } = useUsage(days);
+  const empty = () => ({ calls: 0, input: 0, cached: 0, output: 0, unknownRate: false });
+  const total = empty();
+  const purposes = new Map<string, typeof total>();
+  for (const row of data ?? []) {
+    const purpose = purposes.get(row.purpose) ?? empty();
+    for (const dest of [purpose, total]) {
+      dest.calls += row.calls;
+      dest.input += row.contextTokens;
+      dest.cached += row.cachedTokens ?? 0;
+      dest.output += row.outputTokens;
+      dest.unknownRate ||= row.contextTokens > 0 && row.cacheHitRate === null;
+    }
+    purposes.set(row.purpose, purpose);
+  }
+  const cells = (row: typeof total) => (
+    <>
+      <td className="n">{usageNumber.format(row.calls)}</td>
+      <td className="n">{usageNumber.format(row.input)}</td>
+      <td className="n">
+        {row.input && !row.unknownRate ? usageRate.format(row.cached / row.input) : "—"}
+      </td>
+      <td className="n">{usageNumber.format(row.output)}</td>
+    </>
+  );
+  return (
+    <>
+      <h3 className="sub-h">用量</h3>
+      <span className="seg">
+        {[7, 30].map((n) => (
+          <button key={n} type="button" aria-pressed={days === n} onClick={() => setDays(n)}>
+            最近 {n} 天
+          </button>
+        ))}
+      </span>
+      {isLoading ? (
+        <p className="empty muted" role="status">
+          加载中…
+        </p>
+      ) : isError ? (
+        <p className="err" role="alert">
+          用量加载失败
+        </p>
+      ) : !total.calls ? (
+        <p className="empty faint">暂无用量记录</p>
+      ) : (
+        <table className="res" aria-label="按用途汇总的模型用量">
+          <thead>
+            <tr>
+              <th scope="col">用途</th>
+              <th scope="col">调用次数</th>
+              <th scope="col">总输入</th>
+              <th scope="col">缓存命中率</th>
+              <th scope="col">输出</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[...purposes].map(([purpose, row]) => (
+              <tr key={purpose}>
+                <th scope="row">
+                  {PURPOSE_LABELS[purpose as keyof typeof PURPOSE_LABELS] ?? purpose}
+                </th>
+                {cells(row)}
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr>
+              <th scope="row">合计</th>
+              {cells(total)}
+            </tr>
+          </tfoot>
+        </table>
+      )}
+    </>
   );
 }
 

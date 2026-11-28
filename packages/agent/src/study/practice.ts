@@ -546,6 +546,7 @@ export async function gradeOne(
       : "对照参考答案按要点给分。";
   try {
     const res = await askJson(deps, {
+      purpose: "grade",
       slot: "main",
       system: `你是严格但公正的考研阅卷老师。${rubric}
 批改意见是 Markdown，数学符号和式子都用 $...$ 包成 LaTeX。
@@ -601,6 +602,7 @@ async function diagnose(
     .join("\n\n");
   try {
     const res = await askJson(deps, {
+      purpose: "diagnose",
       slot: "cheap",
       system: `你帮考研学生分析选择题错因。英语阅读 / 完形 / 新题型的错因从这些里选：${READING_ERRORS.join("、")}；其他科目从这些里选：${GENERAL_ERRORS.join("、")}。
 诊断里的数学式子用 $...$。输出 JSON：{"items":[{"index":数字,"errorType":"…","diagnosis":"一两句话说明为什么错、正确思路"}]}`,

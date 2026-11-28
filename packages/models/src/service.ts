@@ -15,6 +15,7 @@ import {
   isContextOverflow,
   type Model,
   type MutableModels,
+  type StopReason,
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";
@@ -27,10 +28,19 @@ import type {
   ChatEvent,
   CompatibleProviderConfig,
   ConnectionTest,
+  ModelPurpose,
   ModelRef,
   ProviderInfo,
+  SlotId,
   ThinkingLevel,
 } from "./types.ts";
+import {
+  estimateContext,
+  type ModelTraceRecord,
+  type ModelUsageRecord,
+  reportedTokenFields,
+  traceRequest,
+} from "./usage.ts";
 
 export const FAUX_PROVIDER = "faux";
 const DEVICE_ID_KEY = "device.id";
@@ -72,6 +82,18 @@ export interface ModelServiceOptions {
   compatible?: CompatibleProviderConfig[];
   /** 加一个不联网的假模型，开发和测试用。测试里可以把输出速度调到不限速（tokensPerSecond: 0） */
   withFaux?: boolean | { tokensPerSecond?: number };
+  onUsage?: (record: ModelUsageRecord) => void | Promise<void>;
+  onTrace?: (record: ModelTraceRecord) => void | Promise<void>;
+}
+
+export interface ModelStreamOptions {
+  signal?: AbortSignal;
+  maxTokens?: number;
+  onMessage?: (m: AssistantMessage) => void;
+  slot?: SlotId;
+  purpose?: ModelPurpose;
+  sessionId?: string;
+  jobId?: string;
 }
 
 /**
@@ -266,56 +288,148 @@ export class ModelService {
   async *stream(
     ref: ModelRef,
     context: Context,
-    opts: {
-      signal?: AbortSignal;
-      maxTokens?: number;
-      onMessage?: (m: AssistantMessage) => void;
-    } = {},
+    opts: ModelStreamOptions = {},
   ): AsyncGenerator<ChatEvent> {
-    const model = this.getModel(ref);
-    if (!model) {
-      yield { type: "error", message: `找不到模型 ${ref.provider} / ${ref.model}` };
-      return;
+    const { onUsage, onTrace } = this.opts;
+    const at = Date.now();
+    const purpose = opts.purpose ?? "unknown";
+    let breakdown: ModelUsageRecord["breakdown"] = null;
+    let request: ModelTraceRecord["request"] = null;
+    try {
+      if (onUsage || onTrace) breakdown = estimateContext(context, purpose);
+    } catch {
+      // 估算失败也照常发送原始请求。
     }
-    if (ref.provider === FAUX_PROVIDER) this.queueFauxReply(context);
-    // 槽位设了思考等级就按它来（模型不支持这一档时就近换一档）；没设保持模型自己的默认
-    const options = {
-      ...(opts.signal ? { signal: opts.signal } : {}),
-      ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
-    };
-    const level = ref.thinking ? clampThinkingLevel(model, ref.thinking) : undefined;
-    const s =
-      level === undefined
-        ? this.models.stream(model, context, options)
-        : this.models.streamSimple(model, context, {
-            ...options,
-            ...(level !== "off" ? { reasoning: level } : {}),
-          });
-    for await (const ev of s) {
-      if (ev.type === "text_delta") yield { type: "text", delta: ev.delta };
-      else if (ev.type === "thinking_delta") yield { type: "thinking", delta: ev.delta };
-      else if (ev.type === "error") {
-        yield {
-          type: "error",
-          message: explainError(ev.error.errorMessage ?? "模型返回了错误"),
-          ...(isContextOverflow(ev.error, model.contextWindow) ? { contextOverflow: true } : {}),
+    try {
+      if (onTrace) request = traceRequest(context, ref.thinking, opts.maxTokens);
+    } catch {
+      // 留档失败也照常发送原始请求。
+    }
+    const started = performance.now();
+    let model: Model<string> | undefined;
+    let response: AssistantMessage | undefined;
+    let tracksRawUsage = false;
+    let reported: ReturnType<typeof reportedTokenFields>;
+    let stopReason: StopReason = "aborted"; // 消费方提前退出时也记一行。
+    let terminal: ChatEvent | undefined;
+    try {
+      model = this.getModel(ref);
+      if (!model) {
+        stopReason = "error";
+        terminal = { type: "error", message: `找不到模型 ${ref.provider} / ${ref.model}` };
+      } else {
+        if (ref.provider === FAUX_PROVIDER) this.queueFauxReply(context);
+        const api = model.api;
+        tracksRawUsage =
+          api === "openai-completions" ||
+          api === "openai-responses" ||
+          api === "openai-codex-responses";
+        const sessionId =
+          api === "openai-responses" && (purpose === "session" || purpose === "branch")
+            ? opts.sessionId
+            : undefined;
+        // 思考等级按槽位设置就近换档，未设置则用模型自己的默认。
+        const options = {
+          ...(opts.signal ? { signal: opts.signal } : {}),
+          ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
+          ...(sessionId ? { sessionId } : {}),
+          ...((onUsage || onTrace) && tracksRawUsage
+            ? {
+                onProviderStreamEvent: (event: unknown) => {
+                  reported = reportedTokenFields(api, event) ?? reported;
+                },
+              }
+            : {}),
         };
-        return;
+        const level = ref.thinking ? clampThinkingLevel(model, ref.thinking) : undefined;
+        const s =
+          level === undefined
+            ? this.models.stream(model, context, options)
+            : this.models.streamSimple(model, context, {
+                ...options,
+                ...(level !== "off" ? { reasoning: level } : {}),
+              });
+        for await (const ev of s) {
+          if ("partial" in ev) response = ev.partial;
+          if (ev.type === "text_delta") yield { type: "text", delta: ev.delta };
+          else if (ev.type === "thinking_delta") yield { type: "thinking", delta: ev.delta };
+          else if (ev.type === "error") {
+            response = ev.error;
+            stopReason = ev.reason;
+            terminal = {
+              type: "error",
+              message: explainError(ev.error.errorMessage ?? "模型返回了错误"),
+              ...(isContextOverflow(ev.error, model.contextWindow)
+                ? { contextOverflow: true }
+                : {}),
+            };
+            break;
+          }
+        }
+        if (!terminal) {
+          response = await s.result();
+          stopReason = response.stopReason;
+          opts.onMessage?.(response);
+          if (stopReason === "error" || stopReason === "aborted") {
+            terminal = {
+              type: "error",
+              message:
+                stopReason === "aborted"
+                  ? "已停止"
+                  : explainError(response.errorMessage ?? "模型返回了错误"),
+            };
+          } else {
+            const { input, output, cacheRead, cacheWrite } = response.usage;
+            terminal = { type: "done", usage: { input, output, cacheRead, cacheWrite } };
+          }
+        }
+      }
+    } catch (err) {
+      stopReason = opts.signal?.aborted ? "aborted" : "error";
+      throw err;
+    } finally {
+      if (onUsage || onTrace) {
+        const usage = response?.usage ?? null;
+        // 供应商总量直接取原值，正常情况下等于 pi-ai 拆出的三项之和。
+        const contextTokens = tracksRawUsage
+          ? (reported?.input ?? null)
+          : usage
+            ? usage.input + usage.cacheRead + usage.cacheWrite
+            : null;
+        const record: ModelUsageRecord = {
+          at,
+          purpose,
+          slot: opts.slot ?? "unknown",
+          provider: ref.provider,
+          model: ref.model,
+          sessionId: opts.sessionId ?? null,
+          jobId: opts.jobId ?? null,
+          usage,
+          cachedTokens: !tracksRawUsage || reported?.cacheRead ? (usage?.cacheRead ?? null) : null,
+          cacheWriteTokens:
+            !tracksRawUsage || reported?.cacheWrite ? (usage?.cacheWrite ?? null) : null,
+          reasoningTokens:
+            !tracksRawUsage || reported?.reasoning ? (usage?.reasoning ?? null) : null,
+          contextTokens,
+          contextWindow: model?.contextWindow ?? null,
+          breakdown,
+          ms: Math.round(performance.now() - started),
+          stopReason,
+          ok: terminal?.type === "done",
+        };
+        try {
+          await onUsage?.(record);
+        } catch {
+          // 用量写入失败不能改变模型结果。
+        }
+        try {
+          await onTrace?.({ ...record, request });
+        } catch {
+          // 调试留档失败不能改变模型结果。
+        }
       }
     }
-    const final = await s.result();
-    opts.onMessage?.(final);
-    if (final.stopReason === "error" || final.stopReason === "aborted") {
-      yield {
-        type: "error",
-        message:
-          final.stopReason === "aborted"
-            ? "已停止"
-            : explainError(final.errorMessage ?? "模型返回了错误"),
-      };
-      return;
-    }
-    yield { type: "done", usage: { input: final.usage.input, output: final.usage.output } };
+    if (terminal) yield terminal;
   }
 
   /**

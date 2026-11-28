@@ -737,7 +737,7 @@ export const modelUsage = sqliteTable(
   {
     id: id(),
     at: ms("at").notNull(),
-    slot: text("slot").notNull(), // main / cheap / vision / notes
+    slot: text("slot").notNull(), // main / cheap / vision / notes / unknown
     provider: text("provider").notNull(),
     model: text("model").notNull(),
     inputTokens: integer("input_tokens").notNull(),
@@ -745,8 +745,17 @@ export const modelUsage = sqliteTable(
     cachedTokens: integer("cached_tokens"),
     sessionId: text("session_id"),
     jobId: text("job_id"),
+    purpose: text("purpose").notNull().default("unknown"),
+    cacheWriteTokens: integer("cache_write_tokens"),
+    reasoningTokens: integer("reasoning_tokens"),
+    contextTokens: integer("context_tokens"),
+    contextWindow: integer("context_window"),
+    breakdown: json<Record<string, number>>("breakdown"),
+    ms: integer("ms"),
+    stopReason: text("stop_reason"),
+    ok: bool("ok"),
   },
-  (t) => [index("model_usage_at").on(t.at)],
+  (t) => [index("model_usage_at").on(t.at), index("model_usage_session_at").on(t.sessionId, t.at)],
 );
 
 /** 每次「从 LearnHarness 导入」的记录：读了哪个目录、各表导入多少、跳过多少。 */

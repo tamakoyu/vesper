@@ -34,6 +34,36 @@ describe("迁移", () => {
     ).toThrow(/FOREIGN KEY/);
   });
 
+  it("模型用量迁移保留旧行及缓存读，新增字段可区分未知", () => {
+    d = openDatabase(":memory:");
+    d.sqlite.exec("CREATE TABLE _migrations (tag TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)");
+    const previous = d.sqlite.prepare("INSERT INTO _migrations VALUES (?, 1)");
+    for (const migration of MIGRATIONS.slice(0, 7)) {
+      for (const sql of migration.statements) d.sqlite.exec(sql);
+      previous.run(migration.tag);
+    }
+    d.sqlite.exec(`INSERT INTO model_usage
+      (id, at, slot, provider, model, input_tokens, output_tokens, cached_tokens)
+      VALUES ('legacy', 123, 'main', 'provider', 'model', 40, 8, 10)`);
+    expect(migrate(d.sqlite)).toEqual(["0007_model_usage_details", "0008_model_reasoning_tokens"]);
+    expect(migrate(d.sqlite)).toEqual([]);
+    expect(d.sqlite.prepare("SELECT * FROM model_usage WHERE id = 'legacy'").get()).toMatchObject({
+      at: 123,
+      input_tokens: 40,
+      output_tokens: 8,
+      cached_tokens: 10,
+      purpose: "unknown",
+      cache_write_tokens: null,
+      reasoning_tokens: null,
+      context_tokens: null,
+      context_window: null,
+      breakdown: null,
+      ms: null,
+      stop_reason: null,
+      ok: null,
+    });
+  });
+
   it("中文全文检索能搜到子串", () => {
     d = openDatabase(":memory:");
     migrate(d.sqlite);

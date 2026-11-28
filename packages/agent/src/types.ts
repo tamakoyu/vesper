@@ -1,6 +1,7 @@
 /** 学习会话引擎对外的类型：推给界面的事件、控件、计划图，以及工具的定义方式。 */
 import type { AnswerResult } from "@vesper/core";
 import type { Database, PHASES } from "@vesper/db";
+import type { TokenUsage } from "@vesper/models";
 
 export type Phase = (typeof PHASES)[number];
 
@@ -231,7 +232,7 @@ export type SessionEvent =
   | { type: "widget"; widget: WidgetView }
   | { type: "phase"; phase: Phase; reason: string }
   | { type: "plan"; plan: PlanView }
-  | { type: "done"; usage: { input: number; output: number } }
+  | { type: "done"; usage: TokenUsage }
   | { type: "error"; message: string };
 
 /** 工具执行时能用的东西 */

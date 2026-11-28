@@ -28,6 +28,7 @@ const TOPIC_KEYS: Record<DataTopic, string[]> = {
   practice: ["practice", "bank", "today", "english"],
   today: ["today"],
   vocab: ["vocab", "english", "today", "momo"],
+  usage: ["usage"],
 };
 socket.on((m) => {
   if (m.type !== "data.changed") return;

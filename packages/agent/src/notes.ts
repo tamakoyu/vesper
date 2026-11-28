@@ -19,7 +19,7 @@ import { dirname, join, normalize, relative, sep } from "node:path";
 import type { Context } from "@earendil-works/pi-ai";
 import { localDay } from "@vesper/core";
 import { type Database, messages, sessions } from "@vesper/db";
-import type { ModelRef, ModelService } from "@vesper/models";
+import type { ModelRef, ModelService, ModelStreamOptions } from "@vesper/models";
 import { asc, eq } from "drizzle-orm";
 import type { NoteDraft, WidgetView } from "./types.ts";
 
@@ -243,7 +243,7 @@ async function complete(
   system: string,
   text: string,
   now: number,
-  signal?: AbortSignal,
+  opts: ModelStreamOptions,
 ) {
   const ctx: Context = {
     systemPrompt: system,
@@ -251,7 +251,7 @@ async function complete(
   };
   let out = "";
   let err = "";
-  for await (const ev of models.stream(ref, ctx, signal ? { signal } : {})) {
+  for await (const ev of models.stream(ref, ctx, opts)) {
     if (ev.type === "text") out += ev.delta;
     else if (ev.type === "error") err = ev.message;
   }
@@ -310,6 +310,7 @@ export async function draftNotes(input: {
   database: Database;
   models: ModelService;
   ref: ModelRef;
+  slot: "notes" | "main";
   root: string;
   sessionId: string;
   widgetsOf: (sessionId: string) => Promise<WidgetView[]>;
@@ -317,7 +318,8 @@ export async function draftNotes(input: {
   signal?: AbortSignal;
   step: (id: string, summary: string, status: "running" | "done") => void;
 }): Promise<{ notes: NoteDraft[]; missed: { path: string; reason: string }[] }> {
-  const { database, models, ref, root, sessionId, now, signal, step } = input;
+  const { database, models, ref, slot, root, sessionId, now, signal, step } = input;
+  const usage = { purpose: "notes", slot, sessionId, ...(signal ? { signal } : {}) } as const;
   const s = await database.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
   const title = s?.title ?? "";
   const transcript = await sessionTranscript(database, sessionId, input.widgetsOf);
@@ -350,7 +352,7 @@ ${existing.map((t) => t.replace(/\.md$/, "")).join("\n") || "（还没有）"}
 会话记录（节选）：
 ${transcript.length > 24000 ? `${transcript.slice(0, 12000)}\n…\n${transcript.slice(-12000)}` : transcript}`,
       now,
-      signal,
+      usage,
     ),
   );
   const targets = (Array.isArray(plan.targets) ? (plan.targets as Record<string, unknown>[]) : [])
@@ -430,7 +432,7 @@ ${existing.map((t) => t.replace(/\.md$/, "")).join("\n")}
 会话记录：
 ${transcript}`,
       now,
-      signal,
+      usage,
     );
     return parseFiles(raw);
   };
