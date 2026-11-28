@@ -27,6 +27,9 @@ mac:
     - target: dmg
       arch: [arm64, x64]
 win:
+  # Windows 用单独一套铺满画布的图标（build/icon-win.svg → icon.ico，pnpm --filter @vesper/desktop icon），
+  # Mac 那套四周留了投影的边，放在任务栏和开始菜单里会显得小一圈
+  icon: build/icon.ico
   target:
     - target: nsis
       arch: [x64]
@@ -42,4 +45,6 @@ nsis:
   installerLanguages: [zh_CN]
   multiLanguageInstaller: false
   include: build/installer.nsh
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
   deleteAppDataOnUninstall: false

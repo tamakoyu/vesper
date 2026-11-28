@@ -526,13 +526,21 @@ tools/            迁移脚本、校验脚本（check-knowledge 等）
 
 | 编号 | 问题 | 交给 GPT | 做法和要点 | 完成标准 |
 |---|---|---|---|---|
-| W1 | 下载安装包时要点「信任 / 保留」才能留下，安装时 SmartScreen 拦截 | 部分（要用户拍板） | 根因是 EXE 没有代码签名，浏览器和 SmartScreen 把它当成来源不明的文件。可选做法：① 申请开源项目的免费代码签名（如 SignPath Foundation，要求公开仓库、开源协议，接进 GitHub Actions）；② 付费证书或 Azure 的签名服务（按月或按年收费，对申请人身份和地区有要求）；③ 上架 Microsoft Store（由商店签名，不再被拦，安装和更新走商店）；④ 暂不签名，只在 README 和发布说明里写清楚「保留 → 仍要运行」的步骤。**先由 Claude 核实各方案当前的费用、条件和对个人开发者是否开放，用户再定**。注意：签了名，SmartScreen 也要攒一段下载量才完全不提示 | 按用户选定的方案：新下载的安装包在 Edge / Chrome 下载和 SmartScreen 两处都不再拦截；或者 README 写清放行步骤 |
-| W2 | 安装程序界面旧（NSIS 默认的分步向导，像老式 Windows 程序） | 部分（要用户拍板） | 现在是 `electron-builder.yml` 里 `nsis.oneClick: false` 的经典向导。候选：① 一键安装（`oneClick: true`，装到当前用户，不问目录，装完直接打开，主流 Electron 应用多用这种）；② 保留可选目录，但换上夕星配色的侧边图、页头图和图标，界面改成简体中文；③ 改打 MSIX（Windows 11 自带的新式安装界面，但旁加载必须有受信任的签名，和 W1 的选择绑定，上架商店时最顺）。**和 W1 一起定**：选商店就走 MSIX，不签名或只签 EXE 就在 ① ② 里选。先出几种方案的截图给用户看 | 用户在 Windows 上确认新安装界面；安装、开始菜单、任务栏、卸载照常；卸载不删 `%APPDATA%\Vesper` 里的数据 |
-| W3 | 图标在 Windows 上显得小 | 是 | 现在 Windows 和 Mac 共用 `apps/desktop/build/icon.png`，是 macOS 那种四周留白的圆角方块，放到任务栏、开始菜单和桌面就比别的图标小一圈。做法：单独画一版铺满的 Windows 图标（可参考 iPad 主屏幕图标 `apps/web/public/app-icons/` 的铺满版），出多尺寸 `build/icon.ico`（16、24、32、48、64、128、256），16 和 32 这样的小尺寸单独检查清晰度；`win.icon`、NSIS 安装 / 卸载图标都指向它；窗口运行时的图标也用这一版。Mac 图标不动 | 在 Windows 的桌面、任务栏、开始菜单、安装程序、「应用和功能」里，图标大小和其他应用一致，小尺寸不糊 |
-|  | W3 结果 |  | Windows 图标主体扩至 992，去投影，16、24、32 像素用简化版。已生成 256 像素 PNG、七尺寸 ICO 和[原尺寸对比](w3/icon-comparison.html)，窗口从 `dist/icon.ico` 加载。 | `lint`、`typecheck`、桌面构建及 ICO 校验通过。全量测试有 3 项墨墨端口测试因沙箱权限失败，桌面和 Web 测试单独通过。沙箱内 Electron 启动收到 `SIGABRT`，现有产物用缓存的 SVG 渲染器生成。待 Claude 在沙箱外复跑图标命令、随 W2 配置安装图标并在 Windows 真机验收。 |
-| W4 | 首次启动向导的笔记库只能用固定的 C 盘路径或 Obsidian 仓库，不能自己选或新建文件夹 | 是 | 现在「新建」只能建在系统文档目录下的「夕星笔记」（`packages/server/src/routes/notes.ts` 的 `defaultVaultPath`），选文件夹的按钮只在「用已有的 Obsidian 仓库」下面出现。改成三种：**新建笔记库**（默认 文档\夕星笔记，可点「更改位置」用系统对话框选上级目录、可改文件夹名）；**用已有文件夹**（任意文件夹，选中后如果里面有 `.obsidian` 就注明是 Obsidian 仓库）；**检测到的 Obsidian 仓库**（保持现在的列表）。设置 → 笔记库和笔记页的「换位置」用同一套控件，笔记页顺带接上原生选目录（M5 验收时留下的：现在跳到设置页手输路径）。路径里有中文、空格、其他盘符（D 盘）都要能用 | 在 Windows 和 Mac 上用新的数据目录走一遍向导，三种选法都能完成；选到 D 盘、中文带空格的目录能正常读写笔记；先出样板给用户确认 |
+| W1 | 下载安装包时要点「信任 / 保留」才能留下，安装时 SmartScreen 拦截（**选了 SignPath，流程已接好，等用户申请**） | 部分 | 根因是 EXE 没有代码签名，浏览器和 SmartScreen 把它当成来源不明的文件。可选做法：① 申请开源项目的免费代码签名（如 SignPath Foundation，要求公开仓库、开源协议，接进 GitHub Actions）；② 付费证书或 Azure 的签名服务（按月或按年收费，对申请人身份和地区有要求）；③ 上架 Microsoft Store（由商店签名，不再被拦，安装和更新走商店）；④ 暂不签名，只在 README 和发布说明里写清楚「保留 → 仍要运行」的步骤。**先由 Claude 核实各方案当前的费用、条件和对个人开发者是否开放，用户再定**。注意：签了名，SmartScreen 也要攒一段下载量才完全不提示 | 按用户选定的方案：新下载的安装包在 Edge / Chrome 下载和 SmartScreen 两处都不再拦截；或者 README 写清放行步骤 |
+| W2 | 安装程序界面旧（NSIS 默认的分步向导，像老式 Windows 程序）（**选了 ②，已实现，待 Windows 真机看**） | 部分 | 现在是 `electron-builder.yml` 里 `nsis.oneClick: false` 的经典向导。候选：① 一键安装（`oneClick: true`，装到当前用户，不问目录，装完直接打开，主流 Electron 应用多用这种）；② 保留可选目录，但换上夕星配色的侧边图、页头图和图标，界面改成简体中文；③ 改打 MSIX（Windows 11 自带的新式安装界面，但旁加载必须有受信任的签名，和 W1 的选择绑定，上架商店时最顺）。**和 W1 一起定**：选商店就走 MSIX，不签名或只签 EXE 就在 ① ② 里选。先出几种方案的截图给用户看 | 用户在 Windows 上确认新安装界面；安装、开始菜单、任务栏、卸载照常；卸载不删 `%APPDATA%\Vesper` 里的数据 |
+| W3 | 图标在 Windows 上显得小（**已实现，待 Windows 真机看**） | 是 | 现在 Windows 和 Mac 共用 `apps/desktop/build/icon.png`，是 macOS 那种四周留白的圆角方块，放到任务栏、开始菜单和桌面就比别的图标小一圈。做法：单独画一版铺满的 Windows 图标（可参考 iPad 主屏幕图标 `apps/web/public/app-icons/` 的铺满版），出多尺寸 `build/icon.ico`（16、24、32、48、64、128、256），16 和 32 这样的小尺寸单独检查清晰度；`win.icon`、NSIS 安装 / 卸载图标都指向它；窗口运行时的图标也用这一版。Mac 图标不动 | 在 Windows 的桌面、任务栏、开始菜单、安装程序、「应用和功能」里，图标大小和其他应用一致，小尺寸不糊 |
+| W4 | 首次启动向导的笔记库只能用固定的 C 盘路径或 Obsidian 仓库，不能自己选或新建文件夹（**已实现，待 Windows 真机看**） | 是 | 现在「新建」只能建在系统文档目录下的「夕星笔记」（`packages/server/src/routes/notes.ts` 的 `defaultVaultPath`），选文件夹的按钮只在「用已有的 Obsidian 仓库」下面出现。改成三种：**新建笔记库**（默认 文档\夕星笔记，可点「更改位置」用系统对话框选上级目录、可改文件夹名）；**用已有文件夹**（任意文件夹，选中后如果里面有 `.obsidian` 就注明是 Obsidian 仓库）；**检测到的 Obsidian 仓库**（保持现在的列表）。设置 → 笔记库和笔记页的「换位置」用同一套控件，笔记页顺带接上原生选目录（M5 验收时留下的：现在跳到设置页手输路径）。路径里有中文、空格、其他盘符（D 盘）都要能用 | 在 Windows 和 Mac 上用新的数据目录走一遍向导，三种选法都能完成；选到 D 盘、中文带空格的目录能正常读写笔记；先出样板给用户确认 |
 
-> W4（2026-11-28）已接通向导、设置和笔记页「换位置」的共用选择器。新建支持自选上级目录并重命名，同名目录直接使用。已有目录按 `.obsidian` 标记，浏览器可填路径。临时目录测试覆盖中文、空格、笔记读写及非法名称。lint、typecheck、主题检查和笔记库相关的 21 项测试通过。全量测试有 3 项墨墨测试因沙箱禁止监听端口失败，局域网集成测试按默认配置跳过。三套主题的 720px 截图、Windows 和 macOS 首启及 D 盘验收交 Claude 在沙箱外完成。
+
+**W1–W4 实施结果（2026-11-28，Claude 做 W1、W2，Codex 做 W3、W4，Claude 审查合并）**
+
+- **W1 签名**：用户选了 SignPath Foundation 的免费开源签名。`.github/workflows/package.yml` 拆成 mac、windows 两个任务；Windows 先出 `win-unpacked` 目录，交 SignPath 签 `夕星.exe`，再用 `--prepackaged` 拿签好的目录打 NSIS 安装包，安装包再签一次，最后用 `Get-AuthenticodeSignature` 核对两处签名都有效才上传。仓库变量 `SIGNPATH_ORGANIZATION_ID` 和密钥 `SIGNPATH_API_TOKEN` 都配了才签（可选变量 `SIGNPATH_PROJECT_SLUG` 默认 `vesper`、`SIGNPATH_SIGNING_POLICY` 默认 `release-signing`）；没配时照常出未签名包，配了签失败就整个任务失败。签名政策页 [CODE_SIGNING.md](../CODE_SIGNING.md)（SignPath 要求的署名句、角色、隐私说明），后台签名配置的副本在 `.signpath/artifact-configurations/`，README 链接了签名政策。卸载程序 `__uninstaller.exe` 由 electron-builder 在打安装包时生成，这个流程签不到它。
+- **W1 用户要做的**：① 在 signpath.org 申请开源项目（条件：OSI 协议、公开仓库、已有发布、GitHub 和 SignPath 都开两步验证；SignPath 有权不接受，审核时长未公开）；② 通过后在 SignPath 后台建项目 `vesper`、两个 artifact configuration（`app`、`installer`，内容照仓库里的 XML）和签名策略，产品名限制为「夕星」；③ 在 GitHub 仓库设置里加变量 `SIGNPATH_ORGANIZATION_ID` 和密钥 `SIGNPATH_API_TOKEN`；④ 以后每次推 `v*` 标签，到 SignPath 网页上批准两次签名请求（工作流最多等一小时）。签了名之后 SmartScreen 仍要攒一段下载量才完全不提示。
+- **W2 安装界面**：保留可选安装目录。`build/installer.nsh` 设夕星配色（底 `#FAF9F5`、字 `#141413`）、微软雅黑 UI 字体、系统样式进度条，不显示文件日志，加一页欢迎页；`electron-builder.yml` 只用简体中文、不弹语言选择、只装给当前用户（不再弹安装范围页，不要管理员权限）、卸载不删数据。欢迎页和完成页左边是「天际」竖图，其余各页右上角是小图标，由 `scripts/render-installer.mjs` 生成 BMP（`pnpm --filter @vesper/desktop installer-art`）。Mac 上交叉编译出了 NSIS 安装包，「先出目录再 `--prepackaged`」的两步流程也跑通；安装界面的实际样子 Mac 上看不了，要在 Windows 上看。
+- **W3 图标**：`build/icon-win.svg` 铺满画布（主体 992/1024，去掉投影），16–32 像素用简化版 `icon-win-small.svg`；`pnpm --filter @vesper/desktop icon` 生成 `icon-win.png` 和七个尺寸的 `icon.ico`。`win.icon`、`nsis.installerIcon`、`nsis.uninstallerIcon` 和 Windows 窗口图标都用它，Mac 图标不变。新旧对比见 [docs/w3/icon-comparison.html](w3/icon-comparison.html)。
+- **W4 笔记库**：新组件 `apps/web/src/vault-picker.tsx`，向导和设置的笔记库分类共用，笔记页「换位置」打开设置的笔记库分类。三种选法：新建（默认 文档/夕星笔记，可改上级目录和文件夹名，同名目录直接使用）、用已有文件夹（含 `.obsidian` 时标注 Obsidian 仓库）、检测到的 Obsidian 仓库（检测不到时不显示）。服务端加预检接口，文件夹名复用 Windows 文件名校验。Claude 在浏览器里用临时 HOME 点过：在带中文和空格的上级目录下新建「考研 笔记」成功，选含 `.obsidian` 的文件夹显示「Obsidian 仓库」，控制台无错误；没用 D 盘真机测。
+- **验证**：全仓 `pnpm lint`、`pnpm typecheck`、`pnpm test` 通过（Claude 在沙箱外跑）。还没做：Windows 真机看安装界面、图标和三种笔记库选法（并进 E7）。
+
 
 #### A 切换期收尾
 
@@ -579,7 +587,7 @@ tools/            迁移脚本、校验脚本（check-knowledge 等）
 |---|---|
 | ChatGPT 订阅接口不是官方开放的，可能失效或限流 | API Key 方式始终可用；模型层做成可插拔 |
 | macOS 不签名 → 别人第一次打开要手动放行，而且**没法自动更新**（Squirrel.Mac 要求签名） | 先只在应用里提示有新版本、手动下载；以后再考虑 Apple 开发者账号（每年 99 美元） |
-| Windows SmartScreen 会提示未知发布者 | README 说明；以后再考虑代码签名证书 |
+| Windows SmartScreen 会提示未知发布者 | README 说明；已接 SignPath Foundation 免费签名流程，申请通过后生效（见 10.3 W1） |
 | sharp 是原生模块，跨平台打包容易出问题（数据库已改用 node:sqlite，没有这个问题了） | 用到 sharp 时（M3 拍卷子讲题）在 CI 里打两个平台的包验证 |
 | WASM clang 在 iPad 上内存不够 | M8 开工前先做验证；不行就让 iPad 把代码交给电脑运行 |
 | 数学/408 专项需要的新数据（母题、方法卡片、概念辨析）工作量大 | AI 生成草稿 + 你审；先覆盖高频章节 |
