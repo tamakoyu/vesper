@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp } from "./app.ts";
 import { sessionTitle } from "./chat.ts";
 import type { ServerMessage } from "./hub.ts";
+import { learnHarnessToken } from "./routes/english.ts";
 
 const TOKEN = "t0ken";
 let app: App | undefined;
@@ -30,6 +31,51 @@ afterEach(async () => {
   await app?.fastify.close();
   app = undefined;
   vi.unstubAllGlobals();
+});
+
+it("用绝对路径打开 Obsidian 笔记，正确编码中文、空格和井号", async () => {
+  const root = mkdtempSync(join(tmpdir(), "夕星 笔记-"));
+  const database = openDatabase(":memory:");
+  try {
+    const f = await make(undefined, database);
+    await new SettingsRepo(database.db).set("notes.vaultPath", root);
+    const response = await f.inject({
+      method: "POST",
+      url: "/api/notes/open",
+      headers: h,
+      payload: { path: "数学\\极限 #1.MD" },
+    });
+    expect(response.statusCode).toBe(200);
+    const { url } = response.json<{ url: string }>();
+    expect(new URL(url).searchParams.get("path")).toBe(
+      join(realpathSync(root), "数学", "极限 #1.MD"),
+    );
+    expect(url).toContain("%20%231.MD");
+  } finally {
+    await app?.fastify.close();
+    app = undefined;
+    database.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("从临时 LearnHarness 目录读取两种设置格式的墨墨 token", () => {
+  const root = mkdtempSync(join(tmpdir(), "vesper-lh-"));
+  const folder = join(root, "plugins", "kaoyan", "data");
+  const file = join(folder, "settings.json");
+  try {
+    expect(learnHarnessToken(root)).toBe("");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(file, JSON.stringify({ momoToken: " flat " }));
+    expect(learnHarnessToken(root)).toBe("flat");
+    writeFileSync(
+      file,
+      `\uFEFF\r\n${JSON.stringify({ version: 1, value: { momoToken: "wrapped" } })}`,
+    );
+    expect(learnHarnessToken(root)).toBe("wrapped");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 describe("墨墨桌面启动同步", () => {

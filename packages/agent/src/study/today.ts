@@ -3,9 +3,10 @@
  * 倒计时和备考阶段、当天任务（读笔记库「计划/」里覆盖今天的周计划）、到期错题、墨墨进度、拾星、继续上次、建议先学。
  */
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, normalize, relative, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { createScoreEngine, guessPoints, localDay, SYLLABUS_LEAVES } from "@vesper/core";
+import { resolveLocalChild } from "@vesper/core/platform-paths";
 import { loadScoreInputs } from "@vesper/db";
 
 /* ───────── 备考阶段 ───────── */
@@ -62,12 +63,13 @@ function weekFile(root: string, date: Date) {
     const d = new Date(date.getFullYear(), date.getMonth() + off, 1);
     const dir = join(root, "计划", `${d.getFullYear()}-${pad(d.getMonth() + 1)}`);
     if (!existsSync(dir)) continue;
-    for (const f of readdirSync(dir)) if (/周计划\.md$/.test(f)) cands.push(join(dir, f));
+    for (const f of readdirSync(dir)) if (/周计划\.md$/i.test(f)) cands.push(join(dir, f));
   }
   const t = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
   for (const file of cands) {
     const head =
       readFileSync(file, "utf8")
+        .replace(/^\uFEFF/, "")
         .split(/\r?\n/)
         .find((l) => l.startsWith("# ")) ?? "";
     const ym = basename(dirname(file)).split("-").map(Number) as [number, number];
@@ -345,9 +347,8 @@ export function toggleTask(
   done: boolean,
   now = new Date(),
 ) {
-  const abs = normalize(join(root, relPath));
-  if (!abs.startsWith(normalize(root + sep)) || !abs.endsWith(".md"))
-    throw new Error("不在笔记库里");
+  const abs = resolveLocalChild(root, relPath);
+  if (!abs || !/\.md$/i.test(abs)) throw new Error("不在笔记库里");
   const src = readFileSync(abs, "utf8");
   const eol = src.includes("\r\n") ? "\r\n" : "\n";
   const lines = src.split(/\r?\n/);

@@ -8,6 +8,7 @@ import {
   listNotes,
   MAX_IMAGE_BYTES,
   MAX_TEXT_BYTES,
+  notePath,
   resolveFile,
   SessionEngine,
   saveImage,
@@ -40,6 +41,7 @@ import {
 } from "./ipad.ts";
 import { allowedLanHost } from "./lan.ts";
 import { appendModelTrace, writeModelUsage } from "./model-usage.ts";
+import { detectObsidianVaults } from "./obsidian.ts";
 import { bankRoutes } from "./routes/bank.ts";
 import type { Ctx } from "./routes/ctx.ts";
 import { englishRoutes } from "./routes/english.ts";
@@ -591,17 +593,19 @@ export async function createApp(opts: AppOptions): Promise<App> {
   // 笔记库：位置（Obsidian 仓库）、里面有几篇笔记、有没有《笔记格式规范》、在 Obsidian 里打开
   const vaultInfo = async () => {
     const vaultPath = (await settings.get<string>("notes.vaultPath")) ?? "";
-    if (!vaultPath) return { vaultPath, ok: false, error: "还没设置", notes: 0, hasSpec: false };
+    const detectedVaults = await detectObsidianVaults();
+    const info = { vaultPath, detectedVaults };
+    if (!vaultPath) return { ...info, ok: false, error: "还没设置", notes: 0, hasSpec: false };
     try {
       const root = checkVault(vaultPath);
       return {
-        vaultPath,
+        ...info,
         ok: true,
         notes: listNotes(root).length,
         hasSpec: existsSync(join(root, "笔记规范/笔记格式规范.md")),
       };
     } catch (err) {
-      return { vaultPath, ok: false, error: (err as Error).message, notes: 0, hasSpec: false };
+      return { ...info, ok: false, error: (err as Error).message, notes: 0, hasSpec: false };
     }
   };
   app.get("/api/notes/settings", vaultInfo);
@@ -623,12 +627,18 @@ export async function createApp(opts: AppOptions): Promise<App> {
     }
   });
   app.post<{ Body: { path?: string } }>("/api/notes/open", async (req, reply) => {
-    const vaultPath = await settings.get<string>("notes.vaultPath");
-    if (!vaultPath) return reply.code(400).send({ error: "还没设置笔记库" });
-    const file = String(req.body?.path ?? "").replace(/\.md$/i, "");
-    const url = `obsidian://open?vault=${encodeURIComponent(basename(vaultPath))}&file=${encodeURIComponent(file)}`;
-    opts.openExternal?.(url);
-    return { url, opened: !!opts.openExternal };
+    try {
+      const root = checkVault(await settings.get<string>("notes.vaultPath"));
+      const file = String(req.body?.path ?? "");
+      const query = file
+        ? `path=${encodeURIComponent(notePath(root, /\.md$/i.test(file) ? file : `${file}.md`))}`
+        : `vault=${encodeURIComponent(basename(root))}`;
+      const url = `obsidian://open?${query}`;
+      opts.openExternal?.(url);
+      return { url, opened: !!opts.openExternal };
+    } catch (err) {
+      return reply.code(400).send({ error: (err as Error).message });
+    }
   });
 
   // 划词追问：把支线的结论并入主线（插一条引用消息，不触发回复）；撤销时删掉那条

@@ -1,5 +1,5 @@
 // 打包主进程、预加载脚本、本地服务，并把前端构建产物复制到 web/。
-// 依赖全部打进 dist/，安装包里不需要 node_modules。
+// 应用运行时的 JavaScript 依赖打进 dist/，SQLite 由 Electron 自带，图片由 Chromium 处理。
 import { cpSync, existsSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";

@@ -15,9 +15,10 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, normalize, relative, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import type { Context } from "@earendil-works/pi-ai";
 import { localDay } from "@vesper/core";
+import { expandHomePath, resolveLocalChild } from "@vesper/core/platform-paths";
 import { type Database, messages, sessions } from "@vesper/db";
 import type { ModelRef, ModelService, ModelStreamOptions } from "@vesper/models";
 import { asc, eq } from "drizzle-orm";
@@ -33,10 +34,10 @@ const SKIP_DIRS = new Set([".obsidian", ".trash", ".git", "node_modules"]);
 
 /** 笔记库里的相对路径 → 绝对路径；跑出笔记库、不是 .md 的都不行 */
 export function notePath(root: string, rel: string): string {
-  const clean = rel.replace(/\\/g, "/").replace(/^\/+/, "");
+  const clean = rel.replace(/\\/g, "/").replace(/^\/(?!\/)/, "");
   if (!clean.toLowerCase().endsWith(".md")) throw new Error(`只能写 .md 笔记：${rel}`);
-  const full = normalize(join(root, clean));
-  if (!full.startsWith(normalize(root + sep))) throw new Error(`路径跑出了笔记库：${rel}`);
+  const full = resolveLocalChild(root, clean);
+  if (!full) throw new Error(`路径跑出了笔记库或文件名无效：${rel}`);
   return full;
 }
 
@@ -49,9 +50,10 @@ export const cleanNotePath = (p: string) =>
 
 export function checkVault(root: string | undefined): string {
   if (!root) throw new Error("还没设置笔记库位置。去「设置 → 笔记库」选你的 Obsidian 仓库。");
-  if (!existsSync(root) || !statSync(root).isDirectory())
+  const path = expandHomePath(root);
+  if (!existsSync(path) || !statSync(path).isDirectory())
     throw new Error(`笔记库文件夹不存在：${root}`);
-  return realpathSync(root);
+  return realpathSync(path);
 }
 
 /** 笔记库里全部 .md（相对路径，按路径排），最多 3000 篇 */
@@ -522,7 +524,8 @@ export function writeNotes(
         writeFileSync(b, current);
       }
       mkdirSync(dirname(full), { recursive: true });
-      writeFileSync(full, n.content);
+      const content = current?.includes("\r\n") ? n.content.replace(/\r?\n/g, "\r\n") : n.content;
+      writeFileSync(full, content);
       return { path: n.path, ok: true };
     } catch (err) {
       return { path: n.path, ok: false, error: (err as Error).message };
