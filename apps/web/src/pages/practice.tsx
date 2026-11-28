@@ -1144,8 +1144,25 @@ function AnswerInput({
               </button>
             </span>
           ))}
+          {/* iPad 上多一个「拍照」：直接打开后置相机，拍完上传 */}
+          {inkInput && (
+            <label className="photo">
+              {uploading ? "正在上传…" : "拍照"}
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                hidden
+                onChange={(e) => {
+                  const files = [...(e.target.files ?? [])];
+                  e.target.value = "";
+                  void addFiles(files);
+                }}
+              />
+            </label>
+          )}
           <label className="photo">
-            {uploading ? "正在上传…" : inkInput ? "拍照或选图片" : "选图片"}
+            {uploading ? "正在上传…" : "选图片"}
             <input
               type="file"
               accept="image/*"

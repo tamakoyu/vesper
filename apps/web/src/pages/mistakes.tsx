@@ -635,12 +635,7 @@ function RedoCard({
                   />
                 ))}
               {mode === "photo" && (
-                <PhotoPicker
-                  images={photos}
-                  onChange={setPhotos}
-                  label={inkInput ? "拍照或选图片" : "选图片"}
-                  busy={pasting}
-                />
+                <PhotoPicker images={photos} onChange={setPhotos} label="选图片" busy={pasting} />
               )}
             </div>
           )
@@ -829,6 +824,19 @@ function PhotoPicker({
   busy?: boolean;
 }) {
   const [uploading, setUploading] = useState(false);
+  async function add(files: File[]) {
+    if (!files.length) return;
+    setUploading(true);
+    try {
+      const refs: ImageRef[] = [];
+      for (const f of files) refs.push(await uploadImage(f));
+      onChange([...images, ...refs]);
+    } catch (err) {
+      toast((err as Error).message);
+    } finally {
+      setUploading(false);
+    }
+  }
   return (
     <div className="photos">
       {images.map((img, i) => (
@@ -846,6 +854,23 @@ function PhotoPicker({
           </button>
         </span>
       ))}
+      {/* iPad 上多一个「拍照」：直接打开后置相机，拍完上传 */}
+      {inkInput && (
+        <label className="photo">
+          {uploading || busy ? "正在上传…" : "拍照"}
+          <input
+            type="file"
+            accept="image/*"
+            capture="environment"
+            hidden
+            onChange={(e) => {
+              const files = [...(e.target.files ?? [])];
+              e.target.value = "";
+              void add(files);
+            }}
+          />
+        </label>
+      )}
       <label className="photo">
         {uploading || busy ? "正在上传…" : label}
         <input
@@ -853,20 +878,10 @@ function PhotoPicker({
           accept="image/*"
           multiple
           hidden
-          onChange={async (e) => {
+          onChange={(e) => {
             const files = [...(e.target.files ?? [])];
             e.target.value = "";
-            if (!files.length) return;
-            setUploading(true);
-            try {
-              const refs: ImageRef[] = [];
-              for (const f of files) refs.push(await uploadImage(f));
-              onChange([...images, ...refs]);
-            } catch (err) {
-              toast((err as Error).message);
-            } finally {
-              setUploading(false);
-            }
+            void add(files);
           }}
         />
       </label>
@@ -1149,7 +1164,11 @@ function Entry({ onSaved }: { onSaved: () => void }) {
   return (
     <div className="entry">
       <div>
-        <PhotoPicker images={images} onChange={setImages} label="拍题目照片" />
+        <PhotoPicker
+          images={images}
+          onChange={setImages}
+          label={inkInput ? "选图片" : "拍题目照片"}
+        />
         <button
           className="btn sec"
           type="button"
