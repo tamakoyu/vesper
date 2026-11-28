@@ -1,0 +1,129 @@
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  _electron,
+  test as base,
+  type ElectronApplication,
+  expect,
+  type Page,
+} from "@playwright/test";
+import { migrate, openDatabase } from "../../../packages/db/src/client.ts";
+
+const desktopDir = fileURLToPath(new URL("..", import.meta.url));
+const packageDir = dirname(createRequire(import.meta.url).resolve("electron/package.json"));
+
+export const questionStem = "合成练习题：一张纸再加一张纸，一共几张？";
+
+function seedQuestion(dataDir: string) {
+  const database = openDatabase(join(dataDir, "vesper.db"));
+  try {
+    migrate(database.sqlite);
+    // 快练默认从题库的「习题」和「真题」选题。
+    database.sqlite
+      .prepare(
+        `INSERT INTO questions (id, subject, source, type, stem, options, answer, score)
+         VALUES ('e5-smoke-choice', '数学', '习题', '单选', ?, ?, 'B', 2)`,
+      )
+      .run(
+        questionStem,
+        JSON.stringify([
+          { key: "A", text: "一张" },
+          { key: "B", text: "两张" },
+        ]),
+      );
+  } finally {
+    database.close();
+  }
+}
+
+async function requireElectronBinary() {
+  // electron 的包入口会在缺少二进制时尝试联网下载。
+  const relativePath = await readFile(join(packageDir, "path.txt"), "utf8").catch(() => "");
+  const executable = join(packageDir, "dist", relativePath.trim());
+  if (!relativePath.trim() || !existsSync(executable))
+    throw new Error(
+      "缺少 Electron 二进制，请先运行 pnpm --filter @vesper/desktop exec install-electron",
+    );
+}
+
+const blockedProxy = "http://127.0.0.1:1";
+const localHosts = "127.0.0.1,localhost,::1";
+
+export const test = base.extend<{ desktopPage: Page }>({
+  // biome-ignore lint/correctness/noEmptyPattern: Playwright 要求解构夹具参数，这里没有依赖其他夹具。
+  desktopPage: async ({}, use, testInfo) => {
+    if (
+      !existsSync(join(desktopDir, "dist", "main.mjs")) ||
+      !existsSync(join(desktopDir, "web", "index.html"))
+    )
+      throw new Error("请先运行 pnpm --filter @vesper/desktop build");
+
+    await requireElectronBinary();
+    const dataDir = await mkdtemp(join(tmpdir(), "vesper-e5-"));
+    const errors: string[] = [];
+    let desktop: ElectronApplication | undefined;
+    let page: Page | undefined;
+    let checksPassed = false;
+    try {
+      seedQuestion(dataDir);
+      desktop = await _electron.launch({
+        args: [
+          `--proxy-server=${blockedProxy}`,
+          "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+          // Linux CI 的虚拟显示器没有硬件 WebGL，拾星用软件渲染。
+          ...(process.platform === "linux"
+            ? ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+            : []),
+          desktopDir,
+        ],
+        cwd: desktopDir,
+        env: {
+          ...process.env,
+          VESPER_DATA_DIR: dataDir,
+          NODE_USE_ENV_PROXY: "1",
+          HTTP_PROXY: blockedProxy,
+          HTTPS_PROXY: blockedProxy,
+          NO_PROXY: localHosts,
+          http_proxy: blockedProxy,
+          https_proxy: blockedProxy,
+          no_proxy: localHosts,
+        },
+        timeout: 20_000,
+      });
+      desktop.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(`主进程：${msg.text()}`);
+      });
+      const context = desktop.context();
+      context.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(`渲染进程：${msg.text()}`);
+      });
+      context.on("weberror", (err) => {
+        errors.push(`渲染进程：${err.error().stack ?? err.error().message}`);
+      });
+      page = await desktop.firstWindow({ timeout: 15_000 });
+      const actualDataDir = await desktop.evaluate(({ app }) => app.getPath("userData"));
+      expect(await realpath(actualDataDir)).toBe(await realpath(dataDir));
+      await use(page);
+      expect(errors, "主进程和渲染进程的错误").toEqual([]);
+      checksPassed = true;
+    } finally {
+      try {
+        if (page && (!checksPassed || testInfo.status !== testInfo.expectedStatus)) {
+          await page
+            .screenshot({ path: testInfo.outputPath("failure.png"), timeout: 5_000 })
+            .catch(() => {});
+        }
+      } finally {
+        try {
+          await desktop?.close();
+        } finally {
+          await rm(dataDir, { recursive: true, force: true, maxRetries: 3 });
+        }
+      }
+    }
+  },
+});
