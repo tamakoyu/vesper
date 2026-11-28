@@ -10,7 +10,7 @@
 | 2 | 划词追问是「支线对话」 | 支线就是一个**子会话**：`sessions.parent_id` + 分叉的消息 + 选中的那段文字 | 支线里的消息、作答、计分直接复用会话那一套，不用另建表 |
 | 3 | 阶段：测底、计划、讲解、练习、结算，讲题另算 | `phase` 枚举里讲题是单独一项 `review` | 讲题可以从任何阶段进入，用同一个字段记录最简单 |
 | 4 | `momo_cache` | `momo_words`：一个单词一行，同步时整表替换 | 原 momo.json 有 3602 个词，按词查生词状态更方便 |
-| 5 | `notes_index`（FTS5） | `notes`（文件元数据 + `[[链接]]`）+ `notes_fts`（FTS5，trigram 分词） | 反向链接要单独查；trigram 不用中文分词就能搜子串，代价是搜索词至少 3 个字 |
+| 5 | `notes_index`（FTS5） | `notes`（文件元数据 + `[[链接]]`）+ `notes_fts`（FTS5，trigram 分词） | 反向链接要单独查；trigram 不用中文分词就能搜子串，短于 3 个字符时用 LIKE 补足 |
 
 ## 2. 计划里没有、草案新加的表
 
@@ -111,3 +111,14 @@ Completions 的 `completion_tokens_details.reasoning_tokens` 与 Responses 的 `
 | `ipad_devices.paired_at`、`ipad_devices.last_seen_at` | 配对时间和最后一次通过鉴权的访问时间，Unix 毫秒 |
 
 `settings` 的 `ipad.lan` 保存开关和已选端口。作废设备时删除对应行。10 分钟一次性配对口令只在服务进程的内存中保留。
+
+
+## 9. M5 C4 笔记库索引（迁移 0010）
+
+`notes.path` 是当前库内的 Markdown 相对路径，分隔符统一用 `/`。已存的 `mtime`、`size`、`hash`、`links` 分别记录修改时间、字节数、原文 SHA-256、正文中的双链目标。迁移新增 `ctime`（文件状态变更时间，毫秒）和 `vault`（所选目录真实路径、设备号和 inode 的摘要）。迁移清理旧的可重建索引。新索引以相同的 `rowid` 在同一事务里更新 `notes` 与 `notes_fts`，换库时清理上一库的记录。Markdown 文件仍是正文的来源。
+
+启动时按时间和大小检查，元数据有变化时核对哈希，只给正文有变化的文件重建索引。macOS 和 Windows 使用 Node 的递归文件监听，Linux 或监听异常时用轮询。忽略隐藏目录及符号链接。应用写入后立即更新索引。附件只在预览请求时读文件，反向链接按双链目标解析到的文件路径查找。
+
+`notes_fts` 沿用迁移 0001 的 FTS5 trigram，三个字符起可直接查中文子串。更短的词用参数化 LIKE。若 SQLite 有 FTS5 但缺少 trigram，迁移使用 unicode61 建表，查询全部走 LIKE。已在 Node 22（SQLite 3.51.2）和 Electron 45.4.1 的 Node 模式（SQLite 3.54.1）验证 trigram，另用合成库覆盖了 unicode61 下的中文查询。
+
+`note_exports` 沿用原草稿、确认、备份和写入状态。确认导出与笔记编辑共用相对路径校验和原子文件写入。

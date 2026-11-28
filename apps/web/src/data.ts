@@ -29,6 +29,7 @@ const TOPIC_KEYS: Record<DataTopic, string[]> = {
   today: ["today"],
   vocab: ["vocab", "english", "today", "momo"],
   usage: ["usage"],
+  notes: ["notes"],
 };
 socket.on((m) => {
   if (m.type === "hello") {

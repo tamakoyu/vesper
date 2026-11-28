@@ -1,5 +1,5 @@
 /** 笔记库：路径不能跑出去、FILE 格式解析、按规范起草时同名笔记不张冠李戴 */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
@@ -7,8 +7,15 @@ import { migrate, openDatabase, SettingsRepo } from "@vesper/db";
 import { MemorySecretStore, ModelService } from "@vesper/models";
 import { describe, expect, it } from "vitest";
 import { SessionEngine } from "./engine.ts";
-import { fixChapterNumber, notePath, parseFiles, searchNotes } from "./notes.ts";
-import type { SessionEvent, WidgetView } from "./types.ts";
+import {
+  fixChapterNumber,
+  hashText,
+  notePath,
+  parseFiles,
+  searchNotes,
+  writeNotes,
+} from "./notes.ts";
+import type { NoteDraft, SessionEvent, WidgetView } from "./types.ts";
 
 const drain = async (it: AsyncGenerator<SessionEvent>) => {
   const out: SessionEvent[] = [];
@@ -36,6 +43,41 @@ describe("笔记库", () => {
       writeFileSync(join(dir, "数学/极限.md"), "等价无穷小");
       writeFileSync(join(dir, "数学/其他.md"), "这里提到极限两次：极限");
       expect(searchNotes(dir, "极限").map((h) => h.path)).toEqual(["数学/极限.md", "数学/其他.md"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("确认导出仍保留备份和草稿校验，新建或修改沿用安全写入", () => {
+    const dir = mkdtempSync(join(tmpdir(), "vesper-note-export-"));
+    const root = join(dir, "合成库");
+    const backup = join(dir, "备份");
+    const stamp = new Date(0).toISOString().replace(/[:.]/g, "-");
+    const original = "---\r\ntags: [测试]\r\n---\r\n原文\r\n";
+    const draft: NoteDraft = {
+      path: "已有.md",
+      kind: "章节",
+      reason: "",
+      warn: "",
+      originalHash: hashText(original),
+      action: "update",
+      content: `${original}新增内容`,
+    };
+    try {
+      mkdirSync(root);
+      writeFileSync(join(root, draft.path), original);
+      expect(writeNotes(root, backup, [draft], 0)).toEqual([{ path: draft.path, ok: true }]);
+      expect(readFileSync(join(backup, stamp, draft.path), "utf8")).toBe(original);
+      expect(readFileSync(join(root, draft.path), "utf8")).toBe(draft.content);
+      expect(writeNotes(root, backup, [draft], 0)[0]).toMatchObject({ ok: false });
+      const next: NoteDraft = {
+        ...draft,
+        path: "子目录/新建.md",
+        originalHash: null,
+        action: "create",
+      };
+      expect(writeNotes(root, backup, [next], 0)[0]).toMatchObject({ ok: true });
+      expect(writeNotes(root, backup, [next], 0)[0]).toMatchObject({ ok: false });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

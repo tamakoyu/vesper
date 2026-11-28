@@ -4,7 +4,15 @@ import type { WebSocket } from "ws";
 import type { InkData } from "./ink.ts";
 import { isNoteTool } from "./session-models.ts";
 
-export type DataTopic = "bank" | "mistakes" | "score" | "practice" | "today" | "vocab" | "usage";
+export type DataTopic =
+  | "bank"
+  | "mistakes"
+  | "score"
+  | "practice"
+  | "today"
+  | "vocab"
+  | "usage"
+  | "notes";
 
 export type PaperInk = InkData & { redStrokes: number[] };
 export interface PaperJob {

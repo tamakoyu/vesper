@@ -61,7 +61,15 @@ export function migrate(sqlite: DatabaseSync): string[] {
     if (done.has(m.tag)) continue;
     sqlite.exec("BEGIN");
     try {
-      for (const s of m.statements) sqlite.exec(s);
+      for (const statement of m.statements) {
+        try {
+          sqlite.exec(statement);
+        } catch (error) {
+          if (m.tag !== "0001_notes_fts" || !String(error).includes("no such tokenizer: trigram"))
+            throw error;
+          sqlite.exec(statement.replace("tokenize = 'trigram'", "tokenize = 'unicode61'"));
+        }
+      }
       sqlite
         .prepare("INSERT INTO _migrations (tag, applied_at) VALUES (?, ?)")
         .run(m.tag, Date.now());

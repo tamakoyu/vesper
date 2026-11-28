@@ -9,36 +9,38 @@ import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, join } from "node:path";
 import type { Context } from "@earendil-works/pi-ai";
 import { localDay } from "@vesper/core";
-import { expandHomePath, resolveLocalChild } from "@vesper/core/platform-paths";
+import { expandHomePath } from "@vesper/core/platform-paths";
 import { type Database, messages, sessions } from "@vesper/db";
 import type { ModelRef, ModelService, ModelStreamOptions } from "@vesper/models";
 import { asc, eq } from "drizzle-orm";
+import {
+  atomicNoteWrite,
+  readNoteFile,
+  vaultFile,
+  vaultNotes,
+  vaultRelative,
+} from "./note-files.ts";
 import type { NoteDraft, WidgetView } from "./types.ts";
 
 export const NOTE_SUBJECTS = ["数学", "408", "英语", "政治"];
 const SPEC_PATH = "笔记规范/笔记格式规范.md";
 /** 超过这个长度的已有笔记只让模型写「追加内容」，避免整篇重写时丢内容 */
 const MAX_FULL = 30000;
-const SKIP_DIRS = new Set([".obsidian", ".trash", ".git", "node_modules"]);
 
 /* ───────── 文件 ───────── */
 
 /** 笔记库里的相对路径 → 绝对路径；跑出笔记库、不是 .md 的都不行 */
 export function notePath(root: string, rel: string): string {
-  const clean = rel.replace(/\\/g, "/").replace(/^\/(?!\/)/, "");
-  if (!clean.toLowerCase().endsWith(".md")) throw new Error(`只能写 .md 笔记：${rel}`);
-  const full = resolveLocalChild(root, clean);
-  if (!full) throw new Error(`路径跑出了笔记库或文件名无效：${rel}`);
-  return full;
+  const path = vaultRelative(rel);
+  return existsSync(root) ? vaultFile(checkVault(root), path) : join(root, path);
 }
 
 export const cleanNotePath = (p: string) =>
@@ -59,18 +61,10 @@ export function checkVault(root: string | undefined): string {
 /** 笔记库里全部 .md（相对路径，按路径排），最多 3000 篇 */
 export function listNotes(root: string): string[] {
   const out: string[] = [];
-  const walk = (dir: string) => {
-    for (const name of readdirSync(dir).sort()) {
-      if (out.length >= 3000) return;
-      if (name.startsWith(".") || SKIP_DIRS.has(name)) continue;
-      const full = join(dir, name);
-      const st = statSync(full);
-      if (st.isDirectory()) walk(full);
-      else if (name.toLowerCase().endsWith(".md"))
-        out.push(relative(root, full).split(sep).join("/"));
-    }
-  };
-  walk(root);
+  for (const path of vaultNotes(checkVault(root))) {
+    out.push(path);
+    if (out.length >= 3000) break;
+  }
   return out;
 }
 
@@ -93,7 +87,7 @@ export function searchNotes(root: string, query: string, limit = 10) {
     const name = path.toLowerCase();
     let text = "";
     try {
-      text = readFileSync(join(root, path), "utf8");
+      text = readNote(root, path) ?? "";
     } catch {
       continue;
     }
@@ -504,8 +498,10 @@ export function writeNotes(
   const stamp = new Date(now).toISOString().replace(/[:.]/g, "-");
   return notes.map((n) => {
     try {
-      const full = notePath(root, n.path);
-      const current = existsSync(full) ? readFileSync(full, "utf8") : null;
+      const path = vaultRelative(n.path);
+      const canonical = checkVault(root);
+      const file = readNoteFile(canonical, path);
+      const current = file?.text ?? null;
       if (n.action === "create" && current != null)
         return {
           path: n.path,
@@ -519,13 +515,11 @@ export function writeNotes(
           error: "起草之后这篇笔记在 Obsidian 里改过，没覆盖；重新整理一次",
         };
       if (current != null && backupDir) {
-        const b = join(backupDir, stamp, n.path);
+        const b = join(backupDir, stamp, path);
         mkdirSync(dirname(b), { recursive: true });
         writeFileSync(b, current);
       }
-      mkdirSync(dirname(full), { recursive: true });
-      const content = current?.includes("\r\n") ? n.content.replace(/\r?\n/g, "\r\n") : n.content;
-      writeFileSync(full, content);
+      atomicNoteWrite(canonical, path, n.content, file);
       return { path: n.path, ok: true };
     } catch (err) {
       return { path: n.path, ok: false, error: (err as Error).message };

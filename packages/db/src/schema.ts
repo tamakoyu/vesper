@@ -709,6 +709,8 @@ export const notes = sqliteTable("notes", {
   hash: text("hash").notNull(),
   links: json<string[]>("links"), // [[链接]]，反向链接从这里查
   indexedAt: ms("indexed_at").notNull(),
+  ctime: real("ctime"),
+  vault: text("vault"),
 });
 
 /** 「整理到笔记」的草稿（原 exportDrafts）。确认后写进笔记库文件。 */

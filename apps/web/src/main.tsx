@@ -2,6 +2,7 @@ import "@vesper/ui/fonts.css";
 import "@vesper/ui/tokens.css";
 import "./app.css";
 import "./pages.css";
+import "./notes.css";
 import "./ipad.css";
 import "./ipad-session.css";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -10,6 +11,7 @@ import {
   createRoute,
   createRouter,
   type ErrorComponentProps,
+  lazyRouteComponent,
   Outlet,
   RouterProvider,
   redirect,
@@ -23,7 +25,6 @@ import { checkDevice, isLanClient, isPairingPage } from "./api.ts";
 import { BankPage } from "./pages/bank.tsx";
 import { MistakesPage } from "./pages/mistakes.tsx";
 import { PairPage, RePairPage } from "./pages/pair.tsx";
-import { Placeholder } from "./pages/placeholder.tsx";
 import { PracticePage } from "./pages/practice.tsx";
 import { SessionPage } from "./pages/session.tsx";
 import { IpadSessionPaper } from "./pages/session-paper.tsx";
@@ -119,7 +120,7 @@ const routes = [
   createRoute({
     getParentRoute: () => root,
     path: "/notes",
-    component: () => <Placeholder page="notes" />,
+    component: lazyRouteComponent(() => import("./pages/notes.tsx"), "NotesPage"),
     beforeLoad: desktopOnly,
   }),
 ];

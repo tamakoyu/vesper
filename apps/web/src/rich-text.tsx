@@ -87,11 +87,13 @@ export function RichText({
   text,
   streaming = false,
   className,
+  decorate,
 }: {
   /** 旧数据里可能没有：当空字符串 */
   text: string | undefined;
   streaming?: boolean;
   className?: string;
+  decorate?: (element: HTMLElement) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const born = useRef<number[]>([]);
@@ -99,8 +101,9 @@ export function RichText({
     const el = ref.current;
     if (!el) return;
     paint(el, text ?? "", streaming, born.current);
+    decorate?.(el);
     if (streaming) appendCaret(el);
-  }, [text, streaming]);
+  }, [text, streaming, decorate]);
   return <div ref={ref} className={className ? `rich ${className}` : "rich"} />;
 }
 

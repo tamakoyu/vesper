@@ -49,6 +49,7 @@ describe("迁移", () => {
       "0007_model_usage_details",
       "0008_model_reasoning_tokens",
       "0009_ipad_devices",
+      "0010_notes_vault",
     ]);
     expect(migrate(d.sqlite)).toEqual([]);
     expect(d.sqlite.prepare("SELECT * FROM model_usage WHERE id = 'legacy'").get()).toMatchObject({
