@@ -1,8 +1,8 @@
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import type { SessionSummary } from "@vesper/server";
 import { applyAppearance } from "@vesper/ui";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isLanClient } from "./api.ts";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { isLanClient, socket } from "./api.ts";
 import { PanelIcon } from "./icons.tsx";
 import { Lightbox } from "./lightbox.tsx";
 import { Toasts } from "./motion.tsx";
@@ -24,6 +24,26 @@ const MENU = [
 const visibleMenu = isLanClient
   ? MENU.filter((item) => item.to !== "/sky" && item.to !== "/notes")
   : MENU;
+
+const ipadNarrow = isLanClient ? matchMedia("(width < 900px)") : undefined;
+const narrow = () => ipadNarrow?.matches ?? false;
+const watchWidth = (listener: () => void) => {
+  ipadNarrow?.addEventListener("change", listener);
+  return () => ipadNarrow?.removeEventListener("change", listener);
+};
+
+function IpadStatus({ compact = false }: { compact?: boolean }) {
+  const connected = useSyncExternalStore(socket.onConnection, socket.isConnected);
+  return (
+    <div
+      className={`nav-status${compact ? " compact" : ""}`}
+      data-connected={connected}
+      role="status"
+    >
+      {connected ? "已连上电脑" : "没连上电脑"}
+    </div>
+  );
+}
 
 function groupSessions(list: SessionSummary[]) {
   const now = new Date();
@@ -68,7 +88,11 @@ export function Shell() {
     /mac/i.test(navigator.platform);
   const newSession = () => navigate({ to: "/session/{-$id}", params: { id: undefined } });
   // 左栏可以收起（⌘\ / Ctrl \），记住上次的状态
-  const [navOff, setNavOff] = useStoredFlag("vesper-nav-off");
+  const [desktopNavOff, setDesktopNavOff] = useStoredFlag("vesper-nav-off");
+  const isNarrow = useSyncExternalStore(watchWidth, narrow);
+  const width = isNarrow ? "narrow" : "wide";
+  const [ipadNav, setIpadNav] = useState<Partial<Record<typeof width, boolean>>>({});
+  const navOff = isLanClient ? (ipadNav[width] ?? isNarrow) : desktopNavOff;
   const navToggle = useRef<HTMLButtonElement>(null);
   // 焦点所在的侧栏控件消失时，把焦点交给切换后显示的按钮。
   const restoreNavFocus = useRef(false);
@@ -83,8 +107,9 @@ export function Shell() {
     const active = document.activeElement;
     const button = navToggle.current;
     restoreNavFocus.current = active === button || !!button?.closest("nav")?.contains(active);
-    setNavOff((v) => !v);
-  }, [setNavOff]);
+    if (isLanClient) setIpadNav((v) => ({ ...v, [width]: !navOff }));
+    else setDesktopNavOff((v) => !v);
+  }, [navOff, setDesktopNavOff, width]);
   // ⌘N / Ctrl+N 开新会话（浏览器里 ⌘N 会被浏览器自己拦走，桌面版里有效）
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -232,11 +257,13 @@ export function Shell() {
             </Link>
           </div>
         )}
+        {isLanClient && !navOff && <IpadStatus />}
       </nav>
       <main className="main">
         <Outlet />
         <QuestionSheet />
       </main>
+      {isLanClient && navOff && <IpadStatus compact />}
       <SessionActions
         menu={sessionMenu}
         closeMenu={() => setSessionMenu(null)}

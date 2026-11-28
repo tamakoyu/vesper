@@ -138,7 +138,16 @@ function English() {
                 来一篇没做过的 · {next.paper.replace(/\s.*$/, "")} {UNIT_NAME[next.u.key]}
               </button>
             ) : (
-              <span className="faint small">这个题型的真题都做过了</span>
+              <span className="faint small">
+                {isLanClient &&
+                !data.papers.some((p) =>
+                  kind === "阅读"
+                    ? keys.some((k) => k.startsWith("Text") && p.units[k])
+                    : p.units[kind],
+                )
+                  ? "这个题型暂无真题"
+                  : "这个题型的真题都做过了"}
+              </span>
             );
           })()}
         </div>

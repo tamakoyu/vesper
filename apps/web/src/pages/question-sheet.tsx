@@ -5,6 +5,7 @@
  */
 import type { QuestionDetail } from "@vesper/agent";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { isLanClient } from "../api.ts";
 import {
   CONTEXT_TEXT,
   dayLabel,
@@ -170,7 +171,7 @@ function SheetBody({ q }: { q: QuestionDetail }) {
             )}
           </div>
         </details>
-        <TypoBox q={q} onDone={refresh} />
+        {!isLanClient && <TypoBox q={q} onDone={refresh} />}
         <Labels q={q} onDone={refresh} />
         {q.history.length > 0 && (
           <>
@@ -213,16 +214,18 @@ function SheetBody({ q }: { q: QuestionDetail }) {
         >
           做这题
         </button>
-        <button
-          className="btn sec"
-          type="button"
-          onClick={() => {
-            closeQuestion();
-            startSession(`【讲题】讲一下 ${questionTitle(q)}（题目 id：${q.id}）`);
-          }}
-        >
-          开会话讲这题
-        </button>
+        {!isLanClient && (
+          <button
+            className="btn sec"
+            type="button"
+            onClick={() => {
+              closeQuestion();
+              startSession(`【讲题】讲一下 ${questionTitle(q)}（题目 id：${q.id}）`);
+            }}
+          >
+            开会话讲这题
+          </button>
+        )}
       </div>
     </>
   );
@@ -231,7 +234,7 @@ function SheetBody({ q }: { q: QuestionDetail }) {
 /* ───────── 标注 ───────── */
 
 function Labels({ q, onDone }: { q: QuestionDetail; onDone: () => void }) {
-  const pending = q.labels.some((l) => l.status === "需复核");
+  const pending = !isLanClient && q.labels.some((l) => l.status === "需复核");
   const { data: points = [] } = useSubjectPoints(q.subject, pending);
   const pointItems = points.map((p) => ({
     value: p.id,
@@ -328,7 +331,7 @@ function Labels({ q, onDone }: { q: QuestionDetail; onDone: () => void }) {
             )}
             <span>来源：{l.source}</span>
           </div>
-          {l.status === "需复核" && (
+          {!isLanClient && l.status === "需复核" && (
             <div className="cand">
               {l.reason && <div className="why">{l.reason}</div>}
               {l.candidates.map((c) => {

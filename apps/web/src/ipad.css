@@ -1,0 +1,423 @@
+/* iPad 外壳与纸面作答（docs/d-sample.html）。 */
+
+[data-device="ipad"] :is(button, .btn, .ni, summary, select, .input:not([type="file"]), .ans-text) {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+}
+[data-device="ipad"] :is(button, summary, .ni) {
+  touch-action: manipulation;
+}
+[data-device="ipad"] .nav .brand {
+  min-height: 44px;
+}
+[data-device="ipad"] .nav-show {
+  margin: 0;
+}
+[data-device="ipad"] .app.nav-off {
+  grid-template-rows: minmax(0, 1fr);
+}
+[data-device="ipad"] .app.nav-off .main {
+  padding-block: 60px 44px;
+}
+[data-device="ipad"] .main .wrap {
+  min-width: 0;
+}
+[data-device="ipad"] .nav-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: auto 0 0;
+  padding: 0 10px;
+  min-height: 44px;
+  font-size: 12px;
+  color: var(--ink2);
+  border-top: 1px solid var(--rule);
+}
+[data-device="ipad"] .nav-status::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: 1px solid currentColor;
+  border-radius: var(--r-pill);
+}
+[data-device="ipad"] .nav-status[data-connected="true"]::before {
+  background: currentColor;
+}
+[data-device="ipad"] .nav-status.compact {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  z-index: 10;
+  width: 100%;
+  background: var(--nav-bg);
+  padding-inline: 16px;
+}
+[data-device="ipad"] :is(.opt-row, .order label, .hist.sets .r, .mrow, .strip .row) {
+  min-height: 44px;
+}
+[data-device="ipad"] .ipad-today .strip {
+  grid-template-columns: minmax(0, 1fr);
+}
+[data-device="ipad"] .ipad-today .cell + .cell {
+  padding-left: 0;
+  margin-left: 0;
+  border-left: 0;
+  border-top: 1px solid var(--rule);
+}
+[data-device="ipad"] .redo-list {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+[data-device="ipad"] .redo-list .btn {
+  justify-content: flex-start;
+  text-align: start;
+  white-space: normal;
+}
+[data-device="ipad"] .eng .ucell {
+  width: 100%;
+  max-width: none;
+}
+[data-device="ipad"] .paper-frame {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: var(--sunken);
+  color: var(--ink);
+}
+[data-device="ipad"] .paper-surface {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  cursor: crosshair;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+[data-device="ipad"] .paper-leaf {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 1000px;
+  height: 2400px;
+  overflow: hidden;
+  transform-origin: 0 0;
+  background: var(--paper-pat), var(--surface);
+  box-shadow: 0 0 0 1px var(--rule);
+}
+[data-device="ipad"] .paper-print {
+  position: absolute;
+  inset: 88px 64px auto;
+  color: var(--ink);
+  font-size: 19px;
+  line-height: 1.8;
+  pointer-events: none;
+  transform-origin: top left;
+  overflow-wrap: anywhere;
+}
+[data-device="ipad"] .paper-print .katex-display {
+  overflow: visible;
+  white-space: normal;
+}
+[data-device="ipad"] .paper-print .stem {
+  font: inherit;
+}
+[data-device="ipad"] .paper-question-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 6px;
+  font-size: 14px;
+  color: var(--ink2);
+}
+[data-device="ipad"] .paper-question-head b {
+  font: 300 26px var(--num);
+  color: var(--ink);
+}
+[data-device="ipad"] .paper-material {
+  margin-bottom: 16px;
+}
+[data-device="ipad"] .paper-figure {
+  display: block;
+  width: auto;
+  max-width: min(100%, 480px);
+  max-height: 480px;
+  margin-top: 12px;
+  object-fit: contain;
+}
+[data-device="ipad"] .paper-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 32px;
+  margin-top: 12px;
+}
+[data-device="ipad"] .paper-options b {
+  margin-right: 10px;
+  color: var(--ink2);
+  font: 15px var(--num);
+}
+[data-device="ipad"] .paper-surface canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+[data-device="ipad"]
+  .paper-frame[data-pen-active]
+  :is(button, .paper-grid, .paper-letters, .paper-tools) {
+  pointer-events: none;
+}
+[data-device="ipad"] :is(.paper-top-left, .paper-top-right) {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+[data-device="ipad"] .paper-top-left {
+  left: max(12px, env(safe-area-inset-left));
+}
+[data-device="ipad"] .paper-top-right {
+  right: max(12px, env(safe-area-inset-right));
+}
+[data-device="ipad"] .paper-clock {
+  padding: 0 8px;
+  font: 300 18px var(--num);
+  color: var(--ink2);
+}
+[data-device="ipad"] .paper-clock.sig {
+  color: var(--signal);
+  font-weight: 600;
+}
+[data-device="ipad"] :is(.paper-chip, .paper-tool, .paper-grid button) {
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+  cursor: pointer;
+  transition:
+    background-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+[data-device="ipad"] :is(.paper-chip, .paper-tool, .paper-grid button):hover:not(:disabled) {
+  background: var(--hover);
+}
+[data-device="ipad"] .paper-chip:hover:not(:disabled) {
+  background: var(--raised);
+}
+[data-device="ipad"] :is(.paper-chip, .paper-tool, .paper-grid button):active:not(:disabled) {
+  transform: translateY(1px);
+}
+[data-device="ipad"] :is(.paper-chip, .paper-tool, .paper-grid button):disabled {
+  color: var(--ink3);
+  cursor: default;
+}
+[data-device="ipad"] .paper-chip {
+  padding: 0 12px;
+}
+[data-device="ipad"] .paper-chip[aria-label="退出"] {
+  padding: 0;
+}
+[data-device="ipad"] .paper-zoom {
+  position: absolute;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(20px, env(safe-area-inset-bottom));
+  font-size: 12px;
+}
+[data-device="ipad"] .paper-grid {
+  position: absolute;
+  top: calc(max(12px, env(safe-area-inset-top)) + 52px);
+  left: max(12px, env(safe-area-inset-left));
+  display: grid;
+  grid-template-columns: repeat(5, 48px);
+  gap: 4px;
+  margin: 0;
+  padding: 10px;
+  max-height: calc(100% - 224px);
+  overflow: auto;
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--pop-shadow);
+}
+[data-device="ipad"] .paper-grid button {
+  position: relative;
+  height: 48px;
+  color: var(--ink2);
+  border-color: transparent;
+  border-radius: var(--r-md);
+}
+[data-device="ipad"] .paper-grid button[aria-current] {
+  border-color: var(--rule3);
+}
+[data-device="ipad"] .paper-grid .done::after {
+  content: "";
+  position: absolute;
+  bottom: 8px;
+  width: 12px;
+  height: 1px;
+  background: var(--ink2);
+}
+[data-device="ipad"] .paper-dock {
+  position: absolute;
+  inset: auto 0 max(20px, env(safe-area-inset-bottom));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: end;
+  gap: 8px;
+  pointer-events: none;
+}
+[data-device="ipad"] :is(.paper-tools, .paper-letters) {
+  display: flex;
+  align-items: center;
+  justify-self: center;
+  min-width: 0;
+  max-width: calc(100vw - 16px);
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  box-shadow: var(--pop-shadow);
+  pointer-events: auto;
+}
+[data-device="ipad"] .paper-tools {
+  grid-column: 2;
+}
+[data-device="ipad"] .paper-letters {
+  overflow-x: auto;
+  justify-self: end;
+  margin-left: 8px;
+  max-width: calc(100% - 8px);
+}
+[data-device="ipad"] .paper-tool {
+  flex: 0 0 48px;
+  width: 48px;
+  height: 44px;
+  border-color: transparent;
+  background: none;
+  color: var(--ink2);
+}
+[data-device="ipad"] .paper-tool[aria-pressed="true"] {
+  border-color: var(--rule2);
+  background: var(--sel);
+  color: var(--ink);
+}
+[data-device="ipad"] .paper-tool.red {
+  color: var(--pen-red);
+}
+[data-device="ipad"] :is(.paper-chip, .paper-tool) svg {
+  width: 22px;
+  height: 22px;
+}
+[data-device="ipad"] .paper-separator {
+  width: 1px;
+  height: 24px;
+  margin: 0 4px;
+  background: var(--rule2);
+}
+[data-device="ipad"] .paper-state {
+  display: grid;
+  position: absolute;
+  inset: 0;
+  align-content: center;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+  padding: 60px 24px;
+  pointer-events: none;
+}
+[data-device="ipad"] .paper-state button {
+  pointer-events: auto;
+}
+[data-device="ipad"] .paper-loading {
+  width: 160px;
+  height: 1px;
+  background: var(--rule2);
+}
+[data-device="ipad"] .paper-loading::after {
+  content: "";
+  display: block;
+  width: 40%;
+  height: 100%;
+  background: var(--ink2);
+  animation: ipad-paper-load var(--t-move) var(--e-move) alternate infinite;
+}
+@keyframes ipad-paper-load {
+  to {
+    transform: translateX(150%);
+  }
+}
+[data-device="ipad"] .paper-alert {
+  position: absolute;
+  bottom: calc(max(20px, env(safe-area-inset-bottom)) + 116px);
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  transform: translateX(-50%);
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-md);
+}
+@media (width < 1120px) {
+  [data-device="ipad"] .paper-dock[data-many-choices="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  [data-device="ipad"] .paper-dock[data-many-choices="true"] :is(.paper-tools, .paper-letters) {
+    grid-column: 1;
+  }
+  [data-device="ipad"] .paper-dock[data-many-choices="true"] .paper-letters {
+    max-width: calc(100% - 16px);
+    margin-left: 8px;
+    justify-self: start;
+  }
+}
+@media (width < 790px) {
+  [data-device="ipad"] .paper-dock {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  [data-device="ipad"] :is(.paper-tools, .paper-letters) {
+    grid-column: 1;
+  }
+  [data-device="ipad"] .paper-letters {
+    max-width: calc(100% - 16px);
+    margin-left: 8px;
+    justify-self: start;
+  }
+}
+@media (width < 550px) {
+  [data-device="ipad"] .paper-zoom {
+    bottom: calc(max(20px, env(safe-area-inset-bottom)) + 116px);
+  }
+}
+@media (width < 390px) {
+  [data-device="ipad"] .paper-tools {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+}
+@media (max-width: 760px) {
+  [data-device="ipad"] .nav-show {
+    position: absolute;
+  }
+  [data-device="ipad"] .ni {
+    width: auto;
+  }
+  [data-device="ipad"] .nav-status:not(.compact) {
+    margin: 0 0 0 auto;
+    border-top: 0;
+    white-space: nowrap;
+  }
+}

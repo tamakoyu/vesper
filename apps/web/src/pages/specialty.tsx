@@ -9,7 +9,7 @@ import type {
 } from "@vesper/agent";
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api } from "../api.ts";
+import { api, isLanClient } from "../api.ts";
 import { createPractice, useBank } from "../data.ts";
 import { toast } from "../motion.tsx";
 import { InlineRich, RichText } from "../rich-text.tsx";
@@ -26,6 +26,10 @@ import "./specialty.css";
 const BLOCKS = {
   数学: ["章节考点", "母题", "计算", "公式定理"],
   "408": ["考点刷题", "概念辨析"],
+};
+const IPAD_BLOCKS = {
+  数学: ["章节考点", "计算", "公式定理"],
+  "408": ["考点刷题"],
 };
 
 const MODULE_TEXT: Record<string, string> = {
@@ -110,6 +114,7 @@ export function Specialty({ subject }: { subject: SpecialtySubject }) {
   const bank = useBank(subject);
   const indexed = useMemo(() => indexQuestions(bank.data), [bank.data]);
   const practice = useStartPractice(subject);
+  const blocks = (isLanClient ? IPAD_BLOCKS : BLOCKS)[subject];
   const [moduleName, setModuleName] = useState("");
   const [block, setBlock] = useState(BLOCKS[subject][0] as string);
   const [opened, setOpened] = useState<Set<string>>(() => new Set());
@@ -173,7 +178,7 @@ export function Specialty({ subject }: { subject: SpecialtySubject }) {
     <section className="specialty" aria-label={`${subject}专项`}>
       <div className="sp-tools sp-selector">
         <div className="chips">
-          {BLOCKS[subject].map((name) => (
+          {blocks.map((name) => (
             <button
               key={name}
               type="button"

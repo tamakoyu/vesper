@@ -2,6 +2,7 @@ import "@vesper/ui/fonts.css";
 import "@vesper/ui/tokens.css";
 import "./app.css";
 import "./pages.css";
+import "./ipad.css";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
   createRootRoute,
@@ -35,6 +36,7 @@ import { Shell } from "./shell.tsx";
 applyAppearance(cachedAppearance());
 // macOS 桌面窗口用了隐藏标题栏，左上角要给红绿灯留位置（见 app.css）
 if (window.vesper) document.documentElement.dataset.platform = window.vesper.platform;
+if (isLanClient) document.documentElement.dataset.device = "ipad";
 
 function Root() {
   const path = useRouterState({ select: (s) => s.location.pathname });

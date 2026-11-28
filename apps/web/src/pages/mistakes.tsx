@@ -5,8 +5,9 @@
 
 import { Link } from "@tanstack/react-router";
 import type { MistakeItem } from "@vesper/agent";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, useEffect, useMemo, useRef, useState } from "react";
 import { inkInput, loadDraft, usePasteImages, useSaveDraft } from "../answer-input.ts";
+import { isLanClient } from "../api.ts";
 import {
   addMistake,
   after,
@@ -37,6 +38,7 @@ import { Tabs, toast } from "../motion.tsx";
 import { queryClient } from "../queries.ts";
 import { InlineRich, RichText } from "../rich-text.tsx";
 import { InkBoard } from "./ink-board.tsx";
+import { Paper, paperSize } from "./paper.tsx";
 import { openQuestion } from "./question-sheet.tsx";
 
 type Tab = "redo" | "all" | "talk" | "entry";
@@ -44,7 +46,8 @@ const CHOICE = ["单选", "多选", "完形", "阅读", "新题型"];
 
 export function MistakesPage() {
   const [tab, setTab] = useState<Tab>("redo");
-  const { data: open = [] } = useMistakes(false);
+  const { data, error, refetch } = useMistakes(false);
+  const open = data ?? [];
   const now = Date.now();
   const dueN = open.filter((m) => m.due <= now).length;
   return (
@@ -70,12 +73,34 @@ export function MistakesPage() {
                   </>
                 ),
               },
-              { id: "talk", label: "讲题记录" },
-              { id: "entry", label: "拍照录入" },
+              ...(isLanClient
+                ? []
+                : [
+                    { id: "talk" as const, label: "讲题记录" },
+                    { id: "entry" as const, label: "拍照录入" },
+                  ]),
             ]}
           />
         </div>
-        {tab === "redo" && <Redo list={open} />}
+        {tab === "redo" &&
+          (isLanClient ? (
+            !data && error ? (
+              <div role="alert">
+                <p className="err">{error.message}</p>
+                <button className="btn sec" type="button" onClick={() => void refetch()}>
+                  重试
+                </button>
+              </div>
+            ) : data ? (
+              <PaperRedo list={open} />
+            ) : (
+              <p className="faint" role="status">
+                正在读取错题…
+              </p>
+            )
+          ) : (
+            <Redo list={open} />
+          ))}
         {tab === "all" && <All list={open} />}
         {tab === "talk" && <Reports />}
         {tab === "entry" && <Entry onSaved={() => setTab("all")} />}
@@ -85,6 +110,102 @@ export function MistakesPage() {
 }
 
 /* ═════════════ 今日重做 ═════════════ */
+
+function PaperRedo({ list }: { list: MistakeItem[] }) {
+  const [queue] = useState(() => list.filter((m) => m.due <= Date.now()));
+  const [id, setId] = useState<string | null>(null);
+  const [rated, setRated] = useState(() => new Set<string>());
+  const done = rated.size;
+  const current = queue.findIndex((m) => m.id === id);
+  const m = queue[current];
+  const total = queue.length;
+  if (m) {
+    return (
+      <RedoCard
+        key={m.id}
+        m={m}
+        onRated={() => {
+          const updated = new Set(rated).add(m.id);
+          setRated(updated);
+          const next =
+            queue.find((item, i) => i > current && !updated.has(item.id)) ??
+            queue.find((item) => !updated.has(item.id));
+          setId(next?.id ?? null);
+        }}
+        onUndo={() => {
+          setRated((items) => {
+            const updated = new Set(items);
+            updated.delete(m.id);
+            return updated;
+          });
+          setId(m.id);
+        }}
+        onSkip={undefined}
+        paper={{
+          onExit: () => setId(null),
+          navigation: {
+            current,
+            blocked: queue.map((item) => rated.has(item.id)),
+            answered: queue.map((item) => {
+              if (rated.has(item.id)) return true;
+              const draft = loadDraft<RedoDraft>(redoKey(item));
+              return CHOICE.includes(item.type) && item.options?.length
+                ? !!draft?.pick
+                : !!(draft?.ink?.length || draft?.text?.trim() || draft?.photos?.length);
+            }),
+            select: (index) => {
+              const item = queue[index];
+              if (item && !rated.has(item.id)) setId(item.id);
+            },
+          },
+        }}
+      />
+    );
+  }
+  const next = list.filter((m) => m.due > Date.now()).sort((a, b) => a.due - b.due)[0];
+  return (
+    <>
+      <div className="h2">
+        <span className="prog">
+          <b className="n">{done}</b>
+          <small className="n">/ {total} 今天到期</small>
+        </span>
+      </div>
+      <div className="meter">
+        <i style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
+      </div>
+      {done < total ? (
+        <>
+          <div className="redo-list">
+            {queue
+              .filter((item) => !rated.has(item.id))
+              .map((item) => (
+                <button
+                  className="btn sec"
+                  key={item.id}
+                  type="button"
+                  onClick={() => setId(item.id)}
+                >
+                  <InlineRich text={oneLine(item.stem)} />
+                </button>
+              ))}
+          </div>
+          <button
+            className="btn pri more"
+            type="button"
+            onClick={() => setId(queue.find((item) => !rated.has(item.id))?.id ?? null)}
+          >
+            重做到期的 {total - done} 道
+          </button>
+        </>
+      ) : (
+        <p className="empty muted">
+          今天的错题做完了。{next ? `下一道 ${dayLabel(next.due)}到期。` : ""}
+        </p>
+      )}
+    </>
+  );
+}
 
 function Redo({ list }: { list: MistakeItem[] }) {
   // 进来时到期的那一批：评过的留在这里不再出现，新到期的下次进来再算
@@ -157,22 +278,36 @@ const VERDICT: Record<string, { text: string; cls: string }> = {
   wrong: { text: "✗ 还是错", cls: "bad" },
 };
 
+interface RedoDraft {
+  text?: string;
+  photos?: ImageRef[];
+  ink?: Stroke[];
+  pick?: string;
+}
+
+const redoKey = (m: MistakeItem) => `vesper-redo-${m.id}`;
+
 function RedoCard({
   m,
   onRated,
   onUndo,
   onSkip,
+  paper,
 }: {
   m: MistakeItem;
   onRated: () => void;
   onUndo: () => void;
   onSkip: (() => void) | undefined;
+  paper?: {
+    onExit: () => void;
+    navigation: NonNullable<ComponentProps<typeof Paper>["navigation"]>;
+  };
 }) {
   const choice = CHOICE.includes(m.type) && !!m.options?.length;
-  const [pick, setPick] = useState("");
   // 刷新后接着写：文字和已经传上去的照片记在本机，出结果就删
-  const draftKey = `vesper-redo-${m.id}`;
-  const [saved] = useState(() => loadDraft<{ text?: string; photos?: ImageRef[] }>(draftKey));
+  const draftKey = redoKey(m);
+  const [saved] = useState(() => loadDraft<RedoDraft>(draftKey));
+  const [pick, setPick] = useState(paper ? (saved?.pick ?? "") : "");
   const [mode, setMode] = useState<"ink" | "text" | "photo">(
     saved?.photos?.length && !saved.text
       ? "photo"
@@ -181,10 +316,11 @@ function RedoCard({
         : "ink",
   );
   const [text, setText] = useState(saved?.text ?? "");
-  const [ink, setInk] = useState<Stroke[]>([]);
+  const [ink, setInk] = useState<Stroke[]>(paper ? (saved?.ink ?? []) : []);
   const [photos, setPhotos] = useState<ImageRef[]>(saved?.photos ?? []);
   const [checking, setChecking] = useState(false);
   const [revealing, setRevealing] = useState(false);
+  const [paperError, setPaperError] = useState("");
   const [res, setRes] = useState<RedoCheck | null>(null);
   const [peek, setPeek] = useState<RedoReference | null>(null);
   const [fixing, setFixing] = useState<string | null>(null);
@@ -197,10 +333,16 @@ function RedoCard({
   const [pasting, setPasting] = useState(false);
   useSaveDraft(
     draftKey,
-    !choice && !res && !peek && (text.trim() || photos.length) ? { text, photos } : null,
+    !res && !peek && paper
+      ? pick || text.trim() || photos.length || ink.length
+        ? { pick, text, photos, ink }
+        : null
+      : !choice && !res && !peek && (text.trim() || photos.length)
+        ? { text, photos }
+        : null,
   );
   usePasteImages(
-    !choice && !res && !peek,
+    !paper && !choice && !res && !peek,
     async (files) => {
       setMode("photo");
       setPasting(true);
@@ -241,13 +383,17 @@ function RedoCard({
 
   async function submit() {
     if (checking || revealing) return;
-    if (choice && !pick) return toast("先选一个选项");
+    if (paper) setPaperError("");
+    const inform = (message: string) => (paper ? setPaperError(message) : toast(message));
+    if (choice && !pick) return inform("先选一个选项");
     if (!choice && !text.trim() && !ink.length && !photos.length)
-      return toast(inkInput ? "先写下作答、手写或拍照" : "先写下作答或放一张照片");
+      return inform(
+        paper ? "先写下作答" : inkInput ? "先写下作答、手写或拍照" : "先写下作答或放一张照片",
+      );
     setChecking(true);
     try {
       const images = [...photos];
-      if (ink.length) {
+      if (ink.length && (!paper || !choice)) {
         const blob = await strokesToBlob(ink);
         if (blob) images.push(await uploadImage(blob));
       }
@@ -258,12 +404,17 @@ function RedoCard({
           ...(text.trim() ? { text } : {}),
           images,
           ink: ink.length
-            ? { strokes: ink, width: c?.clientWidth ?? 0, height: c?.clientHeight ?? 0 }
+            ? {
+                strokes: ink,
+                ...(paper
+                  ? paperSize
+                  : { width: c?.clientWidth ?? 0, height: c?.clientHeight ?? 0 }),
+              }
             : null,
         }),
       );
     } catch (e) {
-      toast((e as Error).message);
+      inform((e as Error).message);
     } finally {
       setChecking(false);
     }
@@ -271,10 +422,12 @@ function RedoCard({
   async function showAnswer() {
     if (checking || revealing) return;
     setRevealing(true);
+    if (paper) setPaperError("");
     try {
       setPeek(await revealRedo(m.id));
     } catch (e) {
-      toast((e as Error).message);
+      if (paper) setPaperError((e as Error).message);
+      else toast((e as Error).message);
     } finally {
       setRevealing(false);
     }
@@ -322,6 +475,59 @@ function RedoCard({
   const feedback = res?.feedback !== `正确答案：${correct}` ? res?.feedback : null;
   const previous = !!res && !!(m.learnerAnswer || m.errorType || m.diagnosis);
   const v = res?.result ? VERDICT[res.result] : null;
+  if (paper && !graded) {
+    const answered = [...paper.navigation.answered];
+    answered[paper.navigation.current] = choice
+      ? !!pick
+      : !!(text.trim() || photos.length || ink.length);
+    return (
+      <Paper
+        title="错题重做"
+        question={{ ...m, source: m.where ?? m.source }}
+        strokes={ink}
+        onInk={(strokes) => {
+          setInk(strokes);
+          setPaperError("");
+        }}
+        onExit={paper.onExit}
+        navigation={{ ...paper.navigation, answered }}
+        choice={
+          choice
+            ? {
+                value: pick,
+                onChange: (value) => {
+                  setPick(value);
+                  setPaperError("");
+                },
+              }
+            : undefined
+        }
+        busy={checking || revealing}
+        error={paperError}
+        actions={
+          <>
+            <button
+              className="paper-chip"
+              type="button"
+              disabled={checking || revealing}
+              onClick={() => void showAnswer()}
+            >
+              {revealing ? "读取答案…" : "直接看答案"}
+            </button>
+            <button
+              className="paper-chip"
+              type="button"
+              disabled={checking || revealing}
+              aria-busy={checking}
+              onClick={() => void submit()}
+            >
+              {checking ? "判分中…" : "提交答案"}
+            </button>
+          </>
+        }
+      />
+    );
+  }
   return (
     <div className="redo">
       <div className="redo-h">
@@ -764,34 +970,36 @@ function All({ list }: { list: MistakeItem[] }) {
               <span className={`w${due && !m.archived ? " sig" : ""}`}>
                 {m.archived ? "已归档" : due ? "今天到期" : dayLabel(m.due)}
               </span>
-              <span className="acts">
-                {m.archived ? (
-                  <>
+              {!isLanClient && (
+                <span className="acts">
+                  {m.archived ? (
+                    <>
+                      <button
+                        className="btn txt sm"
+                        type="button"
+                        onClick={() => patchMistake(m.id, { archived: false }).then(refresh)}
+                      >
+                        取消归档
+                      </button>
+                      <DeleteButton id={m.id} onDone={refresh} />
+                    </>
+                  ) : (
                     <button
                       className="btn txt sm"
                       type="button"
-                      onClick={() => patchMistake(m.id, { archived: false }).then(refresh)}
+                      onClick={async () => {
+                        await patchMistake(m.id, { archived: true });
+                        refresh();
+                        toast("已归档", {
+                          undo: () => patchMistake(m.id, { archived: false }).then(refresh),
+                        });
+                      }}
                     >
-                      取消归档
+                      归档
                     </button>
-                    <DeleteButton id={m.id} onDone={refresh} />
-                  </>
-                ) : (
-                  <button
-                    className="btn txt sm"
-                    type="button"
-                    onClick={async () => {
-                      await patchMistake(m.id, { archived: true });
-                      refresh();
-                      toast("已归档", {
-                        undo: () => patchMistake(m.id, { archived: false }).then(refresh),
-                      });
-                    }}
-                  >
-                    归档
-                  </button>
-                )}
-              </span>
+                  )}
+                </span>
+              )}
             </div>
           );
         })}
