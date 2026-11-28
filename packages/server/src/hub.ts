@@ -17,6 +17,11 @@ export interface PaperJob {
   revision: number;
 }
 
+export interface SessionPaper {
+  job: PaperJob | null;
+  drafts: PaperJob[];
+}
+
 export type PaperCloseReason = "left" | "recalled" | "submitted";
 
 /** 服务端推给客户端的消息 */

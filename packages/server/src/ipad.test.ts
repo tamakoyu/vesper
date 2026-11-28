@@ -351,9 +351,18 @@ describe("纸上作答", () => {
     expect((await close(job.id, "recalled")).statusCode).toBe(400);
     expect((await close(job.id, "left")).statusCode).toBe(200);
     expect((await current()).json()).toBeNull();
+    const restore = (sessionId: string, headers = LOCAL) =>
+      f.inject({ url: `/api/paper?sessionId=${sessionId}`, headers });
+    expect((await restore("session", headers)).statusCode).toBe(403);
+    expect((await restore("wrong-session")).json()).toEqual({ job: null, drafts: [] });
+    expect((await restore("session")).json()).toEqual({
+      job: null,
+      drafts: [{ ...job, revision: 1, ink: { ...job.ink, strokes, redStrokes: [0] } }],
+    });
     const resumed = (await open("w1")).json<PaperJob>();
     expect(resumed.id).not.toBe(job.id);
     expect(resumed.ink).toMatchObject({ strokes, redStrokes: [0] });
+    expect((await restore("session")).json()).toEqual({ job: resumed, drafts: [] });
     expect((await close(job.id, "left")).statusCode).toBe(404);
     expect(
       (await f.inject({ method: "POST", url: `/api/paper/${job.id}/submit`, headers })).statusCode,
@@ -376,6 +385,7 @@ describe("纸上作答", () => {
         .statusCode,
     ).toBe(200);
     expect((await current()).json()).toBeNull();
+    expect((await restore("session")).json()).toEqual({ job: null, drafts: [] });
     await vi.waitFor(() =>
       expect(ipad.messages).toContainEqual({
         type: "paper.closed",
