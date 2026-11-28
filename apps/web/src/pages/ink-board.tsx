@@ -3,7 +3,7 @@
  * 笔迹由外面保管（每题一页），这里只负责画和改。
  */
 import { useEffect, useRef, useState } from "react";
-import { drawStrokes, eraseAt, type Stroke } from "../ink.ts";
+import { drawStrokes, eraseAt, type Stroke, strokesToBlob } from "../ink.ts";
 import { toast } from "../motion.tsx";
 
 function paintInk(g: CanvasRenderingContext2D, el: HTMLElement, strokes: Stroke[]) {
@@ -156,5 +156,30 @@ export function InkBoard({
         {page && <span className="pg n">{page}</span>}
       </div>
     </div>
+  );
+}
+
+/** 只读的笔迹（电脑上看 iPad 写的或以前写的）：渲染成判分用的那张图 */
+export function InkView({ strokes, label = "手写" }: { strokes: Stroke[]; label?: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let u: string | null = null;
+    let live = true;
+    void strokesToBlob(strokes).then((b) => {
+      if (!b || !live) return;
+      u = URL.createObjectURL(b);
+      setUrl(u);
+    });
+    return () => {
+      live = false;
+      if (u) URL.revokeObjectURL(u);
+    };
+  }, [strokes]);
+  if (!url) return null;
+  return (
+    <figure className="ink-view">
+      <figcaption>{label}</figcaption>
+      <img src={url} alt={label} />
+    </figure>
   );
 }
