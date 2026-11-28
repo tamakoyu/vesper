@@ -1,6 +1,13 @@
 import { noteResolver, parseWikiLinks, splitNoteSource } from "@vesper/core";
 import { describe, expect, it } from "vitest";
-import { noteBlocks, noteImagePaths, notePreview, outsideChanges } from "./notes-markdown.ts";
+import {
+  noteBlocks,
+  noteImagePaths,
+  notePreview,
+  outsideChanges,
+  previewMarker,
+} from "./notes-markdown.ts";
+import { richHtml } from "./rich.ts";
 
 describe("笔记的 Markdown 分段和链接", () => {
   it("分出标题、表格、段落、代码块和跨空行公式，往回拼能保留所有空行和缩进", () => {
@@ -59,4 +66,9 @@ describe("笔记的 Markdown 分段和链接", () => {
       body: "正文",
     });
   });
+});
+
+it("双链占位符不会被正文渲染当成公式占位符吞掉", () => {
+  const { text } = notePreview("阅读 [[合成结论#例子|这条例子]]。");
+  expect([...richHtml(text).html.matchAll(previewMarker)].map((m) => m[1])).toEqual(["0"]);
 });

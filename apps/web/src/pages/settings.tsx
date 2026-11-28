@@ -40,6 +40,7 @@ export function SettingsPage() {
 
 interface VaultInfo {
   vaultPath: string;
+  detectedVaults: string[];
   ok: boolean;
   error?: string;
   notes: number;
@@ -48,7 +49,7 @@ interface VaultInfo {
 
 /** 笔记库：先支持指向 Obsidian 仓库。「整理到笔记」写到这里，按里面的《笔记格式规范》写。 */
 function NotesSection() {
-  const { data } = useQuery({
+  const { data, isPending, error } = useQuery({
     queryKey: ["notes-settings"],
     queryFn: () => api<VaultInfo>("/api/notes/settings"),
   });
@@ -94,24 +95,34 @@ function NotesSection() {
         <input
           className="input"
           aria-label="笔记库文件夹"
-          placeholder="/Users/你/Documents/Obsidian 仓库"
+          list={data?.detectedVaults.length ? "obsidian-vaults" : undefined}
           spellCheck={false}
           value={value}
           onChange={(e) => setPath(e.target.value)}
         />
+        <datalist id="obsidian-vaults">
+          {data?.detectedVaults.map((vault) => (
+            <option key={vault} value={vault} />
+          ))}
+        </datalist>
         <button className="btn sec sm" type="submit" disabled={!dirty || saving}>
           {saving ? "保存中…" : "保存"}
         </button>
       </form>
       <p
-        className={`test ${err || (data && !data.ok && data.vaultPath) ? "bad" : data?.ok ? "ok" : ""}`}
+        className={`test ${err || error || (data && !data.ok && data.vaultPath) ? "bad" : data?.ok ? "ok" : ""}`}
       >
         {err ||
+          error?.message ||
           (data?.ok
             ? `找到 ${data.notes} 篇笔记 · ${data.hasSpec ? "有《笔记格式规范》" : "没找到《笔记格式规范》，会按默认的写法整理"}`
             : data?.vaultPath
               ? data.error
-              : "还没设置")}
+              : isPending
+                ? "正在检查笔记库…"
+                : data?.detectedVaults.length
+                  ? "找到 Obsidian 仓库，可从输入框中选择后保存"
+                  : "还没设置")}
       </p>
     </section>
   );
@@ -121,6 +132,7 @@ function NotesSection() {
 
 interface MomoInfo {
   tokenSet: boolean;
+  secretError?: string;
   learnHarness: boolean;
   sync: {
     at: number | null;
@@ -160,7 +172,7 @@ function MomoSection() {
       </div>
       {data?.tokenSet ? (
         <div className="keyform">
-          <span className="muted">token 已存在系统钥匙串</span>
+          <span className="muted">token 已加密保存</span>
           <button
             className="btn sec sm"
             type="button"
@@ -226,8 +238,11 @@ function MomoSection() {
           )}
         </form>
       )}
-      <p className={`test ${msg ? (msg.ok ? "ok" : "bad") : s?.error ? "bad" : ""}`}>
+      <p
+        className={`test ${msg ? (msg.ok ? "ok" : "bad") : data?.secretError || s?.error ? "bad" : ""}`}
+      >
         {msg?.text ??
+          data?.secretError ??
           (s?.at
             ? `上次同步 ${new Date(s.at).toLocaleString("zh-CN")} · ${data?.words.toLocaleString()} 个词${s.error ? ` · 出错：${s.error}` : ""}`
             : s?.error

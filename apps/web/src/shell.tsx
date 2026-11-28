@@ -110,9 +110,7 @@ export function Shell() {
   const { data: sessions = [], isPending: sessionsLoading, isError: sessionsError } = useSessions();
   const [q, setQ] = useState("");
   const [sessionMenu, setSessionMenu] = useState<SessionMenu | null>(null);
-  const mac =
-    (window.vesper?.platform ?? navigator.platform).toLowerCase().startsWith("darwin") ||
-    /mac/i.test(navigator.platform);
+  const mac = window.vesper ? window.vesper.platform === "darwin" : /mac/i.test(navigator.platform);
   const newSession = () => navigate({ to: "/session/{-$id}", params: { id: undefined } });
   // 左栏可以收起（⌘\ / Ctrl \），记住上次的状态
   const [desktopNavOff, setDesktopNavOff] = useStoredFlag("vesper-nav-off");

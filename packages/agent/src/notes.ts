@@ -17,6 +17,7 @@ import {
 import { dirname, join } from "node:path";
 import type { Context } from "@earendil-works/pi-ai";
 import { localDay } from "@vesper/core";
+import { expandHomePath } from "@vesper/core/platform-paths";
 import { type Database, messages, sessions } from "@vesper/db";
 import type { ModelRef, ModelService, ModelStreamOptions } from "@vesper/models";
 import { asc, eq } from "drizzle-orm";
@@ -51,9 +52,10 @@ export const cleanNotePath = (p: string) =>
 
 export function checkVault(root: string | undefined): string {
   if (!root) throw new Error("还没设置笔记库位置。去「设置 → 笔记库」选你的 Obsidian 仓库。");
-  if (!existsSync(root) || !statSync(root).isDirectory())
+  const path = expandHomePath(root);
+  if (!existsSync(path) || !statSync(path).isDirectory())
     throw new Error(`笔记库文件夹不存在：${root}`);
-  return realpathSync(root);
+  return realpathSync(path);
 }
 
 /** 笔记库里全部 .md（相对路径，按路径排），最多 3000 篇 */

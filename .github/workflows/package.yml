@@ -7,6 +7,9 @@ on:
   push:
     tags: ["v*"]
 
+permissions:
+  contents: read
+
 jobs:
   package:
     strategy:
@@ -16,9 +19,15 @@ jobs:
           - os: macos-latest
             script: dist:mac
             files: apps/desktop/release/*.dmg
+            cache: |
+              ~/Library/Caches/electron
+              ~/Library/Caches/electron-builder
           - os: windows-latest
             script: dist:win
             files: apps/desktop/release/*.exe
+            cache: |
+              ~/AppData/Local/electron/Cache
+              ~/AppData/Local/electron-builder/Cache
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -28,14 +37,47 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
+      - name: 缓存 Electron 下载和打包工具
+        uses: actions/cache@v4
+        with:
+          path: ${{ matrix.cache }}
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'apps/desktop/electron-builder.yml') }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @vesper/desktop ${{ matrix.script }}
         env:
           # 不签名；也不让 electron-builder 去找证书
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: 检查两个 Mac 架构都有产物
+        if: runner.os == 'macOS'
+        shell: bash
+        working-directory: apps/desktop/release
+        run: |
+          compgen -G '*-arm64.dmg'
+          compgen -G '*-x64.dmg'
       - uses: actions/upload-artifact@v4
         with:
           name: vesper-${{ matrix.os }}
           path: ${{ matrix.files }}
           if-no-files-found: error
           retention-days: 14
+
+  release-draft:
+    name: 创建发布草稿
+    needs: package
+    if: github.event_name == 'push' && vars.VESPER_RELEASE_DRAFT == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: vesper-*
+          path: installers
+          merge-multiple: true
+      - name: 上传安装包到 GitHub Release 草稿
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" installers/*.dmg installers/*.exe \
+            --draft --verify-tag --generate-notes

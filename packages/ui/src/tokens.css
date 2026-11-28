@@ -17,10 +17,10 @@
   --t-enter: 220ms;
   --t-exit: 170ms;
   --t-move: 260ms;
-  --num-base: "SF Pro Display", "Helvetica Neue", "PingFang SC", sans-serif;
+  --num-base: "SF Pro Display", "Helvetica Neue", var(--sans-base);
   --sans-base:
-    "PingFang SC", -apple-system, "Helvetica Neue", "Microsoft YaHei UI", "Microsoft YaHei",
-    sans-serif;
+    "PingFang SC", -apple-system, "Helvetica Neue", "Microsoft YaHei UI", "微软雅黑",
+    "Microsoft YaHei", sans-serif;
   --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   /* 红笔和交给模型判分的手写图不随主题 */
   --pen-red: #b91c1c;
@@ -59,12 +59,14 @@
 
   --sans: "Inter Variable", var(--sans-base);
   --num: "Inter Variable", var(--num-base);
-  --font-display: "Newsreader Variable", "Noto Serif SC", "Songti SC", Georgia, serif;
+  --font-display:
+    "Newsreader Variable", "Noto Serif SC", "Songti SC", Georgia, "Microsoft YaHei UI", "微软雅黑",
+    "Microsoft YaHei", serif;
   --display-w: 400;
   --display-track: -0.02em;
   --num-display: "Newsreader Variable", Georgia, serif;
   --num-display-w: 300;
-  --font-prose: "Newsreader Variable", "Noto Serif SC", "Songti SC", Georgia, serif;
+  --font-prose: var(--font-display);
 
   --r-sm: 6px;
   --r-md: 8px; /* cl-radius-md */
@@ -123,7 +125,8 @@
 
   --sans: var(--sans-base);
   --num: var(--num-base);
-  --font-display: "LXGW WenKai", "Kaiti SC", serif;
+  --font-display:
+    "LXGW WenKai", "Kaiti SC", "Microsoft YaHei UI", "微软雅黑", "Microsoft YaHei", serif;
   --display-w: 400;
   --display-track: 0.02em;
   --num-display: var(--num-base);

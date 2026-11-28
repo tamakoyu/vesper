@@ -20,7 +20,7 @@ export {
   TEXT_TYPES,
 } from "./files.ts";
 export * from "./note-files.ts";
-export { checkVault, listNotes, loadSpec } from "./notes.ts";
+export { checkVault, listNotes, loadSpec, notePath } from "./notes.ts";
 export { buildSystemPrompt, RULES } from "./prompt.ts";
 export { PROMPTS } from "./prompts.gen.ts";
 export * from "./study/bank.ts";

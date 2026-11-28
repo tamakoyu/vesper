@@ -27,6 +27,7 @@ import {
   splitNoteSource,
 } from "@vesper/core";
 import { NotesIndex } from "../notes-index.ts";
+import { detectObsidianVaults } from "../obsidian.ts";
 import type { Ctx } from "./ctx.ts";
 
 export interface NoteTree {
@@ -242,17 +243,19 @@ export function notesRoutes(ctx: Ctx, openExternal?: (url: string) => void) {
 
   async function vaultInfo() {
     const vaultPath = (await settings.get<string>("notes.vaultPath")) ?? "";
-    if (!vaultPath) return { vaultPath, ok: false, error: "还没设置", notes: 0, hasSpec: false };
+    const detectedVaults = await detectObsidianVaults();
+    const info = { vaultPath, detectedVaults };
+    if (!vaultPath) return { ...info, ok: false, error: "还没设置", notes: 0, hasSpec: false };
     try {
       const root = checkVault(vaultPath);
       return {
-        vaultPath,
+        ...info,
         ok: true,
         notes: listNotes(root).length,
         hasSpec: !!readNoteFile(root, SPEC_PATH),
       };
     } catch (error) {
-      return { vaultPath, ok: false, error: (error as Error).message, notes: 0, hasSpec: false };
+      return { ...info, ok: false, error: (error as Error).message, notes: 0, hasSpec: false };
     }
   }
 
@@ -277,15 +280,19 @@ export function notesRoutes(ctx: Ctx, openExternal?: (url: string) => void) {
     }
   });
   app.post<{ Body: { path?: string } }>("/api/notes/open", async (req, reply) => {
-    const vaultPath = await settings.get<string>("notes.vaultPath");
-    if (!vaultPath) return reply.code(400).send({ error: "还没设置笔记库" });
-    const raw = String(req.body?.path ?? "");
-    const path = raw ? vaultRelative(/\.md$/i.test(raw) ? raw : `${raw}.md`) : "";
-    if (path) vaultFile(checkVault(vaultPath), path);
-    const file = path.replace(/\.md$/i, "");
-    const url = `obsidian://open?vault=${encodeURIComponent(basename(vaultPath))}&file=${encodeURIComponent(file)}`;
-    openExternal?.(url);
-    return { url, opened: !!openExternal };
+    try {
+      const root = checkVault(await settings.get<string>("notes.vaultPath"));
+      const raw = String(req.body?.path ?? "");
+      const path = raw ? vaultRelative(/\.md$/i.test(raw) ? raw : `${raw}.md`) : "";
+      const query = path
+        ? `path=${encodeURIComponent(vaultFile(root, path))}`
+        : `vault=${encodeURIComponent(basename(root))}`;
+      const url = `obsidian://open?${query}`;
+      openExternal?.(url);
+      return { url, opened: !!openExternal };
+    } catch (error) {
+      return reply.code(400).send({ error: (error as Error).message });
+    }
   });
 
   app.get("/api/notes/tree", async (): Promise<NoteTree | null> => {

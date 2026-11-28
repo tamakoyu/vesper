@@ -1,13 +1,13 @@
 /**
  * 读 LearnHarness 考研插件的数据目录（只读）。这里只描述用到的字段，其余字段原样留在对象里。
- * 默认位置：~/Library/Application Support/LearnHarness/data/plugins/kaoyan/data/
+ * 默认位置：系统应用数据目录下的 LearnHarness/data/plugins/kaoyan/data/
  */
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { learnHarnessPluginData, systemPaths } from "@vesper/core/platform-paths";
 
-export const DEFAULT_LH_ROOT = join(homedir(), "Library/Application Support/LearnHarness/data");
-export const pluginDataDir = (root: string) => join(root, "plugins/kaoyan/data");
+export const DEFAULT_LH_ROOT = systemPaths().learnHarnessData;
+export { learnHarnessPluginData as pluginDataDir };
 
 export interface LhQuestion {
   id: string;

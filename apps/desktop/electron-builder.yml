@@ -13,6 +13,7 @@ files:
   - web/**/*
   - package.json
   - "!**/*.map"
+# 应用目前没有要随安装包分发的原生 Node 模块。引入原生模块时要按目标架构安装、解包并验证。
 npmRebuild: false
 nodeGypRebuild: false
 asar: true

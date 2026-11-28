@@ -1193,6 +1193,29 @@ T0–T5 的细节见 6.3 节。2026-11-25 已在 `theme` 分支做完 T0–T4，
 - 沙箱中桌面构建、`pnpm lint`、`pnpm typecheck` 和 Playwright 的三条用例发现检查均通过。实际运行 `pnpm test` 时，墨墨的 3 项监听测试返回 `EPERM`。用 `pnpm -r --no-bail test` 跑完其余包，共 244 项通过，1 项未启用的局域网集成测试跳过。桌面 Vitest 确认排除了 `e2e/`。另用 Fastify 进程内请求验证了合成题判对并获得 2/2、三套主题写回、假模型连接和拾星概览。
 - macOS 沙箱里三条用例均尝试启动 Electron，进程在建窗前以 `SIGABRT` 退出。另测 `127.0.0.1` 监听返回 `EPERM`。已生成失败报告，未进入页面，因此没有截图。桌面界面实际运行由 Claude 在沙箱外复跑，Ubuntu CI 结果待首次运行。改动留在 `codex/e5` worktree，由 Claude 审查后提交。
 
+##### E1/E2 实施结果
+
+- Windows 使用系统标题栏和原生菜单。前端从 preload 读取平台，红绿灯留位和拖动区只在 macOS 桌面窗口启用。Windows 任务栏使用与 NSIS 快捷方式相同的应用 ID。重复启动时恢复并聚焦已有窗口。本地服务由拿到单实例锁的进程启动。
+- 夕星使用 Electron 提供的系统应用数据目录，Windows 默认是 `%APPDATA%\Vesper`。`VESPER_DATA_DIR` 可指定单独的目录。Obsidian 检测读取 `%APPDATA%\obsidian\obsidian.json`，优先列出已打开、最近使用且仍存在的仓库，用户选择并保存后才使用。打开笔记时用编码后的绝对路径，由系统交给 Obsidian 处理。夕星当前没有托盘入口或需要自己注册的 URL 协议。LearnHarness 命令行导入与墨墨 token 检测共用系统目录规则，Windows 默认从 `%APPDATA%\LearnHarness\data` 找插件数据，导入仍支持 `--from`。
+- 文件路径测试覆盖盘符、UNC、中文、空格、大小写、预留设备名、非法字符和越界路径。周计划兼容大写 `.MD` 和 UTF-8 BOM，写回已有 CRLF 笔记时保留换行格式。三个主题的字体栈补齐 `Microsoft YaHei UI` 和「微软雅黑」回退。
+- 密钥继续用 Electron 异步 safeStorage 加密，Windows 使用 DPAPI。系统暂时不可用时提示重试。解密失败或文件损坏时保留原文件，并提示恢复方式。密钥轮换失败时仍使用已解出的值。图片预处理由 Chromium Canvas 完成，SQLite 由 Electron 提供。应用依赖与锁文件目前没有 sharp，`npmRebuild: false` 适用。Electron 安装用的 ZIP 解包模块和 esbuild 属于构建工具，分别已有 Windows x64 与 macOS 平台二进制。
+- `.github/workflows/package.yml` 手动触发和推送 `v*` 标签时在 `macos-latest` 出 arm64、x64 两个 DMG，在 `windows-latest` 出 NSIS x64 EXE，并上传 Artifacts。工作流沿用 `.nvmrc` 的 Node 22 和根清单的 pnpm 11.22.0，按系统与架构缓存 Electron 下载和打包工具。打包命令使用 `--publish never`。标签构建成功后，仓库变量 `VESPER_RELEASE_DRAFT=true` 可启用带三个安装包的 GitHub Release 草稿，默认关闭。是否启用草稿、是否自动公开发布由用户决定。当前安装包版本取自桌面端清单。
+
+**本地验证**
+
+- `pnpm lint`、`pnpm typecheck`、`pnpm --filter @vesper/tools theme:lint` 和 `git diff --check` 通过。Lint 输出 89 条警告。仓库路径扫描未发现大小写冲突或 Windows 不允许的文件名。
+- 跑过 `pnpm test`，并用 `pnpm -r --no-bail test` 跑完所有子包。268 项通过、1 项按配置跳过。3 项墨墨启动同步测试均因沙箱禁止监听本机端口报 `EPERM`。新增路径、Obsidian、周计划、LearnHarness 设置和密钥测试均通过。
+- `node apps/desktop/build.mjs` 和桌面端 `pnpm -s build` 通过。Mac arm64 目录打包首次下载遇到 `ENOTFOUND github.com`，用本机 Electron ZIP、版本匹配的校验清单和打包工具缓存重跑后生成 `apps/desktop/release/mac-arm64/夕星.app`。核对了 arm64 可执行文件、ad-hoc 签名和 ASAR 中的主进程、preload、服务及前端入口。Windows x64 交叉打包同样遇到 `ENOTFOUND github.com`，本机无对应缓存，未生成目录。
+- 本机无 `actionlint`，已解析两份 YAML，并核对触发条件、矩阵、目标架构、上传规则、默认发布参数和草稿权限。GitHub Actions、DMG 和 NSIS 安装留待验收。沙箱内未启动桌面窗口，无界面截图。
+
+**E7 Windows 验收清单**
+
+- [ ] 在 GitHub 手动运行「打包」，确认同一次运行拿到两个架构的 DMG 和一个 NSIS x64 EXE。核对从 Artifacts 下载的 EXE 可在 Windows 11 x64 上安装到含中文和空格的目录，并测试开始菜单、任务栏和卸载。
+- [ ] 用普通 Windows 账户启动，确认默认数据写到 `%APPDATA%\Vesper`。最小化后再次点快捷方式，确认只恢复一个窗口。检查系统标题栏的拖动、最大化、关闭，原生菜单和左上角布局，以及三套主题的中文字体。
+- [ ] 用测试库打开题库与错题，测试合成题库包的导入和图片显示。粘贴、拖入大图，再尝试查看或提交缩放后的图片。
+- [ ] 用测试 Obsidian 仓库核对自动检测、手动输入、从夕星打开带中文空格的笔记、整理草稿和勾选 CRLF 周计划。确认未安装 Obsidian 时有可理解的提示。用 LearnHarness 测试副本验证默认目录和 `--from`，并确认设置里可检测到已有墨墨 token。
+- [ ] 用测试账号检查 ChatGPT 的系统浏览器回调，保存 API Key 和墨墨 token 后重启。用另一个 Windows 账户或另一台 Windows 电脑打开单独的数据副本，检查 DPAPI 读取提示及重新登录的恢复流程。
+
 #### F M8：编程题和科目包扩展（v0.4）
 
 | 编号 | 任务 | 交给 GPT | 做法和要点 | 完成标准 |

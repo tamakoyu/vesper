@@ -66,7 +66,8 @@ type PreviewItem =
   | { kind: "image"; path: string; alt: string }
   | { kind: "task"; offset: number; done: boolean };
 
-export const previewMarker = /\uf700(\d+)\uf701/g;
+// 不能用 U+E000–U+F8FF：rich.ts 把这一段当公式占位符吞掉
+export const previewMarker = /\ufdd0(\d+)\ufdd1/g;
 const IMAGE = /\.(?:png|jpe?g|gif|webp|avif|bmp|svg)$/i;
 export const isNoteImage = (path: string) => IMAGE.test(path);
 
@@ -106,7 +107,7 @@ export function notePreview(source: string) {
   let start = 0;
   let text = "";
   for (const { from, to, item } of replacements.sort((a, b) => a.from - b.from)) {
-    text += `${source.slice(start, from)}\uf700${items.length}\uf701`;
+    text += `${source.slice(start, from)}\ufdd0${items.length}\ufdd1`;
     items.push(item);
     start = to;
   }

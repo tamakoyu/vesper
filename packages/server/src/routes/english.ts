@@ -1,6 +1,5 @@
 /** 英语专项、生词本、墨墨的接口。墨墨 token 存在系统钥匙串（momo.token）。 */
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   addWords,
@@ -15,20 +14,20 @@ import {
   syncMomo,
   testMomo,
 } from "@vesper/agent";
+import { learnHarnessPluginData, systemPaths } from "@vesper/core/platform-paths";
 import { SCORE_SETTING_KEYS } from "@vesper/db";
 import type { Ctx } from "./ctx.ts";
 
 /** LearnHarness 插件设置里填过的墨墨 token（只读） */
-function learnHarnessToken(): string {
-  const f = join(
-    homedir(),
-    "Library/Application Support/LearnHarness/data/plugins/kaoyan/data/settings.json",
-  );
-  if (!existsSync(f)) return "";
+export function learnHarnessToken(root = systemPaths().learnHarnessData): string {
+  const f = join(learnHarnessPluginData(root), "settings.json");
   try {
-    return String(
-      (JSON.parse(readFileSync(f, "utf8")) as { momoToken?: string }).momoToken ?? "",
-    ).trim();
+    const data = JSON.parse(readFileSync(f, "utf8").replace(/^\uFEFF/, "")) as {
+      momoToken?: unknown;
+      value?: { momoToken?: unknown };
+    } | null;
+    const token = data?.momoToken ?? data?.value?.momoToken;
+    return typeof token === "string" ? token.trim() : "";
   } catch {
     return "";
   }
@@ -153,12 +152,22 @@ export function englishRoutes(ctx: Ctx, syncOnStart: boolean) {
   });
 
   // 墨墨
-  app.get("/api/momo", async () => ({
-    tokenSet: !!(await token()),
-    learnHarness: !!learnHarnessToken(),
-    sync: await settings.get(SCORE_SETTING_KEYS.momoSync, null),
-    words: (sqlite.prepare("SELECT count(*) n FROM momo_words").get() as { n: number }).n,
-  }));
+  app.get("/api/momo", async () => {
+    let tokenSet = false;
+    let secretError: string | undefined;
+    try {
+      tokenSet = !!(await token());
+    } catch (err) {
+      secretError = (err as Error).message;
+    }
+    return {
+      tokenSet,
+      ...(secretError ? { secretError } : {}),
+      learnHarness: !!learnHarnessToken(),
+      sync: await settings.get(SCORE_SETTING_KEYS.momoSync, null),
+      words: (sqlite.prepare("SELECT count(*) n FROM momo_words").get() as { n: number }).n,
+    };
+  });
   app.put<{ Body: { token?: string; fromLearnHarness?: boolean } }>(
     "/api/momo/token",
     async (req, reply) => {
