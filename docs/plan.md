@@ -1199,15 +1199,15 @@ GPT 读不到用户的 ui-design 规范，这里是要点：
 **派任务的流程**
 
 1. Claude 从 10.3 挑任务，确认它不和正在进行的其他任务改同一批文件。
-2. Claude 从 `main` 建 worktree 和分支：`git worktree add ../Vesper-codex-<编号> -b codex/<编号> main`（例如 `codex/a5`）。Codex 只在这个 worktree 里工作，不碰主目录。
+2. Claude 从 `main` 建 worktree 和分支：`git worktree add ../Vesper-codex-<编号> -b codex/<编号> main`（例如 `codex/a5`），并在里面先跑 `pnpm install --offline --frozen-lockfile`（Codex 沙箱里装不了依赖）。Codex 只在这个 worktree 里工作，不碰主目录。
 3. Claude 把任务提示词写进文件（任务卡原文、要读的小节、完成标准、本次特别注意的地方），后台派出：
    ```bash
    node <codex 插件目录>/scripts/codex-companion.mjs task --background --write --cwd ../Vesper-codex-<编号> --prompt-file <提示词文件>
    ```
-4. Codex 做完，照第 14 节「交回时写清楚」交回。提交在自己的分支上，不推送、不开 PR。沙箱不允许提交时，把改动留在 worktree 里，交回说明里写明，由 Claude 提交。
+4. Codex 做完，照第 14 节「交回时写清楚」交回。Codex 沙箱写不了 worktree 的 git 目录，实际上提交都由 Claude 审查后代做（提交信息带两个 Co-Authored-By）。沙箱也不能监听本机端口，OAuth 和墨墨同步的 4 项测试在 Codex 那边必然失败，以 Claude 复跑为准。提交在自己的分支上，不推送、不开 PR。沙箱不允许提交时，把改动留在 worktree 里，交回说明里写明，由 Claude 提交。
 5. Claude 审查：看 diff，自己跑一遍 `pnpm lint`、`pnpm typecheck`、`pnpm test`（改计分或标注读取再加 `lh:verify`）；界面改动用浏览器在三套主题、720px 宽下点一遍。
 6. 不合格：Claude 写清问题，用 `--resume-last` 让 **Codex 自己改**；只有几行的小问题 Claude 直接改。
-7. 合格：Claude 合进 `main`，删掉 worktree。装机照第 14 节「数据安全」里 2026-11-25 的授权；装机前先 `git branch -a --no-merged main`，确认没有别的分支漏合。推送仍要用户说。
+7. 合格：Claude 合进 `main`，删掉 worktree。等任务结束看 `~/.claude/plugins/data/codex-openai-codex/state/<worktree 名>-*/jobs/<任务 id>.json` 的 `status`，`codex-companion status --json` 的结果不可靠。装机照第 14 节「数据安全」里 2026-11-25 的授权；装机前先 `git branch -a --no-merged main`，确认没有别的分支漏合。推送仍要用户说。
 
 **同时进行**
 
