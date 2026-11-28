@@ -133,7 +133,7 @@ export function OnboardingPage() {
   const [packBusy, setPackBusy] = useState(false);
   const momo = useMomo(visited.has(5));
   const [momoBusy, setMomoBusy] = useState(false);
-  const other = momo.data?.tokenSet ? "墨墨" : "";
+  const other = momo.data?.enabled === false ? "不用墨墨" : momo.data?.tokenSet ? "墨墨" : "";
 
   const busy = saving || !!modelBusy || packBusy || momoBusy;
   const filled = [

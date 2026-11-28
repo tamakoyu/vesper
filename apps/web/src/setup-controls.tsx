@@ -234,6 +234,8 @@ export function FolderPicker({
 }
 
 interface MomoInfo {
+  /** 用户选了不用墨墨时为 false：不同步，拾星不计词汇分 */
+  enabled: boolean;
   tokenSet: boolean;
   secretError?: string;
   learnHarness: boolean;
@@ -283,8 +285,31 @@ export function MomoControls({
     }
   }
   const s = data?.sync;
+  async function setEnabled(enabled: boolean) {
+    setMsg(null);
+    queryClient.setQueryData<MomoInfo>(["momo"], (previous) =>
+      previous ? { ...previous, enabled } : previous,
+    );
+    try {
+      await api("/api/momo/enabled", { method: "PUT", body: { enabled } });
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    }
+    refresh();
+  }
   return (
     <>
+      {data && (
+        <SubjectRow
+          name="背单词"
+          values={[{ label: "用墨墨" }, { label: "不用" }]}
+          selected={data.enabled ? "用墨墨" : "不用"}
+          onChange={(label) => {
+            if (!busy && !disabled && (label === "用墨墨") !== data.enabled)
+              void setEnabled(label === "用墨墨");
+          }}
+        />
+      )}
       {isPending && (
         <p className="test" role="status">
           正在读取墨墨设置…
@@ -295,7 +320,7 @@ export function MomoControls({
           {error.message}
         </p>
       )}
-      {data &&
+      {data?.enabled &&
         (data.tokenSet ? (
           wizard ? (
             msg?.ok ? null : (
@@ -382,20 +407,22 @@ export function MomoControls({
             )}
           </form>
         ))}
-      <p
-        role={msg && !msg.ok ? "alert" : "status"}
-        className={`test ${msg ? (msg.ok ? "ok" : "bad") : data?.secretError || s?.error ? "bad" : ""}`}
-      >
-        {msg?.text ??
-          data?.secretError ??
-          (s?.at
-            ? `上次同步 ${new Date(s.at).toLocaleString("zh-CN")} · ${data?.words.toLocaleString()} 个词${s.error ? ` · 出错：${s.error}` : ""}`
-            : s?.error
-              ? `同步失败：${s.error}`
-              : data?.tokenSet
-                ? "还没同步过"
-                : "")}
-      </p>
+      {(data?.enabled || msg) && (
+        <p
+          role={msg && !msg.ok ? "alert" : "status"}
+          className={`test ${msg ? (msg.ok ? "ok" : "bad") : data?.secretError || s?.error ? "bad" : ""}`}
+        >
+          {msg?.text ??
+            data?.secretError ??
+            (s?.at
+              ? `上次同步 ${new Date(s.at).toLocaleString("zh-CN")} · ${data?.words.toLocaleString()} 个词${s.error ? ` · 出错：${s.error}` : ""}`
+              : s?.error
+                ? `同步失败：${s.error}`
+                : data?.tokenSet
+                  ? "还没同步过"
+                  : "")}
+        </p>
+      )}
     </>
   );
 }

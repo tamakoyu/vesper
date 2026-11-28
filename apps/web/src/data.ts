@@ -378,6 +378,8 @@ export const pushVocab = (words?: string[]) =>
     body: words ? { words } : {},
   });
 export interface MomoInfo {
+  /** false：用户选了不用墨墨 */
+  enabled: boolean;
   tokenSet: boolean;
   learnHarness: boolean;
   sync: {

@@ -161,5 +161,6 @@ export interface ScoreInputs {
   localVocab: LocalVocabWord[];
   /** 每天的词汇掌握度快照（YYYY-MM-DD → 0–1） */
   vocabHistory: Record<string, number>;
-  settings: { vocabTarget?: number; examDate?: string };
+  /** vocab: false 表示用户不用墨墨背单词，英语不计词汇分（默认计） */
+  settings: { vocabTarget?: number; examDate?: string; vocab?: boolean };
 }

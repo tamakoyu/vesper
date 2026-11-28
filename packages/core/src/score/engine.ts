@@ -25,7 +25,7 @@
 import { classifySubject } from "../knowledge/classify.ts";
 import { leafWeights, POINT_BY_ID, POINTS_BY_LEAF, validPointIds } from "../knowledge/points.ts";
 import { LEVELS } from "./difficulty.ts";
-import { type BuiltFrame, buildFrame, type FrameLeaf, type Hit } from "./frame.ts";
+import { type BuiltFrame, buildFrame, type FrameLeaf, type Hit, VOCAB_MODULE } from "./frame.ts";
 import type { BankQuestion, ScoreInputs } from "./types.ts";
 import {
   BANDS,
@@ -283,7 +283,9 @@ export function createScoreEngine(inputs: ScoreInputs, opts: ScoreEngineOptions 
   let frameCache: Frame | null = null;
   function frame(): Frame {
     if (frameCache) return frameCache;
-    const built = buildFrame(bank, inputs.aiMap, inputs.pointMap);
+    const built = buildFrame(bank, inputs.aiMap, inputs.pointMap, {
+      vocab: inputs.settings.vocab !== false,
+    });
     const leaves = new Map<string, FrameLeafInfo>();
     for (const s of built.frame)
       for (const m of s.modules)
@@ -1171,7 +1173,8 @@ export function createScoreEngine(inputs: ScoreInputs, opts: ScoreEngineOptions 
     };
   }
 
-  const englishVocabMax = (f: Frame) => f.frame.find((x) => x.key === "英语")?.modules[0]?.max ?? 0;
+  const englishVocabMax = (f: Frame) =>
+    f.frame.find((x) => x.key === "英语")?.modules.find((m) => m.name === VOCAB_MODULE)?.max ?? 0;
 
   /** 截至某天的词汇掌握度快照（没有更早的就用最早的一个）。 */
   function vocabAt(h: Record<string, number>, dateStr: string, fallback: number) {

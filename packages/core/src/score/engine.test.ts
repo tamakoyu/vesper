@@ -59,6 +59,22 @@ describe("分值框架", () => {
     expect(frame.reduce((a, s) => a + s.max, 0)).toBe(500);
   });
 
+  it("不用墨墨时去掉英语词汇模块，15 分按比例分给其余模块，总分不变", () => {
+    const withVocab = buildFrame([]).frame.find((s) => s.key === "英语");
+    const without = buildFrame([], {}, {}, { vocab: false }).frame.find((s) => s.key === "英语");
+    expect(withVocab?.modules.some((m) => m.name === "词汇")).toBe(true);
+    expect(without?.modules.some((m) => m.name === "词汇")).toBe(false);
+    expect(without?.modules.reduce((a, m) => a + m.max, 0)).toBeCloseTo(100, 6);
+    const scale = 100 / (100 - (withVocab?.modules.find((m) => m.name === "词汇")?.max ?? 0));
+    for (const m of without?.modules ?? []) {
+      const before = withVocab?.modules.find((x) => x.name === m.name)?.max ?? 0;
+      expect(m.max).toBeCloseTo(before * scale, 1);
+      const pts = m.chapters.flatMap((c) => c.leaves).reduce((a, l) => a + l.points, 0);
+      expect(pts).toBeCloseTo(m.max, 0);
+    }
+    expect(buildFrame([], {}, {}, { vocab: false }).frame.reduce((a, s) => a + s.max, 0)).toBe(500);
+  });
+
   it("英语按题型归考点", () => {
     const { mapQ, frame } = buildFrame([]);
     const eng = frame.find((s) => s.key === "英语");
@@ -83,6 +99,15 @@ describe("计分引擎", () => {
     expect(leaves.filter((l) => !l.band).every((l) => l.score === 0)).toBe(true);
     expect(e.total).toBeCloseTo(e.vocabScore, 1);
     expect(e.vocab.basic).toBeGreaterThan(0);
+  });
+
+  it("不用墨墨：没有词汇分，空记录总分为 0", () => {
+    const inputs = empty();
+    inputs.settings = { vocab: false };
+    const e = createScoreEngine(inputs, { now: () => T }).evaluate(T);
+    expect(e.vocabMax).toBe(0);
+    expect(e.vocabScore).toBe(0);
+    expect(e.total).toBe(0);
   });
 
   it("做对加分、隔一段时间不练会掉但不会掉到 0", () => {

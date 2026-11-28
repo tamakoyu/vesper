@@ -50,7 +50,14 @@ const isSyllabusLeaf = (n: SyllabusNode | SyllabusLeaf): n is SyllabusLeaf => "k
 const childrenOf = (n: SyllabusNode) => n.children as SyllabusNode[];
 
 /** 当前框架（考点分值另算，先都是 0）。 */
-export function baseFrame(): FrameSubject[] {
+/** 英语里墨墨词汇分所在的模块 */
+export const VOCAB_MODULE = "词汇";
+
+/**
+ * vocab 为 false（用户不用墨墨背单词）时去掉英语的「词汇」模块，
+ * 它的分按比例分给英语其余模块，英语总分不变。
+ */
+export function baseFrame({ vocab = true }: { vocab?: boolean } = {}): FrameSubject[] {
   const out: FrameSubject[] = [];
   for (const s of SYLLABUS) {
     const subject: FrameSubject = { key: s.subject, name: s.name, max: 150, modules: [] };
@@ -73,13 +80,22 @@ export function baseFrame(): FrameSubject[] {
     out.push(subject);
   }
   for (const s of [FRAME.english, FRAME.politics]) {
+    const modules = vocab ? s.modules : s.modules.filter((m) => m.name !== VOCAB_MODULE);
+    const kept = modules.reduce((sum, m) => sum + m.max, 0);
+    const scale = kept > 0 && kept < s.max ? s.max / kept : 1;
+    // 按比例放大后保留两位小数，最后一个模块补齐差额，保证加起来正好是总分
+    const maxes = modules.map((m) => Math.round(m.max * scale * 100) / 100);
+    if (scale !== 1 && maxes.length) {
+      const rest = s.max - maxes.slice(0, -1).reduce((a, b) => a + b, 0);
+      maxes[maxes.length - 1] = Math.round(rest * 100) / 100;
+    }
     out.push({
       key: s.key,
       name: s.name,
       max: s.max,
-      modules: s.modules.map((mod) => ({
+      modules: modules.map((mod, i) => ({
         name: mod.name,
-        max: mod.max,
+        max: maxes[i] ?? mod.max,
         chapters: mod.chapters.map((ch) => ({
           name: ch.name,
           leaves: ch.leaves.map((l) => ({
@@ -358,8 +374,9 @@ export function buildFrame(
   bankItems: readonly BankQuestion[],
   aiMap: Record<string, string[]> = {},
   pointMap: Record<string, PointClassification> = {},
+  opts: { vocab?: boolean } = {},
 ): BuiltFrame {
-  const frame = baseFrame();
+  const frame = baseFrame(opts);
   const matcher = keywordMatcher(
     frame,
     bankItems.filter((q) => q.subject === "数学" || q.subject === "408"),

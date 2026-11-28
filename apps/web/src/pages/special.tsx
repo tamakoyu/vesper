@@ -426,12 +426,14 @@ function VocabBox() {
   const [busy, setBusy] = useState("");
   const unpushed = words.filter((w) => !w.pushedAt).length;
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["vocab"] });
+  // 选了不用墨墨：只留生词本，不显示同步、推送和「接墨墨」
+  const on = momo?.enabled !== false;
   return (
     <section className="blk" aria-label="生词本">
       <div className="h2">
         <h2>生词本</h2>
         <span className="side">
-          {momo?.tokenSet ? (
+          {!on ? null : momo?.tokenSet ? (
             <>
               墨墨
               {momo.sync?.at ? ` · 同步于 ${dayLabel(momo.sync.at)}` : ""}
@@ -446,7 +448,7 @@ function VocabBox() {
           )}
         </span>
       </div>
-      {momo?.tokenSet && (
+      {on && momo?.tokenSet && (
         <div className="vb-acts">
           <button
             className="btn sec sm"

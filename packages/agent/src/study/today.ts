@@ -472,7 +472,8 @@ export function todaySummary(
   let vocab: TodaySummary["vocab"] = null;
   let suggest: TodaySummary["suggest"] = [];
   try {
-    const engine = createScoreEngine(loadScoreInputs(sqlite), { now: () => now.getTime() });
+    const inputs = loadScoreInputs(sqlite);
+    const engine = createScoreEngine(inputs, { now: () => now.getTime() });
     const ov = engine.overview();
     score = {
       total: ov.total,
@@ -482,7 +483,9 @@ export function todaySummary(
         : null,
       reviewCount: ov.reviewCount,
     };
-    if (ov.vocab) vocab = { effective: ov.vocab.effective, target: ov.vocab.target };
+    // 不用墨墨时拾星不计词汇分，今日也不显示有效词汇
+    if (ov.vocab && inputs.settings.vocab !== false)
+      vocab = { effective: ov.vocab.effective, target: ov.vocab.target };
     for (const s of ov.subjects)
       for (const m of s.modules)
         for (const c of m.chapters)

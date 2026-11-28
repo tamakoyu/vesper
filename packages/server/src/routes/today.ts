@@ -19,7 +19,10 @@ export function todayRoutes(ctx: Ctx) {
     const summary = todaySummary(database.sqlite, {
       vaultPath: req.ipadDeviceId ? undefined : await vault(),
       examDate: await settings.get<string>(SCORE_SETTING_KEYS.examDate),
-      momo: await settings.get(SCORE_SETTING_KEYS.momoSync),
+      momo:
+        (await settings.get<boolean>(SCORE_SETTING_KEYS.momoEnabled)) === false
+          ? null
+          : await settings.get(SCORE_SETTING_KEYS.momoSync),
     });
     return req.ipadDeviceId
       ? { ...summary, last: null, planError: "周计划可在电脑上查看" }

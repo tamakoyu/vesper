@@ -38,6 +38,9 @@ export function englishRoutes(ctx: Ctx, syncOnStart: boolean, learnHarnessDir?: 
   const sqlite = database.sqlite;
   const deps = { models, settings, filesDir };
   const token = async () => (await secrets.get(MOMO_TOKEN))?.trim() || undefined;
+  /** 用户选了不用墨墨：不同步、不推送，拾星也不计词汇分 */
+  const enabled = async () =>
+    (await settings.get<boolean>(SCORE_SETTING_KEYS.momoEnabled)) !== false;
   const fail = (reply: { code: (n: number) => { send: (b: unknown) => unknown } }, err: unknown) =>
     reply.code(400).send({ error: (err as Error).message });
 
@@ -52,6 +55,7 @@ export function englishRoutes(ctx: Ctx, syncOnStart: boolean, learnHarnessDir?: 
       const checked = await previous?.result.catch(() => null);
       if (checked?.refreshed) return checked;
       shutdown.signal.throwIfAborted();
+      if (!(await enabled())) return null;
       const t = await token();
       if (!t) return null;
       try {
@@ -143,6 +147,7 @@ export function englishRoutes(ctx: Ctx, syncOnStart: boolean, learnHarnessDir?: 
             .filter((w) => !w.pushedAt)
             .map((w) => w.word);
       if (!list.length) return { result: {}, sent: 0, added: 0 };
+      if (!(await enabled())) return reply.code(400).send({ error: "没有启用墨墨背单词" });
       const r = await pushWords(sqlite, await token(), list);
       ctx.changed("vocab");
       return r;
@@ -161,6 +166,7 @@ export function englishRoutes(ctx: Ctx, syncOnStart: boolean, learnHarnessDir?: 
       secretError = (err as Error).message;
     }
     return {
+      enabled: await enabled(),
       tokenSet,
       ...(secretError ? { secretError } : {}),
       learnHarness: !!learnHarnessToken(learnHarnessDir),
@@ -188,7 +194,16 @@ export function englishRoutes(ctx: Ctx, syncOnStart: boolean, learnHarnessDir?: 
     await secrets.delete(MOMO_TOKEN);
     return { ok: true };
   });
+  app.put<{ Body: { enabled?: unknown } }>("/api/momo/enabled", async (req, reply) => {
+    if (typeof req.body?.enabled !== "boolean")
+      return reply.code(400).send({ error: "enabled 要是 true 或 false" });
+    await settings.set(SCORE_SETTING_KEYS.momoEnabled, req.body.enabled);
+    if (req.body.enabled) void sync(false).catch(() => {});
+    ctx.changed("score", "today", "vocab");
+    return { enabled: req.body.enabled };
+  });
   app.post<{ Body: { force?: boolean } }>("/api/momo/sync", async (req, reply) => {
+    if (!(await enabled())) return reply.code(400).send({ error: "没有启用墨墨背单词" });
     try {
       const r = await sync(req.body?.force !== false);
       if (!r) return reply.code(400).send({ error: "还没填墨墨 token" });

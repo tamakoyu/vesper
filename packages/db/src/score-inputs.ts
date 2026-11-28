@@ -23,6 +23,8 @@ export const SCORE_SETTING_KEYS = {
   vocabTarget: "vocab.target",
   /** 墨墨同步状态：{ at, checkedAt, progress, error } */
   momoSync: "momo.sync",
+  /** 用不用墨墨背单词（false = 不用：不同步，拾星不计词汇分）；没设过算用 */
+  momoEnabled: "momo.enabled",
 } as const;
 
 type Row = Record<string, unknown>;
@@ -262,6 +264,7 @@ export function loadScoreInputs(
 
   const examDate = setting<string>(sqlite, SCORE_SETTING_KEYS.examDate);
   const vocabTarget = setting<number>(sqlite, SCORE_SETTING_KEYS.vocabTarget);
+  const momoEnabled = setting<boolean>(sqlite, SCORE_SETTING_KEYS.momoEnabled);
   return {
     bank,
     aiMap,
@@ -278,6 +281,7 @@ export function loadScoreInputs(
     settings: {
       ...(examDate ? { examDate } : {}),
       ...(vocabTarget != null ? { vocabTarget } : {}),
+      ...(momoEnabled === false ? { vocab: false } : {}),
     },
   };
 }
