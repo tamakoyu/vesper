@@ -344,7 +344,8 @@ a {
   border: 1px solid currentColor;
 }
 .main {
-  overflow: hidden;
+  /* clip 而不是 hidden：收起的右栏、题目详情侧栏停在右边界外，hidden 仍能被点击 / 聚焦卷动，整页会横移 */
+  overflow: clip;
   position: relative;
   min-height: 0;
   display: flex;
@@ -375,6 +376,185 @@ a {
 [data-platform="darwin"] .chead a,
 [data-platform="darwin"] .chead button {
   -webkit-app-region: no-drag;
+}
+
+/* ───────────── 会话页头的上下文圆圈（样板 docs/ctx-ring-sample.html） ───────────── */
+
+.ctx-head {
+  position: relative;
+  display: inline-flex;
+}
+.ctx-ring {
+  position: relative;
+}
+.ctx-ring svg circle {
+  fill: none;
+  stroke-width: 2.2;
+}
+.ctx-ring .trk {
+  stroke: var(--rule2);
+}
+.ctx-ring .val {
+  stroke: var(--ink3);
+  stroke-linecap: round;
+  transform: rotate(-90deg);
+  transform-origin: 50% 50%;
+  transition: stroke-dashoffset 320ms var(--ease);
+}
+/* 接近上限：主色，再配数字，不只靠颜色 */
+.ctx-ring.near .val {
+  stroke: var(--signal);
+}
+.ctx-ring.near .n {
+  color: var(--signal);
+}
+.ctx-ring .n {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 浮层：和会话右键菜单同一种面（实色、1px 细边、柔影） */
+.ctx-pop {
+  position: absolute;
+  z-index: 60;
+  width: 268px;
+  padding: 14px 16px 10px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--pop-shadow);
+  font-size: 13px;
+  text-align: left;
+  cursor: default;
+  opacity: 0;
+  transform: translateY(-4px);
+  visibility: hidden;
+  transition:
+    opacity 140ms var(--ease),
+    transform 140ms var(--ease),
+    visibility 0s 140ms;
+}
+.ctx-pop.open {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  transition:
+    opacity 160ms var(--ease),
+    transform 160ms var(--ease);
+}
+/* 往左展开：贴着圆圈右边，免得超出右边界把主区域横向卷走 */
+.ctx-head .ctx-pop {
+  top: calc(100% + 6px);
+  right: 0;
+}
+.cp-top {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.cp-top .big {
+  font: 300 22px var(--num);
+  font-variant-numeric: tabular-nums;
+}
+.cp-top .of {
+  color: var(--ink3);
+  font-variant-numeric: tabular-nums;
+}
+.cp-top .sp {
+  flex: 1;
+}
+.cp-top .pct {
+  color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+}
+.cp-line {
+  height: 2px;
+  margin: 8px 0 12px;
+  background: var(--rule);
+  border-radius: 1px;
+  overflow: hidden;
+}
+.cp-line i {
+  display: block;
+  height: 100%;
+  background: var(--ink3);
+}
+.near .cp-line i,
+.cp-line.near i {
+  background: var(--signal);
+}
+.cp-h {
+  margin: 12px 0 4px;
+  font-size: 12px;
+  color: var(--ink3);
+}
+.cp-rows {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 5px 12px;
+}
+.cp-rows dt {
+  color: var(--ink2);
+}
+.cp-rows dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.cp-rows dd small {
+  font-size: 12px;
+  color: var(--ink3);
+}
+.cp-quota {
+  display: grid;
+  gap: 8px;
+}
+.cp-quota .q {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+}
+.cp-quota .q span:nth-child(2) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.cp-quota .q .cp-line {
+  grid-column: 1 / -1;
+  margin: 2px 0 0;
+}
+.cp-quota .q small {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  color: var(--ink3);
+}
+.cp-foot {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rule);
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cp-foot .link {
+  font-size: 12px;
+}
+.cp-muted {
+  color: var(--ink3);
+}
+.cp-err {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ctx-pop,
+  .ctx-pop.open,
+  .ctx-ring .val {
+    transition: none;
+  }
 }
 
 /* ───────────── 占位页 ───────────── */

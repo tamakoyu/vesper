@@ -101,6 +101,63 @@ async function run() {
   });
   models.setCompatible(setting<CompatibleProviderConfig[]>("models.compatible", []));
 
+  // --usage：用订阅登录令牌查一次额度（只读，和 Codex 的 /status 同一个接口），只打印结构不打印令牌
+  if (process.argv.includes("--usage")) {
+    // 新登录走 Codex 授权（credential.openai-codex）；旧的 ChatGPT 登录查不到额度
+    const raw =
+      (await secrets.get("credential.openai-codex")) ?? (await secrets.get("credential.openai"));
+    const cred = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    console.log("凭据字段", Object.keys(cred));
+    const access = (cred.access ?? cred.accessToken ?? cred.access_token) as string | undefined;
+    const claims = access
+      ? (JSON.parse(Buffer.from(access.split(".")[1] ?? "", "base64url").toString()) as Record<
+          string,
+          unknown
+        >)
+      : {};
+    const auth = (claims["https://api.openai.com/auth"] ?? {}) as Record<string, unknown>;
+    console.log("令牌声明字段", Object.keys(claims), "auth 字段", Object.keys(auth));
+    const account = (cred.accountId ?? cred.account_id ?? auth.chatgpt_account_id) as
+      | string
+      | undefined;
+    const res = await fetch("https://chatgpt.com/backend-api/wham/usage", {
+      headers: {
+        authorization: `Bearer ${access}`,
+        ...(account ? { "chatgpt-account-id": account } : {}),
+        "user-agent": "codex_cli_rs",
+      },
+    });
+    const body = await res.text();
+    console.log("状态", res.status, body.slice(0, 1500));
+    return;
+  }
+
+  // --probe：只发一句最短的话，打印响应头（看订阅额度头），不跑会话
+  if (process.argv.includes("--probe")) {
+    for await (const e of models.stream(
+      ref,
+      { messages: [{ role: "user", content: "你好", timestamp: Date.now() }] },
+      {
+        maxTokens: 16,
+        onProviderEvent: (ev) => {
+          const t = (ev as { type?: string }).type ?? "?";
+          if (!/delta|output_item|content_part|in_progress|created/.test(t))
+            console.log("事件", t, JSON.stringify(ev).slice(0, 600));
+        },
+        onResponse: (r) =>
+          console.log(
+            "响应头",
+            r.status,
+            Object.fromEntries(
+              Object.entries(r.headers).filter(([k]) => /limit|codex|usage|plan|credit|reset/i.test(k)),
+            ),
+          ),
+      },
+    ))
+      if (e.type === "done" || e.type === "error") console.log(e);
+    return;
+  }
+
   // 内存库：只复制数学题库，不带作答记录；不设笔记库
   const db = openDatabase(":memory:");
   migrate(db.sqlite);

@@ -67,8 +67,10 @@ describe("ModelService", () => {
     const svc = new ModelService({ secrets: new MemorySecretStore() });
     const before = await svc.listProviders();
     const openai = before.find((p) => p.id === "openai");
-    expect(openai?.methods).toEqual(["chatgpt", "api_key"]);
+    // ChatGPT 登录挪到「ChatGPT 订阅」（Codex 授权），OpenAI 卡片只填 Key
+    expect(openai?.methods).toEqual(["api_key"]);
     expect(openai?.configured).toBeUndefined();
+    expect(before.find((p) => p.id === "openai-codex")?.methods).toEqual(["chatgpt"]);
     expect(before.find((p) => p.id === "deepseek")?.models.length).toBeGreaterThan(0);
 
     await svc.setApiKey("deepseek", "  sk-abc  ");
@@ -409,7 +411,9 @@ describe("ChatGPT 订阅能用的模型", () => {
     try {
       const providers = await svc.listProviders();
       expect(providers.find((p) => p.id === "openai")).toMatchObject({ configured: "chatgpt" });
-      expect(providers.some((p) => p.id === "openai-codex")).toBe(false);
+      // 旧的 ChatGPT 登录照样能用；新登录走「ChatGPT 订阅」（Codex 授权），两者并存
+      expect(providers.find((p) => p.id === "openai")?.methods).toContain("chatgpt");
+      expect(providers.some((p) => p.id === "openai-codex")).toBe(true);
       expect(svc.getModel(ref)).toMatchObject({ api: "openai-responses" });
       expect(await svc.isUsable(ref)).toBe(true);
       expect(fetch).not.toHaveBeenCalled();

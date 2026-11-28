@@ -10,10 +10,11 @@ import { NoteIcon, PanelIcon, SayIcon, StarIcon, StopIcon } from "../icons.tsx";
 import { type FileRef, type ImageRef, uploadImage, uploadTextFile } from "../images.ts";
 import { prefersReduced, Tabs, toast } from "../motion.tsx";
 import { useStoredFlag } from "../prefs.ts";
-import { useMainSessionUsage, useModels, useSessions } from "../queries.ts";
+import { useModels, useSessions } from "../queries.ts";
 import { lastContentAt, PHASE_NAMES, phaseTrack, visitedPhases } from "../session-model.ts";
 import { takeStart } from "../start-session.ts";
 import { AskPopup, BranchPane, type BranchTarget } from "./branches.tsx";
+import { CtxRing } from "./ctx-ring.tsx";
 import { PlanGraph } from "./plan-graph.tsx";
 import {
   type Attachment,
@@ -27,14 +28,11 @@ type SideTab = "plan" | "branch";
 
 /** 等学生作答的控件 */
 const ASK_KINDS = new Set(["choice", "multi", "blank", "essay", "confirm", "scope"]);
-const compactTokens = (tokens: number) =>
-  tokens < 1000 ? String(tokens) : `${Math.round(tokens / 100) / 10}k`;
 
 export function SessionPage({ id }: { id?: string | undefined }) {
   const navigate = useNavigate();
   const { data: sessions = [] } = useSessions();
   const { data: models } = useModels();
-  const { data: mainUsage } = useMainSessionUsage(id);
   const [draft, setDraft] = useState("");
   const [items, setItems] = useState<Attachment[]>([]);
   const [sayOpen, setSayOpen] = useState(false);
@@ -225,6 +223,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
             <span className="sp" />
             {/* 顶栏工具：同一种安静的按钮（图标 + 字）；切换右栏是看的东西，用竖线和动作隔开 */}
             <div className="head-acts">
+              {!!id && !readOnly && <CtxRing sessionId={id} />}
               {!!id && !!view && !view.parentId && view.messages.length > 0 && (
                 <button
                   className="hbtn"
@@ -298,12 +297,6 @@ export function SessionPage({ id }: { id?: string | undefined }) {
                   去设置
                 </Link>
               </>
-            )}
-            {mainUsage?.contextTokens != null && mainUsage.contextWindow != null && (
-              <span title={`缓存命中 ${mainUsage.cachedTokens?.toLocaleString("zh-CN") ?? "未知"}`}>
-                {" · "}上下文 {compactTokens(mainUsage.contextTokens)} /{" "}
-                {compactTokens(mainUsage.contextWindow)}
-              </span>
             )}
           </div>
           {showPhases && !readOnly && track && (

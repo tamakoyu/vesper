@@ -38,7 +38,7 @@ import { practiceRoutes } from "./routes/practice.ts";
 import { skyRoutes } from "./routes/sky.ts";
 import { specialtyRoutes } from "./routes/specialty.ts";
 import { todayRoutes } from "./routes/today.ts";
-import { usageRoutes } from "./routes/usage.ts";
+import { quotaKey, usageRoutes } from "./routes/usage.ts";
 
 export interface AppOptions {
   database: Database;
@@ -84,6 +84,13 @@ export async function createApp(opts: AppOptions): Promise<App> {
       } catch (err) {
         app.log.warn({ err }, "模型用量记录失败");
       }
+    },
+    // 订阅额度：存进设置，重启后浮层里还能看到上次的
+    onQuota: (q) => {
+      settings
+        .set(quotaKey(q.provider), q)
+        .then(() => hub.broadcast({ type: "data.changed", what: ["usage"] }))
+        .catch(() => app.log.warn("订阅额度保存失败"));
     },
     ...(traceDir
       ? {

@@ -4,10 +4,17 @@ import type {
   CompatibleProviderConfig,
   ModelRef,
   ProviderInfo,
+  Quota,
   SLOTS,
   SlotConfig,
 } from "@vesper/models";
-import type { ChatMessage, SessionSummary, UsageDetail, UsageGroup } from "@vesper/server";
+import type {
+  ChatMessage,
+  Price,
+  SessionSummary,
+  SessionUsageSummary,
+  UsageGroup,
+} from "@vesper/server";
 import { api, socket } from "./api.ts";
 
 export const queryClient = new QueryClient({
@@ -39,14 +46,30 @@ export const useUsage = (days: number) =>
     queryFn: () => api<UsageGroup[]>(`/api/usage?days=${days}`),
   });
 
-export const useMainSessionUsage = (id: string | undefined) =>
+/** 这段会话的用量汇总（上下文圆圈用） */
+export const useSessionUsage = (id: string | undefined) =>
   useQuery({
-    queryKey: ["usage", "session", id],
-    queryFn: async () =>
-      (
-        await api<UsageDetail[]>(`/api/usage/session/${encodeURIComponent(id ?? "")}?latest=main`)
-      )[0] ?? null,
+    queryKey: ["usage", "session", id, "summary"],
+    queryFn: () =>
+      api<SessionUsageSummary>(`/api/usage/session/${encodeURIComponent(id ?? "")}/summary`),
     enabled: !!id,
+  });
+
+/** ChatGPT 订阅额度；refresh 时去查一次（只读，不扣额度） */
+export const useQuota = (enabled: boolean, refresh: boolean) =>
+  useQuery({
+    queryKey: ["usage", "quota", refresh],
+    queryFn: () => api<Quota | null>(`/api/usage/quota${refresh ? "?refresh=1" : ""}`),
+    enabled,
+    staleTime: refresh ? 60_000 : 0,
+  });
+
+/** 按量计费模型的单价（设置页） */
+export const usePrices = () =>
+  useQuery({
+    queryKey: ["usage", "prices"],
+    queryFn: () =>
+      api<{ model: string; price: Price | null; custom: boolean }[]>("/api/usage/prices"),
   });
 
 export const useSessions = () =>

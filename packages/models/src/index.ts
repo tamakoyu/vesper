@@ -1,7 +1,9 @@
 export { SecretCredentialStore } from "./credentials.ts";
 export { classifyModel, type DiscoveredModel, discoverModels } from "./discover.ts";
+export { type Quota, type QuotaWindow, quotaFromHeaders, quotaFromUsageBody } from "./quota.ts";
 export { MemorySecretStore, type SecretStore } from "./secrets.ts";
 export {
+  CHATGPT_PROVIDER,
   explainError,
   FAUX_PROVIDER,
   ModelService,

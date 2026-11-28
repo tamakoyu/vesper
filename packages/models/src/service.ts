@@ -21,8 +21,10 @@ import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completio
 import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
+import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
 import { SecretCredentialStore } from "./credentials.ts";
+import { accountIdFromToken, type Quota, quotaFromHeaders, quotaFromUsageBody } from "./quota.ts";
 import type { SecretStore } from "./secrets.ts";
 import type {
   ChatEvent,
@@ -43,6 +45,8 @@ import {
 } from "./usage.ts";
 
 export const FAUX_PROVIDER = "faux";
+/** ChatGPT 订阅（Codex 授权）。旧的「OpenAI 提供商 + ChatGPT 登录」照样能用，新登录都走这里：它能看到订阅额度 */
+export const CHATGPT_PROVIDER = "openai-codex";
 const DEVICE_ID_KEY = "device.id";
 
 // pi-ai 默认按「相对自己文件的路径」动态加载 OAuth 登录模块，桌面版用 esbuild 打成一个包以后那个路径就不存在了，
@@ -61,6 +65,7 @@ const CHATGPT_MODELS: ReadonlySet<string> = new Set(
 const TEST_MODEL: Record<string, string> = {
   openai: "gpt-5.4-mini",
   "openai:chatgpt": "gpt-5.6-luna",
+  [`${CHATGPT_PROVIDER}:chatgpt`]: "gpt-5.6-luna",
 };
 
 /** 把常见的接口错误翻成能照着做的话 */
@@ -83,6 +88,8 @@ export interface ModelServiceOptions {
   /** 加一个不联网的假模型，开发和测试用。测试里可以把输出速度调到不限速（tokensPerSecond: 0） */
   withFaux?: boolean | { tokensPerSecond?: number };
   onUsage?: (record: ModelUsageRecord) => void | Promise<void>;
+  /** 订阅额度有更新（从回复的响应头或查询接口读到） */
+  onQuota?: (quota: Quota) => void;
   onTrace?: (record: ModelTraceRecord) => void | Promise<void>;
 }
 
@@ -94,6 +101,10 @@ export interface ModelStreamOptions {
   purpose?: ModelPurpose;
   sessionId?: string;
   jobId?: string;
+  /** 拿到响应头（状态码和头），比如订阅额度的用量头 */
+  onResponse?: (r: { status: number; headers: Record<string, string> }) => void;
+  /** 供应商原始流事件（订阅额度事件等） */
+  onProviderEvent?: (event: unknown) => void;
 }
 
 /**
@@ -124,6 +135,7 @@ export class ModelService {
       authContext: { env: async () => undefined, fileExists: async () => false },
     });
     models.setProvider(openaiProvider());
+    models.setProvider(openaiCodexProvider());
     models.setProvider(deepseekProvider());
     for (const c of this.compatible) models.setProvider(compatibleProvider(c));
     if (this.opts.withFaux) {
@@ -155,9 +167,11 @@ export class ModelService {
     const stored = new Map(list.map((c) => [c.providerId, c.type]));
     return this.models.getProviders().map((p) => {
       const methods: ProviderInfo["methods"] = [];
-      if (p.auth?.oauth && p.id === "openai") methods.push("chatgpt");
-      if (p.auth?.apiKey && p.id !== FAUX_PROVIDER) methods.push("api_key");
       const type = stored.get(p.id);
+      // 新的 ChatGPT 登录只在「ChatGPT 订阅」上；OpenAI 卡片只填 API Key（以前用 ChatGPT 登录过的照样显示、能退出）
+      if (p.id === CHATGPT_PROVIDER || (p.id === "openai" && type === "oauth"))
+        methods.push("chatgpt");
+      if (p.auth?.apiKey && p.id !== FAUX_PROVIDER) methods.push("api_key");
       const configured =
         p.id === FAUX_PROVIDER
           ? ("api_key" as const)
@@ -170,10 +184,14 @@ export class ModelService {
         id: p.id,
         name:
           p.id === "openai"
-            ? "OpenAI / ChatGPT"
-            : p.id === FAUX_PROVIDER
-              ? "假模型"
-              : (p.name ?? p.id),
+            ? type === "oauth"
+              ? "OpenAI / ChatGPT（旧登录）"
+              : "OpenAI"
+            : p.id === CHATGPT_PROVIDER
+              ? "ChatGPT 订阅"
+              : p.id === FAUX_PROVIDER
+                ? "假模型"
+                : (p.name ?? p.id),
         methods,
         ...(configured ? { configured } : {}),
         custom: p.id.startsWith("custom-"),
@@ -225,10 +243,53 @@ export class ModelService {
       await this.opts.secrets.set(DEVICE_ID_KEY, deviceId);
     }
     const id = deviceId;
-    await this.models.login("openai", "oauth", interaction, {
+    // 走 Codex 授权：订阅回复的响应头带额度用量（旧的 openai 授权看不到额度）
+    // Codex 授权会先问用浏览器还是设备码登录：直接选浏览器，界面流程和原来一样
+    const browserFirst: AuthInteraction = {
+      ...interaction,
+      prompt: (p) =>
+        p.type === "select" && p.options?.some((o) => o.id === "browser")
+          ? Promise.resolve("browser")
+          : interaction.prompt(p),
+    };
+    await this.models.login(CHATGPT_PROVIDER, "oauth", browserFirst, {
       getDeviceId: () => id,
-      agentName: "Vesper",
     });
+  }
+
+  private readonly quotas = new Map<string, Quota>();
+
+  private setQuota(q: Quota) {
+    this.quotas.set(q.provider, q);
+    try {
+      this.opts.onQuota?.(q);
+    } catch {
+      // 存额度失败不影响回复
+    }
+  }
+
+  /** 最近一次读到的订阅额度（没有就是 null） */
+  quota(providerId = CHATGPT_PROVIDER): Quota | null {
+    return this.quotas.get(providerId) ?? null;
+  }
+
+  /** 查一次订阅额度（只读，不扣额度）。没用 Codex 授权登录、或接口不认时返回 null */
+  async fetchQuota(providerId = CHATGPT_PROVIDER): Promise<Quota | null> {
+    if (providerId !== CHATGPT_PROVIDER) return null;
+    const auth = await this.models.getAuth(providerId).catch(() => undefined);
+    const token = auth?.auth.apiKey;
+    if (!token) return null;
+    const account = accountIdFromToken(token);
+    const res = await fetch("https://chatgpt.com/backend-api/wham/usage", {
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(account ? { "chatgpt-account-id": account } : {}),
+      },
+    }).catch(() => null);
+    if (!res?.ok) return null;
+    const q = quotaFromUsageBody(providerId, await res.json().catch(() => null));
+    if (q) this.setQuota(q);
+    return q;
   }
 
   getModel(ref: ModelRef): Model<string> | undefined {
@@ -333,10 +394,24 @@ export class ModelService {
           ...(opts.signal ? { signal: opts.signal } : {}),
           ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
           ...(sessionId ? { sessionId } : {}),
-          ...((onUsage || onTrace) && tracksRawUsage
+          ...(api === "openai-codex-responses" ? { transport: "sse" as const } : {}),
+          ...(opts.onResponse || api === "openai-codex-responses"
+            ? {
+                onResponse: (r: { status: number; headers: Record<string, string> }) => {
+                  if (api === "openai-codex-responses") {
+                    const q = quotaFromHeaders(ref.provider, r.headers);
+                    if (q) this.setQuota(q);
+                  }
+                  opts.onResponse?.(r);
+                },
+              }
+            : {}),
+          ...(((onUsage || onTrace) && tracksRawUsage) || opts.onProviderEvent
             ? {
                 onProviderStreamEvent: (event: unknown) => {
-                  reported = reportedTokenFields(api, event) ?? reported;
+                  if ((onUsage || onTrace) && tracksRawUsage)
+                    reported = reportedTokenFields(api, event) ?? reported;
+                  opts.onProviderEvent?.(event);
                 },
               }
             : {}),

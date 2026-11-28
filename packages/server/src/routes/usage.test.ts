@@ -200,3 +200,71 @@ it("默认只落库；开启留档后记录完整请求、错误和图片摘要"
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("会话汇总按单价算费用，订阅不计费；单价能改；额度接口没有数据时返回 null", async () => {
+  const db = database();
+  const { fastify } = await createApp({
+    database: db,
+    secrets: new MemorySecretStore(),
+    token: headers["x-vesper-token"],
+  });
+  try {
+    const insert = db.sqlite.prepare(`INSERT INTO model_usage
+      (id, at, slot, provider, model, purpose, input_tokens, cached_tokens, output_tokens,
+       reasoning_tokens, context_tokens, context_window, session_id, ms, stop_reason, ok)
+      VALUES (?, ?, 'main', ?, ?, ?, ?, ?, ?, ?, ?, 128000, 's', 1, 'stop', 1)`);
+    // 百炼 deepseek：内置单价 输入 2、缓存 0.04、输出 8（元 / 百万）
+    insert.run(
+      "a",
+      1,
+      "custom-x",
+      "deepseek-v4.1-flash-1017",
+      "session",
+      100_000,
+      900_000,
+      10_000,
+      4_000,
+      1_000_000,
+    );
+    insert.run("b", 2, "custom-x", "unknown-model", "grade", 1000, 0, 100, 0, 1000);
+    insert.run("c", 3, "openai-codex", "gpt-6.2-sol", "session", 2000, 30_000, 500, 100, 32_000);
+    const get = (url: string) => fastify.inject({ url, headers });
+    const sum = (await get("/api/usage/session/s/summary")).json();
+    expect(sum.calls).toBe(3);
+    expect(sum.cost).toBeCloseTo((100_000 * 2 + 900_000 * 0.04 + 10_000 * 8) / 1e6, 6);
+    expect(sum.costPartial).toBe(true);
+    expect(sum.latest).toMatchObject({ contextTokens: 32_000, provider: "openai-codex" });
+    expect(sum.subscription).toBe(true);
+    expect((await get("/api/usage/session/none/summary")).json()).toMatchObject({
+      calls: 0,
+      cost: null,
+      latest: null,
+    });
+
+    const prices = (await get("/api/usage/prices")).json();
+    expect(prices).toEqual([
+      {
+        model: "deepseek-v4.1-flash-1017",
+        price: { input: 2, cacheRead: 0.04, output: 8 },
+        custom: false,
+      },
+      { model: "unknown-model", price: null, custom: false },
+    ]);
+    const put = (body: unknown) =>
+      fastify.inject({ method: "PUT", url: "/api/usage/prices", headers, payload: body as object });
+    expect(
+      (await put({ model: "unknown-model", price: { input: -1, cacheRead: 0, output: 1 } }))
+        .statusCode,
+    ).toBe(400);
+    await put({ model: "unknown-model", price: { input: 1, cacheRead: 0.1, output: 2 } });
+    expect((await get("/api/usage/session/s/summary")).json().costPartial).toBe(false);
+    await put({ model: "unknown-model", price: null });
+    expect((await get("/api/usage/prices")).json()[1].price).toBeNull();
+
+    expect((await get("/api/usage/quota")).json()).toBeNull();
+    expect((await get("/api/usage/quota?refresh=1")).json()).toBeNull();
+  } finally {
+    await fastify.close();
+    db.close();
+  }
+});
