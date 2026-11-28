@@ -5,11 +5,10 @@
  *
  * 参数：--label 名字   --out 结果 JSON 路径   --turns 学生回合数（默认 10）   --gap 每回合间隔秒数（默认 0）
  */
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import { mkdtempSync } from "node:fs";
 import { app } from "electron";
 import {
   SessionEngine,
@@ -58,19 +57,38 @@ async function run() {
     const row = source.prepare("SELECT value FROM settings WHERE key = ?").get(key);
     return row ? (JSON.parse(String(row.value)) as T) : fallback;
   };
-  const slots = setting<SlotConfig>("models.slots", {});
+  const saved = setting<SlotConfig>("models.slots", {});
+  // --model 提供商/模型/思考等级：换主模型测（比如 openai/gpt-6.2-sol/medium 是 ChatGPT 订阅）
+  const pick = arg("--model", "");
+  const slots: SlotConfig = pick
+    ? (() => {
+        const [provider, model, thinking] = pick.split("/");
+        return {
+          ...saved,
+          main: { provider, model, ...(thinking ? { thinking } : {}) } as SlotConfig["main"] &
+            object,
+        };
+      })()
+    : saved;
   const ref = slots.main;
   if (!ref) throw new Error("设置里还没选主模型");
   const records: ModelUsageRecord[] = [];
   const secrets = new SafeSecretFile(join(dir, "secrets.json"));
+  // 订阅令牌过期时会刷新：新令牌只留在内存里，不写回正式的密钥文件
+  const fresh = new Map<string, string>();
   const models = new ModelService({
     secrets: {
-      get: (key) => (key.startsWith("credential.") ? secrets.get(key) : Promise.resolve(undefined)),
-      set: async () => {
-        throw new Error("测试期间不改登录");
+      get: (key) =>
+        fresh.has(key)
+          ? Promise.resolve(fresh.get(key))
+          : key.startsWith("credential.")
+            ? secrets.get(key)
+            : Promise.resolve(undefined),
+      set: async (key, value) => {
+        fresh.set(key, value);
       },
-      delete: async () => {
-        throw new Error("测试期间不改登录");
+      delete: async (key) => {
+        fresh.delete(key);
       },
     },
     onUsage: (r) => {
@@ -132,12 +150,13 @@ async function run() {
       .findLast((w) => w.id === id);
   const answerOf = (w: WidgetView, n: number) => {
     const opts = w.payload.options ?? [];
-    if (w.kind === "confirm" || w.kind === "scope")
-      return { choice: [opts[0]?.text ?? "继续"] };
+    if (w.kind === "confirm" || w.kind === "scope") return { choice: [opts[0]?.text ?? "继续"] };
     if (w.kind === "choice" || w.kind === "multi")
       return { choice: [opts[n % Math.max(1, opts.length)]?.key ?? "A"] };
     // 填空 / 解答：单数回合答一个说得过去的，双数回合说不会
-    return { text: n % 2 ? "用等价无穷小替换后结果是 1/2，因为 x→0 时 1-cos x ~ x²/2。" : "不会，没思路。" };
+    return {
+      text: n % 2 ? "用等价无穷小替换后结果是 1/2，因为 x→0 时 1-cos x ~ x²/2。" : "不会，没思路。",
+    };
   };
 
   let sid = "";
@@ -155,12 +174,36 @@ async function run() {
     } else {
       const text = SAY[Math.min(said++, SAY.length - 1)] as string;
       console.log(`回合 ${n + 1}：${text}`);
-      events = await drain(engine.send({ ...(sid ? { sessionId: sid } : { subject: "数学" }), text }));
+      events = await drain(
+        engine.send({ ...(sid ? { sessionId: sid } : { subject: "数学" }), text }),
+      );
     }
     all = all.concat(events);
-    if (!sid) sid = (events.find((e) => e.type === "session") as { sessionId?: string } | undefined)?.sessionId ?? "";
+    if (!sid)
+      sid =
+        (events.find((e) => e.type === "session") as { sessionId?: string } | undefined)
+          ?.sessionId ?? "";
     if (!sid) throw new Error("没拿到会话 id");
   }
+
+  // 输出花在哪：讲解文字、各工具调用参数（按字符数，粗看比例）
+  const outParts: Record<string, number> = {};
+  for (const row of db.sqlite
+    .prepare("SELECT parts FROM messages WHERE session_id = ? AND role = 'assistant'")
+    .all(sid) as { parts: string }[]) {
+    for (const p of JSON.parse(row.parts) as {
+      type: string;
+      text?: string;
+      name?: string;
+      input?: unknown;
+    }[]) {
+      const key = p.type === "tool_call" ? `工具:${p.name}` : p.type;
+      const len =
+        p.type === "tool_call" ? JSON.stringify(p.input ?? {}).length : (p.text ?? "").length;
+      outParts[key] = (outParts[key] ?? 0) + len;
+    }
+  }
+  console.log("输出构成（字符）", outParts);
 
   const sum = (f: (r: ModelUsageRecord) => number) => records.reduce((a, r) => a + f(r), 0);
   const total = sum((r) => r.contextTokens ?? 0);
@@ -176,7 +219,7 @@ async function run() {
     minutes: (Date.now() - started) / 60000,
   };
   console.log(JSON.stringify(summary, null, 2));
-  writeFileSync(out, JSON.stringify({ summary, records }, null, 2));
+  writeFileSync(out, JSON.stringify({ summary, outParts, records }, null, 2));
   console.log(`写入 ${out}`);
   db.close();
   source.close();

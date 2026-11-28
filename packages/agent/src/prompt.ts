@@ -1,5 +1,7 @@
 /**
- * 系统提示词组装（plan.md 5.1）：基础人设 + 当前阶段那一段 + 通用规则 + 这次会话的上下文。
+ * 系统提示词组装（plan.md 5.1）：基础人设 + 通用规则 + 当前阶段那一段 + 这次会话的上下文。
+ * 固定的部分放在前面，会变的（阶段、会话状态）放在后面：模型服务按前缀缓存，切阶段时前面的人设和规则
+ * 还能命中缓存（A6 真模型实测：GPT-6.2 Sol 的命中率从 79.7% 提到 86.7%，教学质量试课不变）。
  * 每一段都是 prompts/ 下的 Markdown，设置里可以按段覆盖（键 prompts.<段名>，比如 prompts.phases/teach）。
  */
 import { RUBRIC_SHORT } from "@vesper/core";
@@ -38,6 +40,7 @@ export function buildSystemPrompt(
   const part = (name: string) =>
     (overrides[name] ?? PROMPTS[name] ?? "").replace("{{difficulty_rubric}}", RUBRIC_SHORT);
   const sections = [part("base")];
+  for (const r of RULES) sections.push(part(r));
   sections.push(
     ctx.branch
       ? part("branch")
@@ -45,7 +48,6 @@ export function buildSystemPrompt(
         ? part(`phases/${ctx.phase}`)
         : "## 现在的阶段：还没开始\n\n先弄清学生这次想学什么、学到哪了，再决定从测底、讲解还是练习开始，用 `set_phase` 进入。",
   );
-  for (const r of RULES) sections.push(part(r));
 
   const info: string[] = [`- 今天：${ctx.today}`];
   if (ctx.examDate) {
