@@ -134,6 +134,8 @@ function createWindow(port: number) {
     titleBarStyle: mac ? "hiddenInset" : "default",
     ...(mac ? { trafficLightPosition: { x: 16, y: 16 } } : {}),
     ...(process.platform === "win32" ? { icon: join(here, "icon.ico") } : {}),
+    // Windows / Linux 不显示 File、Edit 那一行菜单栏；快捷键照常，按 Alt 可以临时调出来
+    ...(mac ? {} : { autoHideMenuBar: true }),
     webPreferences: {
       preload: join(here, "preload.cjs"),
       contextIsolation: true,
