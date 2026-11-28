@@ -1,4 +1,5 @@
 /** 练习页接口：选题预览、开一套、存草稿、交卷判分（进度走 WebSocket）、纠正、放弃。 */
+import { isDeepStrictEqual } from "node:util";
 import {
   abandonSet,
   correctItem,
@@ -35,19 +36,88 @@ function ruleOf(b: Partial<QuickRule> | undefined): QuickRule {
   };
 }
 
-function draftOf(d: Partial<Draft> | undefined): Draft {
-  return {
-    answers: d?.answers && typeof d.answers === "object" ? d.answers : {},
-    ink: d?.ink && typeof d.ink === "object" ? d.ink : {},
-    ...(d?.inkSize ? { inkSize: d.inkSize } : {}),
-    elapsedSec: Number(d?.elapsedSec) || 0,
-  };
+export interface PracticeDraft extends Draft {
+  revision: number;
+  questionUpdatedAt: Record<string, number>;
 }
+
+interface DraftRequest {
+  draft?: Partial<Draft>;
+  expectedRevision?: number;
+}
+
+const emptyDraft: PracticeDraft = {
+  answers: {},
+  ink: {},
+  elapsedSec: 0,
+  revision: 0,
+  questionUpdatedAt: {},
+};
 
 export function practiceRoutes(ctx: Ctx, hub: Hub) {
   const { app, database, models, settings, filesDir } = ctx;
   const sqlite = database.sqlite;
-  const grading = new Map<string, AbortController>();
+  const grading = new Set<string>();
+  const draftRow = sqlite.prepare(
+    `SELECT status, CASE WHEN json_valid(result) THEN json_extract(result, '$.draft') END AS draft
+       FROM practice_sets WHERE id = ?`,
+  );
+  const questionIds = sqlite.prepare("SELECT question_id FROM practice_set_items WHERE set_id = ?");
+
+  // 读取、合并、写入在同一个同步调用里完成。两个 HTTP 请求不会在这段之间交错。
+  function mergeDraft(id: string, body: DraftRequest | undefined) {
+    const row = draftRow.get(id);
+    if (!row) throw new Error("找不到这套题");
+    if (row.status !== "doing") throw new Error("这套题已经结束了");
+    const stored = typeof row.draft === "string" ? JSON.parse(row.draft) : null;
+    const prev: PracticeDraft = { ...emptyDraft, ...stored };
+    if (body?.expectedRevision !== undefined && body.expectedRevision !== prev.revision)
+      return null;
+    const patch = body?.draft;
+    const answers = new Map(Object.entries(prev.answers ?? {}));
+    const ink = new Map(Object.entries(prev.ink ?? {}));
+    const updatedAt = new Map(Object.entries(prev.questionUpdatedAt));
+    const answerPatch = new Map(Object.entries(patch?.answers ?? {}));
+    const inkPatch = new Map(Object.entries(patch?.ink ?? {}));
+    const draft = { ...prev };
+    if (Number.isFinite(patch?.elapsedSec))
+      draft.elapsedSec = Math.max(prev.elapsedSec, Number(patch?.elapsedSec));
+    const revision = Math.max(Date.now(), prev.revision + 1);
+    let inkChanged = false;
+    for (const qid of new Set(questionIds.all(id).map((row) => String(row.question_id)))) {
+      const answer = answerPatch.get(qid);
+      const strokes = inkPatch.get(qid);
+      if (answer !== undefined && (!answer || typeof answer !== "object" || Array.isArray(answer)))
+        throw new Error("答案格式不对");
+      if (strokes !== undefined && !Array.isArray(strokes)) throw new Error("笔迹格式不对");
+      if (answer !== undefined && !isDeepStrictEqual(answers.get(qid), answer)) {
+        // 显式空对象也要保留，表示清除该题答案。
+        answers.set(qid, answer);
+        updatedAt.set(qid, revision);
+        draft.revision = revision;
+      }
+      if (strokes !== undefined && !isDeepStrictEqual(ink.get(qid), strokes)) {
+        ink.set(qid, strokes);
+        updatedAt.set(qid, revision);
+        draft.revision = revision;
+        inkChanged = true;
+      }
+    }
+    if (
+      patch?.inkSize &&
+      (inkChanged || !prev.inkSize) &&
+      !isDeepStrictEqual(prev.inkSize, patch.inkSize)
+    ) {
+      draft.inkSize = patch.inkSize;
+      draft.revision = revision;
+    }
+    return {
+      ...draft,
+      answers: Object.fromEntries(answers),
+      ink: Object.fromEntries(ink),
+      questionUpdatedAt: Object.fromEntries(updatedAt),
+    };
+  }
 
   app.get("/api/practice", async () => recentSets(sqlite));
 
@@ -123,19 +193,30 @@ export function practiceRoutes(ctx: Ctx, hub: Hub) {
 
   app.get<{ Params: { id: string } }>("/api/practice/:id", async (req, reply) => {
     try {
-      return getSet(sqlite, req.params.id);
+      const set = getSet(sqlite, req.params.id);
+      return {
+        ...set,
+        draft: set.draft && { ...emptyDraft, ...set.draft },
+        grading: grading.has(set.id),
+      };
     } catch (err) {
       return reply.code(404).send({ error: (err as Error).message });
     }
   });
 
-  app.put<{ Params: { id: string }; Body: { draft?: Partial<Draft> } }>(
+  app.put<{ Params: { id: string }; Body: DraftRequest }>(
     "/api/practice/:id/draft",
     { bodyLimit: 20 * 1024 * 1024 },
     async (req, reply) => {
+      const setId = req.params.id;
+      if (grading.has(setId)) return reply.code(409).send({ error: "这套题正在判分" });
       try {
-        saveDraft(sqlite, req.params.id, draftOf(req.body?.draft));
-        return { ok: true };
+        const draft = mergeDraft(setId, req.body);
+        if (!draft) return reply.code(409).send({ error: "草稿已更新，请重新读取" });
+        saveDraft(sqlite, setId, draft);
+        const by = hub.clientId(req.headers["x-vesper-client"], req.ipadDeviceId);
+        hub.broadcast({ type: "practice.draft", setId, by });
+        return { ok: true, revision: draft.revision };
       } catch (err) {
         return reply.code(400).send({ error: (err as Error).message });
       }
@@ -143,33 +224,35 @@ export function practiceRoutes(ctx: Ctx, hub: Hub) {
   );
 
   // 交卷：马上返回，后台判分，进度和结束通过 WebSocket 推
-  app.post<{ Params: { id: string }; Body: { draft?: Partial<Draft> } }>(
+  app.post<{ Params: { id: string }; Body: DraftRequest }>(
     "/api/practice/:id/submit",
     { bodyLimit: 20 * 1024 * 1024 },
     async (req, reply) => {
       const id = req.params.id;
       if (grading.has(id)) return { started: true };
-      const draft = draftOf(req.body?.draft);
+      let draft: PracticeDraft | null;
       try {
-        saveDraft(sqlite, id, draft);
+        draft = mergeDraft(id, req.body);
+        if (!draft) return reply.code(409).send({ error: "草稿已更新，请重新读取" });
       } catch (err) {
         return reply.code(400).send({ error: (err as Error).message });
       }
-      const abort = new AbortController();
-      grading.set(id, abort);
+      grading.add(id);
+      const by = hub.clientId(req.headers["x-vesper-client"], req.ipadDeviceId);
+      hub.broadcast({ type: "practice.state", setId: id, status: "grading", by });
       submitSet(database, { models, settings, filesDir }, id, draft, {
-        signal: abort.signal,
         progress: (done, total, label) =>
           hub.broadcast({ type: "practice.progress", setId: id, done, total, label }),
       })
         .then(() => {
+          grading.delete(id);
           hub.broadcast({ type: "practice.done", setId: id });
           ctx.changed("practice", "mistakes", "score", "bank");
         })
-        .catch((err: Error) =>
-          hub.broadcast({ type: "practice.done", setId: id, error: err.message }),
-        )
-        .finally(() => grading.delete(id));
+        .catch((err: Error) => {
+          grading.delete(id);
+          hub.broadcast({ type: "practice.done", setId: id, error: err.message });
+        });
       return { started: true };
     },
   );
@@ -190,14 +273,29 @@ export function practiceRoutes(ctx: Ctx, hub: Hub) {
     },
   );
 
-  app.post<{ Params: { id: string } }>("/api/practice/:id/abandon", async (req) => {
-    grading.get(req.params.id)?.abort();
-    abandonSet(sqlite, req.params.id);
+  app.post<{ Params: { id: string } }>("/api/practice/:id/abandon", async (req, reply) => {
+    const setId = req.params.id;
+    const row = draftRow.get(setId);
+    if (!row) return reply.code(404).send({ error: "找不到这套题" });
+    if (grading.has(setId)) return reply.code(409).send({ error: "这套题正在判分" });
+    if (row.status === "abandoned") return { ok: true };
+    if (row.status !== "doing") return reply.code(409).send({ error: "这套题已经交卷了" });
+    abandonSet(sqlite, setId);
+    const by = hub.clientId(req.headers["x-vesper-client"], req.ipadDeviceId);
+    hub.broadcast({ type: "practice.state", setId, status: "abandoned", by });
     ctx.changed("practice");
     return { ok: true };
   });
-  app.post<{ Params: { id: string } }>("/api/practice/:id/resume", async (req) => {
-    resumeSet(sqlite, req.params.id);
+  app.post<{ Params: { id: string } }>("/api/practice/:id/resume", async (req, reply) => {
+    const setId = req.params.id;
+    const row = draftRow.get(setId);
+    if (!row) return reply.code(404).send({ error: "找不到这套题" });
+    if (grading.has(setId)) return reply.code(409).send({ error: "这套题正在判分" });
+    if (row.status === "doing") return { ok: true };
+    if (row.status !== "abandoned") return reply.code(409).send({ error: "这套题已经交卷了" });
+    resumeSet(sqlite, setId);
+    const by = hub.clientId(req.headers["x-vesper-client"], req.ipadDeviceId);
+    hub.broadcast({ type: "practice.state", setId, status: "doing", by });
     ctx.changed("practice");
     return { ok: true };
   });

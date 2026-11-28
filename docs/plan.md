@@ -1066,6 +1066,34 @@ T0–T5 的细节见 6.3 节。2026-11-25 已在 `theme` 分支做完 T0–T4，
 - 验证通过 `pnpm lint`（有既有警告）、`pnpm typecheck`、`pnpm --filter @vesper/tools theme:lint`、Web 构建和 Web 的 44 项测试，其中 7 项新增测试覆盖纸坐标、缩放夹取、转屏、整笔擦除与旧笔迹和单点导出。全库执行后，3 个墨墨用例因 `listen EPERM` 失败，另有 1 个默认跳过的真实局域网用例，其他用例均通过。`lh:verify` 命令因 `tsx` 的 IPC 监听受限，在 `tools` 目录用 `node --import tsx src/cli/lh-verify.ts` 复跑全部通过，235 个考点一致。样板按代码核对。沙箱禁止起本地端口，本机浏览器访问也未获准，合成数据页面未能点验，无截图。
 - Apple 将 Pencil 笔身双击公开为 [UIKit 原生接口](https://developer.apple.com/documentation/uikit/uipencilinteraction)，[Web Pointer Events](https://www.w3.org/TR/pointerevents3/) 没有对应事件。笔与橡皮的切换已封装，工具条可用。D5 需在 iPad Safari 检查 Pencil 压感、笔身双击、掌触、屏幕和触控板捏合与 Safari 页面手势是否冲突，并检查三套主题、横竖屏、判分上传和跨设备续做。实时同步和会话控件的「纸上作答」属于后续任务。本次实现没有待拍板事项。
 
+**D4 实时同步和纸上作答通道（服务端，2026-11-28）**
+
+练习共用 D1 的 HTTP 鉴权和 WebSocket。连接后接收 `{type:"hello", clientId}`，每次重连会换 ID。练习写请求带 `x-vesper-client: <clientId>`，服务端只接受该请求身份下仍连着的 ID。通知里的 `by: null` 表示来源未知。
+
+| 接口或消息 | 前端接入 |
+|---|---|
+| `GET /api/practice/:id` | 返回现有的练习详情，另有 `grading: boolean`。有草稿时，`draft.revision` 是草稿内容版本，`draft.questionUpdatedAt` 是各题最后一次内容变更的服务端毫秒时间。旧草稿默认版本 0，时间表为空。进入、重连或收到另一窗口的更新后拉取，并保留本地尚未传完的修改。 |
+| `PUT /api/practice/:id/draft` | 请求 `{draft:{answers?, ink?, inkSize?, elapsedSec?}, expectedRevision?}`，响应 `{ok:true, revision}`。两张表各自只发改动的题，以题 id 为键。省略的题和字段沿用服务端值。同题同字段按服务端写入顺序取最后一次，`answers[id]={}` 清空答案，`ink[id]=[]` 清空笔迹。计时取较大值，计时单独变化时版本保持不变。保存后广播 `{type:"practice.draft",setId,by}`，当前窗口可跳过自己的通知。 |
+| `POST /api/practice/:id/submit` | 和存草稿用同一合并规则，接受时返回 `{started:true}`，双方依次收到 `practice.state`（`status:"grading"`）、`practice.progress` 和 `practice.done`（失败时带 `error`）。先刷完本地待保存内容，从最新草稿渲染两端留下的手写页，再把上传后的图片引用和读取到的 `expectedRevision` 一起交卷。版本冲突返回 409，重新拉取并渲染。结束后刷新详情和成绩。 |
+| `POST /api/practice/:id/abandon`、`POST /api/practice/:id/resume` | 实际切换后广播 `{type:"practice.state",setId,status:"abandoned"或"doing",by}` 和现有 `data.changed`。另一端退出作答页或刷新。判分期间保存、放弃和恢复返回 409，避免与判分写入交错。 |
+
+`expectedRevision` 在存草稿时也可选用。旧客户端仍可提交原来的请求体，省略的题也会保留。旧页面会把整份答案当成变动发送，可能覆盖对端在相同键上的更新，因此双端同步需接入按题发送。沿用每套练习共用一个 `inkSize` 的存储格式，前端应统一新手写页的坐标系。旧笔迹保留原坐标。
+
+纸上作答一次只有一题。`PaperJob` 含 `id`、`sessionId`、`widgetId`、`stem`、`figures`（题库插图相对路径）、`source`（会话标题）、`revision` 和 `ink`。`PaperInk` 含 `width:1000`、`height:2400`、`strokes`（每点 `[x,y,压感]`）和 `redStrokes`（红笔在笔画数组里的下标）。桌面收到 `paper.presence {connected}` 时可更新纸上作答的 iPad 在线提示。
+
+| 操作 | 接口和时序 |
+|---|---|
+| 打开或重连 | 桌面 `POST /api/paper {sessionId,widgetId}` 返回 `job`，打开新任务时双方收到 `paper.open {job}`。只接受当前会话里待作答的解答题。重复发送当前控件返回同一任务。切换到另一题时先发旧任务的 `paper.closed`（`recalled`），再发新题。两端进入或重连时 `GET /api/paper` 获取当前 `job` 或 `null`。 |
+| 写笔迹 | iPad 串行 `PUT /api/paper/:id/ink {strokes,redStrokes?}`，每次发这张纸的全部笔画，擦除、撤销和重做也走此接口。最多 2000 笔、20 万个点和 16 MiB 请求体。接口返回 `{revision}`，桌面收到 `paper.ink {jobId,revision,strokes,redStrokes}`，按任务和版本更新镜像。 |
+| 退出或收回 | iPad 先等最后一次保存完成，再 `DELETE /api/paper/:id {reason:"left"}`。桌面收回用 `"recalled"`，双方收到 `paper.closed {jobId,reason}`。桌面保留最后镜像供直接提交。服务端按控件在内存里保留草稿，再发时换新任务 ID 并带回笔迹，进程重启后未提交的纸面草稿会丢失。 |
+| iPad 提交 | 桌面进入会话或重连时发送 `{type:"paper.watch",sessionId}`，离开时发送 `sessionId:null`。iPad 等最新笔迹保存完成，渲染同版本的图片，经 `POST /api/files` 上传，再 `POST /api/paper/:id/submit {image,revision?}`。建议携带上次保存返回的版本。没有桌面窗口声明正在查看该会话时返回 409「电脑上的会话页没开着」。 |
+| 桌面接收 | 提交接口返回 202 和 `{submissionId}`，仅一个显示对应会话的桌面窗口收到 `paper.submit {jobId,submissionId,sessionId,widgetId,image,ink}`。桌面用原来的会话作答流程登记自己的 `requestId`，发送 `widget.answer`，附 `paperJobId` 和 `paperSubmissionId`。服务端取转交时的图片和笔迹，原有 `session.event`、`chat.event` 继续发给这个窗口。若桌面 10 秒未接收、接收前离开页面或引擎拒绝答案，双方收到 `paper.submit.failed {jobId,submissionId,error}`，笔迹可继续编辑和重试。 |
+| 桌面提交和关闭 | 桌面也可把当前镜像渲染上传后，直接发送 `widget.answer`，带 `images:[image]`、`ink`、`paperJobId` 和 `paperRevision`。渲染时如有新笔迹，按新版本重试。已退出或收回的题用保留的镜像和普通 `widget.answer`。引擎接受答案后，服务端自动清除暂存笔迹并向双方发 `paper.closed {jobId,reason:"submitted"}`，后续讲评继续流式输出。纸面预览和成图可保留红笔，现有会话矢量存档保留点坐标和压感。 |
+
+配对设备只能操作当前任务，过期任务 ID 返回 404。开题、会话读取和会话作答仍受本机权限控制。改动在 `packages/server` 的 `app.ts`、`hub.ts`、`index.ts`、`ink.ts`、`ipad.ts`、`routes/practice.ts`、`routes/paper.ts` 和 `ipad.test.ts`。草稿版本写入已有练习 JSON，无数据库迁移。使用内存库、临时图片目录和假模型验证，前端接入、页面截图和 iPad 真机操作留待后续。
+
+验证通过 `pnpm lint`、`pnpm typecheck` 和 9 项 iPad 配对及 D4 注入测试。`pnpm test` 遇到 3 项墨墨启动测试因沙箱拒绝监听 `127.0.0.1` 而退出，改用 `pnpm -r --no-bail test` 跑完整仓后共有 218 项通过。1 项真端口局域网测试按默认配置跳过。改动留在 `codex/d4` 的 worktree，待审查提交。
+
 #### E M7：Windows 和发布（v0.3 公开）
 
 | 编号 | 任务 | 交给 GPT | 做法和要点 | 完成标准 |
