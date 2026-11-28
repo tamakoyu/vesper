@@ -29,6 +29,8 @@ import {
 import Fastify, { type FastifyInstance } from "fastify";
 import { ChatService } from "./chat.ts";
 import { type ClientMessage, type DataTopic, Hub, type LoginEvent } from "./hub.ts";
+import { allowedIpadRoute, IpadConnections, ipadRoutes, PAIR_PATH } from "./ipad.ts";
+import { allowedLanHost } from "./lan.ts";
 import { appendModelTrace, writeModelUsage } from "./model-usage.ts";
 import { bankRoutes } from "./routes/bank.ts";
 import type { Ctx } from "./routes/ctx.ts";
@@ -64,6 +66,7 @@ export interface App {
   fastify: FastifyInstance;
   models: ModelService;
   hub: Hub;
+  ipad: IpadConnections;
 }
 
 const ALLOWED_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -72,6 +75,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
   const settings = new SettingsRepo(opts.database.db);
   const hub = new Hub();
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 2 * 1024 * 1024 });
+  const ipad = new IpadConnections(app, opts.database.sqlite, settings);
   const traceDir = process.env.VESPER_TRACE_MODEL === "1" ? opts.dataDir : undefined;
   const models = new ModelService({
     secrets: opts.secrets,
@@ -112,17 +116,45 @@ export async function createApp(opts: AppOptions): Promise<App> {
     ...(opts.filesDir ? { filesDir: opts.filesDir } : {}),
   });
 
-  // ── 安全：只接受本机的 Host（防 DNS 重绑定），接口要带启动时的令牌 ──
+  // 监听入口决定令牌类型，Host 校验用于防 DNS 重绑定。
+  app.decorateRequest("ipadDeviceId", null);
   app.addHook("onRequest", async (req, reply) => {
-    const host = (req.headers.host ?? "").replace(/:\d+$/, "");
-    if (!ALLOWED_HOSTS.has(host)) return reply.code(403).send({ error: "host not allowed" });
-    if (!req.url.startsWith("/api/")) return;
-    const q = req.query as Record<string, string | undefined>;
-    const token = req.headers["x-vesper-token"] ?? q.token;
-    if (token !== opts.token) return reply.code(401).send({ error: "unauthorized" });
+    const host = req.headers.host;
+    const route = req.routeOptions.url;
+    const isApi = route?.startsWith("/api/") || req.url.startsWith("/api/");
+    const query = req.query as { token?: string };
+    if (!ipad.lan.isRequest(req.raw)) {
+      if (!ALLOWED_HOSTS.has((host ?? "").replace(/:\d+$/, "")))
+        return reply.code(403).send({ error: "host not allowed" });
+      if (isApi && (req.headers["x-vesper-token"] ?? query.token) !== opts.token)
+        return reply.code(401).send({ error: "unauthorized" });
+      return;
+    }
+
+    const port = ipad.lan.port;
+    if (port === undefined || !allowedLanHost(host, port, ipad.lan.network))
+      return reply.code(403).send({ error: "host not allowed" });
+    reply.header("referrer-policy", "no-referrer");
+    // 页面和静态资源用于启动配对流程，应用的数据接口一律鉴权。
+    const publicFrontend =
+      !route || route === "/" || route === "/index.html" || route.startsWith("/assets/");
+    if (!isApi && publicFrontend && (req.method === "GET" || req.method === "HEAD")) return;
+    reply.header("cache-control", "no-store");
+    if (req.method === "POST" && route === PAIR_PATH) return;
+    // 浏览器 WebSocket 和图片元素不能带自定义请求头。
+    const queryToken = route === "/api/ws" || route === "/api/files/*" ? query.token : undefined;
+    const id = ipad.authenticate(req.headers["x-vesper-token"] ?? queryToken);
+    if (!id) return reply.code(401).send({ error: "unauthorized" });
+    if (!allowedIpadRoute(req.method, route))
+      return reply.code(403).send({ error: "interface not allowed" });
+    req.ipadDeviceId = id;
+    ipad.markSeen(id);
   });
 
+  app.addHook("preClose", () => ipad.close());
   await app.register(fastifyWebsocket);
+
+  ipadRoutes(app, ipad, opts.database.sqlite, hub);
 
   app.get("/api/health", async () => ({ ok: true }));
 
@@ -391,6 +423,8 @@ export async function createApp(opts: AppOptions): Promise<App> {
     const header = (k: string) => String(req.headers[k] ?? "");
     const mime = (header("x-vesper-mime") || header("content-type")).split(";")[0]?.trim() ?? "";
     if (!Buffer.isBuffer(req.body)) return reply.code(400).send({ error: "不是文件" });
+    if (req.ipadDeviceId && !Object.hasOwn(IMAGE_TYPES, mime))
+      return reply.code(403).send({ error: "局域网设备只能上传图片" });
     try {
       if (TEXT_TYPES[mime]) {
         let name = header("x-vesper-name");
@@ -409,13 +443,13 @@ export async function createApp(opts: AppOptions): Promise<App> {
     const full = opts.filesDir ? resolveFile(opts.filesDir, rel) : null;
     const ext = rel.split(".").pop() ?? "";
     const image = Object.entries(IMAGE_TYPES).find(([, e]) => e === ext)?.[0];
+    if (req.ipadDeviceId && !image)
+      return reply.code(403).send({ error: "局域网设备只能读取图片" });
     const text = Object.entries(TEXT_TYPES).find(([, e]) => e === ext)?.[0];
     const mime = image ?? (text ? `${text}; charset=utf-8` : undefined);
     if (!full || !mime || !existsSync(full)) return reply.code(404).send({ error: "找不到" });
-    return reply
-      .header("content-type", mime)
-      .header("cache-control", "private, max-age=31536000, immutable")
-      .send(createReadStream(full));
+    if (!req.ipadDeviceId) reply.header("cache-control", "private, max-age=31536000, immutable");
+    return reply.header("content-type", mime).send(createReadStream(full));
   });
 
   // 结算：改评估时预览拾星变化；确认后写进结算记录
@@ -529,7 +563,17 @@ export async function createApp(opts: AppOptions): Promise<App> {
   });
 
   // ── WebSocket：流式回复 + 广播 ──
-  app.get("/api/ws", { websocket: true }, (socket) => {
+  app.get("/api/ws", { websocket: true }, (socket, req) => {
+    if (req.ipadDeviceId) {
+      if (!ipad.activeDevice(req.ipadDeviceId)) {
+        socket.close(1008);
+        return;
+      }
+      hub.add(socket, req.ipadDeviceId);
+      // 当前 iPad 只接收练习和页面刷新通知，作答通过 HTTP。
+      socket.on("message", () => socket.close(1003, "device messages not allowed"));
+      return;
+    }
     hub.add(socket);
     const running = new Map<string, AbortController>();
     socket.on("close", () => {
@@ -654,7 +698,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     });
   }
 
-  return { fastify: app, models, hub };
+  return { fastify: app, models, hub, ipad };
 }
 
 /** 手写笔迹要是 [x, y, 压感] 点列，最多 2000 笔、20 万个点。 */

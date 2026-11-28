@@ -55,20 +55,42 @@ export type LoginEvent =
   | { type: "done" }
   | { type: "error"; message: string };
 
-/** 所有连着的客户端（桌面窗口、以后的 iPad）。广播用来让多个窗口保持一致。 */
-export class Hub {
-  private readonly clients = new Set<WebSocket>();
+const IPAD_TOPICS = new Set<DataTopic>(["bank", "mistakes", "score", "practice", "today"]);
 
-  add(ws: WebSocket) {
-    this.clients.add(ws);
+/** 广播用来让本机窗口和配对设备上的练习保持一致。 */
+export class Hub {
+  private readonly clients = new Map<WebSocket, string | undefined>();
+
+  add(ws: WebSocket, deviceId?: string) {
+    this.clients.set(ws, deviceId);
     ws.on("close", () => this.clients.delete(ws));
   }
 
+  disconnectDevice(id: string) {
+    for (const [ws, deviceId] of this.clients) {
+      if (deviceId === id) ws.close(1008, "device revoked");
+    }
+  }
+
   send(ws: WebSocket, msg: ServerMessage) {
-    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
+    if (ws.readyState !== ws.OPEN) return;
+    if (this.clients.get(ws)) {
+      if (msg.type === "data.changed") {
+        const what = msg.what.filter((topic) => IPAD_TOPICS.has(topic));
+        if (what.length) ws.send(JSON.stringify({ type: msg.type, what }));
+        return;
+      }
+      if (
+        msg.type !== "appearance.changed" &&
+        msg.type !== "practice.progress" &&
+        msg.type !== "practice.done"
+      )
+        return;
+    }
+    ws.send(JSON.stringify(msg));
   }
 
   broadcast(msg: ServerMessage) {
-    for (const ws of this.clients) this.send(ws, msg);
+    for (const ws of this.clients.keys()) this.send(ws, msg);
   }
 }
