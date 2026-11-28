@@ -6,6 +6,7 @@
 import { Link } from "@tanstack/react-router";
 import type { MistakeItem } from "@vesper/agent";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { inkInput, loadDraft, usePasteImages, useSaveDraft } from "../answer-input.ts";
 import {
   addMistake,
   after,
@@ -169,10 +170,19 @@ function RedoCard({
 }) {
   const choice = CHOICE.includes(m.type) && !!m.options?.length;
   const [pick, setPick] = useState("");
-  const [mode, setMode] = useState<"ink" | "text" | "photo">(m.type === "填空" ? "text" : "ink");
-  const [text, setText] = useState("");
+  // 刷新后接着写：文字和已经传上去的照片记在本机，出结果就删
+  const draftKey = `vesper-redo-${m.id}`;
+  const [saved] = useState(() => loadDraft<{ text?: string; photos?: ImageRef[] }>(draftKey));
+  const [mode, setMode] = useState<"ink" | "text" | "photo">(
+    saved?.photos?.length && !saved.text
+      ? "photo"
+      : m.type === "填空" || !inkInput
+        ? "text"
+        : "ink",
+  );
+  const [text, setText] = useState(saved?.text ?? "");
   const [ink, setInk] = useState<Stroke[]>([]);
-  const [photos, setPhotos] = useState<ImageRef[]>([]);
+  const [photos, setPhotos] = useState<ImageRef[]>(saved?.photos ?? []);
   const [checking, setChecking] = useState(false);
   const [revealing, setRevealing] = useState(false);
   const [res, setRes] = useState<RedoCheck | null>(null);
@@ -183,6 +193,29 @@ function RedoCard({
   const [wasCorrected, setWasCorrected] = useState(false);
   const [iv, setIv] = useState<number[] | null>(null);
   const boardBox = useRef<HTMLDivElement>(null);
+  const answerBox = useRef<HTMLDivElement>(null);
+  const [pasting, setPasting] = useState(false);
+  useSaveDraft(
+    draftKey,
+    !choice && !res && !peek && (text.trim() || photos.length) ? { text, photos } : null,
+  );
+  usePasteImages(
+    !choice && !res && !peek,
+    async (files) => {
+      setMode("photo");
+      setPasting(true);
+      try {
+        const refs: ImageRef[] = [];
+        for (const f of files) refs.push(await uploadImage(f));
+        setPhotos((p) => [...p, ...refs]);
+      } catch (e) {
+        toast((e as Error).message);
+      } finally {
+        setPasting(false);
+      }
+    },
+    answerBox,
+  );
   const resultTitle = useRef<HTMLHeadingElement>(null);
   const fixButton = useRef<HTMLButtonElement>(null);
   const fixForm = useRef<HTMLFieldSetElement>(null);
@@ -210,7 +243,7 @@ function RedoCard({
     if (checking || revealing) return;
     if (choice && !pick) return toast("先选一个选项");
     if (!choice && !text.trim() && !ink.length && !photos.length)
-      return toast("先写下作答、手写或拍照");
+      return toast(inkInput ? "先写下作答、手写或拍照" : "先写下作答或放一张照片");
     setChecking(true);
     try {
       const images = [...photos];
@@ -360,15 +393,18 @@ function RedoCard({
           </div>
         ) : (
           !graded && (
-            <div className="mode">
+            <div className="mode" ref={answerBox}>
               <Tabs
                 label="作答方式"
                 value={mode}
                 onChange={setMode}
                 tabs={[
-                  { id: "ink", label: "手写" },
+                  ...(inkInput ? [{ id: "ink" as const, label: "手写" }] : []),
                   { id: "text", label: "打字" },
-                  { id: "photo", label: photos.length ? `拍照 · ${photos.length}` : "拍照" },
+                  {
+                    id: "photo",
+                    label: `${inkInput ? "拍照" : "照片"}${photos.length ? ` · ${photos.length}` : ""}`,
+                  },
                 ]}
               />
               {mode === "ink" && (
@@ -393,7 +429,12 @@ function RedoCard({
                   />
                 ))}
               {mode === "photo" && (
-                <PhotoPicker images={photos} onChange={setPhotos} label="拍照或选图片" />
+                <PhotoPicker
+                  images={photos}
+                  onChange={setPhotos}
+                  label={inkInput ? "拍照或选图片" : "选图片"}
+                  busy={pasting}
+                />
               )}
             </div>
           )
@@ -573,10 +614,13 @@ function PhotoPicker({
   images,
   onChange,
   label,
+  busy = false,
 }: {
   images: ImageRef[];
   onChange: (x: ImageRef[]) => void;
   label: string;
+  /** 外面正在上传（粘贴进来的图） */
+  busy?: boolean;
 }) {
   const [uploading, setUploading] = useState(false);
   return (
@@ -597,7 +641,7 @@ function PhotoPicker({
         </span>
       ))}
       <label className="photo">
-        {uploading ? "正在上传…" : label}
+        {uploading || busy ? "正在上传…" : label}
         <input
           type="file"
           accept="image/*"

@@ -6,6 +6,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import type { Answer, Draft, ExamQuestion, PracticeSetView, QuickRule } from "@vesper/agent";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { inkInput, usePasteImages } from "../answer-input.ts";
 import { socket } from "../api.ts";
 import {
   abandonPractice,
@@ -31,7 +32,7 @@ import { queryClient } from "../queries.ts";
 import { InlineRich, RichText } from "../rich-text.tsx";
 import { useStartSession } from "../start-session.ts";
 import { Suggest } from "../suggest.tsx";
-import { InkBoard } from "./ink-board.tsx";
+import { InkBoard, InkView } from "./ink-board.tsx";
 import { openQuestion } from "./question-sheet.tsx";
 
 const CHOICE = ["单选", "多选", "完形", "阅读", "新题型"];
@@ -552,7 +553,11 @@ function Exam({ set, onSubmitted }: { set: PracticeSetView; onSubmitted: (n: num
       answers,
       ink,
       elapsedSec: elapsed,
-      ...(c ? { inkSize: { width: c.clientWidth, height: c.clientHeight } } : {}),
+      ...(c
+        ? { inkSize: { width: c.clientWidth, height: c.clientHeight } }
+        : set.draft?.inkSize
+          ? { inkSize: set.draft.inkSize }
+          : {}),
     };
   };
   const latest = useRef(draft);
@@ -636,13 +641,15 @@ function Exam({ set, onSubmitted }: { set: PracticeSetView; onSubmitted: (n: num
         >
           {left !== null ? clock(left) : clock(elapsed)}
         </span>
-        <button
-          className="btn txt sm only-narrow"
-          type="button"
-          onClick={() => setBoardOpen((v) => !v)}
-        >
-          手写板
-        </button>
+        {inkInput && (
+          <button
+            className="btn txt sm only-narrow"
+            type="button"
+            onClick={() => setBoardOpen((v) => !v)}
+          >
+            手写板
+          </button>
+        )}
         <button
           className="btn txt"
           type="button"
@@ -664,7 +671,7 @@ function Exam({ set, onSubmitted }: { set: PracticeSetView; onSubmitted: (n: num
           {sending ? "正在交卷…" : confirm ? `还有 ${qs.length - nDone} 题没做，交卷` : "交卷"}
         </button>
       </div>
-      <div className="ebody">
+      <div className={`ebody${inkInput ? "" : " no-board"}`}>
         <nav className="qnav" aria-label="题号">
           {qs.map((x, i) => (
             <button
@@ -734,6 +741,9 @@ function Exam({ set, onSubmitted }: { set: PracticeSetView; onSubmitted: (n: num
             set={(p) => setA(q.id, p)}
             hasInk={!!ink[q.id]?.length}
           />
+          {!inkInput && !isChoice(q) && !!ink[q.id]?.length && (
+            <InkView strokes={ink[q.id] ?? []} />
+          )}
           <div className="qfoot">
             <button
               className="btn txt"
@@ -751,14 +761,16 @@ function Exam({ set, onSubmitted }: { set: PracticeSetView; onSubmitted: (n: num
             )}
           </div>
         </div>
-        <div ref={boardRef} className={`board-wrap${boardOpen ? " peek" : ""}`}>
-          <InkBoard
-            key={q.id}
-            strokes={ink[q.id] ?? []}
-            onChange={(s) => setInk((m) => ({ ...m, [q.id]: s }))}
-            page={`第 ${cur + 1} 题`}
-          />
-        </div>
+        {inkInput && (
+          <div ref={boardRef} className={`board-wrap${boardOpen ? " peek" : ""}`}>
+            <InkBoard
+              key={q.id}
+              strokes={ink[q.id] ?? []}
+              onChange={(s) => setInk((m) => ({ ...m, [q.id]: s }))}
+              page={`第 ${cur + 1} 题`}
+            />
+          </div>
+        )}
       </div>
     </div>
   );
@@ -775,8 +787,33 @@ function AnswerInput({
   set: (p: Partial<Answer>) => void;
   hasInk: boolean;
 }) {
-  const [tab, setTab] = useState<"ink" | "text" | "photo">(a?.text ? "text" : "ink");
+  const [tab, setTab] = useState<"ink" | "text" | "photo">(a?.text || !inkInput ? "text" : "ink");
   const [uploading, setUploading] = useState(false);
+  const area = useRef<HTMLDivElement>(null);
+  // 最新的作答：连着粘贴几张时，第二张要加在第一张后面
+  const cur = useRef(a);
+  cur.current = a;
+  async function addFiles(files: File[]) {
+    if (!files.length) return;
+    setUploading(true);
+    try {
+      const refs: ImageRef[] = [];
+      for (const f of files) refs.push(await uploadImage(f));
+      set({ images: [...(cur.current?.images ?? []), ...refs] });
+    } catch (err) {
+      toast((err as Error).message);
+    } finally {
+      setUploading(false);
+    }
+  }
+  usePasteImages(
+    !isChoice(q) && q.type !== "填空",
+    (files) => {
+      setTab("photo");
+      void addFiles(files);
+    },
+    area,
+  );
   if (isChoice(q)) {
     const multi = q.type === "多选";
     const picked = a?.choice ?? "";
@@ -826,15 +863,18 @@ function AnswerInput({
       </div>
     );
   return (
-    <div className="mode">
+    <div className="mode" ref={area}>
       <Tabs
         label="作答方式"
         value={tab}
         onChange={setTab}
         tabs={[
-          { id: "ink", label: hasInk ? "手写 ·" : "手写" },
+          ...(inkInput ? [{ id: "ink" as const, label: hasInk ? "手写 ·" : "手写" }] : []),
           { id: "text", label: a?.text ? "打字 ·" : "打字" },
-          { id: "photo", label: a?.images?.length ? `拍照 · ${a.images.length}` : "拍照" },
+          {
+            id: "photo",
+            label: `${inkInput ? "拍照" : "照片"}${a?.images?.length ? ` · ${a.images.length}` : ""}`,
+          },
         ]}
       />
       {tab === "text" && (
@@ -863,26 +903,16 @@ function AnswerInput({
             </span>
           ))}
           <label className="photo">
-            {uploading ? "正在上传…" : "拍照或选图片"}
+            {uploading ? "正在上传…" : inkInput ? "拍照或选图片" : "选图片"}
             <input
               type="file"
               accept="image/*"
               multiple
               hidden
-              onChange={async (e) => {
+              onChange={(e) => {
                 const files = [...(e.target.files ?? [])];
                 e.target.value = "";
-                if (!files.length) return;
-                setUploading(true);
-                try {
-                  const refs: ImageRef[] = [];
-                  for (const f of files) refs.push(await uploadImage(f));
-                  set({ images: [...(a?.images ?? []), ...refs] });
-                } catch (err) {
-                  toast((err as Error).message);
-                } finally {
-                  setUploading(false);
-                }
+                void addFiles(files);
               }}
             />
           </label>

@@ -8,10 +8,11 @@ import { useQuery } from "@tanstack/react-query";
 import type { AnswerResult } from "@vesper/core";
 import { LEVELS } from "@vesper/core";
 import { useEffect, useRef, useState } from "react";
+import { inkInput, loadDraft, usePasteImages, useSaveDraft } from "../answer-input.ts";
 import { api } from "../api.ts";
 import { Dialog } from "../dialog.tsx";
 import { KeyboardIcon, PenIcon, ReturnIcon } from "../icons.tsx";
-import { type ImageRef, imagesFrom, uploadImage } from "../images.ts";
+import { fileUrl, type ImageRef, imagesFrom, uploadImage } from "../images.ts";
 import { Thumbs } from "../lightbox.tsx";
 import { type Outcome, Roller, SubmitButton, Tabs, toast } from "../motion.tsx";
 import { InlineRich, RichText } from "../rich-text.tsx";
@@ -647,42 +648,54 @@ type EssayTab = "type" | "ink" | "photo";
 function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActions }) {
   const st = w.state;
   const answered = w.status === "answered";
-  const [tab, setTab] = useState<EssayTab>("ink");
-  const [text, setText] = useState("");
-  const [strokes, setStrokes] = useState<Pt[][]>([]);
-  const [photos, setPhotos] = useState<{ file: File; url: string }[]>([]);
-  const areaRef = useRef<HTMLTextAreaElement>(null);
-  const pick = useRef<HTMLInputElement>(null);
-  // 卸载时把还在用的预览地址都放掉（去掉某一张时单独放）
-  const photosRef = useRef(photos);
-  photosRef.current = photos;
-  useEffect(
-    () => () => {
-      for (const p of photosRef.current) URL.revokeObjectURL(p.url);
-    },
-    [],
+  // 刷新后接着写：文字和已经传上去的照片记在本机，交了就删
+  const draftKey = `vesper-essay-${w.id}`;
+  const [saved] = useState(() =>
+    w.status === "open" ? loadDraft<{ text?: string; photos?: ImageRef[] }>(draftKey) : null,
   );
+  const [tab, setTab] = useState<EssayTab>(
+    saved?.photos?.length && !saved.text ? "photo" : inkInput ? "ink" : "type",
+  );
+  const [text, setText] = useState(saved?.text ?? "");
+  const [strokes, setStrokes] = useState<Pt[][]>([]);
+  // 照片选好就上传（和练习、错题重做一样），草稿里存的是上传后的路径
+  const [photos, setPhotos] = useState<ImageRef[]>(saved?.photos ?? []);
+  const [uploading, setUploading] = useState(0);
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const pick = useRef<HTMLInputElement>(null);
 
-  const addPhotos = (files: File[]) => {
-    if (!files.length) return;
-    setPhotos((p) => [
-      ...p,
-      ...files
-        .slice(0, Math.max(0, 6 - p.length))
-        .map((file) => ({ file, url: URL.createObjectURL(file) })),
-    ]);
+  const addPhotos = async (files: File[]) => {
+    const take = files.slice(0, Math.max(0, 6 - photos.length - uploading));
+    if (!take.length) return;
+    setUploading((n) => n + take.length);
+    try {
+      for (const f of take) {
+        const ref = await uploadImage(f);
+        setPhotos((p) => [...p, ref]);
+        setUploading((n) => n - 1);
+      }
+    } catch (e) {
+      toast(`图片没传上去：${(e as Error).message}`);
+      setUploading(0);
+    }
   };
   const has = { type: !!text.trim(), ink: strokes.length > 0, photo: photos.length > 0 };
-  const ready = open && (has.type || has.ink || has.photo);
+  const ready = open && !uploading && (has.type || has.ink || has.photo);
+  useSaveDraft(draftKey, w.status === "open" && (has.type || has.photo) ? { text, photos } : null);
+  usePasteImages(
+    open && !answered,
+    (files) => {
+      void addPhotos(files);
+      setTab("photo");
+    },
+    boxRef,
+  );
 
   async function submit(): Promise<Outcome> {
     let images: ImageRef[] = [];
     try {
-      const blobs: Blob[] = [
-        ...(has.ink ? [await inkToBlob(strokes)] : []),
-        ...photos.map((p) => p.file),
-      ];
-      images = await Promise.all(blobs.map(uploadImage));
+      images = [...(has.ink ? [await uploadImage(await inkToBlob(strokes))] : []), ...photos];
     } catch (e) {
       toast(`图片没传上去：${(e as Error).message}`);
       return "bad";
@@ -698,10 +711,7 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
     if (!open) return;
     if (tab === "type") setText("");
     else if (tab === "ink") setStrokes([]);
-    else {
-      for (const p of photos) URL.revokeObjectURL(p.url);
-      setPhotos([]);
-    }
+    else setPhotos([]);
   }
 
   const mark = (t: EssayTab) =>
@@ -713,7 +723,7 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
     ) : null;
   return (
     <>
-      <div className="ctl-b">
+      <div className="ctl-b" ref={boxRef}>
         <InlineRich className="q" text={w.payload.stem} />
         {answered ? (
           <>
@@ -726,11 +736,18 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
               label="作答方式"
               value={tab}
               onChange={setTab}
-              tabs={[
-                { id: "ink", label: <>手写{mark("ink")}</>, controls: `${w.id}-ink` },
-                { id: "photo", label: <>拍照{mark("photo")}</>, controls: `${w.id}-photo` },
-                { id: "type", label: <>打字{mark("type")}</>, controls: `${w.id}-type` },
-              ]}
+              tabs={
+                inkInput
+                  ? [
+                      { id: "ink", label: <>手写{mark("ink")}</>, controls: `${w.id}-ink` },
+                      { id: "photo", label: <>拍照{mark("photo")}</>, controls: `${w.id}-photo` },
+                      { id: "type", label: <>打字{mark("type")}</>, controls: `${w.id}-type` },
+                    ]
+                  : [
+                      { id: "type", label: <>打字{mark("type")}</>, controls: `${w.id}-type` },
+                      { id: "photo", label: <>照片{mark("photo")}</>, controls: `${w.id}-photo` },
+                    ]
+              }
             />
             <div className="ans-pane" id={`${w.id}-${tab}`} role="tabpanel">
               {tab === "type" ? (
@@ -751,22 +768,19 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={(e) => {
                     e.preventDefault();
-                    if (open) addPhotos(imagesFrom(e.dataTransfer));
+                    if (open) void addPhotos(imagesFrom(e.dataTransfer));
                   }}
                 >
                   {photos.length > 0 && (
                     <div className="shot pick-shot">
                       {photos.map((p, i) => (
-                        <span key={p.url}>
-                          <img src={p.url} alt="" />
+                        <span key={p.path}>
+                          <img src={fileUrl(p.path)} alt="" />
                           <button
                             type="button"
                             className="x"
                             aria-label={`去掉第 ${i + 1} 张`}
-                            onClick={() => {
-                              URL.revokeObjectURL(p.url);
-                              setPhotos((all) => all.filter((x) => x !== p));
-                            }}
+                            onClick={() => setPhotos((all) => all.filter((x) => x !== p))}
                           >
                             ×
                           </button>
@@ -780,7 +794,7 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
                     onClick={() => open && pick.current?.click()}
                     aria-disabled={!open || undefined}
                   >
-                    {photos.length ? "再加一张" : "选照片"}
+                    {uploading ? "正在上传…" : photos.length ? "再加一张" : "选照片"}
                   </button>
                   <input
                     ref={pick}
@@ -790,7 +804,7 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
                     multiple
                     hidden
                     onChange={(e) => {
-                      addPhotos(imagesFrom(e.currentTarget.files));
+                      void addPhotos(imagesFrom(e.currentTarget.files));
                       e.currentTarget.value = "";
                     }}
                   />
