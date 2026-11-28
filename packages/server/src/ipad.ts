@@ -27,6 +27,7 @@ const IPAD_ROUTES = new Map<string, ReadonlySet<string>>([
       "/api/practice",
       "/api/practice/papers",
       "/api/practice/:id",
+      "/api/paper",
       "/api/mistakes",
       "/api/mistakes/:id/intervals",
       "/api/mistakes/:id/answer",
@@ -50,6 +51,7 @@ const IPAD_ROUTES = new Map<string, ReadonlySet<string>>([
       "/api/practice/:id/correct",
       "/api/practice/:id/abandon",
       "/api/practice/:id/resume",
+      "/api/paper/:id/submit",
       "/api/mistakes/:id/check",
       "/api/mistakes/:id/correct",
       "/api/mistakes/:id/rate",
@@ -61,8 +63,8 @@ const IPAD_ROUTES = new Map<string, ReadonlySet<string>>([
       "/api/files",
     ]),
   ],
-  ["PUT", new Set(["/api/practice/:id/draft"])],
-  ["DELETE", new Set(["/api/specialty/mistakes/:eventId"])],
+  ["PUT", new Set(["/api/practice/:id/draft", "/api/paper/:id/ink"])],
+  ["DELETE", new Set(["/api/specialty/mistakes/:eventId", "/api/paper/:id"])],
 ]);
 
 export function allowedIpadRoute(method: string, route: string | undefined) {

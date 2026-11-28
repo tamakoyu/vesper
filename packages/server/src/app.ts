@@ -29,6 +29,7 @@ import {
 import Fastify, { type FastifyInstance } from "fastify";
 import { ChatService } from "./chat.ts";
 import { type ClientMessage, type DataTopic, Hub, type LoginEvent } from "./hub.ts";
+import { validInk } from "./ink.ts";
 import { allowedIpadRoute, IpadConnections, ipadRoutes, PAIR_PATH } from "./ipad.ts";
 import { allowedLanHost } from "./lan.ts";
 import { appendModelTrace, writeModelUsage } from "./model-usage.ts";
@@ -36,6 +37,7 @@ import { bankRoutes } from "./routes/bank.ts";
 import type { Ctx } from "./routes/ctx.ts";
 import { englishRoutes } from "./routes/english.ts";
 import { mistakeRoutes } from "./routes/mistakes.ts";
+import { paperRoutes } from "./routes/paper.ts";
 import { practiceRoutes } from "./routes/practice.ts";
 import { skyRoutes } from "./routes/sky.ts";
 import { specialtyRoutes } from "./routes/specialty.ts";
@@ -366,7 +368,11 @@ export async function createApp(opts: AppOptions): Promise<App> {
 
   // ── 会话 ──
   const busySessions = new Map<AbortController, string>();
-  const widgetSession = opts.database.sqlite.prepare("SELECT session_id FROM widgets WHERE id = ?");
+  const widgetLookup = opts.database.sqlite.prepare(
+    "SELECT session_id, kind FROM widgets WHERE id = ?",
+  );
+  const answeringEssays = new Set<string>();
+  const paper = paperRoutes(app, opts.database.sqlite, hub, opts.filesDir, answeringEssays);
   app.get("/api/sessions", async () => chat.listSessions());
   app.patch<{ Params: { id: string }; Body: { title?: string } }>(
     "/api/sessions/:id",
@@ -557,6 +563,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     } catch (err) {
       return reply.code(409).send({ error: (err as Error).message });
     }
+    paper.prune();
     hub.broadcast({ type: "sessions.changed" });
     hub.broadcast({ type: "data.changed", what: ["today", "mistakes"] });
     return { ok: true };
@@ -570,13 +577,14 @@ export async function createApp(opts: AppOptions): Promise<App> {
         return;
       }
       hub.add(socket, req.ipadDeviceId);
-      // 当前 iPad 只接收练习和页面刷新通知，作答通过 HTTP。
+      // 配对设备只接收允许的通知，作答通过 HTTP。
       socket.on("message", () => socket.close(1003, "device messages not allowed"));
       return;
     }
     hub.add(socket);
     const running = new Map<string, AbortController>();
     socket.on("close", () => {
+      paper.watch(socket, null);
       for (const a of running.values()) a.abort();
     });
     socket.on("message", async (raw: Buffer) => {
@@ -584,6 +592,12 @@ export async function createApp(opts: AppOptions): Promise<App> {
       try {
         msg = JSON.parse(raw.toString());
       } catch {
+        return;
+      }
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "paper.watch") {
+        if (msg.sessionId === null || typeof msg.sessionId === "string")
+          paper.watch(socket, msg.sessionId);
         return;
       }
       if (msg.type === "chat.stop") {
@@ -597,11 +611,35 @@ export async function createApp(opts: AppOptions): Promise<App> {
       )
         return;
       const { requestId } = msg;
+      const widget = msg.type === "widget.answer" ? widgetLookup.get(String(msg.widgetId)) : null;
+      const essayId =
+        msg.type === "widget.answer" && widget?.kind === "essay" ? msg.widgetId : null;
+      let relayed: ReturnType<typeof paper.answerInput>;
+      try {
+        if (msg.type === "widget.answer") {
+          if (essayId && answeringEssays.has(essayId)) throw new Error("正在提交这道解答题");
+          relayed = paper.answerInput(
+            socket,
+            msg.widgetId,
+            msg.paperJobId,
+            msg.paperSubmissionId,
+            msg.paperRevision,
+          );
+        }
+      } catch (err) {
+        hub.send(socket, {
+          type: "chat.event",
+          requestId,
+          event: { type: "error", message: (err as Error).message },
+        });
+        return;
+      }
+      if (essayId) answeringEssays.add(essayId);
       const abort = new AbortController();
       running.set(requestId, abort);
       const sessionId =
         msg.type === "widget.answer"
-          ? widgetSession.get(String(msg.widgetId))?.session_id
+          ? widget?.session_id
           : msg.type === "chat.send"
             ? (msg.sessionId ?? msg.branch?.parentId)
             : msg.sessionId;
@@ -625,7 +663,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
               )
             : engine.answer(
                 msg.widgetId,
-                {
+                relayed ?? {
                   ...(msg.choice ? { choice: msg.choice } : {}),
                   ...(msg.text ? { text: msg.text } : {}),
                   ...(msg.images ? { images: msg.images } : {}),
@@ -633,6 +671,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
                 },
                 { signal: abort.signal },
               );
+      let answerError = "电脑没有接收作答，请重试";
       try {
         for await (const event of events) {
           if (event.type === "session") {
@@ -644,17 +683,31 @@ export async function createApp(opts: AppOptions): Promise<App> {
             event.type === "thinking" ||
             event.type === "done" ||
             event.type === "error"
-          )
+          ) {
+            if (event.type === "error") answerError = event.message;
             hub.send(socket, { type: "chat.event", requestId, event });
-          else hub.send(socket, { type: "session.event", requestId, event });
+          } else {
+            hub.send(socket, { type: "session.event", requestId, event });
+            if (
+              essayId &&
+              event.type === "widget" &&
+              event.widget.id === essayId &&
+              event.widget.status === "answered"
+            )
+              paper.answered(essayId);
+          }
         }
       } catch (err) {
+        answerError = (err as Error).message;
         hub.send(socket, {
           type: "chat.event",
           requestId,
-          event: { type: "error", message: (err as Error).message },
+          event: { type: "error", message: answerError },
         });
       } finally {
+        if (essayId) answeringEssays.delete(essayId);
+        if (relayed && msg.type === "widget.answer" && msg.paperSubmissionId)
+          paper.failSubmission(msg.paperSubmissionId, answerError);
         running.delete(requestId);
         busySessions.delete(abort);
         hub.broadcast({ type: "sessions.changed" });
@@ -699,21 +752,4 @@ export async function createApp(opts: AppOptions): Promise<App> {
   }
 
   return { fastify: app, models, hub, ipad };
-}
-
-/** 手写笔迹要是 [x, y, 压感] 点列，最多 2000 笔、20 万个点。 */
-function validInk(ink: unknown): ink is { strokes: number[][][]; width: number; height: number } {
-  if (!ink || typeof ink !== "object") return false;
-  const { strokes, width, height } = ink as Record<string, unknown>;
-  if (!Array.isArray(strokes) || strokes.length > 2000) return false;
-  if (!Number.isFinite(width) || !Number.isFinite(height)) return false;
-  let n = 0;
-  for (const s of strokes) {
-    if (!Array.isArray(s)) return false;
-    n += s.length;
-    if (n > 200_000) return false;
-    for (const p of s)
-      if (!Array.isArray(p) || p.length !== 3 || !p.every((v) => Number.isFinite(v))) return false;
-  }
-  return true;
 }
