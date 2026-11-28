@@ -1207,7 +1207,7 @@ GPT 读不到用户的 ui-design 规范，这里是要点：
 4. Codex 做完，照第 14 节「交回时写清楚」交回。Codex 沙箱写不了 worktree 的 git 目录，实际上提交都由 Claude 审查后代做（提交信息带两个 Co-Authored-By）。沙箱也不能监听本机端口，OAuth 和墨墨同步的 4 项测试在 Codex 那边必然失败，以 Claude 复跑为准。提交在自己的分支上，不推送、不开 PR。沙箱不允许提交时，把改动留在 worktree 里，交回说明里写明，由 Claude 提交。
 5. Claude 审查：看 diff，自己跑一遍 `pnpm lint`、`pnpm typecheck`、`pnpm test`（改计分或标注读取再加 `lh:verify`）；界面改动用浏览器在三套主题、720px 宽下点一遍。
 6. 不合格：Claude 写清问题，用 `--resume-last` 让 **Codex 自己改**；只有几行的小问题 Claude 直接改。
-7. 合格：Claude 合进 `main`，删掉 worktree。等任务结束看 `~/.claude/plugins/data/codex-openai-codex/state/<worktree 名>-*/jobs/<任务 id>.json` 的 `status`，`codex-companion status --json` 的结果不可靠。装机照第 14 节「数据安全」里 2026-11-25 的授权；装机前先 `git branch -a --no-merged main`，确认没有别的分支漏合。推送仍要用户说。
+7. 合格：Claude 合进 `main`，删掉 worktree。等任务结束看 `~/.claude/plugins/data/codex-openai-codex/state/<worktree 名>-*/jobs/<任务 id>.log` 里出现 `] Final output`（json 里的 `status` 和 `completedAt` 每个回合结束都会短暂变成完成，不能据此判断）。装机照第 14 节「数据安全」里 2026-11-25 的授权；装机前先 `git branch -a --no-merged main`，确认没有别的分支漏合。推送仍要用户说。
 
 **同时进行**
 
