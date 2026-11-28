@@ -1,5 +1,5 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
-import { drawStrokes, erasePaperAt, type Stroke } from "../ink.ts";
+import { drawStrokes, erasePaper, type PenWidth, type Stroke } from "../ink.ts";
 import {
   clampPaperView,
   initialPaperView,
@@ -7,6 +7,7 @@ import {
   PAPER_WIDTH,
   type PaperView,
   type Point,
+  paperEraserRadius,
   paperScale,
   resizePaper,
   toPaper,
@@ -15,12 +16,17 @@ import {
 
 export type PaperTool = "pen" | "red" | "eraser";
 
+export type PaperBrush =
+  | { tool: "pen" | "red"; width: PenWidth }
+  | { tool: "eraser"; radius: number; whole: boolean };
+
 interface Drawing {
   id: number;
-  tool: PaperTool;
+  brush: PaperBrush;
   stroke: Stroke;
   original: Stroke[];
   erased: Stroke[];
+  eraserPoint: Point | null;
 }
 
 interface Pinch {
@@ -42,16 +48,16 @@ function touchPair(touches: Map<number, Point>) {
 
 export function PaperCanvas({
   children,
-  tool,
+  brush,
   strokes,
   onChange,
   onInteract,
   busy,
 }: {
   children: ReactNode;
-  tool: PaperTool;
+  brush: PaperBrush;
   strokes: Stroke[];
-  onChange: (next: Stroke[]) => void;
+  onChange: (next: Stroke[], before: Stroke[]) => void;
   onInteract: () => void;
   busy: boolean;
 }) {
@@ -61,8 +67,8 @@ export function PaperCanvas({
   const liveCanvas = useRef<HTMLCanvasElement>(null);
   const resetZoom = useRef<() => void>(() => {});
   const repaint = useRef<() => void>(() => {});
-  const latest = useRef({ tool, strokes, onChange, onInteract, busy });
-  latest.current = { tool, strokes, onChange, onInteract, busy };
+  const latest = useRef({ brush, strokes, onChange, onInteract, busy });
+  latest.current = { brush, strokes, onChange, onInteract, busy };
   const [zoom, setZoom] = useState(1);
 
   useLayoutEffect(() => {
@@ -87,7 +93,12 @@ export function PaperCanvas({
     let paintedInk: Stroke[] | undefined;
     let paintedView: PaperView | undefined;
 
-    function paintLayer(g: CanvasRenderingContext2D, layer: HTMLCanvasElement, ink: Stroke[]) {
+    function paintLayer(
+      g: CanvasRenderingContext2D,
+      layer: HTMLCanvasElement,
+      ink: Stroke[],
+      activeEraser?: Drawing,
+    ) {
       const scale = paperScale(view, viewport);
       const dx = layer.width / viewport.width;
       const dy = layer.height / viewport.height;
@@ -99,6 +110,15 @@ export function PaperCanvas({
       g.rect(0, 0, PAPER_WIDTH, PAPER_HEIGHT);
       g.clip();
       drawStrokes(g, ink, pen, red);
+      if (activeEraser?.brush.tool === "eraser" && activeEraser.eraserPoint) {
+        const { x, y } = activeEraser.eraserPoint;
+        const radius = paperEraserRadius(activeEraser.brush.radius, view, viewport);
+        g.strokeStyle = pen;
+        g.lineWidth = 1.5 / scale;
+        g.beginPath();
+        g.arc(x, y, radius, 0, Math.PI * 2);
+        g.stroke();
+      }
       g.restore();
     }
 
@@ -113,7 +133,12 @@ export function PaperCanvas({
         paintedInk = ink;
         paintedView = view;
       }
-      paintLayer(liveCtx, live, drawing?.stroke.length ? [drawing.stroke] : []);
+      paintLayer(
+        liveCtx,
+        live,
+        drawing?.stroke.length ? [drawing.stroke] : [],
+        drawing ?? undefined,
+      );
     }
 
     function schedulePaint() {
@@ -169,17 +194,27 @@ export function PaperCanvas({
 
     function sample(active: Drawing, e: PointerEvent) {
       const p = toPaper(local(e), view, viewport);
-      const x = Math.max(0, Math.min(PAPER_WIDTH, p.x));
-      const y = Math.max(0, Math.min(PAPER_HEIGHT, p.y));
-      if (active.tool === "eraser") {
-        active.erased = erasePaperAt(active.erased, x, y, 14 / view.zoom);
+      if (active.brush.tool === "eraser") {
+        const from = active.eraserPoint ?? p;
+        if (!active.eraserPoint || from.x !== p.x || from.y !== p.y) {
+          active.erased = erasePaper(
+            active.erased,
+            from,
+            p,
+            paperEraserRadius(active.brush.radius, view, viewport),
+            active.brush.whole,
+          );
+        }
+        active.eraserPoint = p;
         return;
       }
+      const x = Math.max(0, Math.min(PAPER_WIDTH, p.x));
+      const y = Math.max(0, Math.min(PAPER_HEIGHT, p.y));
       active.stroke.push([
         round(x, 10),
         round(y, 10),
         round(e.pressure, 100),
-        ...(active.tool === "red" ? [1] : []),
+        ...(active.stroke.length ? [] : [Number(active.brush.tool === "red"), active.brush.width]),
       ]);
     }
 
@@ -206,13 +241,14 @@ export function PaperCanvas({
       gesture = null;
       capture(e.pointerId);
       if (e.pointerType === "pen") overlay?.setAttribute("data-pen-active", "");
-      const { strokes: current, tool: selectedTool } = latest.current;
+      const { strokes: current, brush: selectedBrush } = latest.current;
       drawing = {
         id: e.pointerId,
-        tool: selectedTool,
+        brush: selectedBrush,
         stroke: [],
         original: current,
         erased: current,
+        eraserPoint: null,
       };
       sample(drawing, e);
       schedulePaint();
@@ -254,12 +290,13 @@ export function PaperCanvas({
       if (touches.delete(e.pointerId)) pinch = null;
       if (drawing?.id !== e.pointerId) return;
       const active = drawing;
+      if (active.brush.tool === "eraser" && e.type === "pointerup") sample(active, e);
       drawing = null;
       overlay?.removeAttribute("data-pen-active");
       const next = active.stroke.length ? [...active.original, active.stroke] : active.erased;
       if (next !== active.original) {
         latest.current.strokes = next;
-        latest.current.onChange(next);
+        latest.current.onChange(next, active.original);
       }
       schedulePaint();
     }
@@ -306,7 +343,6 @@ export function PaperCanvas({
       gesture = null;
     }
 
-    const preventDefault = (e: Event) => e.preventDefault();
     const listeners = new AbortController();
     const options = { signal: listeners.signal };
     el.addEventListener("pointerdown", down, options);
@@ -315,7 +351,6 @@ export function PaperCanvas({
     el.addEventListener("pointercancel", finish, options);
     el.addEventListener("lostpointercapture", finish, options);
     el.addEventListener("wheel", wheel, { ...options, passive: false });
-    el.addEventListener("contextmenu", preventDefault, options);
     el.addEventListener("gesturestart", gestureStart, { ...options, passive: false });
     el.addEventListener("gesturechange", gestureChange, { ...options, passive: false });
     el.addEventListener("gestureend", gestureEnd, { ...options, passive: false });
@@ -346,7 +381,7 @@ export function PaperCanvas({
   return (
     <>
       <div className="paper-surface" ref={surface}>
-        <div className="paper-leaf" ref={leaf}>
+        <div className="paper-leaf" ref={leaf} style={{ width: PAPER_WIDTH, height: PAPER_HEIGHT }}>
           {children}
         </div>
         <canvas ref={canvas} />

@@ -1,5 +1,7 @@
-export const PAPER_WIDTH = 1000;
+export const PAPER_WIDTH = 1400;
 export const PAPER_HEIGHT = 2400;
+export const PAPER_QUESTION_WIDTH = 1000;
+export const paperSize = { width: PAPER_WIDTH, height: PAPER_HEIGHT };
 
 export interface Point {
   x: number;
@@ -16,8 +18,14 @@ export interface Viewport {
 }
 
 export const initialPaperView: PaperView = { x: 0, y: 0, zoom: 1 };
-export const paperScale = (view: PaperView, viewport: Viewport) =>
-  (viewport.width / PAPER_WIDTH) * view.zoom;
+const fitWidth = ({ width, height }: Viewport) =>
+  width / (width < height ? PAPER_QUESTION_WIDTH : PAPER_WIDTH);
+
+export const paperScale = (view: PaperView, viewport: Viewport) => fitWidth(viewport) * view.zoom;
+
+/** 橡皮的屏幕半径固定，擦除计算用纸坐标。 */
+export const paperEraserRadius = (pixels: number, view: PaperView, viewport: Viewport) =>
+  pixels / paperScale(view, viewport);
 
 export function toPaper(point: Point, view: PaperView, viewport: Viewport): Point {
   const scale = paperScale(view, viewport);
@@ -54,9 +62,8 @@ export function zoomPaper(
 }
 
 export function resizePaper(view: PaperView, before: Viewport, after: Viewport): PaperView {
-  const ratio = after.width / before.width;
-  return clampPaperView(
-    { ...view, x: (view.x - before.width / 2) * ratio + after.width / 2, y: view.y * ratio },
-    after,
-  );
+  const ratio = fitWidth(after) / fitWidth(before);
+  const x =
+    view.zoom === 1 && view.x === 0 ? 0 : (view.x - before.width / 2) * ratio + after.width / 2;
+  return clampPaperView({ ...view, x, y: view.y * ratio }, after);
 }

@@ -90,8 +90,24 @@
   border: 0;
   overflow: hidden;
   overscroll-behavior: contain;
+  touch-action: none;
   background: var(--sunken);
   color: var(--ink);
+}
+[data-device="ipad"] .paper-frame,
+[data-device="ipad"] .paper-frame * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+[data-device="ipad"] .paper-frame img {
+  -webkit-user-drag: none;
+}
+[data-device="ipad"]
+  .paper-frame
+  :is(.paper-top-left, .paper-top-right, .paper-tools, .paper-tool-options, .paper-zoom),
+[data-device="ipad"] .paper-frame button:not(:is(.paper-grid *, .paper-letters *)) {
+  touch-action: none;
 }
 [data-device="ipad"] .paper-surface {
   position: absolute;
@@ -99,14 +115,10 @@
   overflow: hidden;
   touch-action: none;
   cursor: crosshair;
-  user-select: none;
-  -webkit-touch-callout: none;
 }
 [data-device="ipad"] .paper-leaf {
   position: absolute;
   inset: 0 auto auto 0;
-  width: 1000px;
-  height: 2400px;
   overflow: hidden;
   transform-origin: 0 0;
   background: var(--paper-pat), var(--surface);
@@ -114,7 +126,8 @@
 }
 [data-device="ipad"] .paper-print {
   position: absolute;
-  inset: 88px 64px auto;
+  inset: 88px auto auto 64px;
+  width: 872px;
   color: var(--ink);
   font-size: 19px;
   line-height: 1.8;
@@ -172,7 +185,7 @@
 }
 [data-device="ipad"]
   .paper-frame[data-pen-active]
-  :is(button, .paper-grid, .paper-letters, .paper-tools) {
+  :is(button, .paper-grid, .paper-letters, .paper-tools, .paper-tool-options) {
   pointer-events: none;
 }
 [data-device="ipad"] :is(.paper-top-left, .paper-top-right) {
@@ -246,6 +259,8 @@
   padding: 10px;
   max-height: calc(100% - 224px);
   overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   border: 1px solid var(--rule2);
   border-radius: var(--r-lg);
   background: var(--surface);
@@ -281,7 +296,7 @@
 [data-device="ipad"] .paper-frame .toasts {
   bottom: calc(max(20px, env(safe-area-inset-bottom)) + 64px);
 }
-[data-device="ipad"] :is(.paper-tools, .paper-letters) {
+[data-device="ipad"] :is(.paper-tools, .paper-letters, .paper-tool-options) {
   display: flex;
   align-items: center;
   justify-self: center;
@@ -296,13 +311,23 @@
   pointer-events: auto;
 }
 [data-device="ipad"] .paper-tools {
+  position: relative;
   grid-column: 2;
 }
 [data-device="ipad"] .paper-letters {
   overflow-x: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-x;
   justify-self: end;
   margin-left: 8px;
   max-width: calc(100% - 8px);
+}
+[data-device="ipad"] .paper-tool-options {
+  position: absolute;
+  z-index: 1;
+  inset: auto auto calc(100% + 8px) 50%;
+  transform: translateX(-50%);
+  width: max-content;
 }
 [data-device="ipad"] .paper-tool {
   flex: 0 0 48px;
@@ -311,6 +336,11 @@
   border-color: transparent;
   background: none;
   color: var(--ink2);
+}
+[data-device="ipad"] .paper-tool-options .paper-tool {
+  flex: 0 0 auto;
+  width: auto;
+  padding: 0 8px;
 }
 [data-device="ipad"] .paper-tool[aria-pressed="true"] {
   border-color: var(--rule2);
