@@ -24,8 +24,6 @@
   <img src="https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-macOS%20%7C%20Windows%20%7C%20iPad-lightgrey" alt="平台">
 </p>
 
-> 夕星是傍晚最先亮起的那颗星。
-
 ## 功能
 
 - **AI 学习会话**：只有一种会话，AI 根据你的情况在测底、讲解、出题、讲题、结算之间切换，作答直接在会话里的题目控件上完成；划词可以追问。
