@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ImageRef } from "@vesper/agent";
 import type { WebSocket } from "ws";
 import type { InkData } from "./ink.ts";
+import { isNoteTool } from "./session-models.ts";
 
 export type DataTopic = "bank" | "mistakes" | "score" | "practice" | "today" | "vocab" | "usage";
 
@@ -31,6 +32,16 @@ export type ServerMessage =
   | { type: "chat.event"; requestId: string; event: import("@vesper/models").ChatEvent }
   /** 会话引擎的其他事件：控件、阶段切换、计划图、工具调用 */
   | { type: "session.event"; requestId: string; event: import("@vesper/agent").SessionEvent }
+  | {
+      type: "session.started";
+      requestId: string;
+      sessionId: string;
+      baseSeq: number;
+      text?: string;
+      images?: ImageRef[];
+      files?: { path: string; mime: string; name: string }[];
+    }
+  | { type: "session.changed"; sessionId: string }
   | { type: "sessions.changed" }
   | { type: "appearance.changed" }
   | { type: "models.changed" }
@@ -47,6 +58,7 @@ export type ServerMessage =
   | { type: "practice.progress"; setId: string; done: number; total: number; label: string }
   | { type: "practice.done"; setId: string; error?: string }
   | { type: "paper.presence"; connected: boolean }
+  | { type: "ipad.presence"; onlineDevices: number }
   | { type: "paper.open"; job: PaperJob }
   | {
       type: "paper.ink";
@@ -56,15 +68,6 @@ export type ServerMessage =
       redStrokes: number[];
     }
   | { type: "paper.closed"; jobId: string; reason: PaperCloseReason }
-  | {
-      type: "paper.submit";
-      jobId: string;
-      submissionId: string;
-      sessionId: string;
-      widgetId: string;
-      image: ImageRef;
-      ink: PaperInk;
-    }
   | { type: "paper.submit.failed"; jobId: string; submissionId: string; error: string }
   | { type: "login.event"; event: LoginEvent };
 
@@ -82,8 +85,8 @@ export type ClientMessage =
       /** 文本附件（txt / md / csv），同样先上传 */
       files?: { path: string; mime: string; name: string }[];
     }
-  | { type: "chat.stop"; requestId: string }
-  | { type: "paper.watch"; sessionId: string | null }
+  | { type: "chat.stop"; requestId: string; sessionId?: string }
+  | { type: "session.watch"; sessionId: string; watching: boolean }
   /** 点了会话页上的按钮：「结算」「整理到笔记」 */
   | { type: "session.command"; requestId: string; sessionId: string; command: "settle" | "note" }
   /** 在控件里作答（选择题选项 / 确认问题选的那一项放 choice，填空和解答放 text） */
@@ -98,7 +101,6 @@ export type ClientMessage =
       /** 手写笔迹的矢量数据 */
       ink?: InkData;
       paperJobId?: string;
-      paperSubmissionId?: string;
       paperRevision?: number;
     };
 
@@ -109,10 +111,16 @@ export type LoginEvent =
   | { type: "done" }
   | { type: "error"; message: string };
 
-const IPAD_TOPICS = new Set<DataTopic>(["bank", "mistakes", "score", "practice", "today"]);
+const IPAD_TOPICS = new Set<DataTopic>(["bank", "mistakes", "score", "practice", "today", "usage"]);
 const IPAD_MESSAGES = new Set<ServerMessage["type"]>([
   "hello",
   "appearance.changed",
+  "chat.session",
+  "chat.event",
+  "session.started",
+  "session.changed",
+  "session.event",
+  "sessions.changed",
   "practice.draft",
   "practice.state",
   "practice.progress",
@@ -124,18 +132,25 @@ const IPAD_MESSAGES = new Set<ServerMessage["type"]>([
 
 /** 广播用来让本机窗口和配对设备上的练习保持一致。 */
 export class Hub {
-  private readonly clients = new Map<WebSocket, { deviceId: string | null; clientId: string }>();
+  private readonly clients = new Map<
+    WebSocket,
+    { deviceId: string | null; clientId: string; sessions: Set<string> }
+  >();
+  private onlineDevices = 0;
 
   add(ws: WebSocket, deviceId: string | null = null) {
     const clientId = randomUUID();
-    this.clients.set(ws, { deviceId, clientId });
+    this.clients.set(ws, { deviceId, clientId, sessions: new Set() });
     ws.on("close", () => {
       this.clients.delete(ws);
-      if (deviceId) this.broadcastLocal(this.paperPresence());
+      if (deviceId) this.publishIpadPresence();
     });
     this.send(ws, { type: "hello", clientId });
-    if (deviceId) this.broadcastLocal(this.paperPresence());
-    else this.send(ws, this.paperPresence());
+    if (deviceId) this.publishIpadPresence();
+    else {
+      this.send(ws, { type: "paper.presence", connected: this.onlineDevices > 0 });
+      this.send(ws, { type: "ipad.presence", onlineDevices: this.onlineDevices });
+    }
   }
 
   clientId(header: string | string[] | undefined, deviceId: string | null) {
@@ -147,17 +162,42 @@ export class Hub {
     return null;
   }
 
-  private paperPresence(): ServerMessage {
-    return {
-      type: "paper.presence",
-      connected: [...this.clients].some(([ws, c]) => c.deviceId && ws.readyState === ws.OPEN),
-    };
+  publishIpadPresence() {
+    const ids = new Set<string>();
+    for (const [ws, { deviceId }] of this.clients) {
+      if (deviceId && ws.readyState === ws.OPEN) ids.add(deviceId);
+    }
+    if (this.onlineDevices === ids.size) return;
+    this.onlineDevices = ids.size;
+    this.broadcastLocal({ type: "ipad.presence", onlineDevices: ids.size });
+    this.broadcastLocal({ type: "paper.presence", connected: ids.size > 0 });
+  }
+
+  watchSession(ws: WebSocket, sessionId: string, watching: boolean) {
+    const sessions = this.clients.get(ws)?.sessions;
+    if (!sessions) return false;
+    if (!watching) return sessions.delete(sessionId);
+    if (sessions.has(sessionId) || sessions.size >= 8) return false;
+    sessions.add(sessionId);
+    return true;
+  }
+
+  watchesSession(ws: WebSocket, sessionId: string) {
+    return this.clients.get(ws)?.sessions.has(sessionId) ?? false;
+  }
+
+  broadcastSession(sessionId: string, msg: ServerMessage, except?: WebSocket, localOnly = false) {
+    for (const [ws, client] of this.clients) {
+      if (ws !== except && client.sessions.has(sessionId) && (!localOnly || !client.deviceId))
+        this.send(ws, msg);
+    }
   }
 
   disconnectDevice(id: string) {
     for (const [ws, { deviceId }] of this.clients) {
       if (deviceId === id) ws.close(1008, "device revoked");
     }
+    this.publishIpadPresence();
   }
 
   send(ws: WebSocket, msg: ServerMessage) {
@@ -169,6 +209,17 @@ export class Hub {
         return;
       }
       if (!IPAD_MESSAGES.has(msg.type)) return;
+      if (msg.type === "session.started" && msg.files) {
+        const { files: _files, ...start } = msg;
+        ws.send(JSON.stringify(start));
+        return;
+      }
+      if (
+        msg.type === "session.event" &&
+        ((msg.event.type === "widget" && msg.event.widget.kind === "note") ||
+          (msg.event.type === "tool" && isNoteTool(msg.event.name)))
+      )
+        return;
     }
     ws.send(JSON.stringify(msg));
   }

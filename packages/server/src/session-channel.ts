@@ -1,0 +1,312 @@
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import type { SessionEngine, SessionEvent, WidgetAnswer } from "@vesper/agent";
+import type { WebSocket } from "ws";
+import type { ClientMessage, Hub, PaperJob, ServerMessage } from "./hub.ts";
+import { validInk } from "./ink.ts";
+import type { paperRoutes } from "./routes/paper.ts";
+import type { SessionModels } from "./session-models.ts";
+
+const IPAD_MESSAGES = new Set<ClientMessage["type"]>([
+  "session.watch",
+  "chat.send",
+  "chat.stop",
+  "widget.answer",
+  "session.command",
+]);
+
+type Start = Extract<ServerMessage, { type: "session.started" }>;
+type Stream = Extract<ServerMessage, { type: "chat.event" | "session.event" }>;
+type Turn = {
+  start: Start;
+  stream: Stream[];
+  sender: WebSocket | undefined;
+  abort: AbortController;
+  localOnly: boolean;
+  essayId: string | undefined;
+};
+
+export function sessionChannel(
+  sqlite: DatabaseSync,
+  hub: Hub,
+  engine: SessionEngine,
+  models: SessionModels,
+  paper: ReturnType<typeof paperRoutes>,
+) {
+  const turns = new Map<string, Turn>();
+  const pending = new Map<AbortController, string | undefined>();
+  const occupied = () => [
+    ...turns.keys(),
+    ...[...pending.values()].filter((id) => id !== undefined),
+  ];
+  const lastSeq = sqlite.prepare("SELECT max(seq) AS seq FROM messages WHERE session_id = ?");
+  const findWidget = sqlite.prepare("SELECT session_id, kind FROM widgets WHERE id = ?");
+
+  function begin(
+    sessionId: string,
+    requestId: string,
+    abort: AbortController,
+    sender: WebSocket | undefined,
+    input?: Pick<Start, "text" | "images" | "files">,
+    localOnly = false,
+    essayId?: string,
+  ) {
+    const turn: Turn = {
+      start: {
+        type: "session.started",
+        sessionId,
+        requestId,
+        baseSeq: Number(lastSeq.get(sessionId)?.seq ?? -1),
+        ...input,
+      },
+      stream: [],
+      sender,
+      abort,
+      localOnly,
+      essayId,
+    };
+    turns.set(sessionId, turn);
+    hub.broadcastSession(sessionId, turn.start, sender, localOnly);
+    return turn;
+  }
+
+  function streamEvent(
+    requestId: string,
+    event: Exclude<SessionEvent, { type: "session" }>,
+  ): Stream {
+    if (
+      event.type === "text" ||
+      event.type === "thinking" ||
+      event.type === "error" ||
+      event.type === "done"
+    )
+      return { type: "chat.event", requestId, event };
+    return { type: "session.event", requestId, event };
+  }
+
+  async function run(
+    events: AsyncIterable<SessionEvent>,
+    requestId: string,
+    abort: AbortController,
+    sender: WebSocket | undefined,
+    turn: Turn | undefined,
+    options: {
+      input?: Pick<Start, "text" | "images" | "files">;
+      essayId?: string;
+      parentId?: string;
+    },
+  ) {
+    function publish(message: Stream) {
+      if (sender) hub.send(sender, message);
+      if (turn) {
+        turn.stream.push(message);
+        hub.broadcastSession(turn.start.sessionId, message, sender, turn.localOnly);
+      }
+    }
+    let failure = "作答未提交，请重试";
+    try {
+      for await (const event of events) {
+        if (event.type === "session") {
+          if (sender)
+            hub.send(sender, { type: "chat.session", requestId, sessionId: event.sessionId });
+          turn = begin(event.sessionId, requestId, abort, sender, options.input);
+          hub.broadcast({ type: "sessions.changed" });
+          if (options.parentId)
+            hub.broadcastSession(options.parentId, {
+              type: "session.changed",
+              sessionId: options.parentId,
+            });
+          continue;
+        }
+        if (event.type === "error") failure = event.message;
+        publish(streamEvent(requestId, event));
+        if (
+          event.type === "widget" &&
+          event.widget.id === options.essayId &&
+          event.widget.status === "answered"
+        )
+          paper.answered(event.widget.id);
+      }
+    } catch (err) {
+      failure = (err as Error).message;
+      publish(streamEvent(requestId, { type: "error", message: failure }));
+    } finally {
+      if (turn) {
+        const { sessionId } = turn.start;
+        turns.delete(sessionId);
+        const changed = { type: "session.changed", sessionId } as const;
+        if (sender) hub.send(sender, changed);
+        hub.broadcastSession(sessionId, changed, sender);
+      }
+      pending.delete(abort);
+      hub.broadcast({ type: "sessions.changed" });
+    }
+    return failure;
+  }
+
+  return {
+    busy: (sessionId: string) => turns.has(sessionId),
+    busySessions: occupied,
+    essayBusy: (job: PaperJob) => turns.get(job.sessionId)?.essayId === job.widgetId,
+    close: () => {
+      for (const abort of pending.keys()) abort.abort();
+    },
+    async submitPaper(job: PaperJob, answer: WidgetAnswer) {
+      const requestId = randomUUID();
+      const abort = new AbortController();
+      pending.set(abort, undefined);
+      const turn = begin(
+        job.sessionId,
+        requestId,
+        abort,
+        undefined,
+        undefined,
+        false,
+        job.widgetId,
+      );
+      return models.withoutNotes(() =>
+        run(
+          engine.answer(job.widgetId, answer, { signal: abort.signal }),
+          requestId,
+          abort,
+          undefined,
+          turn,
+          { essayId: job.widgetId },
+        ),
+      );
+    },
+    attach(socket: WebSocket, deviceId: string | null) {
+      hub.add(socket, deviceId);
+      const running = new Map<string, AbortController>();
+      socket.on("close", () => {
+        for (const abort of running.values()) abort.abort();
+      });
+      socket.on("message", async (raw: Buffer) => {
+        let msg: ClientMessage;
+        try {
+          msg = JSON.parse(raw.toString());
+        } catch {
+          return;
+        }
+        if (!msg || typeof msg !== "object") return;
+        if (
+          deviceId &&
+          (!IPAD_MESSAGES.has(msg.type) ||
+            (msg.type === "session.command" && msg.command !== "settle") ||
+            (msg.type === "chat.send" && msg.files?.length))
+        ) {
+          socket.close(1003, "device message not allowed");
+          return;
+        }
+        if (msg.type === "session.watch") {
+          if (
+            typeof msg.sessionId !== "string" ||
+            msg.sessionId.length > 128 ||
+            !hub.watchSession(socket, msg.sessionId, msg.watching === true) ||
+            !msg.watching
+          )
+            return;
+          const turn = turns.get(msg.sessionId);
+          if (turn && turn.sender !== socket && (!turn.localOnly || !deviceId)) {
+            hub.send(socket, turn.start);
+            for (const message of turn.stream) hub.send(socket, message);
+          }
+          return;
+        }
+        if (msg.type === "chat.stop") {
+          const own = running.get(msg.requestId);
+          if (own) own.abort();
+          else if (typeof msg.sessionId === "string" && hub.watchesSession(socket, msg.sessionId)) {
+            const turn = turns.get(msg.sessionId);
+            if (turn?.start.requestId === msg.requestId && (!turn.localOnly || !deviceId))
+              turn.abort.abort();
+          }
+          return;
+        }
+        if (
+          msg.type !== "chat.send" &&
+          msg.type !== "widget.answer" &&
+          msg.type !== "session.command"
+        )
+          return;
+        const { requestId } = msg;
+        if (typeof requestId !== "string" || requestId.length > 200 || running.has(requestId))
+          return;
+        const widget =
+          msg.type === "widget.answer" ? findWidget.get(String(msg.widgetId)) : undefined;
+        const sessionId = msg.type === "widget.answer" ? widget?.session_id : msg.sessionId;
+        const essayId =
+          msg.type === "widget.answer" && widget?.kind === "essay" ? msg.widgetId : undefined;
+        try {
+          if (typeof sessionId === "string" && turns.has(sessionId))
+            throw new Error("会话正在处理消息");
+          if (msg.type === "widget.answer") {
+            if (deviceId && widget?.kind === "note") throw new Error("不能从 iPad 操作笔记");
+            paper.checkAnswer(msg.widgetId, msg.paperJobId, msg.paperRevision);
+          }
+        } catch (err) {
+          hub.send(
+            socket,
+            streamEvent(requestId, { type: "error", message: (err as Error).message }),
+          );
+          return;
+        }
+        const abort = new AbortController();
+        pending.set(
+          abort,
+          msg.type === "chat.send" && !msg.sessionId ? msg.branch?.parentId : undefined,
+        );
+        running.set(requestId, abort);
+        const localOnly = msg.type === "session.command" && msg.command === "note";
+        const input =
+          msg.type === "chat.send"
+            ? {
+                text: typeof msg.text === "string" ? msg.text.trim() : "",
+                ...(msg.images ? { images: msg.images } : {}),
+                ...(msg.files ? { files: msg.files } : {}),
+              }
+            : undefined;
+        const turn =
+          typeof sessionId === "string"
+            ? begin(sessionId, requestId, abort, socket, input, localOnly, essayId)
+            : undefined;
+        const opts = { signal: abort.signal };
+        const events =
+          msg.type === "session.command"
+            ? engine.command({ sessionId: msg.sessionId, name: msg.command }, opts)
+            : msg.type === "chat.send"
+              ? engine.send(
+                  {
+                    sessionId: msg.sessionId,
+                    text: input?.text ?? "",
+                    ...(msg.branch && !msg.sessionId ? { branch: msg.branch } : {}),
+                    ...(input?.images ? { images: input.images } : {}),
+                    ...(input?.files ? { files: input.files } : {}),
+                  },
+                  opts,
+                )
+              : engine.answer(
+                  msg.widgetId,
+                  {
+                    ...(msg.choice ? { choice: msg.choice } : {}),
+                    ...(msg.text ? { text: msg.text } : {}),
+                    ...(msg.images ? { images: msg.images } : {}),
+                    ...(msg.images?.length && validInk(msg.ink) ? { ink: msg.ink } : {}),
+                  },
+                  opts,
+                );
+        try {
+          const execute = () =>
+            run(events, requestId, abort, socket, turn, {
+              ...(input ? { input } : {}),
+              ...(essayId ? { essayId } : {}),
+              ...(msg.type === "chat.send" && msg.branch ? { parentId: msg.branch.parentId } : {}),
+            });
+          await (deviceId ? models.withoutNotes(execute) : execute());
+        } finally {
+          running.delete(requestId);
+        }
+      });
+    },
+  };
+}

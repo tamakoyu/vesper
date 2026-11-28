@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { newId } from "@vesper/core";
 import type { SettingsRepo } from "@vesper/db";
@@ -15,6 +15,22 @@ declare module "fastify" {
 
 const SETTING = "ipad.lan";
 const CODE_LIFETIME = 10 * 60_000;
+const DEVICE_COOKIE = "vesper-ipad-token";
+const COOKIE_LIFETIME = 400 * 24 * 60 * 60;
+export const LAN_REQUEST_HEADER = "x-vesper-lan";
+
+export function ipadCookie(token: string) {
+  return `${DEVICE_COOKIE}=${token}; Max-Age=${COOKIE_LIFETIME}; Path=/; SameSite=Strict; HttpOnly`;
+}
+
+export function cookieToken(header: string | undefined) {
+  return header
+    ?.split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${DEVICE_COOKIE}=`))
+    ?.slice(DEVICE_COOKIE.length + 1);
+}
+
 export const PAIR_PATH = "/api/ipad/pair";
 
 // 按 Fastify 匹配到的路由模板列出权限，避免题库包等接口被同名前缀放行。
@@ -28,6 +44,11 @@ const IPAD_ROUTES = new Map<string, ReadonlySet<string>>([
       "/api/practice/papers",
       "/api/practice/:id",
       "/api/paper",
+      "/api/sessions",
+      "/api/sessions/:id",
+      "/api/sessions/:id/messages",
+      "/api/usage/session/:id",
+      "/api/usage/session/:id/summary",
       "/api/mistakes",
       "/api/mistakes/:id/intervals",
       "/api/mistakes/:id/answer",
@@ -51,7 +72,12 @@ const IPAD_ROUTES = new Map<string, ReadonlySet<string>>([
       "/api/practice/:id/correct",
       "/api/practice/:id/abandon",
       "/api/practice/:id/resume",
+      "/api/paper",
       "/api/paper/:id/submit",
+      "/api/sessions/:id/merge",
+      "/api/widgets/:id/correct",
+      "/api/widgets/:id/settle-preview",
+      "/api/widgets/:id/settle",
       "/api/mistakes/:id/check",
       "/api/mistakes/:id/correct",
       "/api/mistakes/:id/rate",
@@ -64,7 +90,16 @@ const IPAD_ROUTES = new Map<string, ReadonlySet<string>>([
     ]),
   ],
   ["PUT", new Set(["/api/practice/:id/draft", "/api/paper/:id/ink"])],
-  ["DELETE", new Set(["/api/specialty/mistakes/:eventId", "/api/paper/:id"])],
+  ["PATCH", new Set(["/api/sessions/:id"])],
+  [
+    "DELETE",
+    new Set([
+      "/api/specialty/mistakes/:eventId",
+      "/api/paper/:id",
+      "/api/merges/:messageId",
+      "/api/sessions/:id",
+    ]),
+  ],
 ]);
 
 export function allowedIpadRoute(method: string, route: string | undefined) {
@@ -87,6 +122,7 @@ export interface IpadStatus {
   enabled: boolean;
   address: string | null;
   qrSvg: string | null;
+  pairingCode: string | null;
   error: string | null;
   devices: IpadDevice[];
 }
@@ -96,7 +132,7 @@ const tokenHash = (token: string) => createHash("sha256").update(token).digest("
 export class IpadConnections {
   readonly lan: LanListener;
   private config: Config = { enabled: false, port: 0 };
-  private code: { value: string; expiresAt: number } | undefined;
+  private code: { value: string; digits: string; attempts: number; expiresAt: number } | undefined;
   private listenError: string | null = null;
   private operation = Promise.resolve();
 
@@ -169,7 +205,14 @@ export class IpadConnections {
 
   rotateCode() {
     if (this.lan.port === undefined) return false;
+    const previous = this.code?.digits;
+    let digits: string;
+    do {
+      digits = randomInt(1_000_000).toString().padStart(6, "0");
+    } while (digits === previous);
     this.code = {
+      digits,
+      attempts: 0,
       value: randomBytes(24).toString("base64url"),
       expiresAt: Date.now() + CODE_LIFETIME,
     };
@@ -194,10 +237,12 @@ export class IpadConnections {
          FROM ipad_devices ORDER BY paired_at DESC`,
       )
       .all() as unknown as IpadDevice[];
+    const active = !!qrSvg && code && this.code === code && Date.now() < code.expiresAt;
     return {
       enabled: this.config.enabled,
       address,
-      qrSvg,
+      qrSvg: active ? qrSvg : null,
+      pairingCode: active ? code.digits : null,
       error:
         this.listenError ?? (port !== undefined && !address ? "没有可用的局域网 IPv4 地址" : null),
       devices,
@@ -207,7 +252,12 @@ export class IpadConnections {
   exchange(value: unknown, userAgent: string) {
     const code = this.code;
     const now = Date.now();
-    if (!this.lan.port || !code || code.value !== value || now >= code.expiresAt) return undefined;
+    if (!this.lan.port || !code || now >= code.expiresAt) return undefined;
+    if (value !== code.value && value !== code.digits) {
+      if (typeof value === "string" && /^\d{6}$/.test(value) && ++code.attempts >= 5)
+        this.code = undefined;
+      return undefined;
+    }
     const token = randomBytes(32).toString("base64url");
     const label = ["iPad", "iPhone", "Mac"].find((name) => userAgent.includes(name)) ?? "设备";
     const name = `${label} · ${new Date(now).toLocaleString("zh-CN", {
@@ -262,6 +312,7 @@ export function ipadRoutes(
     } catch (err) {
       return reply.code(503).send({ error: (err as Error).message });
     }
+    hub.publishIpadPresence();
     return reply.header("cache-control", "no-store").send(await ipad.status());
   });
   app.post("/api/ipad/code", async (_req, reply) => {
@@ -271,8 +322,8 @@ export function ipadRoutes(
   app.post<{ Body: { code?: string } }>(PAIR_PATH, { bodyLimit: 1024 }, async (req, reply) => {
     if (!ipad.lan.isRequest(req.raw)) return reply.code(403).send({ error: "请从局域网地址配对" });
     const token = ipad.exchange(req.body?.code, req.headers["user-agent"] ?? "");
-    if (!token) return reply.code(401).send({ error: "配对口令已失效，请回电脑上换一个。" });
-    return { token };
+    if (!token) return reply.code(401).send({ error: "配对码错误或已失效。" });
+    return reply.header("set-cookie", ipadCookie(token)).send({ token });
   });
   app.patch<{ Params: { id: string }; Body: { name?: string } }>(
     "/api/ipad/devices/:id",

@@ -114,7 +114,10 @@ export function usageRoutes({ app, database, settings, models }: Ctx) {
       latest: main
         ? {
             contextTokens: main.ctx,
-            contextWindow: main.win,
+            contextWindow: main.provider.startsWith("custom-")
+              ? (models.getModel({ provider: main.provider, model: main.model })?.contextWindow ??
+                main.win)
+              : main.win,
             provider: main.provider,
             model: main.model,
             at: main.at,

@@ -21,16 +21,23 @@ import {
   type CompatibleProviderConfig,
   discoverModels,
   type ModelRef,
-  ModelService,
+  type ModelService,
   type SecretStore,
   SLOTS,
   type SlotConfig,
 } from "@vesper/models";
 import Fastify, { type FastifyInstance } from "fastify";
 import { ChatService } from "./chat.ts";
-import { type ClientMessage, type DataTopic, Hub, type LoginEvent } from "./hub.ts";
-import { validInk } from "./ink.ts";
-import { allowedIpadRoute, IpadConnections, ipadRoutes, PAIR_PATH } from "./ipad.ts";
+import { type DataTopic, Hub, type LoginEvent } from "./hub.ts";
+import {
+  allowedIpadRoute,
+  cookieToken,
+  IpadConnections,
+  ipadCookie,
+  ipadRoutes,
+  LAN_REQUEST_HEADER,
+  PAIR_PATH,
+} from "./ipad.ts";
 import { allowedLanHost } from "./lan.ts";
 import { appendModelTrace, writeModelUsage } from "./model-usage.ts";
 import { bankRoutes } from "./routes/bank.ts";
@@ -43,6 +50,8 @@ import { skyRoutes } from "./routes/sky.ts";
 import { specialtyRoutes } from "./routes/specialty.ts";
 import { todayRoutes } from "./routes/today.ts";
 import { quotaKey, usageRoutes } from "./routes/usage.ts";
+import { sessionChannel } from "./session-channel.ts";
+import { isNoteTool, SessionModels } from "./session-models.ts";
 
 export interface AppOptions {
   database: Database;
@@ -71,6 +80,9 @@ export interface App {
   ipad: IpadConnections;
 }
 
+const validContextWindow = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
 const ALLOWED_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 export async function createApp(opts: AppOptions): Promise<App> {
@@ -79,7 +91,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 2 * 1024 * 1024 });
   const ipad = new IpadConnections(app, opts.database.sqlite, settings);
   const traceDir = process.env.VESPER_TRACE_MODEL === "1" ? opts.dataDir : undefined;
-  const models = new ModelService({
+  const models = new SessionModels({
     secrets: opts.secrets,
     compatible: await settings.get<CompatibleProviderConfig[]>("models.compatible", []),
     withFaux: opts.dev ?? false,
@@ -142,15 +154,36 @@ export async function createApp(opts: AppOptions): Promise<App> {
       !route || route === "/" || route === "/index.html" || route.startsWith("/assets/");
     if (!isApi && publicFrontend && (req.method === "GET" || req.method === "HEAD")) return;
     reply.header("cache-control", "no-store");
+    const expectedOrigin = `http://${host?.toLowerCase()}`;
+    const origin = req.headers.origin;
+    const sameOrigin = origin === expectedOrigin;
+    // WebSocket 没有自定义请求头，使用 cookie 升级时也检查来源。
+    const write = req.method !== "GET" && req.method !== "HEAD";
+    if (
+      (origin !== undefined && !sameOrigin && (write || route === "/api/ws")) ||
+      (write &&
+        !sameOrigin &&
+        req.headers[LAN_REQUEST_HEADER] !== "1" &&
+        !req.headers["x-vesper-token"])
+    )
+      return reply.code(403).send({ error: "origin not allowed" });
     if (req.method === "POST" && route === PAIR_PATH) return;
-    // 浏览器 WebSocket 和图片元素不能带自定义请求头。
     const queryToken = route === "/api/ws" || route === "/api/files/*" ? query.token : undefined;
-    const id = ipad.authenticate(req.headers["x-vesper-token"] ?? queryToken);
+    const id =
+      ipad.authenticate(req.headers["x-vesper-token"] ?? queryToken) ??
+      (route !== "/api/ws" || sameOrigin
+        ? ipad.authenticate(cookieToken(req.headers.cookie))
+        : undefined);
     if (!id) return reply.code(401).send({ error: "unauthorized" });
     if (!allowedIpadRoute(req.method, route))
       return reply.code(403).send({ error: "interface not allowed" });
     req.ipadDeviceId = id;
     ipad.markSeen(id);
+    if (route === "/api/appearance" && !ipad.authenticate(cookieToken(req.headers.cookie))) {
+      const token = req.headers["x-vesper-token"];
+      if (typeof token === "string" && ipad.authenticate(token) === id)
+        reply.header("set-cookie", ipadCookie(token));
+    }
   });
 
   app.addHook("preClose", () => ipad.close());
@@ -263,6 +296,8 @@ export async function createApp(opts: AppOptions): Promise<App> {
           .code(400)
           .send({ error: "要填名字、以 http(s):// 开头的地址，和至少一个模型名" });
       }
+      if (list.some((m) => m.contextWindow !== undefined && !validContextWindow(m.contextWindow)))
+        return reply.code(400).send({ error: "上下文须为正整数" });
       const all = await settings.get<CompatibleProviderConfig[]>("models.compatible", []);
       const cfg: CompatibleProviderConfig = {
         id: `custom-${Date.now().toString(36)}`,
@@ -281,17 +316,25 @@ export async function createApp(opts: AppOptions): Promise<App> {
   // 自动识别按模型名推测能否看图、能否思考，猜错了在这里改
   app.patch<{
     Params: { id: string };
-    Body: { model?: string; vision?: boolean; reasoning?: boolean };
+    Body: { model?: string; vision?: boolean; reasoning?: boolean; contextWindow?: number | null };
   }>("/api/models/compatible/:id/models", async (req, reply) => {
     const all = await settings.get<CompatibleProviderConfig[]>("models.compatible", []);
     const cfg = all.find((c) => c.id === req.params.id);
     const m = cfg?.models.find((x) => x.id === req.body?.model);
     if (!m) return reply.code(404).send({ error: "找不到这个模型" });
+    const { contextWindow } = req.body;
+    if (contextWindow === null) delete m.contextWindow;
+    else if (contextWindow !== undefined) {
+      if (!validContextWindow(contextWindow))
+        return reply.code(400).send({ error: "上下文须为正整数" });
+      m.contextWindow = contextWindow;
+    }
     if (typeof req.body.vision === "boolean") m.vision = req.body.vision;
     if (typeof req.body.reasoning === "boolean") m.reasoning = req.body.reasoning;
     await settings.set("models.compatible", all);
     models.setCompatible(all);
     hub.broadcast({ type: "models.changed" });
+    if (contextWindow !== undefined) hub.broadcast({ type: "data.changed", what: ["usage"] });
     return { ok: true };
   });
 
@@ -367,12 +410,32 @@ export async function createApp(opts: AppOptions): Promise<App> {
   });
 
   // ── 会话 ──
-  const busySessions = new Map<AbortController, string>();
-  const widgetLookup = opts.database.sqlite.prepare(
-    "SELECT session_id, kind FROM widgets WHERE id = ?",
+  const paper = paperRoutes(
+    app,
+    opts.database.sqlite,
+    hub,
+    opts.filesDir,
+    (sessionId) => channel.busy(sessionId),
+    (job) => channel.essayBusy(job),
+    (job, answer) => channel.submitPaper(job, answer),
   );
-  const answeringEssays = new Set<string>();
-  const paper = paperRoutes(app, opts.database.sqlite, hub, opts.filesDir, answeringEssays);
+  const channel: ReturnType<typeof sessionChannel> = sessionChannel(
+    opts.database.sqlite,
+    hub,
+    engine,
+    models,
+    paper,
+  );
+  app.addHook("preClose", () => channel.close());
+  const sessionChanged = (sessionId: string) =>
+    hub.broadcastSession(sessionId, { type: "session.changed", sessionId });
+  const findWidgetSession = opts.database.sqlite.prepare(
+    "SELECT session_id FROM widgets WHERE id = ?",
+  );
+  function widgetChanged(id: string) {
+    const sessionId = findWidgetSession.get(id)?.session_id;
+    if (typeof sessionId === "string") sessionChanged(sessionId);
+  }
   app.get("/api/sessions", async () => chat.listSessions());
   app.patch<{ Params: { id: string }; Body: { title?: string } }>(
     "/api/sessions/:id",
@@ -384,6 +447,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
         return reply.code(404).send({ error: "会话不存在" });
       hub.broadcast({ type: "sessions.changed" });
       hub.broadcast({ type: "data.changed", what: ["today", "mistakes"] });
+      sessionChanged(req.params.id);
       return { title };
     },
   );
@@ -392,7 +456,22 @@ export async function createApp(opts: AppOptions): Promise<App> {
   );
   app.get<{ Params: { id: string } }>("/api/sessions/:id", async (req, reply) => {
     const view = await engine.getSession(req.params.id);
-    return view ?? reply.code(404).send({ error: "会话不存在" });
+    if (!view) return reply.code(404).send({ error: "会话不存在" });
+    return req.ipadDeviceId
+      ? {
+          ...view,
+          widgets: view.widgets.filter((w) => w.kind !== "note"),
+          messages: view.messages.map((message) => ({
+            ...message,
+            parts: message.parts.filter(
+              (part) =>
+                ((part.type !== "tool_call" && part.type !== "tool_result") ||
+                  !isNoteTool(part.name)) &&
+                (part.type !== "command" || part.name !== "notes-written"),
+            ),
+          })),
+        }
+      : view;
   });
   // 纠正判分：AI 判错了，学生改成自己认为对的结果（作答记录和错题本跟着改，拾星重算）
   app.post<{ Params: { id: string }; Body: { result?: string; row?: string } }>(
@@ -401,11 +480,13 @@ export async function createApp(opts: AppOptions): Promise<App> {
       const result = req.body?.result as AnswerResult;
       if (!ANSWER_RESULTS.includes(result)) return reply.code(400).send({ error: "结果不对" });
       try {
-        return await engine.correct(
+        const widget = await engine.correct(
           req.params.id,
           result,
           typeof req.body?.row === "string" ? req.body.row : undefined,
         );
+        widgetChanged(widget.id);
+        return widget;
       } catch (err) {
         return reply.code(400).send({ error: (err as Error).message });
       }
@@ -473,7 +554,9 @@ export async function createApp(opts: AppOptions): Promise<App> {
     "/api/widgets/:id/settle",
     async (req, reply) => {
       try {
-        return await engine.confirmSettle(req.params.id, req.body?.results);
+        const widget = await engine.confirmSettle(req.params.id, req.body?.results);
+        widgetChanged(widget.id);
+        return widget;
       } catch (err) {
         return reply.code(400).send({ error: (err as Error).message });
       }
@@ -545,25 +628,31 @@ export async function createApp(opts: AppOptions): Promise<App> {
   // 划词追问：把支线的结论并入主线（插一条引用消息，不触发回复）；撤销时删掉那条
   app.post<{ Params: { id: string } }>("/api/sessions/:id/merge", async (req, reply) => {
     try {
-      return await engine.mergeBranch(req.params.id);
+      const merged = await engine.mergeBranch(req.params.id);
+      sessionChanged(merged.parentId);
+      sessionChanged(req.params.id);
+      return merged;
     } catch (err) {
       return reply.code(400).send({ error: (err as Error).message });
     }
   });
   app.delete<{ Params: { messageId: string } }>("/api/merges/:messageId", async (req, reply) => {
     try {
-      return await engine.unmergeBranch(req.params.messageId);
+      const merged = await engine.unmergeBranch(req.params.messageId);
+      sessionChanged(merged.parentId);
+      return merged;
     } catch (err) {
       return reply.code(400).send({ error: (err as Error).message });
     }
   });
   app.delete<{ Params: { id: string } }>("/api/sessions/:id", async (req, reply) => {
     try {
-      chat.deleteSession(req.params.id, busySessions.values());
+      chat.deleteSession(req.params.id, channel.busySessions());
     } catch (err) {
       return reply.code(409).send({ error: (err as Error).message });
     }
     paper.prune();
+    sessionChanged(req.params.id);
     hub.broadcast({ type: "sessions.changed" });
     hub.broadcast({ type: "data.changed", what: ["today", "mistakes"] });
     return { ok: true };
@@ -571,148 +660,11 @@ export async function createApp(opts: AppOptions): Promise<App> {
 
   // ── WebSocket：流式回复 + 广播 ──
   app.get("/api/ws", { websocket: true }, (socket, req) => {
-    if (req.ipadDeviceId) {
-      if (!ipad.activeDevice(req.ipadDeviceId)) {
-        socket.close(1008);
-        return;
-      }
-      hub.add(socket, req.ipadDeviceId);
-      // 配对设备只接收允许的通知，作答通过 HTTP。
-      socket.on("message", () => socket.close(1003, "device messages not allowed"));
+    if (req.ipadDeviceId && !ipad.activeDevice(req.ipadDeviceId)) {
+      socket.close(1008);
       return;
     }
-    hub.add(socket);
-    const running = new Map<string, AbortController>();
-    socket.on("close", () => {
-      paper.watch(socket, null);
-      for (const a of running.values()) a.abort();
-    });
-    socket.on("message", async (raw: Buffer) => {
-      let msg: ClientMessage;
-      try {
-        msg = JSON.parse(raw.toString());
-      } catch {
-        return;
-      }
-      if (!msg || typeof msg !== "object") return;
-      if (msg.type === "paper.watch") {
-        if (msg.sessionId === null || typeof msg.sessionId === "string")
-          paper.watch(socket, msg.sessionId);
-        return;
-      }
-      if (msg.type === "chat.stop") {
-        running.get(msg.requestId)?.abort();
-        return;
-      }
-      if (
-        msg.type !== "chat.send" &&
-        msg.type !== "widget.answer" &&
-        msg.type !== "session.command"
-      )
-        return;
-      const { requestId } = msg;
-      const widget = msg.type === "widget.answer" ? widgetLookup.get(String(msg.widgetId)) : null;
-      const essayId =
-        msg.type === "widget.answer" && widget?.kind === "essay" ? msg.widgetId : null;
-      let relayed: ReturnType<typeof paper.answerInput>;
-      try {
-        if (msg.type === "widget.answer") {
-          if (essayId && answeringEssays.has(essayId)) throw new Error("正在提交这道解答题");
-          relayed = paper.answerInput(
-            socket,
-            msg.widgetId,
-            msg.paperJobId,
-            msg.paperSubmissionId,
-            msg.paperRevision,
-          );
-        }
-      } catch (err) {
-        hub.send(socket, {
-          type: "chat.event",
-          requestId,
-          event: { type: "error", message: (err as Error).message },
-        });
-        return;
-      }
-      if (essayId) answeringEssays.add(essayId);
-      const abort = new AbortController();
-      running.set(requestId, abort);
-      const sessionId =
-        msg.type === "widget.answer"
-          ? widget?.session_id
-          : msg.type === "chat.send"
-            ? (msg.sessionId ?? msg.branch?.parentId)
-            : msg.sessionId;
-      if (typeof sessionId === "string") busySessions.set(abort, sessionId);
-      const events =
-        msg.type === "session.command"
-          ? engine.command(
-              { sessionId: msg.sessionId, name: msg.command },
-              { signal: abort.signal },
-            )
-          : msg.type === "chat.send"
-            ? engine.send(
-                {
-                  sessionId: msg.sessionId,
-                  text: msg.text ?? "",
-                  ...(msg.branch && !msg.sessionId ? { branch: msg.branch } : {}),
-                  ...(msg.images ? { images: msg.images } : {}),
-                  ...(msg.files ? { files: msg.files } : {}),
-                },
-                { signal: abort.signal },
-              )
-            : engine.answer(
-                msg.widgetId,
-                relayed ?? {
-                  ...(msg.choice ? { choice: msg.choice } : {}),
-                  ...(msg.text ? { text: msg.text } : {}),
-                  ...(msg.images ? { images: msg.images } : {}),
-                  ...(msg.images?.length && validInk(msg.ink) ? { ink: msg.ink } : {}),
-                },
-                { signal: abort.signal },
-              );
-      let answerError = "电脑没有接收作答，请重试";
-      try {
-        for await (const event of events) {
-          if (event.type === "session") {
-            busySessions.set(abort, event.sessionId);
-            hub.send(socket, { type: "chat.session", requestId, sessionId: event.sessionId });
-            hub.broadcast({ type: "sessions.changed" });
-          } else if (
-            event.type === "text" ||
-            event.type === "thinking" ||
-            event.type === "done" ||
-            event.type === "error"
-          ) {
-            if (event.type === "error") answerError = event.message;
-            hub.send(socket, { type: "chat.event", requestId, event });
-          } else {
-            hub.send(socket, { type: "session.event", requestId, event });
-            if (
-              essayId &&
-              event.type === "widget" &&
-              event.widget.id === essayId &&
-              event.widget.status === "answered"
-            )
-              paper.answered(essayId);
-          }
-        }
-      } catch (err) {
-        answerError = (err as Error).message;
-        hub.send(socket, {
-          type: "chat.event",
-          requestId,
-          event: { type: "error", message: answerError },
-        });
-      } finally {
-        if (essayId) answeringEssays.delete(essayId);
-        if (relayed && msg.type === "widget.answer" && msg.paperSubmissionId)
-          paper.failSubmission(msg.paperSubmissionId, answerError);
-        running.delete(requestId);
-        busySessions.delete(abort);
-        hub.broadcast({ type: "sessions.changed" });
-      }
-    });
+    channel.attach(socket, req.ipadDeviceId);
   });
 
   // ── 各页面（题库、练习、错题本、今日、拾星、英语） ──
