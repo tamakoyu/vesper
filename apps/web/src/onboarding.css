@@ -16,6 +16,8 @@
   padding: 0 20px;
 }
 .wiz-top .brand {
+  /* app.css 窄窗口下把左栏的 .brand 设成 contents，这里不跟 */
+  display: flex;
   margin: 0;
   padding: 0;
 }
@@ -350,4 +352,9 @@
     grid-template-columns: 1fr;
     padding-bottom: 8px;
   }
+}
+
+/* 换步时把焦点移到标题（读屏从这里读起），标题本身不画焦点框 */
+.wiz-col h1:focus {
+  outline: none;
 }
