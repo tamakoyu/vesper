@@ -4,7 +4,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   app,
@@ -22,15 +22,22 @@ import { SafeSecretFile } from "./secrets.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dev = !app.isPackaged;
+const mac = process.platform === "darwin";
 
 // 数据目录固定叫 Vesper（显示名是「夕星」），见 docs/plan.md 第 1 节
 app.setName("夕星");
 // VESPER_DATA_DIR 用来在开发和测试时换一个目录，不碰真正的数据
-app.setPath("userData", process.env.VESPER_DATA_DIR ?? join(app.getPath("appData"), "Vesper"));
-const dataDir = app.getPath("userData");
+const configuredDataDir = process.env.VESPER_DATA_DIR;
+const dataDir = configuredDataDir
+  ? resolve(configuredDataDir)
+  : join(app.getPath("appData"), "Vesper");
 mkdirSync(dataDir, { recursive: true });
+app.setPath("userData", dataDir);
 
-if (!app.requestSingleInstanceLock()) app.quit();
+const primaryInstance = app.requestSingleInstanceLock();
+if (!primaryInstance) app.quit();
+// 和 NSIS 安装器生成的快捷方式使用同一个应用 ID。
+if (process.platform === "win32") app.setAppUserModelId("io.github.tamakoyu.vesper");
 
 const token = randomBytes(24).toString("base64url");
 const secrets = new SafeSecretFile(join(dataDir, "secrets.json"));
@@ -39,8 +46,15 @@ let serverPort: number | undefined;
 let win: BrowserWindow | undefined;
 
 /** 只放行网页和 Obsidian（「整理到笔记」写完后在 Obsidian 里打开） */
-function isSafeExternal(url: string) {
-  return /^https?:\/\//.test(url) || /^obsidian:\/\/open\?/.test(url);
+function openExternal(url: string) {
+  const obsidian = /^obsidian:\/\/open\?/.test(url);
+  if (!obsidian && !/^https?:\/\//.test(url)) return;
+  void shell.openExternal(url).catch(() => {
+    const message = obsidian
+      ? "打不开 Obsidian。请确认已安装并启动过 Obsidian，然后重试。"
+      : "打不开系统浏览器。请检查系统的默认浏览器设置，然后重试。";
+    dialog.showErrorBox("夕星", message);
+  });
 }
 
 function startServer(): Promise<number> {
@@ -55,7 +69,7 @@ function startServer(): Promise<number> {
       if (m.type === "ready") resolve(m.port);
       else if (m.type === "fatal") reject(new Error(m.message));
       else if (m.type === "open-external") {
-        if (isSafeExternal(m.url)) shell.openExternal(m.url);
+        openExternal(m.url);
       } else if (m.type === "secret") {
         const op =
           m.op === "get"
@@ -83,7 +97,6 @@ function startServer(): Promise<number> {
 }
 
 function createWindow(port: number) {
-  const mac = process.platform === "darwin";
   // 不跟随系统深色：滚动条、表单控件、右键菜单都按浅色画
   nativeTheme.themeSource = "light";
   win = new BrowserWindow({
@@ -95,9 +108,8 @@ function createWindow(port: number) {
     show: false,
     // 三套主题都是浅色（docs/plan.md 6.3）；窗口等页面按上次的主题画好第一帧才显示，这里只是兜底的默认主题底色
     backgroundColor: "#faf9f5",
-    ...(mac
-      ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 16, y: 16 } }
-      : {}),
+    titleBarStyle: mac ? "hiddenInset" : "default",
+    ...(mac ? { trafficLightPosition: { x: 16, y: 16 } } : {}),
     webPreferences: {
       preload: join(here, "preload.cjs"),
       contextIsolation: true,
@@ -110,13 +122,13 @@ function createWindow(port: number) {
   win.once("ready-to-show", () => win?.show());
   // 外部链接一律交给系统浏览器，窗口本身只显示本地服务的页面
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (isSafeExternal(url)) shell.openExternal(url);
+    openExternal(url);
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (e, url) => {
-    if (!url.startsWith(origin)) {
+    if (!url.startsWith(`${origin}/`)) {
       e.preventDefault();
-      if (isSafeExternal(url)) shell.openExternal(url);
+      openExternal(url);
     }
   });
   win.on("closed", () => {
@@ -126,7 +138,6 @@ function createWindow(port: number) {
 }
 
 function buildMenu() {
-  const mac = process.platform === "darwin";
   const template: MenuItemConstructorOptions[] = [
     ...(mac ? [{ role: "appMenu" as const }] : []),
     { role: "fileMenu" },
@@ -158,25 +169,30 @@ app.on("before-quit", () => {
 app.on("second-instance", () => {
   if (win) {
     if (win.isMinimized()) win.restore();
+    win.show();
     win.focus();
+  } else if (serverPort) {
+    createWindow(serverPort);
   }
 });
 
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") app.quit();
+  if (!mac) app.quit();
 });
 
 app.on("activate", () => {
   if (!win && serverPort) createWindow(serverPort);
 });
 
-app.whenReady().then(async () => {
-  buildMenu();
-  try {
-    serverPort = await startServer();
-    createWindow(serverPort);
-  } catch (err) {
-    dialog.showErrorBox("夕星启动失败", (err as Error).message);
-    app.quit();
-  }
-});
+if (primaryInstance) {
+  app.whenReady().then(async () => {
+    buildMenu();
+    try {
+      serverPort = await startServer();
+      createWindow(serverPort);
+    } catch (err) {
+      dialog.showErrorBox("夕星启动失败", (err as Error).message);
+      app.quit();
+    }
+  });
+}

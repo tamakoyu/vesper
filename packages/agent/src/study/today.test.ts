@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -87,6 +87,27 @@ describe("今日任务", () => {
       toggleTask(root, p.path as string, t.line as number, t.raw as string, false),
     ).toThrow(/改过/);
     expect(() => toggleTask(root, "../x.md", 0, "", true)).toThrow(/笔记库/);
+  });
+
+  it("读取带 UTF-8 BOM 和大写扩展名的周计划，更新后保留 CRLF", () => {
+    const root = mkdtempSync(join(tmpdir(), "vesper-win-plan-"));
+    try {
+      const folder = join(root, "计划", "2030-03");
+      const file = join(folder, "第1周-周计划.MD");
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(file, `\uFEFF${WEEK.replace(/\r?\n/g, "\r\n")}`);
+      const date = new Date(2030, 2, 3, 9);
+      const plan = dayPlan(root, date);
+      const task = plan.subjects?.[0]?.tasks[0];
+      if (!plan.path || !task?.raw || task.line === undefined) throw new Error("没有任务");
+      toggleTask(root, plan.path, task.line, task.raw, true, date);
+      const saved = readFileSync(file, "utf8");
+      expect(saved).toMatch(/^\uFEFF# /);
+      expect(saved).toContain(" ✅ 2030-03-03\r\n");
+      expect(saved.replace(/\r\n/g, "")).not.toContain("\n");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("备考阶段按考试年份排", () => {

@@ -1,7 +1,7 @@
 /** 笔记库：路径不能跑出去、FILE 格式解析、按规范起草时同名笔记不张冠李戴 */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { migrate, openDatabase, SettingsRepo } from "@vesper/db";
 import { MemorySecretStore, ModelService } from "@vesper/models";
@@ -20,7 +20,7 @@ describe("笔记库", () => {
   it("路径不能跑出笔记库、只能是 .md", () => {
     expect(() => notePath("/v", "../x.md")).toThrow("跑出了笔记库");
     expect(() => notePath("/v", "数学/a.txt")).toThrow("只能写 .md");
-    expect(notePath("/v", "数学/a.md")).toBe("/v/数学/a.md");
+    expect(notePath("/v", "数学/a.md")).toBe(resolve("/v", "数学/a.md"));
   });
 
   it("FILE 格式：LaTeX 反斜杠原样，路径补 .md", () => {

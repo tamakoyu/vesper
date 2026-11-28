@@ -3,8 +3,9 @@
  * 交给模型时读出来转成 base64（主模型本身能看图，不另走视觉模型，见 plan.md 决定记录）。
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, normalize, sep } from "node:path";
+import { join } from "node:path";
 import { newId } from "@vesper/core";
+import { resolveLocalChild } from "@vesper/core/platform-paths";
 
 export const IMAGE_TYPES: Record<string, string> = {
   "image/jpeg": "jpg",
@@ -40,9 +41,7 @@ export function saveImage(
 
 /** 相对路径 → 绝对路径；不允许跑出 files 目录 */
 export function resolveFile(filesDir: string, rel: string): string | null {
-  const root = normalize(filesDir + sep);
-  const full = normalize(join(filesDir, rel));
-  return full.startsWith(root) ? full : null;
+  return resolveLocalChild(filesDir, rel);
 }
 
 /** 检查学生发来的图片引用：必须是已经上传、在 uploads 下、格式认得的 */
