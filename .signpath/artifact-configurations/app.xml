@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SignPath 后台「app」这一项的副本（以后台为准，改了两边一起改）。
+     输入是 GitHub Actions 上传的 win-unpacked 目录（zip），只签我们自己构建的 夕星.exe；
+     Electron 自带的 dll 等第三方文件不签。product-name / product-version 用来做元数据限制。 -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="夕星.exe" product-name="夕星" product-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

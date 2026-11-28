@@ -11,27 +11,8 @@ permissions:
   contents: read
 
 jobs:
-  package:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-            script: dist:mac
-            # 本机用钥匙串里的自签名证书，CI 上没有，改回 ad-hoc 签名（不签名 Apple 芯片上会提示「已损坏」）
-            args: -c.mac.identity=-
-            files: apps/desktop/release/*.dmg
-            cache: |
-              ~/Library/Caches/electron
-              ~/Library/Caches/electron-builder
-          - os: windows-latest
-            script: dist:win
-            args: ""
-            files: apps/desktop/release/*.exe
-            cache: |
-              ~/AppData/Local/electron/Cache
-              ~/AppData/Local/electron-builder/Cache
-    runs-on: ${{ matrix.os }}
+  mac:
+    runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -43,15 +24,16 @@ jobs:
       - name: 缓存 Electron 下载和打包工具
         uses: actions/cache@v4
         with:
-          path: ${{ matrix.cache }}
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'apps/desktop/electron-builder.yml') }}
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @vesper/desktop ${{ matrix.script }} ${{ matrix.args }}
+      # 本机用钥匙串里的自签名证书，CI 上没有，改回 ad-hoc 签名（不签名 Apple 芯片上会提示「已损坏」）
+      - run: pnpm --filter @vesper/desktop dist:mac -c.mac.identity=-
         env:
-          # 不让 electron-builder 自己去找证书（Windows 不签名，Mac 用上面的 ad-hoc）
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - name: 检查两个 Mac 架构都有产物
-        if: runner.os == 'macOS'
         shell: bash
         working-directory: apps/desktop/release
         run: |
@@ -59,14 +41,128 @@ jobs:
           compgen -G '*-x64.dmg'
       - uses: actions/upload-artifact@v4
         with:
-          name: vesper-${{ matrix.os }}
-          path: ${{ matrix.files }}
+          name: vesper-macos
+          path: apps/desktop/release/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  # Windows 分两步打：先出未打包的应用目录，签好里面的 夕星.exe，再用签好的目录做 NSIS 安装包，最后签安装包。
+  # 签名走 SignPath Foundation 的免费开源签名（见 CODE_SIGNING.md）。仓库变量 SIGNPATH_ORGANIZATION_ID
+  # 和密钥 SIGNPATH_API_TOKEN 都配好才签；没配时照常出未签名的安装包。配了却签失败，整个任务失败，不发未签名的包。
+  # 每次签名都要在 SignPath 网页上人工批准，下面最多等一小时。
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      SIGN: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: 缓存 Electron 下载和打包工具
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'apps/desktop/electron-builder.yml') }}
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
+      - name: 打应用目录
+        run: pnpm build && pnpm exec electron-builder --win dir --x64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: 读版本号
+        id: ver
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: 上传待签名的应用目录
+        if: env.SIGN == 'true'
+        id: app-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: signpath-app-unsigned
+          path: apps/desktop/release/win-unpacked/
+          if-no-files-found: error
+          retention-days: 1
+      - name: 签名 夕星.exe（SignPath）
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'vesper' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY || 'release-signing' }}
+          artifact-configuration-slug: app
+          github-artifact-id: ${{ steps.app-unsigned.outputs.artifact-id }}
+          parameters: |
+            version: ${{ toJSON(steps.ver.outputs.version) }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: apps/desktop/release/win-unpacked-signed
+      - name: 换上签好的应用目录
+        if: env.SIGN == 'true'
+        run: |
+          rm -rf release/win-unpacked
+          mv release/win-unpacked-signed release/win-unpacked
+
+      - name: 打 NSIS 安装包
+        run: pnpm exec electron-builder --win nsis --x64 --prepackaged release/win-unpacked --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+      - name: 上传待签名的安装包
+        if: env.SIGN == 'true'
+        id: installer-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: signpath-installer-unsigned
+          path: apps/desktop/release/*.exe
+          if-no-files-found: error
+          retention-days: 1
+      - name: 签名安装包（SignPath）
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'vesper' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY || 'release-signing' }}
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.installer-unsigned.outputs.artifact-id }}
+          parameters: |
+            version: ${{ toJSON(steps.ver.outputs.version) }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: apps/desktop/release/signed
+      - name: 换上签好的安装包，核对签名
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          Get-ChildItem release/signed/*.exe | ForEach-Object { Copy-Item $_.FullName release/ -Force }
+          foreach ($f in @("release/win-unpacked/夕星.exe") + (Get-ChildItem release/*.exe).FullName) {
+            $s = Get-AuthenticodeSignature $f
+            if ($s.Status -ne "Valid") { throw "$f 签名无效：$($s.Status)" }
+            Write-Output "$f：$($s.SignerCertificate.Subject)"
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vesper-windows
+          path: apps/desktop/release/*.exe
           if-no-files-found: error
           retention-days: 14
 
   release:
     name: 发布
-    needs: package
+    needs: [mac, windows]
     # 推 v* 标签时打完包直接公开发布；手动运行只出 Artifacts
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
