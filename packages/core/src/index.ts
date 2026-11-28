@@ -7,6 +7,7 @@ export * from "./knowledge/patterns.ts";
 export * from "./knowledge/points.ts";
 export * from "./knowledge/question-knowledge.ts";
 export * from "./knowledge/topic.ts";
+export * from "./note-links.ts";
 export * from "./progress.ts";
 export * from "./score/answers.ts";
 export * from "./score/difficulty.ts";

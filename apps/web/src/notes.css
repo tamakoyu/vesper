@@ -1,0 +1,590 @@
+.notes {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr) 270px;
+}
+.notes.no-note-side {
+  grid-template-columns: 250px minmax(0, 1fr);
+}
+.notes {
+  height: 100%;
+  min-height: 0;
+  position: relative;
+}
+.ntree {
+  border-right: 1px solid var(--rule);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 14px 10px 10px;
+}
+.nt-top {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  flex: none;
+}
+.nt-top .input {
+  flex: 1;
+  height: 30px;
+}
+.nt-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin-top: 10px;
+}
+.nt-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  font-size: 13px;
+  color: var(--ink2);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+.nt-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nt-row:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.nt-row.file {
+  color: var(--ink);
+}
+.nt-row[aria-current="true"] {
+  background: var(--sel);
+}
+.nt-hit {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.nt-hit:hover {
+  background: var(--hover);
+}
+.nt-hit b {
+  display: block;
+  font-size: 13px;
+  font-weight: 400;
+}
+.nt-hit small {
+  display: block;
+  font-size: 12px;
+  color: var(--ink3);
+  line-height: 1.6;
+}
+.nt-hit mark {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--signal-fill) 22%, transparent);
+  border-radius: var(--r-sm);
+  padding: 0 1px;
+}
+.nt-count {
+  font-size: 12px;
+  color: var(--ink3);
+  padding: 0 10px 6px;
+}
+.nt-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 10px 0;
+  border-top: 1px solid var(--rule);
+  font-size: 12px;
+  color: var(--ink2);
+}
+.nt-foot .sp {
+  flex: 1;
+}
+
+.ndoc {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.ndoc .chead {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rule);
+}
+.ndoc .chead h1 {
+  cursor: text;
+}
+.ren {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: var(--display-w);
+  height: 30px;
+  min-width: 0;
+  flex: 1;
+  max-width: 420px;
+}
+.nconf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 10px 28px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--warn-soft);
+  font-size: 13px;
+}
+.nconf b {
+  font-weight: 500;
+}
+.nconf .sp {
+  flex: 1;
+}
+.nconf-diff {
+  flex-basis: 100%;
+  margin: 2px 0 0;
+  padding: 2px 0 2px 12px;
+  border-left: 1.5px solid var(--rule3);
+  color: var(--ink2);
+  white-space: pre-wrap;
+  font: 12.5px / 1.6 var(--mono);
+}
+.nbody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.nin {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 22px 28px 120px;
+  font-family: var(--font-prose);
+  font-size: 15px;
+  line-height: 1.85;
+}
+.nin h2 {
+  font-size: 17px;
+  font-weight: 500;
+  margin: 22px 0 6px;
+}
+.nin h3 {
+  font-size: 15px;
+}
+/* 一块 = 一段 Markdown；点进去就地变成源码，离开再渲染（CodeMirror 实时预览的样子） */
+.nb-blk {
+  border-radius: var(--r-sm);
+  margin: 0 -8px;
+  padding: 0 8px;
+  cursor: text;
+}
+.nb-blk > :last-child {
+  margin-bottom: 0;
+}
+.nb-blk + .nb-blk {
+  margin-top: 10px;
+}
+.nsrc {
+  display: block;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  background: var(--hover);
+  font: 13.5px / 1.75 var(--mono);
+  color: var(--ink);
+}
+.nb-blk + .nsrc,
+.nsrc + .nb-blk {
+  margin-top: 10px;
+}
+.props {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 16px;
+  margin: 0 0 18px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--sans);
+  font-size: 12.5px;
+}
+.props dt {
+  color: var(--ink3);
+}
+.props dd {
+  margin: 0;
+  color: var(--ink2);
+}
+.nend {
+  height: 80px;
+  cursor: text;
+}
+.wikilink {
+  cursor: pointer;
+}
+.wikilink.missing {
+  color: var(--ink3);
+  text-decoration-style: dashed;
+}
+.task-li {
+  list-style: none;
+  margin-left: -20px;
+}
+.task-li input {
+  margin: 0 8px 0 0;
+  vertical-align: -1px;
+}
+.task-li.done {
+  color: var(--ink3);
+  text-decoration: line-through;
+  text-decoration-color: var(--rule3);
+}
+.nside .body {
+  font-size: 13px;
+}
+.bl + .bl {
+  margin-top: 14px;
+}
+.bl button {
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--ink);
+  text-align: left;
+}
+.bl button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--rule3);
+}
+.bl p {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--ink2);
+}
+.bl small {
+  display: block;
+  font-size: 12px;
+  color: var(--ink3);
+}
+.outline {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.outline button {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: none;
+  text-align: left;
+  padding: 4px 0;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--ink2);
+}
+.outline button:hover {
+  color: var(--ink);
+}
+.outline .l3 button {
+  padding-left: 14px;
+}
+.only-mid,
+.only-narrow-n {
+  display: none;
+}
+.note-scrim {
+  display: none;
+}
+
+/* ───────── 窄窗口 ───────── */
+/* 反向链接栏：≤1180 时用 app.css 里会话右栏同一套抽屉（.rside / .rside.open），这里只收掉第三列 */
+@media (max-width: 1180px) {
+  .notes,
+  .notes.no-note-side {
+    grid-template-columns: 220px minmax(0, 1fr);
+    overflow: clip;
+  }
+  .only-mid {
+    display: inline-flex;
+  }
+}
+@media (max-width: 760px) {
+  .notes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ntree {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: min(280px, 100%);
+    background: var(--surface);
+    box-shadow: var(--pop-shadow);
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition:
+      transform var(--t-exit) var(--e-exit),
+      visibility 0s linear var(--t-exit);
+    z-index: 5;
+  }
+  .ntree.open {
+    transform: none;
+    visibility: visible;
+    transition: transform var(--t-enter) var(--e-enter);
+  }
+  .only-narrow-n {
+    display: inline-flex;
+  }
+  .ndoc .chead,
+  .nconf {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .nin {
+    padding: 18px 16px 100px;
+  }
+}
+
+.note-tree-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.note-tree-list .note-tree-list {
+  padding-inline-start: 14px;
+}
+.notes .nt-row.file {
+  padding-inline-start: 24px;
+}
+.notes .nt-top input {
+  min-width: 0;
+}
+.notes .nt-foot > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notes .nt-foot a {
+  flex: none;
+}
+.notes .ndoc .r1 {
+  min-width: 0;
+}
+.notes .ndoc .r1 > h1 {
+  min-width: 0;
+}
+.note-title {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  min-height: 24px;
+}
+.note-rename {
+  min-width: 0;
+  flex: 1;
+}
+.note-rename .ren {
+  width: 100%;
+}
+.note-actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+.note-empty,
+.note-error {
+  padding: 22px 28px;
+  color: var(--ink2);
+}
+.note-empty {
+  text-align: center;
+}
+.note-error {
+  overflow-wrap: anywhere;
+}
+.note-error p {
+  margin: 0 0 8px;
+}
+.nconf-diff {
+  max-height: 30vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.notes .props > div {
+  display: contents;
+}
+.notes .props dd {
+  overflow-wrap: anywhere;
+}
+.notes .nin,
+.notes .nin .rich {
+  font-family: var(--font-prose);
+  line-height: 1.85;
+}
+.notes .nin > * + * {
+  margin-top: 10px;
+}
+.notes .nin .nb-blk {
+  position: relative;
+}
+.notes .nb-blk .rich > :last-child {
+  margin-bottom: 0;
+}
+.notes .nend {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  text-align: start;
+  color: var(--ink3);
+  font: 13px var(--sans);
+}
+.notes .nend:hover,
+.notes .nend:focus-visible {
+  background: var(--hover);
+}
+.note-edit-key:not(:focus-visible) {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  padding: 0;
+}
+.note-edit-key:focus-visible {
+  position: absolute;
+  inset: 0 auto auto 8px;
+  z-index: 1;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-sm);
+  font-size: 12px;
+}
+.notes .nb-blk button.wikilink {
+  display: inline;
+  min-height: 24px;
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+.notes .nb-blk .note-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.notes .bl button,
+.notes .outline button {
+  min-height: 24px;
+  overflow-wrap: anywhere;
+}
+.notes .nsrc .cm-editor,
+.notes .nsrc .cm-scroller {
+  font: inherit;
+}
+.notes .nsrc .cm-editor.cm-focused {
+  outline: 1.5px solid var(--signal);
+  outline-offset: 3px;
+}
+.notes .nsrc .cm-content {
+  padding: 2px 0;
+}
+.notes .nsrc .cm-line {
+  padding: 0;
+}
+.notes .nsrc .cm-cursor {
+  border-left-color: var(--ink);
+}
+.notes .nside .body {
+  overflow-wrap: anywhere;
+}
+.notes .tw {
+  display: inline-block;
+  width: 12px;
+  color: var(--ink3);
+  flex: none;
+}
+.notes .tw::before {
+  content: "›";
+}
+.notes .dir[aria-expanded="true"] .tw::before {
+  content: "⌄";
+}
+
+@media (max-width: 1180px) {
+  .notes .note-scrim {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    background: transparent;
+    border: 0;
+  }
+  .notes[data-drawer="tree"] .note-scrim {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .notes.no-note-side {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .notes[data-drawer="tree"] .note-scrim {
+    display: block;
+  }
+  .notes .chead .r1 {
+    gap: 5px;
+  }
+  .notes .note-actions .hbtn {
+    padding-inline: 5px;
+  }
+  .notes .note-rename-button {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .notes .nt-row,
+  .notes .nt-top .icon-btn,
+  .notes .chead button,
+  .notes .outline button,
+  .notes .bl button {
+    min-height: 44px;
+  }
+  .notes .nt-top .icon-btn {
+    min-width: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .notes .ntree,
+  .notes .nside,
+  .notes .nt-row {
+    transition: none;
+  }
+}

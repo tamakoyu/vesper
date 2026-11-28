@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -53,9 +53,9 @@ async function requireElectronBinary() {
 const blockedProxy = "http://127.0.0.1:1";
 const localHosts = "127.0.0.1,localhost,::1";
 
-export const test = base.extend<{ desktopPage: Page }>({
-  // biome-ignore lint/correctness/noEmptyPattern: Playwright 要求解构夹具参数，这里没有依赖其他夹具。
-  desktopPage: async ({}, use, testInfo) => {
+export const test = base.extend<{ desktopPage: Page; seedNotes: boolean }>({
+  seedNotes: [false, { option: true }],
+  desktopPage: async ({ seedNotes }, use, testInfo) => {
     if (
       !existsSync(join(desktopDir, "dist", "main.mjs")) ||
       !existsSync(join(desktopDir, "web", "index.html"))
@@ -70,6 +70,14 @@ export const test = base.extend<{ desktopPage: Page }>({
     let checksPassed = false;
     try {
       seedQuestion(dataDir);
+      if (seedNotes) {
+        const vault = join(dataDir, "notes");
+        await mkdir(vault);
+        await writeFile(
+          join(vault, "合成索引.md"),
+          "## 预备\n\n阅读 [[合成结论#例子|这条例子]]。\n",
+        );
+      }
       desktop = await _electron.launch({
         args: [
           `--proxy-server=${blockedProxy}`,

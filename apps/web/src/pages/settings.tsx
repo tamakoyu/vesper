@@ -78,7 +78,7 @@ function NotesSection() {
   return (
     <section className="sec-block">
       <div className="sec-h">
-        <h2>笔记库</h2>
+        <h2 id="notes-settings">笔记库</h2>
         <p>
           指向你的 Obsidian 仓库。会话里的「整理到笔记」写到这里，按仓库里
           「笔记规范/笔记格式规范」的规矩写；改已有笔记之前会先备份原文。
