@@ -159,7 +159,9 @@ async function run() {
             "响应头",
             r.status,
             Object.fromEntries(
-              Object.entries(r.headers).filter(([k]) => /limit|codex|usage|plan|credit|reset/i.test(k)),
+              Object.entries(r.headers).filter(([k]) =>
+                /limit|codex|usage|plan|credit|reset/i.test(k),
+              ),
             ),
           ),
       },
