@@ -11,6 +11,13 @@ export function drawStrokes(
   g.lineJoin = "round";
   for (const s of strokes) {
     g.strokeStyle = s[0]?.[3] === 1 ? red : pen;
+    const dot = s.length === 1 ? s[0] : undefined;
+    if (dot) {
+      g.fillStyle = g.strokeStyle;
+      g.beginPath();
+      g.arc(dot[0] as number, dot[1] as number, 0.6 + (dot[2] ?? 0.5) * 0.8, 0, Math.PI * 2);
+      g.fill();
+    }
     for (let i = 1; i < s.length; i++) {
       const a = s[i - 1] as number[];
       const b = s[i] as number[];
@@ -25,15 +32,24 @@ export function drawStrokes(
 
 /** 笔迹 → 白底 PNG（裁到写过的范围，留点边）；没写东西返回 null */
 export function strokesToBlob(strokes: readonly Stroke[]): Promise<Blob | null> {
-  const pts = strokes.flat();
-  if (pts.length < 2) return Promise.resolve(null);
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const stroke of strokes) {
+    for (const [x, y] of stroke) {
+      left = Math.min(left, x as number);
+      top = Math.min(top, y as number);
+      right = Math.max(right, x as number);
+      bottom = Math.max(bottom, y as number);
+    }
+  }
+  if (!Number.isFinite(left)) return Promise.resolve(null);
   const pad = 16;
-  const xs = pts.map((p) => p[0] as number);
-  const ys = pts.map((p) => p[1] as number);
-  const x0 = Math.min(...xs) - pad;
-  const y0 = Math.min(...ys) - pad;
-  const w = Math.max(...xs) - x0 + pad;
-  const h = Math.max(...ys) - y0 + pad;
+  const x0 = left - pad;
+  const y0 = top - pad;
+  const w = right - x0 + pad;
+  const h = bottom - y0 + pad;
   const scale = 2;
   const c = document.createElement("canvas");
   c.width = Math.ceil(w * scale);
@@ -52,3 +68,22 @@ export function strokesToBlob(strokes: readonly Stroke[]): Promise<Blob | null> 
 /** 橡皮：去掉经过这个点附近的整笔 */
 export const eraseAt = (strokes: readonly Stroke[], x: number, y: number, r = 10) =>
   strokes.filter((s) => !s.some((p) => Math.hypot((p[0] as number) - x, (p[1] as number) - y) < r));
+
+/** 按线段命中整笔，采样点稀疏时也能擦到中间。 */
+export function erasePaperAt(strokes: Stroke[], x: number, y: number, radius: number): Stroke[] {
+  const hit = (stroke: Stroke) =>
+    stroke.some((b, i) => {
+      const a = stroke[i - 1] ?? b;
+      const ax = a[0] as number;
+      const ay = a[1] as number;
+      const dx = (b[0] as number) - ax;
+      const dy = (b[1] as number) - ay;
+      const lengthSquared = dx * dx + dy * dy;
+      const t = lengthSquared
+        ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / lengthSquared))
+        : 0;
+      return (x - ax - t * dx) ** 2 + (y - ay - t * dy) ** 2 <= radius ** 2;
+    });
+  const next = strokes.filter((stroke) => !hit(stroke));
+  return next.length === strokes.length ? strokes : next;
+}
