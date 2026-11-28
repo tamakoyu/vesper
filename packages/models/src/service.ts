@@ -168,6 +168,7 @@ export class ModelService {
     return this.models.getProviders().map((p) => {
       const methods: ProviderInfo["methods"] = [];
       const type = stored.get(p.id);
+      const compatible = this.compatible.find((c) => c.id === p.id);
       // ChatGPT 登录只在「ChatGPT 订阅」上（Codex 授权，能看额度）；OpenAI 卡片只填 API Key
       if (p.id === CHATGPT_PROVIDER) methods.push("chatgpt");
       if (p.auth?.apiKey && p.id !== FAUX_PROVIDER) methods.push("api_key");
@@ -192,12 +193,18 @@ export class ModelService {
         methods,
         ...(configured ? { configured } : {}),
         custom: p.id.startsWith("custom-"),
-        models: this.usableModels(p.id, type).map((m) => ({
-          id: m.id,
-          name: m.name ?? m.id,
-          vision: m.input.includes("image"),
-          thinking: getSupportedThinkingLevels(m) as ThinkingLevel[],
-        })),
+        models: this.usableModels(p.id, type).map((m) => {
+          const contextWindow = compatible?.models.find(
+            (model) => model.id === m.id,
+          )?.contextWindow;
+          return {
+            id: m.id,
+            name: m.name ?? m.id,
+            vision: m.input.includes("image"),
+            thinking: getSupportedThinkingLevels(m) as ThinkingLevel[],
+            ...(contextWindow !== undefined ? { contextWindow } : {}),
+          };
+        }),
       };
     });
   }
@@ -550,7 +557,8 @@ function compatibleProvider(c: CompatibleProviderConfig) {
         reasoning: m.reasoning ?? false,
         input: m.vision ? ["text", "image"] : ["text"],
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        contextWindow: 128000,
+        contextWindow:
+          m.contextWindow ?? (/^deepseek-v4(?=$|[.\-_])/i.test(m.id) ? 1_000_000 : 128_000),
         maxTokens: 8192,
       }),
     ),
