@@ -76,20 +76,20 @@ a {
 }
 :root:not([data-theme]) .mk-yz,
 [data-theme="yuzutsu"] .mk-yz,
-[data-theme="yumebanchi"] .mk-yb,
 [data-theme="sparkle"] .mk-sp {
   display: block;
 }
-.mk-yb {
-  width: 18px;
-  height: 16px;
+[data-theme="yumebanchi"] .mk-yb {
+  display: grid;
+}
+.brand .mk-yb {
+  width: 1.25em;
+  height: 1.25em;
+  place-items: center;
+  margin: 0;
   border: 1px solid currentColor;
-  border-radius: 3px;
-  font:
-    400 10.5px / 14px "LXGW WenKai",
-    "Kaiti SC",
-    serif;
-  text-align: center;
+  border-radius: calc(var(--r-sm) / 2);
+  font: var(--display-w) 12px / 1 var(--font-display);
 }
 .nmenu {
   display: grid;

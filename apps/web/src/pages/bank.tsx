@@ -4,8 +4,9 @@
  */
 import type { BankIndex, BankQuestionRow } from "@vesper/agent";
 import { useMemo, useState } from "react";
-import { packUrl, SUBJECTS, useBank } from "../data.ts";
-import { Tabs, toast } from "../motion.tsx";
+import { SUBJECTS, useBank } from "../data.ts";
+import { Tabs } from "../motion.tsx";
+import { PackExport } from "../pack-export.tsx";
 import { PackImport } from "../pack-import.tsx";
 import { useGoPractice } from "../practice-store.ts";
 import { Suggest } from "../suggest.tsx";
@@ -561,59 +562,11 @@ function Todo({ data }: { data: BankIndex }) {
 /* ───────── 题库包 ───────── */
 
 function Pack({ subject }: { subject: string }) {
-  const [subs, setSubs] = useState<Set<string>>(new Set([subject]));
-  const [labels, setLabels] = useState(true);
-  const [adapted, setAdapted] = useState(true);
   return (
     <div className="pack">
       <section>
         <h3>导出</h3>
-        {SUBJECTS.map((s) => (
-          <label className="opt-row" key={s.id}>
-            <input
-              type="checkbox"
-              className="chk"
-              checked={subs.has(s.id)}
-              onChange={(e) => {
-                const n = new Set(subs);
-                if (e.target.checked) n.add(s.id);
-                else n.delete(s.id);
-                setSubs(n);
-              }}
-            />
-            {s.label}
-          </label>
-        ))}
-        <div className="opt-sep" />
-        <label className="opt-row">
-          <input
-            type="checkbox"
-            className="chk"
-            checked={labels}
-            onChange={(e) => setLabels(e.target.checked)}
-          />
-          按小问的标注和复核状态
-        </label>
-        <label className="opt-row">
-          <input
-            type="checkbox"
-            className="chk"
-            checked={adapted}
-            onChange={(e) => setAdapted(e.target.checked)}
-          />
-          会话里改编的题（带改编出处）
-        </label>
-        <div style={{ marginTop: 16 }}>
-          <a
-            className={`btn sec${subs.size ? "" : " off"}`}
-            href={subs.size ? packUrl([...subs], labels, adapted) : undefined}
-            aria-disabled={!subs.size}
-            download
-            onClick={() => subs.size && toast("正在打包，打好会弹出保存位置")}
-          >
-            导出题库包
-          </a>
-        </div>
+        <PackExport subject={subject} />
       </section>
       <section>
         <h3>导入</h3>
