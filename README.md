@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/tamakoyu/vesper/actions/workflows/check.yml"><img src="https://github.com/tamakoyu/vesper/actions/workflows/check.yml/badge.svg" alt="检查"></a>
+  <a href="https://github.com/tamakoyu/vesper/actions/workflows/check.yml"><img src="https://github.com/tamakoyu/vesper/actions/workflows/check.yml/badge.svg?branch=main" alt="检查"></a>
   <a href="https://github.com/tamakoyu/vesper/releases"><img src="https://img.shields.io/github/v/release/tamakoyu/vesper?include_prereleases&label=%E7%89%88%E6%9C%AC" alt="版本"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/%E5%8D%8F%E8%AE%AE-MIT-blue" alt="MIT"></a>
   <img src="https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-macOS%20%7C%20Windows%20%7C%20iPad-lightgrey" alt="平台">

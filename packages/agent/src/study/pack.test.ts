@@ -132,6 +132,25 @@ describe("题库包往返", () => {
     expect(a2).toEqual({ status: "需复核" });
   });
 
+  it("习题书按章重新编号：同书同题号、不同章的题都能导出导入，重复导入不加题", () => {
+    const src = fresh();
+    const q = src.prepare(
+      "INSERT INTO questions (id, subject, source, paper, book, number, type, stem, answer, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+    );
+    q.run("b1", "数学", "习题", "合成书 第1章", "合成习题书", "1", "单选", "第一章第一题", "A", 1);
+    q.run("b2", "数学", "习题", "合成书 第2章", "合成习题书", "1", "单选", "第二章第一题", "B", 1);
+    const { data } = exportPack(src, undefined, {
+      subjects: ["数学"],
+      labels: true,
+      adapted: true,
+    });
+    const dst = fresh();
+    expect(importPack(dst, undefined, data).added).toBe(2);
+    expect(importPack(dst, undefined, data).existing).toBe(2);
+    const stems = dst.prepare("SELECT stem FROM questions ORDER BY stem").all();
+    expect(stems.map((r) => r.stem)).toEqual(["第一章第一题", "第二章第一题"]);
+  });
+
   it("不是题库包就报错", () => {
     expect(() => previewPack(fresh(), Buffer.from("hello"))).toThrow(/zip/);
   });

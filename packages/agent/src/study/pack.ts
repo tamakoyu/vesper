@@ -80,7 +80,9 @@ export function questionKey(q: {
 }) {
   if (q.source === "真题" && q.paper && q.number)
     return `真题|${q.subject}|${q.paper}|${q.part ?? ""}|${q.number}`;
-  if (q.source === "习题" && q.book && q.number) return `习题|${q.subject}|${q.book}|${q.number}`;
+  // 习题书的题号常按章重来（张宇 1000 题每章都从 1 开始），章节在 paper 里，要一起算进键
+  if (q.source === "习题" && q.book && q.number)
+    return `习题|${q.subject}|${q.book}|${q.paper ?? ""}|${q.number}`;
   return `id|${q.id}`;
 }
 
