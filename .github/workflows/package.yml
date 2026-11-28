@@ -18,12 +18,15 @@ jobs:
         include:
           - os: macos-latest
             script: dist:mac
+            # 本机用钥匙串里的自签名证书，CI 上没有，改回 ad-hoc 签名（不签名 Apple 芯片上会提示「已损坏」）
+            args: -c.mac.identity=-
             files: apps/desktop/release/*.dmg
             cache: |
               ~/Library/Caches/electron
               ~/Library/Caches/electron-builder
           - os: windows-latest
             script: dist:win
+            args: ""
             files: apps/desktop/release/*.exe
             cache: |
               ~/AppData/Local/electron/Cache
@@ -43,9 +46,9 @@ jobs:
           path: ${{ matrix.cache }}
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'apps/desktop/electron-builder.yml') }}
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @vesper/desktop ${{ matrix.script }}
+      - run: pnpm --filter @vesper/desktop ${{ matrix.script }} ${{ matrix.args }}
         env:
-          # 不签名；也不让 electron-builder 去找证书
+          # 不让 electron-builder 自己去找证书（Windows 不签名，Mac 用上面的 ad-hoc）
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - name: 检查两个 Mac 架构都有产物
         if: runner.os == 'macOS'
