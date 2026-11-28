@@ -132,6 +132,7 @@ function createWindow(port: number) {
     backgroundColor: "#faf9f5",
     titleBarStyle: mac ? "hiddenInset" : "default",
     ...(mac ? { trafficLightPosition: { x: 16, y: 16 } } : {}),
+    ...(process.platform === "win32" ? { icon: join(here, "icon.ico") } : {}),
     webPreferences: {
       preload: join(here, "preload.cjs"),
       contextIsolation: true,

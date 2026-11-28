@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>夕星 Windows 图标对比</title>
+  <style>
+    body { max-width: 720px; margin: 32px auto; padding: 0 16px; color: #181b1f; font: 15px system-ui, sans-serif; }
+    h1 { margin: 0 0 20px; font-size: 24px; }
+    .comparison { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: center; }
+    thead { border-bottom: 1px solid #aeb4bc; }
+    tbody { background: #e6e8ec; }
+    th, td { padding: 10px 12px; white-space: nowrap; vertical-align: middle; }
+    tbody tr + tr { border-top: 1px solid #c8ccd2; }
+    tbody th { font-weight: 400; font-variant-numeric: tabular-nums; }
+    img { display: block; margin: 0 auto; }
+  </style>
+</head>
+<body>
+  <h1>夕星 Windows 图标对比</h1>
+  <div class="comparison" role="region" aria-label="原尺寸图标对比" tabindex="0">
+    <table>
+      <thead><tr><th scope="col">尺寸</th><th scope="col">旧图标</th><th scope="col">Windows 新图标</th></tr></thead>
+      <tbody>
+      <tr>
+        <th scope="row">16 px</th>
+        <td><img src="../../apps/desktop/build/icon.png" width="16" height="16" alt="旧图标"></td>
+        <td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAACIklEQVR4nIxTPWtUQRQ9d+ZOdn2bjaKwaCOxiKKVjbXaCMY/IP4M0V8hggjW1pYi1sbaVhHF0ghREuMHu+9rZjz3vV1NsYbMMN/33Dn3zhl9em39tBsOHjiRC23KGQLJYL+kcDNbVRrT9EMqq/vqi+Lh2oq/M20j1Pc4ERtpmbG0mJex+is/nXeq6i61kAhxOQsc0YhNzYFTVSAt4ZMlESOGVe98w5tdgiRipSlLGU/OINYlqh/78IMhmSSL7G8Y5tIwvLVxwTt47yWEgFSXcu76Jm4+eY4bj57h1MZFcmsQyMR3dg5kTbDvMf3ac4OHKuJJYePWbYTRGkaTs1i/ugk0FZTODbRoZtthiGUSHFS9LRCC4vPWC+agIv1v2HmzhUEx4pmgt5s3c6R+vu68OkRWvzrG9uuX2P/0DrGcYba7g0AHYA4gfpED2EMbLjHrKs51DjiHheAHY+TdL1DuF8c5t1eAh/U2TZxFptHOG/rVE8e0e7Jp2eB7nfG7bTCLgjImtHHWacLkMWBXkPKqtSAYM9yBJujjt3vYqxO+ThtM24ya11CRvKlTzFxYPXUqECvOHAkmRcDJFbJ/tf0rG3VHc0ZiSkKQRawH1dfHULFNa2S7kKFkHZqxUCqMi7nK8T//4KAOnbExkI1tbIN0f6MTWP5H/FAfOfWYoCml9865yykdEdsXQhgRsVpWzV1KNQny+dTTO/Q7L2xilI9N2977AwAA//8Gya8nAAAABklEQVQDAEBw60pSBNmqAAAAAElFTkSuQmCC" width="16" height="16" alt="新图标"></td>
+      </tr>
+      <tr>
+        <th scope="row">24 px</th>
+        <td><img src="../../apps/desktop/build/icon.png" width="24" height="24" alt="旧图标"></td>
+        <td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAADUElEQVR4nKxVTW8URxB91d3zkV0vljnYIkZiSZREOeWUSDkFcYiiHHLND8gpB6SgiF/AnQsSXJAQnLjBH8DiBlyAA0JCCGEQCK9AfK1Zj3enu3nVs+u1BZaRTWtqZra3+72qV1U9Dhxnj3S7+1rlsTrEgz4CEiHYxYiCaLnTGXn6blCd/vfa8rJc/P2Hw7Cy1Mpsd0R02RX0JhI6mJFlMPLL8PGog7XHO4Xt9kd+qA4gYs9j5OE7Rdbtr/vjzjn5OgiCNUajM8kLTCUSDSnqtTNzs7K5KaZiOxHjnRixJqqEm8AlXX69ghgLm+XcGXbkkKSSgMBCSbzLrCGAEZM2yzgFpPI1Yu0x1/0e9dp7rK48hfuqhc8YCUMxM4tEJJYkdpMCMQSYssQv/53EgZ+PMIp13Lt0BvcvXyBJu8nkDkMxJUQGbwhOM8kE1jmEaoDv/vwbi7/+QTCPrN3GT/+cwP5vf0QcDbnZprXbW4OZcK2dTMh0ku+dxUMI3tNqRvCePjnMzB+gV56bpgCftjGmYluxGxPJqGCW51i5uaTscOUsbDGLQe8R3jy4i7zVTms21m9jyWFiO3GTial+ebuDF3eu49ap/3Hwt78wXH2Lh1fOww9W4YqyycEOHamY4hi35UJNiAlbE1fQ096Nq1i5fjWVp8kK5KyiqNX2Ge2eCoeYJJjo1hBMaFLLt/dN24sTCs6++RhNpp05eSZMHmqOgiaPJE0g/dSozHiTdsbUX7sFNybepsdVAM/35okmSoK4udKhzBzeVjXWfMC7UUB/6NHnc7UOWKNV3DGkTfpYyXPeCnrUYg5naJ2MljfvLb7PFg4V/3dXnvTxej1iuV/hVRUSsBLx6E6exIhtTyEZO6qRZyQsbUO0vzTodkrMFSQ4d+9Vqnshkkul1ciTyyZtt8tp3CoVj2hGX+NJP+L2ywpBkzzjkOrapyqKaWHYw5Ht1AxSHwQWjuNHJloTyJYOO3yZ0SSeTkenpReCxDFByj/2NiZZi6qGI7INogT6udz4XuyWZIys96AE1tHz52xrfm7iMMY9iL9liLZErtgyPz//Te7sEhvt0Jci0OakJI+HtT+apFhYWDicG3PMS1wcd9PuJdIKivJsGMLpXq/36AMAAAD//0lrzvcAAAAGSURBVAMAqjBt/aOA7NQAAAAASUVORK5CYII=" width="24" height="24" alt="新图标"></td>
+      </tr>
+      <tr>
+        <th scope="row">32 px</th>
+        <td><img src="../../apps/desktop/build/icon.png" width="32" height="32" alt="旧图标"></td>
+        <td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAEiUlEQVR4nLxXS28cRRD+qrtn9uFdJyASxzJKiBACpFw4ABISKEKCExwiOHPIgRM/AHFAAs4ckEDigPwXcskJ8TgCgYgIOZEiLEEQKH4lseO19zHb3VR1927s9TrObrxpbW/P9NT0V131VXWN8QAR4L98/fSpo6X8nPU0Y73lqcNvmrTX5JfX250LH/zw142EDcy/+cxblczM880xn4QPW4Od6/L1arPonj//7Z8X6RveeV4qL+Saam3rC5BXfenDbgGdXElT1nF+03faZ0ypXHqnkulas3BdrcgEKQpaHqoRqGcEgiocutVM15vI3zVa6RlF5Bl8F+gESNBfkqEQMfWM4RunlQKFH/x9d07pkR/fR5QwBFORc0YFcJLfToh+EyhiGW8tbLvJ1xq6VA7LeO5jWCpgBExe1/A/X4sSflDTAC5CxfYW8lodjz/9HLrNLWzcWITKc2htghLjtIRJhsIFBSDspL+/Bz734qt44f2PUJ99ErbbxX8/f4/LX30G22mzEppFR1WCAqZgG8EVAkYX3DOoCNiig+m5k3jlw89hKkfgulusFOHka2/Dtrbx6xcfw9Sm4Z3DqC1gMrZhKgRzKNpNP/F10Whh7qWzAdy2N6FMMrlrY+7ls7j2xAyKLZ5nV2AUK/joAkk4RgVN9rqA0rzOskj6QbaxvGaFLEVzjuQF6mEmXDF/6BIaqQteVq5g9cpPYcc6r4RIAJubVAm3rl5G+/YKz+d73j2w9/ECz1QIM5V40O+iQKWKzX8W8cfXn6LTaDDza9yncPvaJVydZ15wOO5650G7EDApE/KAVomVQ5yVT9Xx748XGfR3HDn9PEfFJu5cvxKIZ/ISi7gh2eNACiQSpijokZD2ES8x0zvra1j+5bvge1OqMn0pgSuM2kJ+EUxlUxQkQgxXIKaksFvJgNJ6YTcGeF8BwUTMhH3/DwrtHONNuqO9yu4XBDQw9q57PDDCtmD8tGg6qbh66UVHfIGGKOX3AenJSneSNlhxm0a5j88EgD05nRlM5QaZZD4W4KIEW12HzY7D3cLiLo8NPsAbPLfd9WhZBy4mwAN6+U8cwb4Ma5S1QoX5UeOJeqYwnWtMh1GhynNVHa3N9UDYnFm400KDS8DrPC43C6y1Iqgo0bE+KNXTmtL29uO8T389WQHQDMbVFqZMVOJYWeN4JcOzj5VR08ytT35bgWMyWU4yIfOll2SUHeXY7e+DEt6gbHADk3a97XCr5bG4Ifc+HGKKo8hk4gfNkxR5EI9XH/jmH6LwGGxaOsUULz7jowZdTqxGEoplvS1rRTSpanSH5XzcXDjEJZmJeeLOHfeJfA4MVSdEB0MbJ4VyKq8eXYt4jtUIFmCaeRddMOzgPXT0uFe2ubiAr5SPFhizxhy5UVQiaKEM731VaqFgid0snNTXWaympSRkbJqdnT3FR+MCw9VYpODH450wD9xIfM5lFuc/58/oRqOxUatXFzhBvsFP6whRShPqYW1JCWvO2/du3ly61D9nTpw4+lRGlXOcG467CX2eK/k8B1YK37ywtLT+t2D/DwAA//8VnLQ8AAAABklEQVQDAFY+4AFfiDDwAAAAAElFTkSuQmCC" width="32" height="32" alt="新图标"></td>
+      </tr>
+      <tr>
+        <th scope="row">48 px</th>
+        <td><img src="../../apps/desktop/build/icon.png" width="48" height="48" alt="旧图标"></td>
+        <td><img src="data:image/png;base64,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" width="48" height="48" alt="新图标"></td>
+      </tr>
+      <tr>
+        <th scope="row">256 px</th>
+        <td><img src="../../apps/desktop/build/icon.png" width="256" height="256" alt="旧图标"></td>
+        <td><img src="../../apps/desktop/build/icon-win.png" width="256" height="256" alt="新图标"></td>
+      </tr>
+      </tbody>
+    </table>
+  </div>
+</body>
+</html>

@@ -1,52 +1,86 @@
-// 把 build/icon.svg 渲染成 build/icon.png（1024×1024，透明底），electron-builder 再从它生成 .icns / .ico。
-// 用 Electron 的离屏渲染（paint 事件拿到带 alpha 的帧）。改了 SVG 之后跑：pnpm --filter @vesper/desktop icon
-// 注意：不要用 qlmanage，它会铺一层白底，打包后图标外面多一圈白框。
+// 用 Electron 离屏渲染透明底图标：pnpm --filter @vesper/desktop icon
+// 只重做 Windows 图标和对比页时传 --win-only。qlmanage 会把透明背景铺白。
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow } from "electron";
+import { windowsIconSizes, writeWindowsIconOutputs } from "./windows-icon-output.mjs";
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), "..", "build");
-const svg = readFileSync(join(dir, "icon.svg"), "utf8").replace(
-  "<svg ",
-  '<svg width="1024" height="1024" ',
-);
+const sourceSize = 1024;
 
-app.disableHardwareAcceleration();
-app.whenReady().then(() => {
+function resize(image, size) {
+  const { width, height } = image.getSize();
+  return width === size && height === size
+    ? image
+    : image.resize({ width: size, height: size, quality: "best" });
+}
+
+async function renderSvg(win, name) {
+  const svg = readFileSync(join(dir, name), "utf8").replace(
+    "<svg ",
+    `<svg width="${sourceSize}" height="${sourceSize}" `,
+  );
+  let timeout;
+  let firstFrame;
+  let onPaint;
+  try {
+    return await new Promise((resolve, reject) => {
+      let loaded = false;
+      onPaint = (_event, _dirty, image) => {
+        if (loaded && image.getSize().width >= sourceSize) resolve(resize(image, sourceSize));
+      };
+      win.webContents.on("paint", onPaint);
+      timeout = setTimeout(() => reject(new Error(`${name} 渲染超时`)), 15000);
+      const html = `<!doctype html><html><head><style>html,body{margin:0;background:transparent}svg{display:block}</style></head><body>${svg}</body></html>`;
+      win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).then(() => {
+        firstFrame = setTimeout(() => {
+          loaded = true;
+          win.webContents.invalidate();
+        }, 300);
+      }, reject);
+    });
+  } finally {
+    clearTimeout(timeout);
+    clearTimeout(firstFrame);
+    win.webContents.off("paint", onPaint);
+  }
+}
+
+async function renderIcons() {
   const win = new BrowserWindow({
-    width: 1024,
-    height: 1024,
+    width: sourceSize,
+    height: sourceSize,
     show: false,
     transparent: true,
     frame: false,
     backgroundColor: "#00000000",
     webPreferences: { offscreen: true, zoomFactor: 1 },
   });
-  let loaded = false;
-  let done = false;
   win.webContents.setFrameRate(10);
-  win.webContents.on("paint", (_e, _dirty, image) => {
-    if (!loaded || done) return;
-    const size = image.getSize();
-    if (size.width < 1024) return;
-    done = true;
-    const out =
-      size.width === 1024 ? image : image.resize({ width: 1024, height: 1024, quality: "best" });
-    writeFileSync(join(dir, "icon.png"), out.toPNG());
-    console.log(`build/icon.png：${out.getSize().width}×${out.getSize().height}`);
-    app.exit(0);
-  });
-  const html = `<!doctype html><html><head><style>html,body{margin:0;background:transparent}svg{display:block}</style></head><body>${svg}</body></html>`;
-  win.webContents.once("did-finish-load", () => {
-    setTimeout(() => {
-      loaded = true;
-      win.webContents.invalidate();
-    }, 300);
-  });
-  win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-  setTimeout(() => {
-    console.error("渲染超时");
+  const macIcon = process.argv.includes("--win-only")
+    ? undefined
+    : await renderSvg(win, "icon.svg");
+  const winIcon = await renderSvg(win, "icon-win.svg");
+  const winSmallIcon = await renderSvg(win, "icon-win-small.svg");
+  const frames = windowsIconSizes.map((size) => ({
+    size,
+    png: resize(size <= 32 ? winSmallIcon : winIcon, size).toPNG(),
+  }));
+
+  if (macIcon) {
+    writeFileSync(join(dir, "icon.png"), macIcon.toPNG());
+    console.log(`build/icon.png：${sourceSize}×${sourceSize}`);
+  }
+  writeWindowsIconOutputs(frames);
+  app.exit(0);
+}
+
+app.disableHardwareAcceleration();
+app
+  .whenReady()
+  .then(renderIcons)
+  .catch((error) => {
+    console.error(error);
     app.exit(1);
-  }, 15000);
-});
+  });

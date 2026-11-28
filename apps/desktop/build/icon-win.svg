@@ -1,0 +1,19 @@
+<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg" role="img">
+  <title>夕星</title>
+  <!-- Windows「天际」：沿用原画构图，主体扩至 992，四周各留 16，圆角 120。 -->
+  <defs>
+    <clipPath id="c"><rect x="16" y="16" width="992" height="992" rx="120"/></clipPath>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".25"/></linearGradient>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9E4727"/><stop offset="1" stop-color="#D9774F"/></linearGradient>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2A2927"/><stop offset="1" stop-color="#1A1918"/></linearGradient>
+    <radialGradient id="star" cx=".38" cy=".34" r=".7"><stop offset="0" stop-color="#FFFDF7"/><stop offset="1" stop-color="#EDE6D4"/></radialGradient>
+  </defs>
+  <g clip-path="url(#c)">
+    <svg x="16" y="16" width="992" height="992" viewBox="100 100 824 824" aria-hidden="true">
+      <rect x="100" y="100" width="824" height="824" fill="url(#sky)"/>
+      <path d="M100 640 Q 512 560 924 640 L924 924 L100 924 Z" fill="url(#ground)"/>
+      <circle cx="400" cy="380" r="70" fill="url(#star)"/>
+    </svg>
+  </g>
+  <rect x="17.2" y="17.2" width="989.6" height="989.6" rx="118.8" fill="none" stroke="url(#rim)" stroke-width="2.4"/>
+</svg>
