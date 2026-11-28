@@ -18,12 +18,6 @@ test("从左栏打开所有页面，并通过本地假模型完成一轮会话",
     { name: "专项", path: "/special", ready: main.getByRole("heading", { name: "专项" }) },
     { name: "拾星", path: "/sky", ready: main.getByRole("button", { name: "怎么读这片星系" }) },
     { name: "笔记", path: "/notes", ready: main.getByRole("heading", { name: "笔记" }) },
-    { name: "设置", path: "/settings", ready: main.getByRole("heading", { name: "设置" }) },
-    {
-      name: "iPad 未连接",
-      path: "/settings#ipad-heading",
-      ready: main.getByRole("switch", { name: "允许 iPad 连接" }),
-    },
   ];
   for (const { name, path, ready } of pages) {
     await test.step(`打开「${name}」`, async () => {
@@ -34,8 +28,34 @@ test("从左栏打开所有页面，并通过本地假模型完成一轮会话",
     });
   }
 
+  const settings = page.getByRole("dialog", { name: "设置" });
+  await test.step("设置是弹窗：分类切换、iPad 入口不跟着高亮、Esc 关掉回原页", async () => {
+    await nav.getByRole("button", { name: "设置", exact: true }).click();
+    await expect(settings).toBeVisible();
+    await expect(settings.getByRole("heading", { name: "模型", exact: true })).toBeVisible();
+    await expect(nav.getByRole("button", { name: "iPad 未连接" })).not.toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    for (const name of ["使用情况", "外观", "科目与考试", "笔记库", "墨墨背单词", "数据"]) {
+      await settings.getByRole("button", { name, exact: true }).click();
+      await expect(settings.getByRole("heading", { name, exact: true })).toBeVisible();
+      await expectNoPageError(page);
+    }
+    await settings.getByRole("searchbox", { name: "搜索设置" }).fill("配对");
+    await expect(settings.getByRole("button", { name: "iPad", exact: true })).toBeVisible();
+    await expect(settings.getByRole("button", { name: "模型", exact: true })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(settings).toHaveCount(0);
+    await expect(page).toHaveURL((url) => url.pathname === "/notes");
+
+    await nav.getByRole("button", { name: "iPad 未连接" }).click();
+    await expect(settings.getByRole("switch", { name: "允许 iPad 连接" })).toBeVisible();
+    await settings.getByRole("button", { name: "模型", exact: true }).click();
+  });
+
   await test.step("新建会话并从左栏重新打开", async () => {
-    const slot = main.getByRole("combobox", { name: "主模型", exact: true });
+    const slot = settings.getByRole("combobox", { name: "主模型", exact: true });
     const [saved] = await Promise.all([
       page.waitForResponse(
         (res) => res.url().endsWith("/api/models/slots") && res.request().method() === "PUT",
@@ -43,6 +63,8 @@ test("从左栏打开所有页面，并通过本地假模型完成一轮会话",
       slot.selectOption("faux::faux-echo"),
     ]);
     expect(saved.ok()).toBe(true);
+    await settings.getByRole("button", { name: "关闭设置" }).click();
+    await expect(settings).toHaveCount(0);
 
     await nav.getByRole("button", { name: /^新会话/ }).click();
     await expect(main.getByRole("heading", { name: "开始一个学习会话" })).toBeVisible();
@@ -66,10 +88,11 @@ test("从左栏打开所有页面，并通过本地假模型完成一轮会话",
 test("在设置中切换三套主题", async ({ desktopPage: page }) => {
   await page
     .getByRole("navigation", { name: "主导航" })
-    .getByRole("link", { name: "设置", exact: true })
+    .getByRole("button", { name: "设置", exact: true })
     .click();
   const html = page.locator("html");
-  const main = page.getByRole("main");
+  const main = page.getByRole("dialog", { name: "设置" });
+  await main.getByRole("button", { name: "外观", exact: true }).click();
   await expect(html).toHaveAttribute("data-theme", "yuzutsu");
 
   for (const [name, theme] of [

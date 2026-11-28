@@ -12,6 +12,7 @@ import {
   usePaperPresence,
 } from "../paper-channel.ts";
 import { fromPaperInk, toPaperInk } from "../paper-ink.ts";
+import { openSettings } from "../settings-dialog.tsx";
 import { Paper, SuspendPaper } from "./paper.tsx";
 import type { WidgetActions } from "./widgets.tsx";
 
@@ -37,9 +38,9 @@ export function SessionPaperStatus({
           {!connected ? "iPad 没连上" : active ? "iPad 上作答中" : "iPad 上退出了"}
         </span>
         {!connected ? (
-          <Link to="/settings" hash="ipad-heading" className="link">
+          <button type="button" className="link" onClick={() => openSettings("ipad")}>
             设置
-          </Link>
+          </button>
         ) : (
           <button
             className="btn txt sm"

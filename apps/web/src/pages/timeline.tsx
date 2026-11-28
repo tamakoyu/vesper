@@ -24,6 +24,7 @@ import {
   PHASE_NAMES,
   type WidgetView,
 } from "../session-model.ts";
+import { openSettings } from "../settings-dialog.tsx";
 import { Widget, type WidgetActions } from "./widgets.tsx";
 
 export interface ThreadExtras {
@@ -94,9 +95,9 @@ export function Thread({ conv, extras = {} }: { conv: Conversation; extras?: Thr
           {/主模型|Key|登录|auth|401|unauthor/i.test(live.error) && (
             <>
               {" "}
-              <Link to="/settings" className="link">
+              <button type="button" className="link" onClick={() => openSettings("models")}>
                 打开设置
-              </Link>
+              </button>
             </>
           )}
         </p>

@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { openSettings } from "../settings-dialog.tsx";
 
 const PAGES: Record<string, { title: string; when: string; what: string }> = {
   today: { title: "今日", when: "M4", what: "倒计时、今日任务、到期错题和考点、拾星分数。" },
@@ -27,9 +28,9 @@ export function Placeholder({ page }: { page: keyof typeof PAGES }) {
           学习会话
         </Link>{" "}
         试试模型，或者在{" "}
-        <Link to="/settings" className="link">
+        <button type="button" className="link" onClick={() => openSettings("appearance")}>
           设置
-        </Link>{" "}
+        </button>{" "}
         里换配色。
       </p>
     </div>

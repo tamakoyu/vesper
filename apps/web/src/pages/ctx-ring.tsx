@@ -1,13 +1,8 @@
-/**
- * 会话页头的上下文圆圈：这段会话最近一次主线请求占了多少上下文窗口。
- * 点开看这段会话的用量（调用、输入和缓存、输出和思考、按单价估算的费用），走订阅时看 5 小时 / 本周额度。
- * 样板见 docs/ctx-ring-sample.html（用户确认：放页头、订阅额度走 Codex 授权、费用按内置单价）。
- */
-import { Link } from "@tanstack/react-router";
 import type { QuotaWindow } from "@vesper/models";
 import { useEffect, useId, useRef, useState } from "react";
 import { isLanClient } from "../api.ts";
 import { useModels, useQuota, useSessionUsage } from "../queries.ts";
+import { openSettings } from "../settings-dialog.tsx";
 
 const R = 7.2;
 const C = 2 * Math.PI * R;
@@ -94,7 +89,7 @@ export function CtxRing({ sessionId }: { sessionId: string }) {
       .find((p) => p.id === latest.provider)
       ?.models.find((m) => m.id === latest.model)?.name ??
       latest.model);
-  const hit = sum && sum.contextTokens ? sum.cachedTokens / sum.contextTokens : null;
+  const hit = sum?.contextTokens ? sum.cachedTokens / sum.contextTokens : null;
   const now = Date.now();
   const windows = [quota.data?.primary, quota.data?.secondary].filter((w): w is QuotaWindow => !!w);
 
@@ -196,9 +191,9 @@ export function CtxRing({ sessionId }: { sessionId: string }) {
                 ) : latest?.provider === "openai" ? (
                   <div className="cp-muted">
                     现在的登录方式看不到额度 ·{" "}
-                    <Link to="/settings" className="link">
+                    <button type="button" className="link" onClick={() => openSettings("models")}>
                       重新登录
-                    </Link>
+                    </button>
                   </div>
                 ) : (
                   <div className="cp-muted">还没读到额度</div>
@@ -208,9 +203,9 @@ export function CtxRing({ sessionId }: { sessionId: string }) {
             <div className="cp-foot">
               <span className="cp-muted">{modelName ?? ""}</span>
               {!isLanClient && (
-                <Link to="/settings" hash="usage" className="link">
+                <button type="button" className="link" onClick={() => openSettings("usage")}>
                   全部用量
-                </Link>
+                </button>
               )}
             </div>
           </>

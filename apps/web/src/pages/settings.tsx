@@ -43,35 +43,61 @@ import {
 } from "../setup-controls.tsx";
 import { IpadSection } from "./ipad-settings.tsx";
 
-export function SettingsPage() {
+/* 设置弹窗（settings-dialog.tsx）里每个分类一页。分类本身的标题由弹窗画，各分区不再画大标题。 */
+
+export function ModelsPanel() {
+  return <ModelsSection />;
+}
+export function UsagePanel() {
+  return <UsageSection />;
+}
+export function AppearancePanel() {
+  return <AppearanceSection />;
+}
+export function StudyPanel() {
+  return <StudySection />;
+}
+export function NotesPanel() {
+  return <NotesSection />;
+}
+export function IpadPanel() {
+  return <IpadSection />;
+}
+export function MomoPanel() {
   return (
-    <div className="page-in settings">
-      <h1 className="ptitle">设置</h1>
-      <AppearanceSection />
-      <IpadSection />
-      <ModelsSection />
-      <StudySection />
-      <NotesSection />
-      <section className="sec-block">
-        <div className="sec-h">
-          <h2>墨墨背单词</h2>
-          <p>同步下来的学习记录算进拾星的词汇分；英语复盘里挑的生词推到墨墨的学习计划。</p>
+    <section className="sec-block">
+      <div className="sec-h">
+        <h2>墨墨背单词</h2>
+        <p>同步下来的学习记录算进拾星的词汇分；英语复盘里挑的生词推到墨墨的学习计划。</p>
+      </div>
+      <MomoControls />
+    </section>
+  );
+}
+export function DataPanel({ onLeave }: { onLeave?: () => void }) {
+  return (
+    <section className="sec-block">
+      <h3 className="sub-h">题库包</h3>
+      <PackImport compact />
+      <h3 className="sub-h">从 LearnHarness 导入</h3>
+      <LearnHarnessImport />
+      <div className="list">
+        <div className="row">
+          <div>
+            <div className="a">首次启动向导</div>
+            <div className="b">重新走一遍科目、模型、笔记库、题库和考试日期</div>
+          </div>
+          <Link
+            className="btn sec sm"
+            to="/onboarding"
+            onClick={onLeave}
+            aria-label="重新运行首次启动向导"
+          >
+            重新运行
+          </Link>
         </div>
-        <MomoControls />
-      </section>
-      <section className="sec-block">
-        <div className="sec-h">
-          <h2>数据</h2>
-        </div>
-        <h3 className="sub-h">题库包</h3>
-        <PackImport compact />
-        <h3 className="sub-h">从 LearnHarness 导入</h3>
-        <LearnHarnessImport />
-        <Link className="btn txt sm" to="/onboarding">
-          重新运行首次启动向导
-        </Link>
-      </section>
-    </div>
+      </div>
+    </section>
   );
 }
 
@@ -406,7 +432,6 @@ function ModelsSection() {
         ))}
       </div>
       <AddCompatible presets={data.presets} />
-      <UsageSection />
     </section>
   );
 }

@@ -23,7 +23,7 @@ import {
 import { Tabs, toast } from "../motion.tsx";
 import { queryClient } from "../queries.ts";
 import { RichText } from "../rich-text.tsx";
-
+import { openSettings } from "../settings-dialog.tsx";
 import { closeQuestion } from "./question-sheet.tsx";
 import { Specialty } from "./specialty.tsx";
 
@@ -422,7 +422,7 @@ function ReviewView({ setId, unitId, rv }: { setId: string; unitId: string; rv: 
 function VocabBox() {
   const { data: words = [] } = useVocab();
   const { data: momo } = useMomo();
-  const navigate = useNavigate();
+  const _navigate = useNavigate();
   const [busy, setBusy] = useState("");
   const unpushed = words.filter((w) => !w.pushedAt).length;
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["vocab"] });
@@ -440,11 +440,7 @@ function VocabBox() {
                 : ""}
             </>
           ) : (
-            <button
-              className="btn txt sm"
-              type="button"
-              onClick={() => navigate({ to: "/settings" })}
-            >
+            <button className="btn txt sm" type="button" onClick={() => openSettings("momo")}>
               接墨墨
             </button>
           )}

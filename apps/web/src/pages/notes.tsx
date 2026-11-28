@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { noteDir, noteRelativePath, noteResolver, noteTitle, type WikiLink } from "@vesper/core";
 import type { NoteDocument, NoteMatch, NoteRename, NoteTree } from "@vesper/server";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -7,6 +6,7 @@ import { ApiError, api } from "../api.ts";
 import { prefersReduced, Tabs, toast } from "../motion.tsx";
 import { type NoteDraft, normalBody, noteDraft, noteKey, notesChanged } from "../notes-draft.ts";
 import { noteBlocks, outsideChanges } from "../notes-markdown.ts";
+import { openSettings } from "../settings-dialog.tsx";
 import { headingKey, NoteContent } from "./note-content.tsx";
 
 const documentApi = "/api/notes/document";
@@ -110,9 +110,9 @@ function snippet(text: string, query = "") {
 }
 
 const ChangeVault = ({ className = "btn txt sm" }: { className?: string }) => (
-  <Link className={className} to="/settings" hash="notes-settings">
+  <button type="button" className={className} onClick={() => openSettings("notes")}>
     换位置
-  </Link>
+  </button>
 );
 
 function NoteEditor({

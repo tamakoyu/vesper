@@ -6,6 +6,7 @@ import "./notes.css";
 import "./ipad.css";
 import "./ipad-session.css";
 import "./onboarding.css";
+import "./settings-dialog.css";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
   createRootRoute,
@@ -29,11 +30,11 @@ import { PairPage, RePairPage } from "./pages/pair.tsx";
 import { PracticePage } from "./pages/practice.tsx";
 import { SessionPage } from "./pages/session.tsx";
 import { IpadSessionPaper } from "./pages/session-paper.tsx";
-import { SettingsPage } from "./pages/settings.tsx";
 import { SkyPage } from "./pages/sky.tsx";
 import { SpecialPage } from "./pages/special.tsx";
 import { TodayPage } from "./pages/today.tsx";
 import { cachedAppearance, onboardingQuery, queryClient, useAppearance } from "./queries.ts";
+import { isSettingsTab, openSettings } from "./settings-dialog.tsx";
 import { Shell } from "./shell.tsx";
 
 // 先用上次的配色，避免启动时闪一下默认色
@@ -128,8 +129,15 @@ const routes = [
   createRoute({
     getParentRoute: () => root,
     path: "/settings",
-    component: SettingsPage,
-    beforeLoad: desktopOnly,
+    // 设置是弹窗：旧链接 /settings?tab=ipad 打开对应一类，回到今日
+    validateSearch: (s: Record<string, unknown>) => ({
+      tab: isSettingsTab(s.tab) ? s.tab : undefined,
+    }),
+    beforeLoad: (ctx) => {
+      desktopOnly();
+      openSettings(ctx.search.tab);
+      throw redirect({ to: "/" });
+    },
   }),
   createRoute({ getParentRoute: () => root, path: "/bank", component: BankPage }),
   createRoute({ getParentRoute: () => root, path: "/practice", component: () => <PracticePage /> }),

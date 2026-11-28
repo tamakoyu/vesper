@@ -13,6 +13,7 @@ import { prefersReduced, Tabs, toast } from "../motion.tsx";
 import { useStoredFlag } from "../prefs.ts";
 import { useModels, useSessions } from "../queries.ts";
 import { lastContentAt, PHASE_NAMES, phaseTrack, visitedPhases } from "../session-model.ts";
+import { openSettings } from "../settings-dialog.tsx";
 import { takeStart } from "../start-session.ts";
 import { AskPopup, BranchPane, type BranchTarget } from "./branches.tsx";
 import { CtxRing } from "./ctx-ring.tsx";
@@ -297,9 +298,9 @@ export function SessionPage({ id }: { id?: string | undefined }) {
                   ) : (
                     <>
                       还没选主模型 ·{" "}
-                      <Link to="/settings" className="link">
+                      <button type="button" className="link" onClick={() => openSettings("models")}>
                         去设置
-                      </Link>
+                      </button>
                     </>
                   )}
                 </>

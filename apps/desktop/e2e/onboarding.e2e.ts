@@ -103,9 +103,12 @@ test("全新数据目录走完向导，保存设置、导入数据并进入今�
   await expect(main.getByRole("heading", { name: "今日任务" })).toBeVisible();
   await page.reload();
   await expect(main.getByRole("heading", { name: "今日任务" })).toBeVisible();
-  await page.getByRole("link", { name: "设置", exact: true }).click();
-  await expect(main.getByLabel("考试日期")).toHaveValue("2028-12-23");
-  await main.getByRole("link", { name: "重新运行首次启动向导", exact: true }).click();
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "设置" });
+  await settings.getByRole("button", { name: "科目与考试", exact: true }).click();
+  await expect(settings.getByLabel("考试日期")).toHaveValue("2028-12-23");
+  await settings.getByRole("button", { name: "数据", exact: true }).click();
+  await settings.getByRole("link", { name: "重新运行首次启动向导", exact: true }).click();
   await expect(main.getByRole("heading", { name: "考哪几门" })).toBeVisible();
 });
 

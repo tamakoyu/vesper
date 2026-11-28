@@ -10,6 +10,7 @@ import { closeQuestion, QuestionSheet } from "./pages/question-sheet.tsx";
 import { useStoredFlag } from "./prefs.ts";
 import { queryClient, useSessions } from "./queries.ts";
 import { SessionActions, type SessionMenu } from "./session-actions.tsx";
+import { openSettings, SettingsDialog, useSettingsTab } from "./settings-dialog.tsx";
 
 const MENU = [
   { to: "/", label: "今日" },
@@ -61,14 +62,14 @@ function DesktopIpadStatus() {
     };
   }, []);
   return (
-    <Link
-      to="/settings"
-      hash="ipad-heading"
+    <button
+      type="button"
       className="ni desktop-ipad-status"
       data-connected={online > 0}
+      onClick={() => openSettings("ipad")}
     >
       {online > 0 ? "iPad 已连接" : "iPad 未连接"}
-    </Link>
+    </button>
   );
 }
 
@@ -98,6 +99,7 @@ function when(ts: number) {
 
 export function Shell() {
   const path = useRouterState({ select: (s) => s.location.pathname });
+  const settingsOpen = useSettingsTab() !== null;
   // 换页面时收起题目详情
   useEffect(() => {
     void path;
@@ -274,19 +276,21 @@ export function Shell() {
         </section>
         {!isLanClient && (
           <div className="nb">
-            <Link
-              to="/settings"
+            <button
+              type="button"
               className="ni"
-              aria-current={path === "/settings" ? "page" : undefined}
+              aria-current={settingsOpen ? "page" : undefined}
+              onClick={() => openSettings()}
             >
               设置
-            </Link>
+            </button>
             <DesktopIpadStatus />
             {window.vesper && <ReleaseRow />}
           </div>
         )}
         {isLanClient && !navOff && <IpadStatus />}
       </nav>
+      {!isLanClient && <SettingsDialog />}
       <main className="main">
         <Outlet />
         <QuestionSheet />

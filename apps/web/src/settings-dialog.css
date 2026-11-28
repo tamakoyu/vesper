@@ -1,0 +1,229 @@
+/* 设置弹窗（settings-dialog.tsx）：照 Claude 桌面版的设置。只引用 tokens.css 的令牌。 */
+
+.sdlg {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.sdlg .lb-scrim {
+  cursor: default;
+}
+.sdlg-panel {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(960px, calc(100vw - 48px));
+  height: min(720px, calc(100vh - 48px));
+  background: var(--surface);
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-lg);
+  box-shadow: var(--pop-shadow);
+  overflow: clip;
+  animation: lb-in var(--t-enter) var(--e-enter) both;
+}
+.sdlg-panel:focus {
+  outline: none;
+}
+/* 打开时聚焦的是面板本身，搜索框只在键盘进来时才画焦点框 */
+.sdlg[data-closing] .lb-scrim {
+  animation: fade-out 150ms var(--e-exit) both;
+}
+.sdlg[data-closing] .sdlg-panel {
+  animation: lb-out 150ms var(--e-exit) both;
+}
+
+.sdlg-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 52px;
+  padding: 0 14px 0 22px;
+  border-bottom: 1px solid var(--rule);
+}
+.sdlg-top h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.sdlg-main {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  min-height: 0;
+}
+
+/* 左边：搜索 + 分类 */
+.sdlg-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 14px 12px;
+  border-right: 1px solid var(--rule);
+  overflow-y: auto;
+}
+.sdlg-search {
+  position: relative;
+  display: block;
+  color: var(--ink3);
+}
+.sdlg-search svg {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  translate: 0 -50%;
+  pointer-events: none;
+}
+.sdlg-search .input {
+  width: 100%;
+  padding-left: 30px;
+}
+.sdlg-cats hr {
+  border: 0;
+  border-top: 1px solid var(--rule);
+  margin: 8px 10px;
+}
+.sdlg-cat {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--ink2);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+.sdlg-cat svg {
+  flex: none;
+  color: var(--ink3);
+}
+.sdlg-cat:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.sdlg-cat[aria-current="page"] {
+  background: var(--nav-on-bg);
+  color: var(--nav-on-ink);
+  font-weight: 500;
+}
+.sdlg-cat[aria-current="page"] svg {
+  color: currentColor;
+}
+.sdlg-none {
+  margin: 4px 10px;
+  font-size: 13px;
+  color: var(--ink3);
+}
+
+/* 右边：分类标题 + 内容 */
+.sdlg-body {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 28px 32px;
+}
+.sdlg-h {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 500;
+}
+/* 分区本身的大标题由弹窗画，这里只留说明；分区之间不再画顶线 */
+.sdlg-content > .sec-block {
+  margin: 0;
+  padding: 0;
+  border-top: 0;
+}
+.sdlg-content > .sec-block > .sec-h h2 {
+  display: none;
+}
+.sdlg-content > .sec-block > .sec-h p {
+  margin: 0 0 12px;
+}
+.sdlg-content .sub-h:first-child {
+  margin-top: 4px;
+}
+
+/* 科目：一行一项，名字在左、选择在右（Claude 设置的行） */
+.sdlg-content .subject-fields {
+  display: grid;
+}
+.sdlg-content .subject-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px 0;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+}
+.sdlg-content .subject-field legend {
+  float: left;
+  padding: 0;
+  font-size: 14px;
+}
+
+.sdlg-content .ipad-switch + .btn {
+  margin-left: 12px;
+}
+
+@media (max-width: 720px) {
+  .sdlg-panel {
+    width: calc(100vw - 24px);
+    height: calc(100vh - 24px);
+  }
+  .sdlg {
+    padding: 12px;
+  }
+  .sdlg-main {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .sdlg-side {
+    flex-direction: row;
+    align-items: center;
+    padding: 10px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--rule);
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .sdlg-search {
+    flex: none;
+    width: 140px;
+  }
+  .sdlg-cats {
+    display: flex;
+    gap: 2px;
+  }
+  .sdlg-cat-wrap {
+    display: flex;
+  }
+  .sdlg-cats hr {
+    display: none;
+  }
+  .sdlg-cat {
+    width: auto;
+    white-space: nowrap;
+  }
+  .sdlg-body {
+    padding: 16px 16px 24px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sdlg-panel,
+  .sdlg .lb-scrim {
+    animation: none;
+  }
+}
