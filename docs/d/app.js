@@ -55,9 +55,8 @@
   const S = {
     page: "today",
     st: "ok",
-    back: "mac",
     online: true,
-    // 电脑会话里那道解答题：open 没作答 · ipad 正在 iPad 上写 · back 写完交回电脑 · left iPad 上退出了 · sent 已提交
+    // 电脑会话里那道解答题：open 没作答 · ipad 正在 iPad 上写 · left iPad 上退出了 · sent 已提交
     w: { tab: "type", st: "open" },
     tools: "stay",
     ori: "land",
@@ -71,6 +70,7 @@
     return S.prog[id];
   };
   prog("m1");
+  S.prog.m1.choice = { 0: "C" };
   S.prog.m1.ink[0] = [{ red: false, pts: [[560, 330, 0.5], [548, 318, 0.5], [530, 316, 0.5], [518, 330, 0.5], [522, 348, 0.5], [542, 354, 0.5], [560, 344, 0.5], [566, 326, 0.5], [556, 312, 0.5]] }];
   S.prog.m1.cur = 2;
 
@@ -115,7 +115,7 @@
   /* ───────── 页面 ───────── */
   const answered = (id, i) => {
     const p = prog(id);
-    return !!p.ink[i]?.length;
+    return !!(p.choice[i] || p.ink[i]?.length);
   };
   const nDone = (s) => s.qs.filter((_, i) => answered(s.id, i)).length;
   const stateBox = () => {
@@ -219,9 +219,7 @@
         ? `<div class="st wait"><i aria-hidden="true"></i>iPad 没连上<span class="sp"></span><a class="link" href="#">设置</a></div>`
         : w.st === "ipad"
           ? `<div class="st"><i aria-hidden="true"></i>iPad 上作答中<span class="sp"></span><button class="btn txt sm" type="button" data-mac="recall">收回</button></div>`
-          : w.st === "back"
-            ? `<div class="st"><i aria-hidden="true"></i>iPad 写好了<span class="sp"></span><button class="btn txt sm" type="button" data-mac="send">在 iPad 上接着写</button></div>`
-            : `<div class="st wait"><i aria-hidden="true"></i>iPad 上退出了<span class="sp"></span><button class="btn txt sm" type="button" data-mac="send">再发到 iPad</button></div>`;
+          : `<div class="st wait"><i aria-hidden="true"></i>iPad 上退出了<span class="sp"></span><button class="btn txt sm" type="button" data-mac="send">再发到 iPad</button></div>`;
       pane = `<div class="paper-live">${row}${S.online || ink.length ? '<canvas id="mirror" aria-label="iPad 上的笔迹"></canvas>' : ""}</div>`;
     }
     const body = sent
@@ -234,7 +232,7 @@
           <div class="ans-pane" role="tabpanel">${pane}</div></div>
          <div class="ctl-f"><button class="btn txt sm" type="button">清空</button><span class="sp"></span>
           <button class="btn txt sm" type="button">不会，讲一下</button>
-          <button class="btn pri sm" type="button" data-mac="submit"${w.tab === "paper" && w.st !== "back" ? " disabled" : ""}>提交答案</button></div>`;
+          <button class="btn pri sm" type="button" data-mac="submit"${w.tab === "paper" && !ink.length ? " disabled" : ""}>提交答案</button></div>`;
     $("#chat").innerHTML = `
       <div class="m me"><div class="bub">泰勒公式求极限的时候，到底要展开到几阶？</div></div>
       <div class="m ai"><div class="who">夕星</div><p>看分母。分母是 ${tex("$x^4$")}，分子就要展开到能和它比较的那一阶：${tex("$e^{x^2}$")} 展开到 ${tex("$x^4$")} 项就够，再多也会被 ${tex("$o(x^4)$")} 吃掉。</p><p>你自己写一遍：</p></div>
@@ -256,7 +254,9 @@
     x.scale(k, k);
     // 只画写过的那一段（题目印在纸的上面，跳过）
     const ink = prog("sess").ink[0] ?? [];
-    const ys = ink.flatMap((st) => st.pts.map((pt) => pt[1]));
+    const sub = $('#mac [data-mac="submit"]');
+    if (sub && S.w.tab === "paper") sub.disabled = !ink.length;
+    const ys =ink.flatMap((st) => st.pts.map((pt) => pt[1]));
     const top = ys.length ? Math.max(0, Math.min(...ys) - 40) : 0;
     x.translate(0, -top);
     const st = getComputedStyle(c);
@@ -297,7 +297,12 @@
       if (S.ex?.set.session) closeEx();
       return renderMac();
     }
-    if (t.dataset.mac === "submit" && S.w.tab === "paper" && S.w.st === "back") {
+    // 电脑上也能直接提交：交的是 iPad 上此刻的笔迹，iPad 那边随之退出
+    if (t.dataset.mac === "submit" && S.w.tab === "paper" && (prog("sess").ink[0] ?? []).length) {
+      if (S.ex?.set.session) {
+        closeEx();
+        toast("电脑上提交了");
+      }
       S.w.st = "sent";
       return renderMac();
     }
@@ -393,6 +398,13 @@
       </div>
       ${corners(set, p, n, done)}
       ${ex.grid ? qgrid(set, p) : ""}
+      ${
+        q.opts && !set.session
+          ? `<div class="letters" role="group" aria-label="选这一项">${q.opts
+              .map(([k]) => `<button class="tb" type="button" data-pick="${k}" aria-pressed="${p.choice[p.cur] === k}">${k}</button>`)
+              .join("")}</div>`
+          : ""
+      }
       <div class="tools${tl}" role="toolbar" aria-label="工具">
         <button class="tb" type="button" data-tool="pen" aria-pressed="${tool === "pen"}" aria-label="黑笔" title="黑笔">${ICON.pen}</button>
         <button class="tb red" type="button" data-tool="red" aria-pressed="${tool === "red"}" aria-label="红笔" title="红笔">${ICON.red}</button>
@@ -421,7 +433,7 @@
       </div>
       <div class="corner r">
         <span class="sync" id="sync" hidden></span>
-        <button class="chip-b" type="button" data-act="give">${S.back === "mac" ? "交回电脑" : "提交"}</button>
+        <button class="chip-b" type="button" data-act="give">提交</button>
       </div>`;
     const left = set.limit ? set.limit - p.elapsed : null;
     const ex = S.ex;
@@ -643,6 +655,7 @@
       drawing = null;
       toolsAway(false);
       refreshBits();
+      if (S.ex?.set.session) mirror();
       paint();
     };
     paperEl.addEventListener("pointerup", up);
@@ -743,6 +756,12 @@
     if (S.ex.grid && !t.closest(".qgrid") && t.dataset.act !== "grid") closeGrid();
     if (t.dataset.tool) return setTool(t.dataset.tool);
     if (t.dataset.jump) return go(Number(t.dataset.jump));
+    if (t.dataset.pick) {
+      p.choice[p.cur] = p.choice[p.cur] === t.dataset.pick ? "" : t.dataset.pick;
+      for (const b of $$("#ifs [data-pick]")) b.setAttribute("aria-pressed", String(p.choice[p.cur] === b.dataset.pick));
+      synced();
+      return refreshBits();
+    }
     switch (t.dataset.act) {
       case "exit": {
         const sess = S.ex.set.session;
@@ -755,9 +774,9 @@
       }
       case "give": {
         closeEx();
-        S.w.st = S.back === "mac" ? "back" : "sent";
+        S.w.st = "sent";
         renderMac();
-        return toast(S.back === "mac" ? "交回电脑了" : "交上去了，电脑上在判分");
+        return toast("交上去了，电脑上在判分");
       }
       case "grid":
         S.ex.grid = !S.ex.grid;
@@ -848,10 +867,6 @@
     fitStage();
     renderNav();
     if (S.ex) renderEx(false);
-  });
-  seg("#p-back", (v) => {
-    S.back = v;
-    if (S.ex?.set.session) renderEx(false);
   });
   seg("#p-tools", (v) => {
     S.tools = v;

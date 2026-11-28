@@ -401,6 +401,24 @@ body {
   height: 22px;
 }
 
+/* 选择题：工具条左边一排字母，点了就是选这一项（纸上的选项只是印的字） */
+.ifs .letters {
+  position: absolute;
+  left: 20px;
+  bottom: 20px;
+  z-index: 4;
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-pill);
+  box-shadow: var(--pop-shadow);
+}
+.ifs .letters .tb {
+  font: 16px var(--num);
+}
+
 /* 退出确认之类的小面板不用；交卷第二次点才交（同电脑端） */
 
 /* 状态 */
