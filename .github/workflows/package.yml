@@ -64,10 +64,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  release-draft:
-    name: 创建发布草稿
+  release:
+    name: 发布
     needs: package
-    if: github.event_name == 'push' && vars.VESPER_RELEASE_DRAFT == 'true'
+    # 推 v* 标签时打完包直接公开发布；手动运行只出 Artifacts
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -77,10 +78,10 @@ jobs:
           pattern: vesper-*
           path: installers
           merge-multiple: true
-      - name: 上传安装包到 GitHub Release 草稿
+      - name: 上传安装包并公开发布
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           gh release create "$GITHUB_REF_NAME" installers/*.dmg installers/*.exe \
-            --draft --verify-tag --generate-notes
+            --title "夕星 $GITHUB_REF_NAME" --verify-tag --generate-notes --latest

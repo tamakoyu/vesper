@@ -90,7 +90,7 @@ pnpm --filter @vesper/desktop dist:win   # 打 Windows 安装包
 - `pnpm dev` 的数据在 `data/dev/`，里面的密钥是明文，只用于开发；带一个不联网的「假模型」，方便试界面。
 - 环境变量 `VESPER_DATA_DIR` 可以给桌面版换一个数据目录。开发和测试一律用它，不要碰正式数据。
 - 本机打 mac 包用钥匙串里的自签名证书「Vesper Self Signed」，签名身份固定，更新后钥匙串不再每次弹窗；没有这张证书时加 `-c.mac.identity=-` 改用 ad-hoc 签名。
-- 安装包由 GitHub Actions 的「打包」工作流出：手动触发或推 `v*` 标签，生成 Mac arm64 / x64 和 Windows 三个包。仓库变量 `VESPER_RELEASE_DRAFT=true` 时，推标签会自动建 Release 草稿，检查后手动发布。应用里的新版本提示只看已发布、非预发布的 Release。
+- 安装包由 GitHub Actions 的「打包」工作流出：手动触发只出 Mac arm64 / x64 和 Windows 三个包（在那次运行的 Artifacts 里）；推 `v*` 标签会在打完包后直接公开发布到 Releases，应用里的新版本提示随之出现。
 - 每次推送都会跑检查：代码检查、类型检查、单元测试、主题令牌和对比度检查、前端构建，以及 Ubuntu 上的界面冒烟测试。
 
 ### 目录
