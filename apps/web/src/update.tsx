@@ -4,11 +4,18 @@ import { useEffect, useState } from "react";
 import { api } from "./api.ts";
 import { toast } from "./motion.tsx";
 
+// 这个窗口打开后第一次取：让服务端不管 24 小时间隔查一次（打开应用就查）；之后的轮询照常
+let opened = false;
+
 /** 服务端查到的新版本（没有就是 null）；左栏按钮和设置里的「版本」一行共用 */
 export const useRelease = () =>
   useQuery({
     queryKey: ["release"],
-    queryFn: () => api<ReleaseNotice | null>("/api/release"),
+    queryFn: () => {
+      const fresh = !opened;
+      opened = true;
+      return api<ReleaseNotice | null>(fresh ? "/api/release?fresh=1" : "/api/release");
+    },
     refetchInterval: 15 * 60_000,
     retry: false,
   });

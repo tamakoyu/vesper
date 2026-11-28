@@ -72,7 +72,49 @@ describe("新版本提示", () => {
     expect(await get()).toMatchObject({ version: "0.1.0" });
   });
 
-  it("网络失败静默，重启后也不在 24 小时内重复查询", async () => {
+  it("打开应用时不管 24 小时间隔都查一次；查到新版本后界面轮询直接拿到", async () => {
+    let tags = ["v0.1.0"];
+    const fetcher = vi.fn(async () => Response.json(tags.map(stable)));
+    start(fetcher);
+    expect(await get()).toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await app?.close();
+    // 一小时后重新打开应用：间隔没到 24 小时，也照样去查
+    tags = ["v0.2.0"];
+    now += 60 * 60_000;
+    start(fetcher);
+    await app?.listen({ port: 0, host: "127.0.0.1" });
+    expect(await get()).toMatchObject({ version: "0.2.0" });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    // 界面每 15 分钟的轮询还是按 24 小时间隔，不额外请求
+    now += 15 * 60_000;
+    expect(await get()).toMatchObject({ version: "0.2.0" });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("Mac 上关窗后从 Dock 点开（服务没重启）：窗口第一次取带 fresh=1，也照样查", async () => {
+    let tags = ["v0.1.0"];
+    const fetcher = vi.fn(async () => Response.json(tags.map(stable)));
+    start(fetcher);
+    expect(await get()).toBeNull();
+    tags = ["v0.2.0"];
+    now += 60 * 60_000;
+    expect(await get()).toBeNull(); // 平时轮询：24 小时内不查
+    expect((await app?.inject("/api/release?fresh=1"))?.json()).toMatchObject({ version: "0.2.0" });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("打开应用时查不到（断网）静默，不弹错", async () => {
+    const fetcher = vi.fn(async () => {
+      throw new Error("网络失败");
+    });
+    start(fetcher);
+    await app?.listen({ port: 0, host: "127.0.0.1" });
+    expect(await get()).toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("网络失败静默，界面轮询在 24 小时内不重复查询", async () => {
     const fetcher = vi.fn(async () => {
       throw new Error("网络失败");
     });

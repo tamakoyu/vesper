@@ -110,11 +110,12 @@ export function releaseRoutes(app: FastifyInstance, settings: SettingsRepo, opts
   let pending: Promise<ReleaseNotice | null> | undefined;
 
   // force：设置里「检查更新」，不管 24 小时间隔，查不到要报错
-  async function refresh(force = false) {
+  // fresh：打开应用时，不管 24 小时间隔，查不到静默（界面平时的轮询仍按 24 小时一次）
+  async function refresh(force = false, fresh = force) {
     if (!enabled || !current) return null;
     const cache = await settings.get<ReleaseCache>(cacheKey);
     const checkedAt = now();
-    if (!force && cache && checkedAt - cache.checkedAt < DAY) return cache.latest;
+    if (!fresh && cache && checkedAt - cache.checkedAt < DAY) return cache.latest;
     let latest = cache?.latest ?? null;
     // 先记本次尝试，网络失败或退出后也遵守 24 小时的间隔。
     await settings.set(cacheKey, { checkedAt, latest });
@@ -157,16 +158,17 @@ export function releaseRoutes(app: FastifyInstance, settings: SettingsRepo, opts
     return latest;
   }
 
-  function check() {
-    pending ??= refresh().finally(() => {
+  function check(fresh = false) {
+    pending ??= refresh(false, fresh).finally(() => {
       pending = undefined;
     });
     return pending;
   }
 
   if (enabled) {
+    // 每次打开应用都查一次（本地服务随应用启动）
     app.addHook("onListen", async () => {
-      void check().catch(() => {});
+      void check(true).catch(() => {});
     });
     app.addHook("preClose", async () => {
       shutdown.abort();
@@ -190,9 +192,10 @@ export function releaseRoutes(app: FastifyInstance, settings: SettingsRepo, opts
       return reply.code(502).send({ error: (error as Error).message });
     }
   });
-  app.get("/api/release", async () => {
+  // ?fresh=1：窗口刚打开（Mac 上关窗后从 Dock 点开，本地服务没重启），不管间隔查一次
+  app.get<{ Querystring: { fresh?: string } }>("/api/release", async (req) => {
     try {
-      const latest = await check();
+      const latest = await check(req.query.fresh === "1");
       return newer(semver(latest?.version), current) ? latest : null;
     } catch {
       return null;
