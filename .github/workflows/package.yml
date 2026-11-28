@@ -29,8 +29,8 @@ jobs:
             ~/Library/Caches/electron-builder
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'apps/desktop/electron-builder.yml') }}
       - run: pnpm install --frozen-lockfile
-      # 本机用钥匙串里的自签名证书，CI 上没有，改回 ad-hoc 签名（不签名 Apple 芯片上会提示「已损坏」）
-      - run: pnpm --filter @vesper/desktop dist:mac -c.mac.identity=-
+      # ad-hoc 签名写在 electron-builder.yml 里
+      - run: pnpm --filter @vesper/desktop dist:mac
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - name: 检查两个 Mac 架构都有产物

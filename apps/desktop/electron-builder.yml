@@ -1,7 +1,7 @@
 # 打安装包：pnpm --filter @vesper/desktop dist:mac / dist:win
-# 没有 Apple 开发者证书：本机用钥匙串里的自签名证书「Vesper Self Signed」签名，签名身份固定，
-# 更新后钥匙串不用再点「始终允许」；CI 上没有这张证书，打包时用 -c.mac.identity=- 改回 ad-hoc 签名
-# （不签名的话 Apple 芯片上会提示「已损坏」）。别人下载后第一次打开仍要在「系统设置 → 隐私与安全性」里放行。
+# 没有 Apple 开发者证书：Mac 用 ad-hoc 签名（identity "-"，不签名的话 Apple 芯片上会提示「已损坏」）。
+# ad-hoc 签名每次构建都不一样，装了新版本后第一次打开，钥匙串会问一次密码（读「夕星 Safe Storage」），用户已接受。
+# 别人下载后第一次打开仍要在「系统设置 → 隐私与安全性」里放行。
 # Windows 会提示未知发布者。
 appId: io.github.tamakoyu.vesper
 productName: 夕星
@@ -21,8 +21,8 @@ nodeGypRebuild: false
 asar: true
 mac:
   category: public.app-category.education
-  identity: "Vesper Self Signed" # 见文件开头
-  hardenedRuntime: false # 没有正式证书、不做公证，用不上；自签名 / ad-hoc 签名开着它会因为库校验打不开
+  identity: "-" # ad-hoc，见文件开头
+  hardenedRuntime: false # 没有正式证书、不做公证，用不上；ad-hoc 签名开着它会因为库校验打不开
   target:
     - target: dmg
       arch: [arm64, x64]
