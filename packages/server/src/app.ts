@@ -612,18 +612,31 @@ export async function createApp(opts: AppOptions): Promise<App> {
       return reply.code(400).send({ error: (err as Error).message });
     }
   });
-  app.delete<{ Params: { id: string } }>("/api/sessions/:id", async (req, reply) => {
-    try {
-      chat.deleteSession(req.params.id, channel.busySessions());
-    } catch (err) {
-      return reply.code(409).send({ error: (err as Error).message });
-    }
-    paper.prune();
-    sessionChanged(req.params.id);
-    hub.broadcast({ type: "sessions.changed" });
-    hub.broadcast({ type: "data.changed", what: ["today", "mistakes"] });
-    return { ok: true };
+  // 删除前看这次会话记了多少学习记录，决定要不要一起回退
+  app.get<{ Params: { id: string } }>("/api/sessions/:id/footprint", async (req, reply) => {
+    const f = chat.footprint(req.params.id);
+    return f ?? reply.code(404).send({ error: "会话不存在" });
   });
+  // ?rollback=1：连这次会话的作答、结算、讲过的知识点和只在这里错过的错题一起回退
+  app.delete<{ Params: { id: string }; Querystring: { rollback?: string } }>(
+    "/api/sessions/:id",
+    async (req, reply) => {
+      const rollback = req.query.rollback === "1";
+      try {
+        chat.deleteSession(req.params.id, channel.busySessions(), { rollback });
+      } catch (err) {
+        return reply.code(409).send({ error: (err as Error).message });
+      }
+      paper.prune();
+      sessionChanged(req.params.id);
+      hub.broadcast({ type: "sessions.changed" });
+      hub.broadcast({
+        type: "data.changed",
+        what: rollback ? ["today", "mistakes", "score", "bank", "practice"] : ["today", "mistakes"],
+      });
+      return { ok: true };
+    },
+  );
 
   // ── WebSocket：流式回复 + 广播 ──
   app.get("/api/ws", { websocket: true }, (socket, req) => {

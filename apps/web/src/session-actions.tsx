@@ -1,4 +1,4 @@
-import type { SessionSummary } from "@vesper/server";
+import type { SessionFootprint, SessionSummary } from "@vesper/server";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api.ts";
 import { queryClient } from "./queries.ts";
@@ -25,6 +25,9 @@ export function SessionActions({
   const [title, setTitle] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  // 删除时：这次会话记了多少学习记录，要不要一起回退（默认不回退，和以前一样只删对话）
+  const [footprint, setFootprint] = useState<SessionFootprint | null>(null);
+  const [rollback, setRollback] = useState(false);
   const popup = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const renameInput = useRef<HTMLInputElement>(null);
@@ -77,8 +80,14 @@ export function SessionActions({
     if (!menu) return;
     setTitle(menu.session.title);
     setError("");
+    setFootprint(null);
+    setRollback(false);
     setAction({ kind, menu });
     closeMenu();
+    if (kind === "delete")
+      api<SessionFootprint>(`/api/sessions/${encodeURIComponent(menu.session.id)}/footprint`)
+        .then(setFootprint)
+        .catch(() => setFootprint(null));
   };
   const dismiss = () => {
     dialog.current?.close();
@@ -99,7 +108,7 @@ export function SessionActions({
         );
         void queryClient.invalidateQueries({ queryKey: ["session", session.id] });
       } else {
-        await api(path, { method: "DELETE" });
+        await api(rollback ? `${path}?rollback=1` : path, { method: "DELETE" });
         onDeleted(session.id);
         queryClient.setQueryData<SessionSummary[]>(["sessions"], (items) =>
           items?.filter((item) => item.id !== session.id),
@@ -173,9 +182,32 @@ export function SessionActions({
                 onChange={(e) => setTitle(e.target.value)}
               />
             ) : (
-              <p>
-                「{action.menu.session.title}」及其支线里的对话将被删除。已记录的作答和结算会保留。
-              </p>
+              <>
+                <p>
+                  「{action.menu.session.title}」及其支线里的对话将被删除。
+                  {rollback ? "" : "已记录的作答和结算会保留。"}
+                </p>
+                {footprint && hasRecords(footprint) && (
+                  <>
+                    <label className="opt-row">
+                      <input
+                        type="checkbox"
+                        className="chk"
+                        checked={rollback}
+                        disabled={pending}
+                        onChange={(e) => setRollback(e.target.checked)}
+                      />
+                      同时回退这次会话的学习记录
+                    </label>
+                    <p className="rollback-note">
+                      {recordsText(footprint)}
+                      {rollback
+                        ? "。拾星按剩下的记录重算；别处也错过的题留在错题本里。回退后不能恢复。"
+                        : "。不勾选就保留，拾星和错题本不变。"}
+                    </p>
+                  </>
+                )}
+              </>
             )}
             {error && (
               <p className="err" role="alert">
@@ -205,4 +237,18 @@ export function SessionActions({
       )}
     </>
   );
+}
+
+const hasRecords = (f: SessionFootprint) => f.answers + f.mistakes + f.settlements + f.taught > 0;
+
+/** 「作答 3 条、错题 1 道（移出错题本）、结算 1 次、讲过的知识点 2 个」 */
+function recordsText(f: SessionFootprint) {
+  return [
+    f.answers ? `作答 ${f.answers} 条` : "",
+    f.mistakes ? `错题 ${f.mistakes} 道（移出错题本）` : "",
+    f.settlements ? `结算 ${f.settlements} 次` : "",
+    f.taught ? `讲过的知识点 ${f.taught} 个` : "",
+  ]
+    .filter(Boolean)
+    .join("、");
 }

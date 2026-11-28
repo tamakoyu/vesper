@@ -1,5 +1,5 @@
 export { type App, type AppOptions, createApp } from "./app.ts";
-export type { ChatMessage, SessionSummary } from "./chat.ts";
+export type { ChatMessage, SessionFootprint, SessionSummary } from "./chat.ts";
 export type {
   ClientMessage,
   DataTopic,

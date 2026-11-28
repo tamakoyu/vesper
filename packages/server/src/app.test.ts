@@ -224,6 +224,67 @@ describe("会话管理", () => {
   });
 });
 
+describe("删除会话时回退学习记录", () => {
+  it("勾选回退：删掉作答、结算、讲过的点；只在这里错过的移出错题本，别处也错过的留着；拾星跟着变", async () => {
+    const db = openDatabase(":memory:");
+    try {
+      const f = await make(undefined, db);
+      const mistake = (id: string, q: string, first: string) =>
+        `INSERT INTO mistakes (id,question_id,first_event_id,state,due,stability,fsrs_difficulty)
+         VALUES ('${id}','${q}','${first}','new',0,0,0);`;
+      db.sqlite.exec(`INSERT INTO sessions (id,title,parent_id,updated_at) VALUES
+        ('root','要删的',NULL,1), ('branch','支线','root',1), ('other','其他会话',NULL,2);
+        INSERT INTO questions (id,subject,source,type,stem) VALUES
+          ('q1','数学','会话','单选','只在这里错'), ('q2','数学','会话','单选','别处也错'),
+          ('q3','数学','会话','单选','在这里对');
+        INSERT INTO answer_events (id,question_id,at,result,context,session_id,mistake_id) VALUES
+          ('e1','q1',10,'wrong','session','root',NULL),
+          ('e2','q2',20,'wrong','session','branch',NULL),
+          ('e3','q3',30,'correct','session','root',NULL),
+          ('e4','q2',40,'careless','session','other',NULL),
+          ('redo','q1',50,'correct','redo',NULL,'m1');
+        ${mistake("m1", "q1", "e1")}${mistake("m2", "q2", "e2")}
+        INSERT INTO mistake_reviews (id,mistake_id,event_id,rating,at) VALUES ('r1','m1','redo',3,50);
+        INSERT INTO settlements (id,session_id,by,items,covers_up_to,settled_at)
+          VALUES ('s1','root','user','[]',1,1), ('s2','other','user','[]',1,1);
+        INSERT INTO coverage (id,point_id,status,session_id,at)
+          VALUES ('c1','p','taught','root',1), ('c2','p','taught','other',1);`);
+      const url = "/api/sessions/root";
+      // 删除前先看这次会话（连同支线）记了什么
+      expect((await f.inject({ url: `${url}/footprint`, headers: h })).json()).toEqual({
+        answers: 3,
+        mistakes: 1,
+        settlements: 1,
+        taught: 1,
+      });
+      expect(
+        (await f.inject({ method: "DELETE", url: `${url}?rollback=1`, headers: h })).statusCode,
+      ).toBe(200);
+      const ids = (sql: string) =>
+        (db.sqlite.prepare(sql).all() as { id: string }[]).map((r) => r.id);
+      // 会话里的作答都删了；别的会话和错题重做的留着
+      expect(ids("SELECT id FROM answer_events ORDER BY id")).toEqual(["e4", "redo"]);
+      // q1 只在这里错过：移出错题本（复习记录随之删掉，重做那次作答留着但不再挂在错题上）
+      // q2 别处也错过：留着，第一次答错改指别处那次
+      expect(db.sqlite.prepare("SELECT id, first_event_id FROM mistakes").all()).toEqual([
+        { id: "m2", first_event_id: "e4" },
+      ]);
+      expect(ids("SELECT id FROM mistake_reviews")).toEqual([]);
+      expect(
+        db.sqlite.prepare("SELECT mistake_id FROM answer_events WHERE id = 'redo'").get(),
+      ).toEqual({ mistake_id: null });
+      expect(ids("SELECT id FROM settlements")).toEqual(["s2"]);
+      expect(ids("SELECT id FROM coverage")).toEqual(["c2"]);
+      // 拾星从剩下的记录重算，接口照常能读
+      expect((await f.inject({ url: "/api/sky/overview", headers: h })).statusCode).toBe(200);
+      // 删过的会话不能再看
+      expect((await f.inject({ url: `${url}/footprint`, headers: h })).statusCode).toBe(404);
+    } finally {
+      db.close();
+    }
+  });
+});
+
 describe("题库编辑", () => {
   it("无勘误标记的题可修改选项和分值，再恢复原值", async () => {
     const db = openDatabase(":memory:");

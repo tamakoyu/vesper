@@ -315,6 +315,14 @@ a {
 .session-action .input {
   width: 100%;
 }
+.session-action .opt-row {
+  margin-top: 4px;
+}
+.session-action .rollback-note {
+  margin: 4px 0 0;
+  color: var(--ink3);
+  font-size: 12px;
+}
 .session-action-buttons {
   display: flex;
   justify-content: flex-end;

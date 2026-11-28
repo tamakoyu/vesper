@@ -47,6 +47,7 @@ const IPAD_ROUTES = new Map<string, ReadonlySet<string>>([
       "/api/sessions",
       "/api/sessions/:id",
       "/api/sessions/:id/messages",
+      "/api/sessions/:id/footprint",
       "/api/usage/session/:id",
       "/api/usage/session/:id/summary",
       "/api/mistakes",
