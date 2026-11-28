@@ -276,6 +276,7 @@ export function Shell() {
         </section>
         {!isLanClient && (
           <div className="nb">
+            <DesktopIpadStatus />
             <button
               type="button"
               className="ni"
@@ -284,7 +285,6 @@ export function Shell() {
             >
               设置
             </button>
-            <DesktopIpadStatus />
             {window.vesper && <ReleaseRow />}
           </div>
         )}

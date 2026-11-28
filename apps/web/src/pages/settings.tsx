@@ -3,7 +3,7 @@ import { type Appearance, THEMES } from "@vesper/core";
 import type { ModelPurpose, ProviderInfo, SlotId } from "@vesper/models";
 // 只引常量：从包入口引会把模型库整个打进网页
 import { THINKING_LEVELS, type ThinkingLevel } from "@vesper/models/types";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { ReturnIcon } from "../icons.tsx";
 import {
   ApiKeyForm,
@@ -13,6 +13,7 @@ import {
   useProviderConnection,
 } from "../model-connection.tsx";
 import { toast } from "../motion.tsx";
+import { PackExport } from "../pack-export.tsx";
 import { PackImport } from "../pack-import.tsx";
 import {
   addCompatible,
@@ -75,29 +76,85 @@ export function MomoPanel() {
   );
 }
 export function DataPanel({ onLeave }: { onLeave?: () => void }) {
+  const [exportOpen, setExportOpen] = useState(false);
+
   return (
     <section className="sec-block">
-      <h3 className="sub-h">题库包</h3>
-      <PackImport compact />
-      <h3 className="sub-h">从 LearnHarness 导入</h3>
-      <LearnHarnessImport />
-      <div className="list">
-        <div className="row">
-          <div>
-            <div className="a">首次启动向导</div>
-            <div className="b">重新走一遍科目、模型、笔记库、题库和考试日期</div>
-          </div>
-          <Link
-            className="btn sec sm"
-            to="/onboarding"
-            onClick={onLeave}
-            aria-label="重新运行首次启动向导"
-          >
-            重新运行
-          </Link>
-        </div>
+      <div className="list data-list">
+        <PackImport
+          renderRow={(actions, details) => (
+            <DataRow
+              title="题库包"
+              description="导入或导出 .vpack 文件"
+              actions={
+                <>
+                  {actions}
+                  <button
+                    className="btn sec sm"
+                    type="button"
+                    aria-expanded={exportOpen}
+                    onClick={() => setExportOpen((open) => !open)}
+                  >
+                    导出
+                  </button>
+                </>
+              }
+            >
+              {details}
+              {exportOpen && (
+                <div>
+                  <PackExport />
+                </div>
+              )}
+            </DataRow>
+          )}
+        />
+        <LearnHarnessImport
+          renderRow={(actions, details) => (
+            <DataRow title="从 LearnHarness 导入" description="迁移旧学习记录" actions={actions}>
+              {details}
+            </DataRow>
+          )}
+        />
+        <DataRow
+          title="首次启动向导"
+          description="重新配置初始选项"
+          actions={
+            <Link
+              className="btn sec sm"
+              to="/onboarding"
+              onClick={onLeave}
+              aria-label="重新运行首次启动向导"
+            >
+              重新运行
+            </Link>
+          }
+        />
       </div>
     </section>
+  );
+}
+
+function DataRow({
+  title,
+  description,
+  actions,
+  children,
+}: {
+  title: string;
+  description: string;
+  actions: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="row">
+      <div>
+        <div className="a">{title}</div>
+        <div className="b">{description}</div>
+      </div>
+      <div className="data-row-actions">{actions}</div>
+      <div className="data-row-details">{children}</div>
+    </div>
   );
 }
 

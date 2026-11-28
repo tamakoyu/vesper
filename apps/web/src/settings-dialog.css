@@ -178,6 +178,28 @@
   margin-left: 12px;
 }
 
+.list.data-list > .row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  row-gap: 6px;
+  overflow-wrap: anywhere;
+}
+.data-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.data-row-details {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 6px;
+}
+.data-row-details:empty {
+  display: none;
+}
+.data-row-details > .test {
+  margin: 0;
+}
+
 @media (max-width: 720px) {
   .sdlg-panel {
     width: calc(100vw - 24px);

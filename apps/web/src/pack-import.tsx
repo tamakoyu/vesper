@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { importPack, previewPack, removePack } from "./data.ts";
 import { toast } from "./motion.tsx";
 
@@ -6,13 +6,13 @@ type Preview = Awaited<ReturnType<typeof previewPack>> & { file: string };
 type Imported = Awaited<ReturnType<typeof importPack>>;
 
 export function PackImport({
-  compact = false,
   wizard = false,
+  renderRow,
   onDone,
   onBusy,
 }: {
-  compact?: boolean;
   wizard?: boolean;
+  renderRow?: (actions: ReactNode, details: ReactNode) => ReactNode;
   onDone?: (preview: Preview) => void;
   onBusy?: (busy: boolean) => void;
 }) {
@@ -67,12 +67,12 @@ export function PackImport({
     }
   }
 
-  const small = compact || wizard;
-  return (
-    <div className="pack-import" aria-busy={!!busy}>
+  const small = wizard || !!renderRow;
+  const picker = (
+    <>
       {!(wizard && result && !preview) && (
         <button
-          className={small ? "btn sec" : "drop"}
+          className={renderRow ? "btn sec sm" : small ? "btn sec" : "drop"}
           type="button"
           disabled={!!busy}
           onClick={() => input.current?.click()}
@@ -86,7 +86,11 @@ export function PackImport({
                 }
           }
         >
-          {small ? "选择题库包…" : (preview?.file ?? "选择或拖入 .vpack 文件")}
+          {renderRow
+            ? "导入题库包…"
+            : small
+              ? "选择题库包…"
+              : (preview?.file ?? "选择或拖入 .vpack 文件")}
         </button>
       )}
       <input
@@ -96,6 +100,10 @@ export function PackImport({
         hidden
         onChange={(e) => void pick(e.target.files?.[0])}
       />
+    </>
+  );
+  const details = (
+    <>
       {preview && (
         <>
           <dl className="kv">
@@ -151,6 +159,18 @@ export function PackImport({
           )}
         </>
       )}
+    </>
+  );
+
+  return renderRow ? (
+    renderRow(
+      picker,
+      (preview || busy || error || result) && <div className="pack-import">{details}</div>,
+    )
+  ) : (
+    <div className="pack-import" aria-busy={!!busy}>
+      {picker}
+      {details}
     </div>
   );
 }

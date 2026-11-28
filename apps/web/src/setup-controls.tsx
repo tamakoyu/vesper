@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import type { StudySetup, SubjectCombination, VaultInfo } from "@vesper/server";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "./api.ts";
 import { queryClient } from "./queries.ts";
 
@@ -141,6 +141,8 @@ export function VaultStatus({ data }: { data: VaultInfo }) {
   ) : null;
 }
 
+type FolderPickerRow = (actions: ReactNode, details: ReactNode) => ReactNode;
+
 export function FolderPicker({
   label,
   value,
@@ -148,6 +150,7 @@ export function FolderPicker({
   children,
   disabled = false,
   editable = false,
+  renderRow,
 }: {
   label: string;
   value: string;
@@ -155,46 +158,58 @@ export function FolderPicker({
   children?: ReactNode;
   disabled?: boolean;
   editable?: boolean;
+  renderRow?: FolderPickerRow | undefined;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [editing, setEditing] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
   const chooseFolder = window.vesper?.chooseFolder;
-  return (
+
+  useEffect(() => {
+    if (editing) input.current?.focus();
+  }, [editing]);
+
+  const pathInput = (
+    <input
+      ref={input}
+      className="input"
+      aria-label={label}
+      spellCheck={false}
+      value={value}
+      disabled={disabled || pending}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  );
+  const pickButton = (chooseFolder || renderRow) && (
+    <button
+      className="btn txt sm"
+      type="button"
+      title={renderRow && value ? value : undefined}
+      aria-expanded={!chooseFolder && renderRow ? editing : undefined}
+      disabled={disabled || pending}
+      onClick={async () => {
+        if (!chooseFolder) {
+          setEditing((open) => !open);
+          return;
+        }
+        setPending(true);
+        setError("");
+        try {
+          const chosen = await chooseFolder();
+          if (chosen) onChange(chosen);
+        } catch (err) {
+          setError((err as Error).message);
+        } finally {
+          setPending(false);
+        }
+      }}
+    >
+      选择文件夹…
+    </button>
+  );
+  const status = (
     <>
-      <div className="setup-folder-row">
-        {(!chooseFolder || editable) && (
-          <input
-            className="input"
-            aria-label={label}
-            spellCheck={false}
-            value={value}
-            disabled={disabled || pending}
-            onChange={(e) => onChange(e.target.value)}
-          />
-        )}
-        {chooseFolder && (
-          <button
-            className="btn txt sm"
-            type="button"
-            disabled={disabled || pending}
-            onClick={async () => {
-              setPending(true);
-              setError("");
-              try {
-                const chosen = await chooseFolder();
-                if (chosen) onChange(chosen);
-              } catch (err) {
-                setError((err as Error).message);
-              } finally {
-                setPending(false);
-              }
-            }}
-          >
-            选择文件夹…
-          </button>
-        )}
-        {children}
-      </div>
       {pending && (
         <p className="test" role="status">
           等待选择文件夹…
@@ -205,6 +220,28 @@ export function FolderPicker({
           {error}
         </p>
       )}
+    </>
+  );
+
+  return renderRow ? (
+    renderRow(
+      <>
+        {pickButton}
+        {children}
+      </>,
+      <>
+        {editing && pathInput}
+        {status}
+      </>,
+    )
+  ) : (
+    <>
+      <div className="setup-folder-row">
+        {(!chooseFolder || editable) && pathInput}
+        {pickButton}
+        {children}
+      </div>
+      {status}
     </>
   );
 }
@@ -219,10 +256,12 @@ export function LearnHarnessImport({
   onDone,
   onBusy,
   disabled = false,
+  renderRow,
 }: {
   onDone?: () => void;
   onBusy?: (busy: boolean) => void;
   disabled?: boolean;
+  renderRow?: FolderPickerRow;
 }) {
   const discovery = useQuery({
     queryKey: ["learnharness"],
@@ -261,7 +300,7 @@ export function LearnHarnessImport({
     }
   }
 
-  return (
+  const discoveryStatus = (
     <>
       {discovery.isPending && (
         <p className="test" role="status">
@@ -273,22 +312,10 @@ export function LearnHarnessImport({
           {discovery.error.message}
         </p>
       )}
-      {source && window.vesper?.chooseFolder && <p className="faint setup-path">{source}</p>}
-      <FolderPicker
-        label="LearnHarness 数据文件夹"
-        value={source}
-        onChange={setPath}
-        disabled={disabled || busy}
-      >
-        <button
-          className="btn sec sm"
-          type="button"
-          disabled={!source.trim() || disabled || busy}
-          onClick={runImport}
-        >
-          导入
-        </button>
-      </FolderPicker>
+    </>
+  );
+  const importStatus = (
+    <>
       {busy && (
         <p className="test" role="status">
           正在从 LearnHarness 导入…
@@ -310,6 +337,42 @@ export function LearnHarnessImport({
           {result.tokenWarning}
         </p>
       )}
+    </>
+  );
+  return (
+    <>
+      {!renderRow && discoveryStatus}
+      {!renderRow && source && window.vesper?.chooseFolder && (
+        <p className="faint setup-path">{source}</p>
+      )}
+      <FolderPicker
+        label="LearnHarness 数据文件夹"
+        value={source}
+        onChange={setPath}
+        disabled={disabled || busy}
+        renderRow={
+          renderRow &&
+          ((actions, details) =>
+            renderRow(
+              actions,
+              <>
+                {discoveryStatus}
+                {details}
+                {importStatus}
+              </>,
+            ))
+        }
+      >
+        <button
+          className="btn sec sm"
+          type="button"
+          disabled={!source.trim() || disabled || busy}
+          onClick={runImport}
+        >
+          导入
+        </button>
+      </FolderPicker>
+      {!renderRow && importStatus}
     </>
   );
 }
