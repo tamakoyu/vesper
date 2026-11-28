@@ -32,7 +32,6 @@ import {
 import {
   DEFAULT_SUBJECTS,
   ExamDateField,
-  LearnHarnessImport,
   MomoControls,
   SubjectFields,
   saveStudySetup,
@@ -103,13 +102,6 @@ export function DataPanel({ onLeave }: { onLeave?: () => void }) {
                   <PackExport />
                 </div>
               )}
-            </DataRow>
-          )}
-        />
-        <LearnHarnessImport
-          renderRow={(actions, details) => (
-            <DataRow title="从 LearnHarness 导入" description="迁移旧学习记录" actions={actions}>
-              {details}
             </DataRow>
           )}
         />

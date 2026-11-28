@@ -14,7 +14,6 @@ import { onboardingQuery, queryClient, saveSlots, useModels } from "../queries.t
 import {
   DEFAULT_SUBJECTS,
   ExamDateField,
-  LearnHarnessImport,
   MomoControls,
   SubjectFields,
   saveStudySetup,
@@ -134,13 +133,9 @@ export function OnboardingPage() {
   const [packBusy, setPackBusy] = useState(false);
   const momo = useMomo(visited.has(5));
   const [momoBusy, setMomoBusy] = useState(false);
-  const [lhImported, setLhImported] = useState(false);
-  const [lhBusy, setLhBusy] = useState(false);
-  const other = [momo.data?.tokenSet && "墨墨", lhImported && "LearnHarness"]
-    .filter(Boolean)
-    .join(" · ");
+  const other = momo.data?.tokenSet ? "墨墨" : "";
 
-  const busy = saving || !!modelBusy || packBusy || momoBusy || lhBusy;
+  const busy = saving || !!modelBusy || packBusy || momoBusy;
   const filled = [
     !!study.data,
     !!chosenModel,
@@ -412,13 +407,7 @@ export function OnboardingPage() {
           {visited.has(5) && (
             <div className="wiz-other" hidden={step !== 5}>
               <h3>墨墨背单词</h3>
-              <MomoControls wizard onBusy={setMomoBusy} disabled={lhBusy} />
-              <h3>从 LearnHarness 导入</h3>
-              <LearnHarnessImport
-                onDone={() => setLhImported(true)}
-                onBusy={setLhBusy}
-                disabled={momoBusy}
-              />
+              <MomoControls wizard onBusy={setMomoBusy} />
             </div>
           )}
 

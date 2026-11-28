@@ -169,7 +169,7 @@ const CATEGORIES: Category[] = [
   {
     id: "data",
     label: "数据",
-    keys: "题库包 导入 导出 LearnHarness 首次启动 向导",
+    keys: "题库包 导入 导出 首次启动 向导",
     icon: icon(
       <>
         <ellipse cx="8" cy="3.8" rx="5.2" ry="2" />
