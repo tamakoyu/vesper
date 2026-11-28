@@ -357,18 +357,6 @@
   display: grid;
   gap: 6px;
 }
-.nav-release {
-  display: flex;
-  align-items: center;
-}
-.nav-release .ni {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.nav-release .btn {
-  min-width: 24px;
-}
 @media (max-width: 720px) {
   .wiz-steps button {
     padding-inline: 6px;

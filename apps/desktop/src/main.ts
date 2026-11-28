@@ -20,6 +20,7 @@ import {
 } from "electron";
 import type { ToMain, ToServer } from "./protocol.ts";
 import { SafeSecretFile } from "./secrets.ts";
+import { installUpdate, type UpdateRequest } from "./updater.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dev = !app.isPackaged;
@@ -159,6 +160,26 @@ function createWindow(port: number) {
   });
   win.loadURL(`${origin}/`);
 }
+
+// 左栏「更新」按钮：下载、校验、安装后退出，由安装脚本或安装程序重新打开新版本
+ipcMain.handle("update:install", async (event, req: UpdateRequest) => {
+  const origin = `http://127.0.0.1:${serverPort}`;
+  if (
+    !win ||
+    event.sender !== win.webContents ||
+    event.senderFrame !== win.webContents.mainFrame ||
+    !event.senderFrame?.url.startsWith(`${origin}/`)
+  )
+    throw new Error("无法在这个页面更新");
+  const sender = event.sender;
+  await installUpdate(req, {
+    repo: process.env.VESPER_RELEASE_REPO?.trim() || "tamakoyu/vesper",
+    progress: (p) => {
+      if (!sender.isDestroyed()) sender.send("update:progress", p);
+    },
+    quit: () => setTimeout(() => app.quit(), 300),
+  });
+});
 
 ipcMain.handle("setup:choose-folder", async (event) => {
   const origin = `http://127.0.0.1:${serverPort}`;

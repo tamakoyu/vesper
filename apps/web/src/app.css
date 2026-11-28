@@ -328,6 +328,22 @@ a {
   display: grid;
   gap: 1px;
 }
+/* 左栏底部：「设置」和有新版本时的「更新」放一行 */
+.nb-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.nb-row .ni {
+  flex: 1;
+  min-width: 0;
+}
+.nb-update {
+  flex: none;
+  min-width: 52px;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+}
 .main {
   /* clip 而不是 hidden：收起的右栏、题目详情侧栏停在右边界外，hidden 仍能被点击 / 聚焦卷动，整页会横移 */
   overflow: clip;

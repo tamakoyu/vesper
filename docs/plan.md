@@ -586,7 +586,7 @@ tools/            迁移脚本、校验脚本（check-knowledge 等）
 | 风险 | 应对 |
 |---|---|
 | ChatGPT 订阅接口不是官方开放的，可能失效或限流 | API Key 方式始终可用；模型层做成可插拔 |
-| macOS 不签名 → 别人第一次打开要手动放行，而且**没法自动更新**（Squirrel.Mac 要求签名） | 先只在应用里提示有新版本、手动下载；以后再考虑 Apple 开发者账号（每年 99 美元） |
+| macOS 不签名 → 别人第一次打开要手动放行，而且**用不了 Squirrel.Mac 自动更新**（它要求签名） | 2026-11-28 改成应用内自己更新：左栏「设置」旁的「更新」按钮下载 DMG、校验 SHA-256，等夕星退出后替换 .app 再打开（`apps/desktop/src/updater.ts`）；Windows 静默运行 NSIS 安装程序 |
 | Windows SmartScreen 会提示未知发布者 | README 说明；已接 SignPath Foundation 免费签名流程，申请通过后生效（见 10.3 W1） |
 | sharp 是原生模块，跨平台打包容易出问题（数据库已改用 node:sqlite，没有这个问题了） | 用到 sharp 时（M3 拍卷子讲题）在 CI 里打两个平台的包验证 |
 | WASM clang 在 iPad 上内存不够 | M8 开工前先做验证；不行就让 iPad 把代码交给电脑运行 |

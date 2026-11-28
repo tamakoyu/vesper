@@ -277,15 +277,17 @@ export function Shell() {
         {!isLanClient && (
           <div className="nb">
             <DesktopIpadStatus />
-            <button
-              type="button"
-              className="ni"
-              aria-current={settingsOpen ? "page" : undefined}
-              onClick={() => openSettings()}
-            >
-              设置
-            </button>
-            {window.vesper && <ReleaseRow />}
+            <div className="nb-row">
+              <button
+                type="button"
+                className="ni"
+                aria-current={settingsOpen ? "page" : undefined}
+                onClick={() => openSettings()}
+              >
+                设置
+              </button>
+              {window.vesper && <UpdateButton />}
+            </div>
           </div>
         )}
         {isLanClient && !navOff && <IpadStatus />}
@@ -309,57 +311,60 @@ export function Shell() {
   );
 }
 
-function ReleaseRow() {
-  const key = ["release"];
+/** 设置旁边的「更新」：有新版本才出现，点了在应用里下载安装，装完夕星自己重新打开 */
+function UpdateButton() {
   const { data } = useQuery({
-    queryKey: key,
+    queryKey: ["release"],
     queryFn: () => api<ReleaseNotice | null>("/api/release"),
     refetchInterval: 15 * 60_000,
     retry: false,
   });
-  const dismiss = useMutation({
-    mutationFn: (version: string) =>
-      api("/api/release/dismiss", {
-        method: "PUT",
-        body: { version },
-      }),
-    onSuccess: (_, version) => {
-      queryClient.setQueryData<ReleaseNotice | null>(key, (previous) =>
-        previous?.version === version ? null : previous,
-      );
-    },
-    onError: (error) => toast(error.message),
-  });
+  const [state, setState] = useState<"idle" | "install" | number>("idle");
+  const install = window.vesper?.installUpdate;
+
+  useEffect(
+    () =>
+      window.vesper?.onUpdateProgress?.((p) =>
+        setState(p.phase === "install" ? "install" : Math.floor((p.received / p.total) * 100)),
+      ),
+    [],
+  );
 
   if (!data) return null;
-  return (
-    <div className="nav-release">
-      <a className="ni" href={data.url} target="_blank" rel="noreferrer">
-        新版本 {data.version}
-      </a>
-      <button
-        className="btn txt sm"
-        type="button"
-        aria-label={`关闭新版本 ${data.version} 提示`}
-        disabled={dismiss.isPending}
-        onClick={(event) => {
-          const row = event.currentTarget.closest(".nav-release");
-          const fallback = row?.previousElementSibling;
-          dismiss.mutate(data.version, {
-            onSuccess: () => {
-              if (
-                (row?.contains(document.activeElement) ||
-                  document.activeElement === document.body) &&
-                fallback instanceof HTMLElement
-              )
-                fallback.focus();
-            },
-          });
-        }}
+  const label = `更新到 ${data.version}`;
+  // 没有对应安装包（老发布）或老版本的桌面壳：打开 Release 页手动下载
+  if (!data.asset || !install)
+    return (
+      <a
+        className="btn pri sm nb-update"
+        href={data.url}
+        target="_blank"
+        rel="noreferrer"
+        title={label}
       >
-        ×
-      </button>
-    </div>
+        更新
+      </a>
+    );
+  const asset = data.asset;
+  const busy = state !== "idle";
+  return (
+    <button
+      type="button"
+      className="btn pri sm nb-update"
+      title={label}
+      aria-label={busy ? undefined : label}
+      aria-disabled={busy || undefined}
+      onClick={() => {
+        if (busy) return;
+        setState(0);
+        install({ version: data.version, ...asset }).catch((error: Error) => {
+          setState("idle");
+          toast(error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ""));
+        });
+      }}
+    >
+      {state === "idle" ? "更新" : state === "install" ? "安装中…" : `${state}%`}
+    </button>
   );
 }
 

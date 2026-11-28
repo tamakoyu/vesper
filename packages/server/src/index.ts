@@ -12,7 +12,7 @@ export type {
 } from "./hub.ts";
 export type { IpadDevice, IpadStatus } from "./ipad.ts";
 export type { NoteMatch } from "./notes-index.ts";
-export type { ReleaseNotice } from "./releases.ts";
+export type { ReleaseAsset, ReleaseNotice } from "./releases.ts";
 export type {
   NoteDocument,
   NoteRename,

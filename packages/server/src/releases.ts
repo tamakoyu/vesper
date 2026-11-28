@@ -4,9 +4,19 @@ import type { FastifyInstance } from "fastify";
 const DEFAULT_REPOSITORY = "tamakoyu/vesper";
 const DAY = 24 * 60 * 60 * 1000;
 
+/** 这台电脑能用的安装包：Mac 用对应架构的 DMG，Windows 用 x64 的 NSIS 安装程序。 */
+export interface ReleaseAsset {
+  name: string;
+  url: string;
+  size: number;
+  /** GitHub 给的 SHA-256（十六进制）；老的发布没有这一项 */
+  sha256?: string;
+}
+
 export interface ReleaseNotice {
   version: string;
   url: string;
+  asset?: ReleaseAsset;
 }
 
 interface ReleaseOptions {
@@ -14,6 +24,8 @@ interface ReleaseOptions {
   repo?: string;
   fetcher?: typeof fetch;
   now?: () => number;
+  platform?: NodeJS.Platform;
+  arch?: string;
 }
 
 interface ReleaseCache {
@@ -47,12 +59,37 @@ function newer(a: ReturnType<typeof semver>, b: ReturnType<typeof semver>) {
   return b.prerelease;
 }
 
+function assetSuffix(platform: NodeJS.Platform, arch: string) {
+  if (platform === "darwin") return arch === "arm64" ? "-mac-arm64.dmg" : "-mac-x64.dmg";
+  if (platform === "win32") return "-win-x64.exe";
+  return null;
+}
+
+function pickAsset(assets: unknown, repo: string, suffix: string | null): ReleaseAsset | undefined {
+  if (!suffix || !Array.isArray(assets)) return undefined;
+  const prefix = `https://github.com/${repo}/releases/download/`;
+  for (const asset of assets as unknown[]) {
+    if (!asset || typeof asset !== "object") continue;
+    const { name, browser_download_url: url, size, digest } = asset as Record<string, unknown>;
+    if (typeof name !== "string" || !name.endsWith(suffix)) continue;
+    if (typeof url !== "string" || !url.toLowerCase().startsWith(prefix)) continue;
+    if (typeof size !== "number" || !(size > 0)) continue;
+    const sha256 =
+      typeof digest === "string" && /^sha256:[0-9a-f]{64}$/i.test(digest)
+        ? digest.slice(7).toLowerCase()
+        : undefined;
+    return { name, url, size, ...(sha256 ? { sha256 } : {}) };
+  }
+  return undefined;
+}
+
 export function releaseRoutes(app: FastifyInstance, settings: SettingsRepo, opts?: ReleaseOptions) {
   const repo = (opts?.repo ?? DEFAULT_REPOSITORY).trim().toLowerCase();
   const enabled = opts && /^[a-z\d][a-z\d-]*\/[a-z\d_.-]+$/i.test(repo) && !/\/\.\.?$/.test(repo);
   const current = semver(opts?.current);
-  const cacheKey = `release.check.${repo}`;
-  const dismissKey = `release.dismissed.${repo}`;
+  // v2：缓存里带上安装包信息，旧缓存（只有版本号）作废重查
+  const cacheKey = `release.check.v2.${repo}`;
+  const suffix = assetSuffix(opts?.platform ?? process.platform, opts?.arch ?? process.arch);
   const now = opts?.now ?? Date.now;
   const shutdown = new AbortController();
   let pending: Promise<ReleaseNotice | null> | undefined;
@@ -80,14 +117,16 @@ export function releaseRoutes(app: FastifyInstance, settings: SettingsRepo, opts
       let notice: ReleaseNotice | null = null;
       for (const release of releases as unknown[]) {
         if (!release || typeof release !== "object") continue;
-        const { draft, prerelease, tag_name: tag } = release as Record<string, unknown>;
+        const { draft, prerelease, tag_name: tag, assets } = release as Record<string, unknown>;
         if (draft || prerelease || typeof tag !== "string") continue;
         const version = semver(tag);
         if (!version || !newer(version, highest)) continue;
         highest = version;
+        const asset = pickAsset(assets, repo, suffix);
         notice = {
           version: version.text,
           url: `https://github.com/${repo}/releases/tag/${encodeURIComponent(tag)}`,
+          ...(asset ? { asset } : {}),
         };
       }
       latest = notice;
@@ -118,19 +157,9 @@ export function releaseRoutes(app: FastifyInstance, settings: SettingsRepo, opts
   app.get("/api/release", async () => {
     try {
       const latest = await check();
-      const dismissed = await settings.get<string>(dismissKey);
-      const version = semver(latest?.version);
-      return newer(version, current) && newer(version, semver(dismissed)) ? latest : null;
+      return newer(semver(latest?.version), current) ? latest : null;
     } catch {
       return null;
     }
-  });
-  app.put<{ Body: { version?: string } }>("/api/release/dismiss", async (req, reply) => {
-    const version = semver(req.body?.version);
-    if (!enabled || !version || version.prerelease)
-      return reply.code(400).send({ error: "未知的发行版本" });
-    const dismissed = semver(await settings.get<string>(dismissKey));
-    if (newer(version, dismissed)) await settings.set(dismissKey, version.text);
-    return { ok: true };
   });
 }

@@ -88,24 +88,49 @@ describe("新版本提示", () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
-  it("记住关闭的版本，更新的版本仍提示", async () => {
-    let tag = "v0.2.0";
-    const fetcher = vi.fn(async () => Response.json([stable(tag)]));
-    const server = start(fetcher);
-    expect(await get()).toMatchObject({ version: "0.2.0" });
-    const response = await server.inject({
-      method: "PUT",
-      url: "/api/release/dismiss",
-      payload: { version: "0.2.0" },
+  it("按平台和架构挑安装包，只认本仓库的下载地址，带上 SHA-256", async () => {
+    const sha = "a".repeat(64);
+    const asset = (name: string, extra: object = {}) => ({
+      name,
+      size: 1024,
+      browser_download_url: `https://github.com/test/vesper/releases/download/v0.2.0/${name}`,
+      ...extra,
     });
-    expect(response.statusCode).toBe(200);
-    await server.close();
-    start(fetcher);
-    expect(await get()).toBeNull();
-    expect(fetcher).toHaveBeenCalledTimes(1);
-    now += day;
-    tag = "v0.3.0";
-    expect(await get()).toMatchObject({ version: "0.3.0" });
+    const release = {
+      ...stable("v0.2.0"),
+      assets: [
+        asset("Vesper-0.2.0-mac-x64.dmg", { digest: `sha256:${sha}` }),
+        asset("Vesper-0.2.0-mac-arm64.dmg", { digest: `sha256:${sha.toUpperCase()}` }),
+        asset("Vesper-0.2.0-win-x64.exe", {
+          browser_download_url: "https://evil.example/Vesper-0.2.0-win-x64.exe",
+        }),
+      ],
+    };
+    const fetcher = vi.fn(async () => Response.json([release]));
+    const pick = async (platform: NodeJS.Platform, arch: string) => {
+      app = Fastify();
+      releaseRoutes(app, new SettingsRepo(db.db), {
+        current,
+        repo: "test/vesper",
+        fetcher,
+        now: () => now,
+        platform,
+        arch,
+      });
+      const notice = await get();
+      await app.close();
+      now += day;
+      return notice?.asset;
+    };
+    expect(await pick("darwin", "arm64")).toEqual({
+      name: "Vesper-0.2.0-mac-arm64.dmg",
+      url: "https://github.com/test/vesper/releases/download/v0.2.0/Vesper-0.2.0-mac-arm64.dmg",
+      size: 1024,
+      sha256: sha,
+    });
+    expect((await pick("darwin", "x64"))?.name).toBe("Vesper-0.2.0-mac-x64.dmg");
+    expect(await pick("win32", "x64")).toBeUndefined();
+    expect(await pick("linux", "x64")).toBeUndefined();
   });
 
   it("开发和测试未启用查询时不调用 fetch", async () => {
