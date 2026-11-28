@@ -3,7 +3,6 @@ import { type Appearance, THEMES } from "@vesper/core";
 import type { ConnectionTest, ModelPurpose, ProviderInfo, SlotId } from "@vesper/models";
 // 只引常量：从包入口引会把模型库整个打进网页
 import { THINKING_LEVELS, type ThinkingLevel } from "@vesper/models/types";
-import type { Price } from "@vesper/server";
 import { useEffect, useRef, useState } from "react";
 import { api, socket } from "../api.ts";
 import { toast } from "../motion.tsx";
@@ -19,7 +18,6 @@ import {
   setModelCaps,
   useAppearance,
   useModels,
-  usePrices,
   useUsage,
 } from "../queries.ts";
 
@@ -499,84 +497,6 @@ function UsageSection() {
           </tfoot>
         </table>
       )}
-      <PriceSection />
-    </>
-  );
-}
-
-/** 按量计费模型的单价（元 / 百万 token），会话的上下文圆圈按它估算费用；订阅不计费 */
-function PriceSection() {
-  const { data } = usePrices();
-  if (!data?.length) return null;
-  const save = async (model: string, price: Price | null) => {
-    try {
-      await api("/api/usage/prices", { method: "PUT", body: { model, price } });
-      await queryClient.invalidateQueries({ queryKey: ["usage"] });
-    } catch (e) {
-      toast((e as Error).message);
-    }
-  };
-  const FIELDS = [
-    ["input", "输入"],
-    ["cacheRead", "命中缓存"],
-    ["output", "输出"],
-  ] as const;
-  return (
-    <>
-      <h3 className="sub-h">单价（元 / 百万 token）</h3>
-      <table className="res price-table" aria-label="模型单价">
-        <thead>
-          <tr>
-            <th scope="col">模型</th>
-            {FIELDS.map(([, label]) => (
-              <th scope="col" key={label}>
-                {label}
-              </th>
-            ))}
-            <th scope="col">
-              <span className="sr">操作</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {data.map((row) => (
-            // 单价变了（比如恢复默认）整行重新渲染，输入框跟着显示新值
-            <tr key={`${row.model}:${JSON.stringify(row.price)}`}>
-              <th scope="row">{row.model}</th>
-              {FIELDS.map(([k, label]) => (
-                <td key={k}>
-                  <input
-                    className="input price-in"
-                    type="number"
-                    min={0}
-                    step="any"
-                    aria-label={`${row.model} ${label}单价`}
-                    defaultValue={row.price?.[k] ?? ""}
-                    onBlur={(e) => {
-                      const v = e.currentTarget.value.trim();
-                      const cur = row.price ?? { input: 0, cacheRead: 0, output: 0 };
-                      const n = v === "" ? 0 : Number(v);
-                      if (!Number.isFinite(n) || n < 0 || (row.price && cur[k] === n)) return;
-                      void save(row.model, { ...cur, [k]: n });
-                    }}
-                  />
-                </td>
-              ))}
-              <td>
-                {row.custom && (
-                  <button
-                    type="button"
-                    className="btn txt sm"
-                    onClick={() => void save(row.model, null)}
-                  >
-                    恢复默认
-                  </button>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
     </>
   );
 }

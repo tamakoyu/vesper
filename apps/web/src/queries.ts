@@ -8,13 +8,7 @@ import type {
   SLOTS,
   SlotConfig,
 } from "@vesper/models";
-import type {
-  ChatMessage,
-  Price,
-  SessionSummary,
-  SessionUsageSummary,
-  UsageGroup,
-} from "@vesper/server";
+import type { ChatMessage, SessionSummary, SessionUsageSummary, UsageGroup } from "@vesper/server";
 import { api, socket } from "./api.ts";
 
 export const queryClient = new QueryClient({
@@ -62,14 +56,6 @@ export const useQuota = (enabled: boolean, refresh: boolean) =>
     queryFn: () => api<Quota | null>(`/api/usage/quota${refresh ? "?refresh=1" : ""}`),
     enabled,
     staleTime: refresh ? 60_000 : 0,
-  });
-
-/** 按量计费模型的单价（设置页） */
-export const usePrices = () =>
-  useQuery({
-    queryKey: ["usage", "prices"],
-    queryFn: () =>
-      api<{ model: string; price: Price | null; custom: boolean }[]>("/api/usage/prices"),
   });
 
 export const useSessions = () =>

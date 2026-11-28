@@ -411,9 +411,9 @@ describe("ChatGPT 订阅能用的模型", () => {
     try {
       const providers = await svc.listProviders();
       expect(providers.find((p) => p.id === "openai")).toMatchObject({ configured: "chatgpt" });
-      // 旧的 ChatGPT 登录照样能用；新登录走「ChatGPT 订阅」（Codex 授权），两者并存
-      expect(providers.find((p) => p.id === "openai")?.methods).toContain("chatgpt");
-      expect(providers.some((p) => p.id === "openai-codex")).toBe(true);
+      // 以前存下的 ChatGPT 登录还能调用；界面上 ChatGPT 登录只在「ChatGPT 订阅」（Codex 授权）
+      expect(providers.find((p) => p.id === "openai")?.methods).toEqual(["api_key"]);
+      expect(providers.find((p) => p.id === "openai-codex")?.methods).toEqual(["chatgpt"]);
       expect(svc.getModel(ref)).toMatchObject({ api: "openai-responses" });
       expect(await svc.isUsable(ref)).toBe(true);
       expect(fetch).not.toHaveBeenCalled();

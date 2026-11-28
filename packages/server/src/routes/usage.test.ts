@@ -201,7 +201,7 @@ it("默认只落库；开启留档后记录完整请求、错误和图片摘要"
   }
 });
 
-it("会话汇总按单价算费用，订阅不计费；单价能改；额度接口没有数据时返回 null", async () => {
+it("会话汇总按内置单价算费用，订阅不计费；额度接口没有数据时返回 null", async () => {
   const db = database();
   const { fastify } = await createApp({
     database: db,
@@ -240,26 +240,6 @@ it("会话汇总按单价算费用，订阅不计费；单价能改；额度接�
       cost: null,
       latest: null,
     });
-
-    const prices = (await get("/api/usage/prices")).json();
-    expect(prices).toEqual([
-      {
-        model: "deepseek-v4.1-flash-1017",
-        price: { input: 2, cacheRead: 0.04, output: 8 },
-        custom: false,
-      },
-      { model: "unknown-model", price: null, custom: false },
-    ]);
-    const put = (body: unknown) =>
-      fastify.inject({ method: "PUT", url: "/api/usage/prices", headers, payload: body as object });
-    expect(
-      (await put({ model: "unknown-model", price: { input: -1, cacheRead: 0, output: 1 } }))
-        .statusCode,
-    ).toBe(400);
-    await put({ model: "unknown-model", price: { input: 1, cacheRead: 0.1, output: 2 } });
-    expect((await get("/api/usage/session/s/summary")).json().costPartial).toBe(false);
-    await put({ model: "unknown-model", price: null });
-    expect((await get("/api/usage/prices")).json()[1].price).toBeNull();
 
     expect((await get("/api/usage/quota")).json()).toBeNull();
     expect((await get("/api/usage/quota?refresh=1")).json()).toBeNull();

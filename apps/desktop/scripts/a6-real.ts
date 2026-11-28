@@ -116,7 +116,6 @@ async function run() {
         >)
       : {};
     const auth = (claims["https://api.openai.com/auth"] ?? {}) as Record<string, unknown>;
-    console.log("令牌声明字段", Object.keys(claims), "auth 字段", Object.keys(auth));
     const account = (cred.accountId ?? cred.account_id ?? auth.chatgpt_account_id) as
       | string
       | undefined;
@@ -128,7 +127,18 @@ async function run() {
       },
     });
     const body = await res.text();
-    console.log("状态", res.status, body.slice(0, 1500));
+    // 只打印额度部分，不打印账号信息
+    try {
+      const j = JSON.parse(body) as Record<string, unknown>;
+      console.log("状态", res.status, "字段", Object.keys(j));
+      console.log("rate_limit", JSON.stringify(j.rate_limit ?? j.rate_limits, null, 1));
+      console.log("additional", JSON.stringify(j.additional_rate_limits)?.slice(0, 800));
+      console.log("model_usage", JSON.stringify(j.model_usage)?.slice(0, 500));
+      const { quotaFromUsageBody } = await import("../../../packages/models/src/quota.ts");
+      console.log("解析结果", quotaFromUsageBody("openai-codex", j));
+    } catch {
+      console.log("状态", res.status, body.slice(0, 300));
+    }
     return;
   }
 

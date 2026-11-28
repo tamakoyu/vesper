@@ -9,20 +9,18 @@ export interface Price {
   output: number;
 }
 
-/** 内置的已知单价（百炼忙时价，2026-11）；设置里按模型 id 覆盖，键是模型 id */
+/** 内置的已知单价（百炼忙时价，2026-11），按模型 id 匹配 */
 const BUILTIN_PRICES: [RegExp, Price][] = [
   [/^deepseek-v4\.1-flash/, { input: 2, cacheRead: 0.04, output: 8 }],
 ];
-export const PRICES_KEY = "models.prices";
 export const quotaKey = (provider: string) => `usage.quota.${provider}`;
 
-export function priceOf(model: string, custom: Record<string, Price>): Price | null {
-  return custom[model] ?? BUILTIN_PRICES.find(([re]) => re.test(model))?.[1] ?? null;
+export function priceOf(model: string): Price | null {
+  return BUILTIN_PRICES.find(([re]) => re.test(model))?.[1] ?? null;
 }
 
 /** 这次调用是不是走订阅（不计费，计入订阅额度） */
-export const isSubscription = (provider: string, model: string, oauthOpenai: boolean) =>
-  provider === CHATGPT_PROVIDER || (provider === "openai" && oauthOpenai && !!model);
+export const isSubscription = (provider: string) => provider === CHATGPT_PROVIDER;
 
 export interface SessionUsageSummary {
   calls: number;
@@ -70,10 +68,6 @@ export type UsageDetail = Omit<typeof modelUsage.$inferSelect, "at"> & { at: num
 export function usageRoutes({ app, database, settings, models }: Ctx) {
   const { sqlite } = database;
 
-  /** 旧的 OpenAI 提供商是不是用 ChatGPT 登录的（那样也是订阅） */
-  const oauthOpenai = async () =>
-    (await models.listProviders()).find((p) => p.id === "openai")?.configured === "chatgpt";
-
   app.get<{ Params: { id: string } }>("/api/usage/session/:id/summary", async (req) => {
     const rows = sqlite
       .prepare(
@@ -95,13 +89,11 @@ export function usageRoutes({ app, database, settings, models }: Ctx) {
       ctx: number;
       win: number | null;
     }[];
-    const custom = await settings.get<Record<string, Price>>(PRICES_KEY, {});
-    const oauth = await oauthOpenai();
     let cost: number | null = null;
     let partial = false;
     for (const r of rows) {
-      if (isSubscription(r.provider, r.model, oauth)) continue;
-      const p = priceOf(r.model, custom);
+      if (isSubscription(r.provider)) continue;
+      const p = priceOf(r.model);
       if (!p) {
         partial = true;
         continue;
@@ -128,7 +120,7 @@ export function usageRoutes({ app, database, settings, models }: Ctx) {
             at: main.at,
           }
         : null,
-      subscription: main ? isSubscription(main.provider, main.model, oauth) : false,
+      subscription: main ? isSubscription(main.provider) : false,
     };
     return summary;
   });
@@ -144,40 +136,6 @@ export function usageRoutes({ app, database, settings, models }: Ctx) {
       (await settings.get<Quota | null>(quotaKey(CHATGPT_PROVIDER), null))
     );
   });
-
-  /** 单价：用过的按量计费模型和它们现在的单价（内置或设置里填的） */
-  app.get("/api/usage/prices", async () => {
-    const custom = await settings.get<Record<string, Price>>(PRICES_KEY, {});
-    const oauth = await oauthOpenai();
-    const used = sqlite
-      .prepare("SELECT DISTINCT provider, model FROM model_usage WHERE model != '' ORDER BY model")
-      .all() as { provider: string; model: string }[];
-    const seen = new Set<string>();
-    return used
-      .filter((u) => !isSubscription(u.provider, u.model, oauth) && u.provider !== "faux")
-      .filter((u) => !seen.has(u.model) && seen.add(u.model))
-      .map((u) => ({
-        model: u.model,
-        price: priceOf(u.model, custom),
-        custom: !!custom[u.model],
-      }));
-  });
-
-  app.put<{ Body: { model: string; price: Price | null } }>(
-    "/api/usage/prices",
-    async (req, reply) => {
-      const { model, price } = req.body ?? ({} as never);
-      if (!model) return reply.code(400).send({ error: "缺模型" });
-      const ok = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n >= 0;
-      if (price && !(ok(price.input) && ok(price.cacheRead) && ok(price.output)))
-        return reply.code(400).send({ error: "单价要是不小于 0 的数" });
-      const custom = { ...(await settings.get<Record<string, Price>>(PRICES_KEY, {})) };
-      if (price) custom[model] = price;
-      else delete custom[model];
-      await settings.set(PRICES_KEY, custom);
-      return { ok: true };
-    },
-  );
 
   app.get<{ Querystring: { days?: string } }>("/api/usage", async (req, reply) => {
     const days = req.query.days === undefined ? 30 : Number(req.query.days);

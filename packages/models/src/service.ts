@@ -168,9 +168,8 @@ export class ModelService {
     return this.models.getProviders().map((p) => {
       const methods: ProviderInfo["methods"] = [];
       const type = stored.get(p.id);
-      // 新的 ChatGPT 登录只在「ChatGPT 订阅」上；OpenAI 卡片只填 API Key（以前用 ChatGPT 登录过的照样显示、能退出）
-      if (p.id === CHATGPT_PROVIDER || (p.id === "openai" && type === "oauth"))
-        methods.push("chatgpt");
+      // ChatGPT 登录只在「ChatGPT 订阅」上（Codex 授权，能看额度）；OpenAI 卡片只填 API Key
+      if (p.id === CHATGPT_PROVIDER) methods.push("chatgpt");
       if (p.auth?.apiKey && p.id !== FAUX_PROVIDER) methods.push("api_key");
       const configured =
         p.id === FAUX_PROVIDER
@@ -184,9 +183,7 @@ export class ModelService {
         id: p.id,
         name:
           p.id === "openai"
-            ? type === "oauth"
-              ? "OpenAI / ChatGPT（旧登录）"
-              : "OpenAI"
+            ? "OpenAI"
             : p.id === CHATGPT_PROVIDER
               ? "ChatGPT 订阅"
               : p.id === FAUX_PROVIDER
