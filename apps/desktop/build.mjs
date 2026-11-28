@@ -1,6 +1,6 @@
 // 打包主进程、预加载脚本、本地服务，并把前端构建产物复制到 web/。
 // 应用运行时的 JavaScript 依赖打进 dist/，SQLite 由 Electron 自带，图片由 Chromium 处理。
-import { cpSync, existsSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -54,6 +54,9 @@ await Promise.all([
     banner: { js: esmShim },
   }),
 ]);
+
+// 安装包已包含 dist/。在 Windows 上，Electron 支持从 app.asar 加载 ICO。
+copyFileSync(join(root, "build", "icon.ico"), join(out, "icon.ico"));
 
 const web = join(root, "../web/dist");
 if (!existsSync(join(web, "index.html"))) {
