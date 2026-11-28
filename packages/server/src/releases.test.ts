@@ -133,6 +133,34 @@ describe("新版本提示", () => {
     expect(await pick("linux", "x64")).toBeUndefined();
   });
 
+  it("手动检查不受 24 小时限制，查不到时报错", async () => {
+    let tag = "v0.2.0";
+    let fail = false;
+    const fetcher = vi.fn(async () =>
+      fail
+        ? new Response("", {
+            status: 403,
+            headers: {
+              "x-ratelimit-remaining": "0",
+              "x-ratelimit-reset": String(now / 1000 + 600),
+            },
+          })
+        : Response.json([stable(tag)]),
+    );
+    const server = start(fetcher);
+    expect(await get()).toMatchObject({ version: "0.2.0" });
+    tag = "v0.3.0";
+    expect(await get()).toMatchObject({ version: "0.2.0" });
+    const checked = await server.inject({ method: "POST", url: "/api/release/check" });
+    expect(checked.json()).toMatchObject({ current, latest: { version: "0.3.0" } });
+    expect(await get()).toMatchObject({ version: "0.3.0" });
+    fail = true;
+    const failed = await server.inject({ method: "POST", url: "/api/release/check" });
+    expect(failed.statusCode).toBe(502);
+    expect(failed.json()).toEqual({ error: "GitHub 查询次数到上限，约 10 分钟后再试" });
+    expect((await server.inject("/api/release/current")).json()).toEqual({ current });
+  });
+
   it("开发和测试未启用查询时不调用 fetch", async () => {
     const fetcher = vi.fn();
     vi.stubGlobal("fetch", fetcher);

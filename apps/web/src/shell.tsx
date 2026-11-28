@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import type { ReleaseNotice, SessionSummary } from "@vesper/server";
+import type { SessionSummary } from "@vesper/server";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api, isLanClient, socket } from "./api.ts";
 import { PanelIcon } from "./icons.tsx";
@@ -11,6 +11,7 @@ import { useStoredFlag } from "./prefs.ts";
 import { queryClient, useSessions } from "./queries.ts";
 import { SessionActions, type SessionMenu } from "./session-actions.tsx";
 import { openSettings, SettingsDialog, useSettingsTab } from "./settings-dialog.tsx";
+import { UpdateButton } from "./update.tsx";
 
 const MENU = [
   { to: "/", label: "今日" },
@@ -308,63 +309,6 @@ export function Shell() {
       <Toasts />
       <Lightbox />
     </div>
-  );
-}
-
-/** 设置旁边的「更新」：有新版本才出现，点了在应用里下载安装，装完夕星自己重新打开 */
-function UpdateButton() {
-  const { data } = useQuery({
-    queryKey: ["release"],
-    queryFn: () => api<ReleaseNotice | null>("/api/release"),
-    refetchInterval: 15 * 60_000,
-    retry: false,
-  });
-  const [state, setState] = useState<"idle" | "install" | number>("idle");
-  const install = window.vesper?.installUpdate;
-
-  useEffect(
-    () =>
-      window.vesper?.onUpdateProgress?.((p) =>
-        setState(p.phase === "install" ? "install" : Math.floor((p.received / p.total) * 100)),
-      ),
-    [],
-  );
-
-  if (!data) return null;
-  const label = `更新到 ${data.version}`;
-  // 没有对应安装包（老发布）或老版本的桌面壳：打开 Release 页手动下载
-  if (!data.asset || !install)
-    return (
-      <a
-        className="btn pri sm nb-update"
-        href={data.url}
-        target="_blank"
-        rel="noreferrer"
-        title={label}
-      >
-        更新
-      </a>
-    );
-  const asset = data.asset;
-  const busy = state !== "idle";
-  return (
-    <button
-      type="button"
-      className="btn pri sm nb-update"
-      title={label}
-      aria-label={busy ? undefined : label}
-      aria-disabled={busy || undefined}
-      onClick={() => {
-        if (busy) return;
-        setState(0);
-        install({ version: data.version, ...asset }).catch((error: Error) => {
-          setState("idle");
-          toast(error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ""));
-        });
-      }}
-    >
-      {state === "idle" ? "更新" : state === "install" ? "安装中…" : `${state}%`}
-    </button>
   );
 }
 

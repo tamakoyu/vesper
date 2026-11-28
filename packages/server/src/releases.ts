@@ -83,6 +83,21 @@ function pickAsset(assets: unknown, repo: string, suffix: string | null): Releas
   return undefined;
 }
 
+class CheckError extends Error {}
+
+/** 不登录的 GitHub 接口每个 IP 每小时 60 次，用完返回 403 / 429 */
+function failure(response: Response, nowMs: number) {
+  const reset = Number(response.headers.get("x-ratelimit-reset"));
+  if (
+    (response.status === 403 || response.status === 429) &&
+    response.headers.get("x-ratelimit-remaining") === "0"
+  ) {
+    const minutes = reset > 0 ? Math.max(1, Math.ceil((reset * 1000 - nowMs) / 60_000)) : 0;
+    return `GitHub 查询次数到上限，${minutes ? `约 ${minutes} 分钟后` : "稍后"}再试`;
+  }
+  return `GitHub 返回错误（HTTP ${response.status}），请稍后再试`;
+}
+
 export function releaseRoutes(app: FastifyInstance, settings: SettingsRepo, opts?: ReleaseOptions) {
   const repo = (opts?.repo ?? DEFAULT_REPOSITORY).trim().toLowerCase();
   const enabled = opts && /^[a-z\d][a-z\d-]*\/[a-z\d_.-]+$/i.test(repo) && !/\/\.\.?$/.test(repo);
@@ -94,11 +109,12 @@ export function releaseRoutes(app: FastifyInstance, settings: SettingsRepo, opts
   const shutdown = new AbortController();
   let pending: Promise<ReleaseNotice | null> | undefined;
 
-  async function refresh() {
+  // force：设置里「检查更新」，不管 24 小时间隔，查不到要报错
+  async function refresh(force = false) {
     if (!enabled || !current) return null;
     const cache = await settings.get<ReleaseCache>(cacheKey);
     const checkedAt = now();
-    if (cache && checkedAt - cache.checkedAt < DAY) return cache.latest;
+    if (!force && cache && checkedAt - cache.checkedAt < DAY) return cache.latest;
     let latest = cache?.latest ?? null;
     // 先记本次尝试，网络失败或退出后也遵守 24 小时的间隔。
     await settings.set(cacheKey, { checkedAt, latest });
@@ -110,7 +126,10 @@ export function releaseRoutes(app: FastifyInstance, settings: SettingsRepo, opts
           signal: AbortSignal.any([shutdown.signal, AbortSignal.timeout(8_000)]),
         },
       );
-      if (!response.ok) return latest;
+      if (!response.ok) {
+        if (force) throw new CheckError(failure(response, now()));
+        return latest;
+      }
       const releases: unknown = await response.json();
       if (!Array.isArray(releases)) return latest;
       let highest: ReturnType<typeof semver> = null;
@@ -131,8 +150,9 @@ export function releaseRoutes(app: FastifyInstance, settings: SettingsRepo, opts
       }
       latest = notice;
       await settings.set(cacheKey, { checkedAt, latest });
-    } catch {
+    } catch (error) {
       // 网络、超时或格式有误时保留上次成功查询的结果。
+      if (force) throw error instanceof CheckError ? error : new Error("连不上 GitHub，请稍后再试");
     }
     return latest;
   }
@@ -154,6 +174,22 @@ export function releaseRoutes(app: FastifyInstance, settings: SettingsRepo, opts
     });
   }
 
+  app.get("/api/release/current", async () => ({
+    current: enabled ? (current?.text ?? null) : null,
+  }));
+  app.post("/api/release/check", async (_req, reply) => {
+    if (!enabled || !current) return reply.code(400).send({ error: "开发版不检查更新" });
+    await pending?.catch(() => {});
+    try {
+      const latest = await refresh(true);
+      return {
+        current: current.text,
+        latest: newer(semver(latest?.version), current) ? latest : null,
+      };
+    } catch (error) {
+      return reply.code(502).send({ error: (error as Error).message });
+    }
+  });
   app.get("/api/release", async () => {
     try {
       const latest = await check();

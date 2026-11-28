@@ -1,9 +1,12 @@
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type Appearance, THEMES } from "@vesper/core";
 import type { ModelPurpose, ProviderInfo, SlotId } from "@vesper/models";
 // 只引常量：从包入口引会把模型库整个打进网页
 import { THINKING_LEVELS, type ThinkingLevel } from "@vesper/models/types";
+import type { ReleaseNotice } from "@vesper/server";
 import { type ReactNode, useEffect, useState } from "react";
+import { api } from "../api.ts";
 import { ReturnIcon } from "../icons.tsx";
 import {
   ApiKeyForm,
@@ -37,6 +40,7 @@ import {
   saveStudySetup,
   useStudySetup,
 } from "../setup-controls.tsx";
+import { UpdateButton, useRelease } from "../update.tsx";
 import { useVaultPicker, VaultPicker } from "../vault-picker.tsx";
 import { IpadSection } from "./ipad-settings.tsx";
 
@@ -105,6 +109,7 @@ export function DataPanel({ onLeave }: { onLeave?: () => void }) {
             </DataRow>
           )}
         />
+        {window.vesper && <VersionRow />}
         <DataRow
           title="首次启动向导"
           description="重新配置初始选项"
@@ -121,6 +126,56 @@ export function DataPanel({ onLeave }: { onLeave?: () => void }) {
         />
       </div>
     </section>
+  );
+}
+
+/** 当前版本和「检查更新」：马上去 GitHub 查，不等每天一次的自动检查；有新版本就在这里直接更新 */
+function VersionRow() {
+  const current = useQuery({
+    queryKey: ["release-current"],
+    queryFn: () => api<{ current: string | null }>("/api/release/current"),
+  });
+  const release = useRelease();
+  const [upToDate, setUpToDate] = useState(false);
+  const check = useMutation({
+    mutationFn: () =>
+      api<{ current: string; latest: ReleaseNotice | null }>("/api/release/check", {
+        method: "POST",
+      }),
+    onSuccess: (result) => {
+      queryClient.setQueryData(["release"], result.latest);
+      setUpToDate(!result.latest);
+    },
+    onError: (error) => toast(error.message),
+  });
+  const version = current.data?.current;
+  if (!version) return null;
+  const latest = release.data;
+  return (
+    <DataRow
+      title="版本"
+      description={
+        latest
+          ? `${version} · 新版本 ${latest.version}`
+          : upToDate
+            ? `${version} · 已是最新`
+            : version
+      }
+      actions={
+        latest ? (
+          <UpdateButton />
+        ) : (
+          <button
+            className="btn sec sm"
+            type="button"
+            aria-disabled={check.isPending || undefined}
+            onClick={() => !check.isPending && check.mutate()}
+          >
+            {check.isPending ? "检查中…" : "检查更新"}
+          </button>
+        )
+      }
+    />
   );
 }
 
