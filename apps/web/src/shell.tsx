@@ -1,7 +1,7 @@
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import type { SessionSummary } from "@vesper/server";
 import { applyAppearance } from "@vesper/ui";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PanelIcon } from "./icons.tsx";
 import { Lightbox } from "./lightbox.tsx";
 import { Toasts } from "./motion.tsx";
@@ -64,6 +64,22 @@ export function Shell() {
   const newSession = () => navigate({ to: "/session/{-$id}", params: { id: undefined } });
   // 左栏可以收起（⌘\ / Ctrl \），记住上次的状态
   const [navOff, setNavOff] = useStoredFlag("vesper-nav-off");
+  const navToggle = useRef<HTMLButtonElement>(null);
+  // 焦点所在的侧栏控件消失时，把焦点交给切换后显示的按钮。
+  const restoreNavFocus = useRef(false);
+  const setNavToggle = useCallback((button: HTMLButtonElement | null) => {
+    navToggle.current = button;
+    if (button && restoreNavFocus.current) {
+      restoreNavFocus.current = false;
+      button.focus({ preventScroll: true });
+    }
+  }, []);
+  const toggleNav = useCallback(() => {
+    const active = document.activeElement;
+    const button = navToggle.current;
+    restoreNavFocus.current = active === button || !!button?.closest("nav")?.contains(active);
+    setNavOff((v) => !v);
+  }, [setNavOff]);
   // ⌘N / Ctrl+N 开新会话（浏览器里 ⌘N 会被浏览器自己拦走，桌面版里有效）
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -73,12 +89,12 @@ export function Shell() {
       }
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "\\") {
         e.preventDefault();
-        setNavOff((v) => !v);
+        toggleNav();
       }
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [navigate, setNavOff]);
+  }, [navigate, toggleNav]);
   const groups = useMemo(
     () => groupSessions(q ? sessions.filter((s) => s.title.includes(q)) : sessions),
     [sessions, q],
@@ -91,9 +107,10 @@ export function Shell() {
         <button
           className="icon-btn nav-show"
           type="button"
+          ref={setNavToggle}
           aria-label={`展开左栏（${key}）`}
           title={`展开左栏（${key}）`}
-          onClick={() => setNavOff(false)}
+          onClick={toggleNav}
         >
           <PanelIcon side="left" />
         </button>
@@ -106,9 +123,10 @@ export function Shell() {
           <button
             className="icon-btn"
             type="button"
+            ref={navOff ? null : setNavToggle}
             aria-label={`收起左栏（${key}）`}
             title={`收起左栏（${key}）`}
-            onClick={() => setNavOff(true)}
+            onClick={toggleNav}
           >
             <PanelIcon side="left" />
           </button>
