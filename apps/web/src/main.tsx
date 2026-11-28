@@ -8,14 +8,19 @@ import {
   createRoute,
   createRouter,
   type ErrorComponentProps,
+  Outlet,
   RouterProvider,
+  redirect,
   useParams,
+  useRouterState,
 } from "@tanstack/react-router";
 import { applyAppearance } from "@vesper/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { isLanClient, isPairingPage, token } from "./api.ts";
 import { BankPage } from "./pages/bank.tsx";
 import { MistakesPage } from "./pages/mistakes.tsx";
+import { PairPage, RePairPage } from "./pages/pair.tsx";
 import { Placeholder } from "./pages/placeholder.tsx";
 import { PracticePage } from "./pages/practice.tsx";
 import { SessionPage } from "./pages/session.tsx";
@@ -31,7 +36,23 @@ applyAppearance(cachedAppearance());
 // macOS 桌面窗口用了隐藏标题栏，左上角要给红绿灯留位置（见 app.css）
 if (window.vesper) document.documentElement.dataset.platform = window.vesper.platform;
 
-const root = createRootRoute({ component: Shell, errorComponent: PageError });
+function Root() {
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  return isPairingPage(path) ? <Outlet /> : <Shell />;
+}
+
+const root = createRootRoute({
+  component: Root,
+  errorComponent: PageError,
+  beforeLoad: ({ location }) => {
+    if (isLanClient && !token && !isPairingPage(location.pathname))
+      throw redirect({ to: "/re-pair", replace: true });
+  },
+});
+
+function desktopOnly() {
+  if (isLanClient) throw redirect({ to: "/", replace: true });
+}
 
 /** 页面出错时的兜底：说清楚出了什么错，给一个重新加载（默认的是英文 Something went wrong!） */
 function PageError({ error }: ErrorComponentProps) {
@@ -59,19 +80,37 @@ function SessionRoute() {
 
 const routes = [
   createRoute({ getParentRoute: () => root, path: "/", component: TodayPage }),
+  createRoute({ getParentRoute: () => root, path: "/pair", component: PairPage }),
+  createRoute({ getParentRoute: () => root, path: "/re-pair", component: RePairPage }),
   // 可选参数：新会话（/session）和已有会话（/session/xxx）是同一个组件，建好会话跳转时不会丢掉正在流式输出的回复
-  createRoute({ getParentRoute: () => root, path: "/session/{-$id}", component: SessionRoute }),
-  createRoute({ getParentRoute: () => root, path: "/settings", component: SettingsPage }),
+  createRoute({
+    getParentRoute: () => root,
+    path: "/session/{-$id}",
+    component: SessionRoute,
+    beforeLoad: desktopOnly,
+  }),
+  createRoute({
+    getParentRoute: () => root,
+    path: "/settings",
+    component: SettingsPage,
+    beforeLoad: desktopOnly,
+  }),
   createRoute({ getParentRoute: () => root, path: "/bank", component: BankPage }),
   createRoute({ getParentRoute: () => root, path: "/practice", component: () => <PracticePage /> }),
   createRoute({ getParentRoute: () => root, path: "/practice/$id", component: PracticeRoute }),
   createRoute({ getParentRoute: () => root, path: "/mistakes", component: MistakesPage }),
   createRoute({ getParentRoute: () => root, path: "/special", component: SpecialPage }),
-  createRoute({ getParentRoute: () => root, path: "/sky", component: SkyPage }),
+  createRoute({
+    getParentRoute: () => root,
+    path: "/sky",
+    component: SkyPage,
+    beforeLoad: desktopOnly,
+  }),
   createRoute({
     getParentRoute: () => root,
     path: "/notes",
     component: () => <Placeholder page="notes" />,
+    beforeLoad: desktopOnly,
   }),
 ];
 

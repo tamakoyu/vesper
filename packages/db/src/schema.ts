@@ -49,6 +49,19 @@ export const settings = sqliteTable("settings", {
   updatedAt: ms("updated_at").notNull(),
 });
 
+/** 局域网配对设备。库里只留设备令牌的 SHA-256。 */
+export const ipadDevices = sqliteTable(
+  "ipad_devices",
+  {
+    id: id(),
+    name: text("name").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    pairedAt: ms("paired_at").notNull(),
+    lastSeenAt: ms("last_seen_at").notNull(),
+  },
+  (t) => [uniqueIndex("ipad_devices_token_hash_idx").on(t.tokenHash)],
+);
+
 /* ═══════════════════════ 题库 ═══════════════════════ */
 
 export const QUESTION_SOURCES = ["真题", "习题", "AI 生成", "自编", "会话"] as const;

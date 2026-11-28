@@ -45,7 +45,11 @@ describe("迁移", () => {
     d.sqlite.exec(`INSERT INTO model_usage
       (id, at, slot, provider, model, input_tokens, output_tokens, cached_tokens)
       VALUES ('legacy', 123, 'main', 'provider', 'model', 40, 8, 10)`);
-    expect(migrate(d.sqlite)).toEqual(["0007_model_usage_details", "0008_model_reasoning_tokens"]);
+    expect(migrate(d.sqlite)).toEqual([
+      "0007_model_usage_details",
+      "0008_model_reasoning_tokens",
+      "0009_ipad_devices",
+    ]);
     expect(migrate(d.sqlite)).toEqual([]);
     expect(d.sqlite.prepare("SELECT * FROM model_usage WHERE id = 'legacy'").get()).toMatchObject({
       at: 123,

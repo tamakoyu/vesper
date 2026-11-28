@@ -58,8 +58,12 @@ export const useQuota = (enabled: boolean, refresh: boolean) =>
     staleTime: refresh ? 60_000 : 0,
   });
 
-export const useSessions = () =>
-  useQuery({ queryKey: ["sessions"], queryFn: () => api<SessionSummary[]>("/api/sessions") });
+export const useSessions = (enabled = true) =>
+  useQuery({
+    queryKey: ["sessions"],
+    queryFn: () => api<SessionSummary[]>("/api/sessions"),
+    enabled,
+  });
 
 export const useMessages = (id: string | undefined) =>
   useQuery({

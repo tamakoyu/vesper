@@ -7,12 +7,46 @@ declare global {
   }
 }
 
-/** 本机接口的令牌：桌面窗口由 Electron 注入；开发时固定为 dev；iPad 以后从配对二维码带过来。 */
-export const token: string =
-  window.vesper?.token ??
-  (import.meta.env.DEV ? "dev" : (new URLSearchParams(location.hash.slice(1)).get("token") ?? ""));
+const DEVICE_TOKEN_KEY = "vesper-ipad-token";
+export const isLanClient =
+  !window.vesper && !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+export const isPairingPage = (path: string) => path === "/pair" || path === "/re-pair";
+
+function readDeviceToken() {
+  try {
+    return localStorage.getItem(DEVICE_TOKEN_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** 桌面令牌继续由 Electron 注入。局域网设备只使用当前站点保存的配对令牌。 */
+export const token: string = isLanClient
+  ? readDeviceToken()
+  : (window.vesper?.token ??
+    (import.meta.env.DEV
+      ? "dev"
+      : (new URLSearchParams(location.hash.slice(1)).get("token") ?? "")));
+
+let leaving = false;
+function requirePairing() {
+  if (!isLanClient || leaving || isPairingPage(location.pathname)) return;
+  leaving = true;
+  try {
+    if (localStorage.getItem(DEVICE_TOKEN_KEY) === token) localStorage.removeItem(DEVICE_TOKEN_KEY);
+  } catch {}
+  location.replace("/re-pair");
+}
 
 export class ApiError extends Error {}
+
+export async function readApiResponse<T>(res: Response, action = "请求"): Promise<T> {
+  if (res.status === 401) requirePairing();
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok)
+    throw new ApiError((data as { error?: string }).error ?? `${action}失败（${res.status}）`);
+  return data as T;
+}
 
 export async function api<T>(
   path: string,
@@ -26,10 +60,23 @@ export async function api<T>(
     },
     ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok)
-    throw new ApiError((data as { error?: string }).error ?? `请求失败（${res.status}）`);
-  return data as T;
+  return readApiResponse<T>(res);
+}
+
+export async function pairDevice(code: string) {
+  const { token: deviceToken } = await readApiResponse<{ token: string }>(
+    await fetch("/api/ipad/pair", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code }),
+    }),
+    "配对",
+  );
+  try {
+    localStorage.setItem(DEVICE_TOKEN_KEY, deviceToken);
+  } catch {
+    throw new ApiError("无法保存设备令牌，请允许网站存储后回电脑上换一个口令。");
+  }
 }
 
 type Listener = (m: ServerMessage) => void;
@@ -42,10 +89,11 @@ class Socket {
   private retry = 0;
 
   constructor() {
-    this.connect();
+    if (!isLanClient || (token && !isPairingPage(location.pathname))) this.connect();
   }
 
   private connect() {
+    if (leaving) return;
     const proto = location.protocol === "https:" ? "wss" : "ws";
     const ws = new WebSocket(
       `${proto}://${location.host}/api/ws?token=${encodeURIComponent(token)}`,
@@ -59,13 +107,20 @@ class Socket {
       const msg = JSON.parse(e.data as string) as ServerMessage;
       for (const l of this.listeners) l(msg);
     };
-    ws.onclose = () => {
+    ws.onclose = (event) => {
+      if (isLanClient && event.code === 1008) {
+        requirePairing();
+        return;
+      }
+      // 浏览器不提供升级响应的 HTTP 状态。用普通请求确认令牌是否仍然有效。
+      if (isLanClient) void api("/api/appearance").catch(() => {});
       const delay = Math.min(5000, 300 * 2 ** this.retry++);
       setTimeout(() => this.connect(), delay);
     };
   }
 
   send(m: ClientMessage) {
+    if (isLanClient) return;
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m));
     else this.queue.push(m);
   }

@@ -100,3 +100,14 @@ Completions 的 `completion_tokens_details.reasoning_tokens` 与 Responses 的 `
 `breakdown` 是适配前输入的估算，字段为 `system`、`tools`、`history`、`toolResults`、`images`、`current`。A3 摘要请求把待整理内容计入历史，嵌入主线请求的早期摘要也属于历史。`ok` 表示模型流是否正常结束，`stop_reason` 保留结束原因，`ms` 记录耗时。旧行的 `purpose` 使用 `unknown`，原先缺少的明细留空。
 
 调试留档由 `VESPER_TRACE_MODEL=1` 启用，文件写到数据目录的 `traces/YYYY-MM-DD.jsonl`。每行保存适配前的完整请求和适配器返回的用量，图片块记录格式、字节数、SHA-256 和能识别的尺寸。
+
+## 8. M6 D1 局域网配对（迁移 0009）
+
+| 表.列 | 作用 |
+|---|---|
+| `ipad_devices.id` | 设备主键，UUIDv7 |
+| `ipad_devices.name` | 默认设备名带配对时间，可在设置里改名 |
+| `ipad_devices.token_hash` | 设备令牌的 SHA-256 十六进制摘要，唯一索引，用于鉴权 |
+| `ipad_devices.paired_at`、`ipad_devices.last_seen_at` | 配对时间和最后一次通过鉴权的访问时间，Unix 毫秒 |
+
+`settings` 的 `ipad.lan` 保存开关和已选端口。作废设备时删除对应行。10 分钟一次性配对口令只在服务进程的内存中保留。

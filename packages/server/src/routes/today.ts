@@ -15,13 +15,16 @@ export function todayRoutes(ctx: Ctx) {
     }
   };
 
-  app.get("/api/today", async () =>
-    todaySummary(database.sqlite, {
-      vaultPath: await vault(),
+  app.get("/api/today", async (req) => {
+    const summary = todaySummary(database.sqlite, {
+      vaultPath: req.ipadDeviceId ? undefined : await vault(),
       examDate: await settings.get<string>(SCORE_SETTING_KEYS.examDate),
       momo: await settings.get(SCORE_SETTING_KEYS.momoSync),
-    }),
-  );
+    });
+    return req.ipadDeviceId
+      ? { ...summary, last: null, planError: "周计划可在电脑上查看" }
+      : summary;
+  });
 
   app.post<{ Body: { path?: string; line?: number; raw?: string; done?: boolean } }>(
     "/api/today/task",

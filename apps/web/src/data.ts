@@ -346,8 +346,8 @@ export interface VocabItem {
   pushedAt: number | null;
   createdAt: number;
 }
-export const useVocab = () =>
-  useQuery({ queryKey: ["vocab"], queryFn: () => api<VocabItem[]>("/api/vocab") });
+export const useVocab = (enabled = true) =>
+  useQuery({ queryKey: ["vocab"], queryFn: () => api<VocabItem[]>("/api/vocab"), enabled });
 export const addVocab = (words: UnitReview["vocab"], source: string) =>
   api<{ added: number }>("/api/vocab", { method: "POST", body: { words, source } });
 export const deleteVocab = (id: string) => api(`/api/vocab/${id}`, { method: "DELETE" });

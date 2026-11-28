@@ -132,5 +132,12 @@ export const MIGRATIONS: readonly { tag: string; statements: readonly string[] }
     "statements": [
       "ALTER TABLE `model_usage` ADD `reasoning_tokens` integer;"
     ]
+  },
+  {
+    "tag": "0009_ipad_devices",
+    "statements": [
+      "CREATE TABLE `ipad_devices` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`name` text NOT NULL,\n\t`token_hash` text NOT NULL,\n\t`paired_at` integer NOT NULL,\n\t`last_seen_at` integer NOT NULL\n);",
+      "CREATE UNIQUE INDEX `ipad_devices_token_hash_idx` ON `ipad_devices` (`token_hash`);"
+    ]
   }
 ];

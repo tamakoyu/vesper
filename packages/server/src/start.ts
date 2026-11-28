@@ -9,25 +9,41 @@ export interface StartOptions extends Omit<AppOptions, "database"> {
   dataDir: string;
   /** 0 = 让系统挑一个空闲端口 */
   port?: number;
-  /** 默认只听本机；iPad 连接打开后（M6）才听局域网 */
-  host?: string;
   secrets: SecretStore;
 }
 
 export async function startServer(opts: StartOptions) {
   mkdirSync(join(opts.dataDir, "files"), { recursive: true });
   const database = openDatabase(join(opts.dataDir, "vesper.db"));
-  const applied = migrate(database.sqlite);
-  const { fastify } = await createApp({ ...opts, database, filesDir: join(opts.dataDir, "files") });
-  await fastify.listen({ port: opts.port ?? 0, host: opts.host ?? "127.0.0.1" });
-  const addr = fastify.server.address();
-  const port = typeof addr === "object" && addr ? addr.port : (opts.port ?? 0);
-  return {
-    port,
-    applied,
-    async close() {
+  try {
+    const applied = migrate(database.sqlite);
+    const { fastify, ipad } = await createApp({
+      ...opts,
+      database,
+      filesDir: join(opts.dataDir, "files"),
+    });
+    try {
+      await fastify.listen({ port: opts.port ?? 0, host: "127.0.0.1" });
+      await ipad.restore();
+    } catch (err) {
       await fastify.close();
-      database.close();
-    },
-  };
+      throw err;
+    }
+    const addr = fastify.server.address();
+    const port = typeof addr === "object" && addr ? addr.port : (opts.port ?? 0);
+    return {
+      port,
+      applied,
+      async close() {
+        try {
+          await fastify.close();
+        } finally {
+          database.close();
+        }
+      },
+    };
+  } catch (err) {
+    database.close();
+    throw err;
+  }
 }

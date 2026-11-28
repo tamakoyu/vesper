@@ -22,9 +22,11 @@
     "@vesper/db": "workspace:*",
     "@vesper/models": "workspace:*",
     "drizzle-orm": "^0.45.4",
-    "fastify": "5.12.8"
+    "fastify": "5.12.8",
+    "qrcode": "1.5.4"
   },
   "devDependencies": {
+    "@types/qrcode": "1.5.5",
     "@types/ws": "^8.18.2",
     "tsx": "^4.23.15"
   }

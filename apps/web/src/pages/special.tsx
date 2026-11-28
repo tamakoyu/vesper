@@ -5,6 +5,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import type { UnitReview } from "@vesper/agent";
 import { useEffect, useState } from "react";
+import { isLanClient } from "../api.ts";
 import {
   addVocab,
   createPractice,
@@ -183,7 +184,7 @@ function English() {
         </tbody>
       </table>
       <Reviews data={data} />
-      <VocabBox />
+      {!isLanClient && <VocabBox />}
     </>
   );
 }
@@ -261,7 +262,7 @@ function Reviews({ data }: { data: EnglishData }) {
 function ReviewView({ setId, unitId, rv }: { setId: string; unitId: string; rv: UnitReview }) {
   const start = useStart();
   const navigate = useNavigate();
-  const { data: have = [] } = useVocab();
+  const { data: have = [] } = useVocab(!isLanClient);
   const known = new Set(have.map((w) => w.word.toLowerCase()));
   const [pick, setPick] = useState<Set<string> | null>(null);
   // 已经在生词本里的词默认不勾
@@ -320,7 +321,7 @@ function ReviewView({ setId, unitId, rv }: { setId: string; unitId: string; rv: 
           </div>
         </details>
       )}
-      {rv.vocab.length > 0 && (
+      {!isLanClient && rv.vocab.length > 0 && (
         <div className="rv-vocab">
           <div className="k">生词</div>
           <div className="words">
