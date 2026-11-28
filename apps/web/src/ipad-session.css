@@ -1,0 +1,143 @@
+/* iPad 今日续做和学习会话 */
+[data-device="ipad"] .ipad-today .wrap:has(.ipad-resume) > .hero {
+  border-bottom: 0;
+}
+[data-device="ipad"] .ipad-resume {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+[data-device="ipad"] .nav :is(.new-sess, .si) {
+  min-height: 44px;
+  touch-action: manipulation;
+}
+[data-device="ipad"] .nav .search {
+  font-size: 16px;
+}
+[data-device="ipad"] .nav .nsess {
+  min-height: 0;
+}
+[data-device="ipad"] .nav .nmenu {
+  flex: none;
+}
+[data-device="ipad"] .nav .nav-status {
+  flex: none;
+}
+[data-device="ipad"] .sess :is(.composer textarea, .cfield textarea, .cfield input, .input) {
+  min-width: 0;
+  min-height: 44px;
+  font-size: 16px;
+}
+[data-device="ipad"] .sess :is(.opts label, .link, .thumb, .branch-link) {
+  min-height: 44px;
+  touch-action: manipulation;
+}
+[data-device="ipad"] .sess .hbtn {
+  flex-shrink: 0;
+}
+[data-device="ipad"] .sess :is(.head-acts, .ctl-f) {
+  flex-wrap: wrap;
+}
+[data-device="ipad"] .sess .m.ai .rich {
+  -webkit-user-select: text;
+  user-select: text;
+}
+[data-device="ipad"] .sess .rside {
+  min-width: 0;
+}
+[data-device="ipad"] .sess .ctx-pop {
+  max-inline-size: calc(100vw - 32px);
+}
+@media (max-width: 1180px) {
+  [data-device="ipad"] .sess .rside {
+    width: min(420px, 100%);
+  }
+}
+@media (max-width: 900px) {
+  [data-device="ipad"] .sess .chead .r1 {
+    flex-wrap: wrap;
+  }
+  [data-device="ipad"] .sess .chead h1 {
+    flex: 1 0 100%;
+  }
+}
+
+@media (max-width: 760px) {
+  [data-device="ipad"] .app:not(.nav-off) {
+    grid-template-columns: min(34vw, 220px) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  [data-device="ipad"] .app:not(.nav-off) .nav {
+    flex-direction: column;
+    align-items: stretch;
+    overflow: hidden;
+    border-right: 1px solid var(--rule);
+    border-bottom: 0;
+  }
+  [data-device="ipad"] .nav :is(.brand, .new-sess, .nsess) {
+    display: flex;
+  }
+  [data-device="ipad"] .nav .brand > :is(b, span) {
+    display: revert;
+  }
+  [data-device="ipad"] .nav .brand .mk {
+    display: grid;
+  }
+  [data-device="ipad"] .nav .nmenu {
+    display: grid;
+  }
+}
+
+.desktop-ipad-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.desktop-ipad-status::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: 1px solid currentColor;
+  border-radius: var(--r-pill);
+}
+.desktop-ipad-status[data-connected="true"]::before {
+  background: currentColor;
+}
+.ipad-address {
+  overflow-wrap: anywhere;
+}
+
+.pair-code {
+  display: grid;
+  gap: 8px;
+}
+.pair-code [role="alert"] {
+  color: var(--signal);
+}
+.model-context label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+:is(.model-context-field, .pair-field) {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+:is(.model-context-field, .pair-field) .icon-btn {
+  position: absolute;
+  inset-inline-end: 2px;
+}
+:is(.model-context-field, .pair-field) .input {
+  padding-inline-end: 38px;
+}
+.model-context-field .input {
+  width: 124px;
+}
+.pair-field .input {
+  width: min(100%, 240px);
+  padding-inline-end: 50px;
+  font-size: 16px;
+}

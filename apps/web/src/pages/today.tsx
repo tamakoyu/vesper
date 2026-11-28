@@ -60,7 +60,7 @@ function ResumePractice() {
   const pending = data?.filter((set) => set.status === "doing");
   if (!pending?.length) return null;
   return (
-    <div className="resume">
+    <div className="ipad-resume">
       {pending.map(({ id, title }) => (
         <Link className="btn sec" key={id} to="/practice/$id" params={{ id }}>
           继续：{title}

@@ -324,6 +324,61 @@ describe("模型设置", () => {
     expect(bad.json().ok).toBe(false);
   });
 
+  it("兼容模型按名称推断、保存和清空上下文，最近用量使用当前窗口", async () => {
+    const db = openDatabase(":memory:");
+    const f = await make(undefined, db);
+    const model = "deepseek-v4.1-flash-1017";
+    const add = await f.inject({
+      method: "POST",
+      url: "/api/models/compatible",
+      headers: h,
+      payload: {
+        name: "合成接口",
+        baseUrl: "https://example.test/v1",
+        models: [{ id: model }, { id: "unknown" }, { id: "known", contextWindow: 256_000 }],
+      },
+    });
+    expect(add.statusCode).toBe(200);
+    const provider = add.json().id as string;
+    const windowFor = (id: string) => app?.models.getModel({ provider, model: id })?.contextWindow;
+    expect(windowFor(model)).toBe(1_000_000);
+    expect(windowFor("unknown")).toBe(128_000);
+    expect(windowFor("known")).toBe(256_000);
+    db.sqlite
+      .prepare(`INSERT INTO model_usage
+      (id, at, slot, provider, model, purpose, input_tokens, output_tokens, context_window, session_id, ms, stop_reason)
+      VALUES ('legacy', 1, 'main', ?, ?, 'session', 90000, 20, 128000, 's', 1, 'stop')`)
+      .run(provider, model);
+    const ring = async () =>
+      (await f.inject({ url: "/api/usage/session/s/summary", headers: h })).json().latest;
+    expect(await ring()).toMatchObject({ contextWindow: 1_000_000, contextTokens: 90_000 });
+    const patch = (contextWindow: unknown) =>
+      f.inject({
+        method: "PATCH",
+        url: `/api/models/compatible/${provider}/models`,
+        headers: h,
+        payload: { model, contextWindow },
+      });
+    for (const bad of [0, -1, 1.5, "1000000"]) expect((await patch(bad)).statusCode).toBe(400);
+    expect((await patch(400_000)).statusCode).toBe(200);
+    expect(windowFor(model)).toBe(400_000);
+    expect(await ring()).toMatchObject({ contextWindow: 400_000 });
+    const listed = (await f.inject({ url: "/api/models", headers: h }))
+      .json()
+      .providers.find((p: { id: string }) => p.id === provider);
+    expect(listed.models).toContainEqual(
+      expect.objectContaining({ id: model, contextWindow: 400_000 }),
+    );
+    expect((await patch(null)).statusCode).toBe(200);
+    expect(windowFor(model)).toBe(1_000_000);
+    expect(await ring()).toMatchObject({ contextWindow: 1_000_000 });
+    expect(
+      (await f.inject({ url: "/api/usage/session/s", headers: h })).json()[0].contextWindow,
+    ).toBe(128_000);
+    await f.close();
+    db.close();
+  });
+
   it("加和删自定义接口，删的时候清掉指向它的槽位", async () => {
     const f = await make();
     const add = await f.inject({

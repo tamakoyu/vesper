@@ -68,7 +68,12 @@ export function IpadSection() {
                 />
               )}
               <div className="keyform">
-                <span>{data.address}</span>
+                <span className="ipad-address">{data.address}</span>
+                {data.pairingCode && (
+                  <span className="ipad-pairing-code">
+                    配对码 <b className="n">{data.pairingCode}</b>
+                  </span>
+                )}
                 <button
                   className="btn sec sm"
                   type="button"

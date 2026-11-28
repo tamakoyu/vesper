@@ -36,7 +36,13 @@ export interface CompatibleProviderConfig {
   id: string;
   name: string;
   baseUrl: string;
-  models: { id: string; name?: string; vision?: boolean; reasoning?: boolean }[];
+  models: {
+    id: string;
+    name?: string;
+    vision?: boolean;
+    reasoning?: boolean;
+    contextWindow?: number;
+  }[];
 }
 
 /** 加自定义接口时可以一键填好的地址。模型名各家常改，留给用户填。 */
@@ -57,7 +63,14 @@ export interface ProviderInfo {
   configured?: AuthMethod;
   custom: boolean;
   /** thinking：这个模型支持的思考等级（只有 off 就是不能思考） */
-  models: { id: string; name: string; vision: boolean; thinking: ThinkingLevel[] }[];
+  models: {
+    id: string;
+    name: string;
+    vision: boolean;
+    thinking: ThinkingLevel[];
+    /** 自定义接口手动填的窗口，未填写则省略。 */
+    contextWindow?: number;
+  }[];
 }
 
 /** pi-ai 把未缓存输入、缓存读、缓存写分开计数。 */

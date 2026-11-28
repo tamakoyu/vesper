@@ -45,6 +45,33 @@ function IpadStatus({ compact = false }: { compact?: boolean }) {
   );
 }
 
+function DesktopIpadStatus() {
+  const [online, setOnline] = useState(() => socket.ipadOnlineDevices);
+  useEffect(() => {
+    const offPresence = socket.on((message) => {
+      if (message.type === "ipad.presence") setOnline(message.onlineDevices);
+    });
+    setOnline(socket.ipadOnlineDevices);
+    const offConnection = socket.onConnection(() => {
+      if (!socket.isConnected()) setOnline(0);
+    });
+    return () => {
+      offPresence();
+      offConnection();
+    };
+  }, []);
+  return (
+    <Link
+      to="/settings"
+      hash="ipad-heading"
+      className="ni desktop-ipad-status"
+      data-connected={online > 0}
+    >
+      {online > 0 ? "iPad 已连接" : "iPad 未连接"}
+    </Link>
+  );
+}
+
 function groupSessions(list: SessionSummary[]) {
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -80,7 +107,7 @@ export function Shell() {
     closeQuestion();
   }, [path]);
   const navigate = useNavigate();
-  const { data: sessions = [] } = useSessions(!isLanClient);
+  const { data: sessions = [], isPending: sessionsLoading, isError: sessionsError } = useSessions();
   const [q, setQ] = useState("");
   const [sessionMenu, setSessionMenu] = useState<SessionMenu | null>(null);
   const mac =
@@ -168,13 +195,11 @@ export function Shell() {
           </button>
         </div>
         {/* 新会话放在最顶上（和 Claude、Codex 一样）：最常用的动作，不用先找会话列表 */}
-        {!isLanClient && (
-          <button className="new-sess" type="button" onClick={newSession}>
-            <span className="plus" aria-hidden="true" />
-            新会话
-            <kbd>{mac ? "⌘N" : "Ctrl N"}</kbd>
-          </button>
-        )}
+        <button className="new-sess" type="button" onClick={newSession}>
+          <span className="plus" aria-hidden="true" />
+          新会话
+          {!isLanClient && <kbd>{mac ? "⌘N" : "Ctrl N"}</kbd>}
+        </button>
         <div className="nmenu">
           {visibleMenu.map((m) => (
             <Link
@@ -189,63 +214,69 @@ export function Shell() {
             </Link>
           ))}
         </div>
-        {!isLanClient && (
-          <section className="nsess" aria-label="学习会话">
-            <div className="nsess-h">
-              <span>学习会话</span>
-            </div>
-            <input
-              className="input search"
-              placeholder="搜索会话"
-              aria-label="搜索会话"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-            />
-            <div className="scroll">
-              {groups.length === 0 && (
-                <div className="nsess-empty">{q ? "没有找到" : "还没有会话"}</div>
-              )}
-              {groups.map((g) => (
-                <div key={g.name}>
-                  <div className="grp">{g.name}</div>
-                  {g.items.map((s) => (
-                    <Link
-                      key={s.id}
-                      to="/session/{-$id}"
-                      params={{ id: s.id }}
-                      className="si"
-                      aria-haspopup="menu"
-                      aria-current={path === `/session/${s.id}` ? "true" : undefined}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        setSessionMenu({
-                          session: s,
-                          anchor: e.currentTarget,
-                          x: e.clientX,
-                          y: e.clientY,
-                        });
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
-                        e.preventDefault();
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        setSessionMenu({
-                          session: s,
-                          anchor: e.currentTarget,
-                          x: rect.left,
-                          y: rect.bottom,
-                        });
-                      }}
-                    >
-                      <span className="a">{s.title}</span>
-                      <span className="b">{when(s.updatedAt)}</span>
-                    </Link>
-                  ))}
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
+        <section className="nsess" aria-label="学习会话">
+          <div className="nsess-h">
+            <span>学习会话</span>
+          </div>
+          <input
+            className="input search"
+            placeholder={isLanClient ? undefined : "搜索会话"}
+            aria-label="搜索会话"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+          <div className="scroll">
+            {groups.length === 0 && (
+              <div className="nsess-empty">
+                {isLanClient && sessionsLoading
+                  ? "加载中…"
+                  : isLanClient && sessionsError
+                    ? "读不到学习会话"
+                    : q
+                      ? "没有找到"
+                      : "还没有会话"}
+              </div>
+            )}
+            {groups.map((g) => (
+              <div key={g.name}>
+                <div className="grp">{g.name}</div>
+                {g.items.map((s) => (
+                  <Link
+                    key={s.id}
+                    to="/session/{-$id}"
+                    params={{ id: s.id }}
+                    className="si"
+                    aria-haspopup="menu"
+                    aria-current={path === `/session/${s.id}` ? "true" : undefined}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setSessionMenu({
+                        session: s,
+                        anchor: e.currentTarget,
+                        x: e.clientX,
+                        y: e.clientY,
+                      });
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+                      e.preventDefault();
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      setSessionMenu({
+                        session: s,
+                        anchor: e.currentTarget,
+                        x: rect.left,
+                        y: rect.bottom,
+                      });
+                    }}
+                  >
+                    <span className="a">{s.title}</span>
+                    <span className="b">{when(s.updatedAt)}</span>
+                  </Link>
+                ))}
+              </div>
+            ))}
+          </div>
+        </section>
         {!isLanClient && (
           <div className="nb">
             <Link
@@ -255,6 +286,7 @@ export function Shell() {
             >
               设置
             </Link>
+            <DesktopIpadStatus />
           </div>
         )}
         {isLanClient && !navOff && <IpadStatus />}

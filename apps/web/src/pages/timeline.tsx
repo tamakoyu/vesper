@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { isLanClient } from "../api.ts";
 import type { Conversation } from "../conversation.ts";
 import { FileIcon, PlusIcon, ReturnIcon, StopIcon } from "../icons.tsx";
 import { ATTACH_ACCEPT, attachmentsFrom } from "../images.ts";
@@ -329,12 +330,15 @@ export function Composer({
   const take = (list: DataTransfer | FileList | null) => {
     if (!attach) return false;
     const { ok, skipped } = attachmentsFrom(list);
-    if (skipped.length)
-      toast(
-        `${skipped.length === 1 ? `「${skipped[0]}」` : `${skipped.length} 个文件`}没加上：附件只支持图片和 txt / md / csv`,
-      );
-    if (ok.length) attach.add(ok);
-    return ok.length > 0 || skipped.length > 0;
+    const accepted = isLanClient ? ok.filter((file) => file.type.startsWith("image/")) : ok;
+    if (isLanClient)
+      skipped.push(...ok.filter((file) => !accepted.includes(file)).map((file) => file.name));
+    if (skipped.length) {
+      const names = skipped.length === 1 ? `「${skipped[0]}」` : `${skipped.length} 个文件`;
+      toast(`${names}没加上：附件只支持${isLanClient ? "图片" : "图片和 txt / md / csv"}`);
+    }
+    if (accepted.length) attach.add(accepted);
+    return accepted.length > 0 || skipped.length > 0;
   };
   return (
     <>
@@ -388,7 +392,7 @@ export function Composer({
               className="icon-btn add-btn"
               type="button"
               aria-label="添加附件"
-              title="添加附件：图片（卷子照片、截图）或 txt / md / csv"
+              title={isLanClient ? "添加图片" : "添加附件：图片（卷子照片、截图）或 txt / md / csv"}
               onClick={() => pick.current?.click()}
             >
               <PlusIcon />
@@ -396,7 +400,7 @@ export function Composer({
             <input
               ref={pick}
               type="file"
-              accept={ATTACH_ACCEPT}
+              accept={isLanClient ? "image/*" : ATTACH_ACCEPT}
               multiple
               hidden
               onChange={(e) => {

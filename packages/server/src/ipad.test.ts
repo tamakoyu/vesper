@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { type Database, migrate, openDatabase, SettingsRepo } from "@vesper/db";
 import { FAUX_PROVIDER, MemorySecretStore } from "@vesper/models";
 import QRCode from "qrcode";
@@ -14,6 +15,7 @@ const PORT = 43123;
 const IP = "192.168.1.20";
 const LOCAL = { host: "127.0.0.1:4321", "x-vesper-token": "desktop-token" };
 const LAN = { host: `${IP}:${PORT}`, "x-test-listener": "lan" };
+const ORIGIN = `http://${LAN.host}`;
 const PAIR = "/api/ipad/pair";
 let app: App;
 let database: Database;
@@ -93,7 +95,7 @@ function exchange(code: string) {
   return app.fastify.inject({
     method: "POST",
     url: PAIR,
-    headers: { ...LAN, "user-agent": "Mozilla/5.0 (iPad)" },
+    headers: { ...LAN, origin: ORIGIN, "user-agent": "Mozilla/5.0 (iPad)" },
     payload: { code },
   });
 }
@@ -282,7 +284,7 @@ describe("练习实时同步", () => {
 });
 
 describe("纸上作答", () => {
-  it("打开解答题、镜像笔迹、退出后再发，并拒绝配对设备访问旧任务或会话", async () => {
+  it("打开解答题、镜像笔迹、退出后再发，并拒绝访问旧任务", async () => {
     paperFixtures();
     const f = app.fastify;
     const headers = { ...LAN, "x-vesper-token": await pair() };
@@ -306,14 +308,10 @@ describe("纸上作答", () => {
         payload: { reason },
       });
     expect((await current()).json()).toBeNull();
-    expect((await open("w1", headers)).statusCode).toBe(403);
     for (const widgetId of ["missing", "w3", "w4"])
       expect((await open(widgetId)).statusCode).toBe(404);
     expect((await open("w1", LOCAL, "wrong-session")).statusCode).toBe(404);
-    expect((await f.inject({ url: "/api/sessions/session", headers })).statusCode).toBe(403);
-    expect(
-      (await f.inject({ method: "POST", url: "/api/widgets/w1/correct", headers })).statusCode,
-    ).toBe(403);
+    expect((await f.inject({ url: "/api/sessions/session", headers })).statusCode).toBe(200);
     const job = (await open("w1")).json<PaperJob>();
     expect(job).toMatchObject({
       id: expect.any(String),
@@ -395,7 +393,7 @@ describe("纸上作答", () => {
     );
   });
 
-  it("只向打开对应会话的桌面窗口转交，正常作答后关闭，并在失败后保留笔迹", async () => {
+  it("iPad 没开电脑会话也能直接提交，两端同步作答，失败时保留笔迹", async () => {
     paperFixtures();
     const f = app.fastify;
     const headers = { ...LAN, "x-vesper-token": await pair() };
@@ -431,73 +429,14 @@ describe("纸上作答", () => {
         headers,
         payload: { image, revision },
       });
-    const offline = await submit();
-    expect(offline.statusCode).toBe(409);
-    expect(offline.json().error).toBe("电脑上的会话页没开着");
-    const mac = await inbox(LOCAL);
-    const another = await inbox(LOCAL);
-    another.send({ type: "paper.watch", sessionId: "another-session" });
-    expect((await submit()).json()).toEqual({ error: offline.json().error });
-    mac.send({ type: "paper.watch", sessionId: job.sessionId });
     expect((await submit(0)).statusCode).toBe(409);
-    const interrupted = await submit();
-    expect(interrupted.statusCode).toBe(202);
-    const interruptedId = interrupted.json<{ submissionId: string }>().submissionId;
-    mac.send({ type: "paper.watch", sessionId: null });
+    const failed = await submit();
+    expect(failed.statusCode).toBe(202);
     await vi.waitFor(() =>
       expect(ipad.messages).toContainEqual({
         type: "paper.submit.failed",
         jobId: job.id,
-        submissionId: interruptedId,
-        error: offline.json().error,
-      }),
-    );
-    mac.send({
-      type: "widget.answer",
-      requestId: "old-relay",
-      widgetId: job.widgetId,
-      paperJobId: job.id,
-      paperSubmissionId: interruptedId,
-    });
-    await vi.waitFor(() =>
-      expect(mac.messages).toContainEqual({
-        type: "chat.event",
-        requestId: "old-relay",
-        event: { type: "error", message: "这次作答转交已失效" },
-      }),
-    );
-    mac.send({ type: "paper.watch", sessionId: job.sessionId });
-    const relay = async (requestId: string) => {
-      const response = await submit();
-      expect(response.statusCode).toBe(202);
-      const { submissionId } = response.json<{ submissionId: string }>();
-      await vi.waitFor(() =>
-        expect(mac.messages).toContainEqual({
-          type: "paper.submit",
-          jobId: job.id,
-          submissionId,
-          sessionId: job.sessionId,
-          widgetId: job.widgetId,
-          image,
-          ink: { ...job.ink, strokes },
-        }),
-      );
-      expect((await submit()).statusCode).toBe(409);
-      mac.send({
-        type: "widget.answer",
-        requestId,
-        widgetId: job.widgetId,
-        paperJobId: job.id,
-        paperSubmissionId: submissionId,
-      });
-      return submissionId;
-    };
-    const failedSubmission = await relay("no-model");
-    await vi.waitFor(() =>
-      expect(ipad.messages).toContainEqual({
-        type: "paper.submit.failed",
-        jobId: job.id,
-        submissionId: failedSubmission,
+        submissionId: failed.json().submissionId,
         error: expect.stringContaining("主模型"),
       }),
     );
@@ -513,34 +452,50 @@ describe("纸上作答", () => {
       ).statusCode,
     ).toBe(200);
 
-    await relay("relay");
+    const mac = await inbox(LOCAL);
+    const another = await inbox(LOCAL);
+    mac.send({ type: "session.watch", sessionId: job.sessionId, watching: true });
+    ipad.send({ type: "session.watch", sessionId: job.sessionId, watching: true });
+    another.send({ type: "session.watch", sessionId: "another-session", watching: true });
+    const saved = await submit();
+    expect(saved.statusCode).toBe(202);
+    const requestId = (
+      await vi.waitFor(() => {
+        const start = mac.messages.find((m) => m.type === "session.started");
+        expect(start).toMatchObject({ type: "session.started", sessionId: job.sessionId });
+        return start;
+      })
+    )?.requestId;
     await vi.waitFor(() => {
       expect(ipad.messages).toContainEqual({
         type: "paper.closed",
         jobId: job.id,
         reason: "submitted",
       });
-      expect(mac.messages).toContainEqual(
-        expect.objectContaining({
-          type: "chat.event",
-          requestId: "relay",
-          event: expect.objectContaining({ type: "text" }),
-        }),
-      );
-      expect(mac.messages).toContainEqual(
-        expect.objectContaining({
-          type: "chat.event",
-          requestId: "relay",
-          event: expect.objectContaining({ type: "done" }),
-        }),
-      );
+      for (const client of [mac, ipad]) {
+        expect(client.messages).toContainEqual(
+          expect.objectContaining({
+            type: "session.event",
+            requestId,
+            event: expect.objectContaining({
+              type: "widget",
+              widget: expect.objectContaining({ id: job.widgetId, status: "answered" }),
+            }),
+          }),
+        );
+        for (const type of ["text", "done"])
+          expect(client.messages).toContainEqual(
+            expect.objectContaining({
+              type: "chat.event",
+              requestId,
+              event: expect.objectContaining({ type }),
+            }),
+          );
+      }
     });
     expect(
-      ipad.messages.some(
-        (m) => m.type === "paper.submit" || m.type === "session.event" || m.type === "chat.event",
-      ),
+      another.messages.some((m) => m.type === "chat.event" || m.type === "session.event"),
     ).toBe(false);
-    expect(another.messages.some((m) => m.type === "paper.submit")).toBe(false);
     const persisted = database.sqlite
       .prepare("SELECT strokes, width, height, image_path FROM ink")
       .get();
@@ -579,6 +534,178 @@ describe("纸上作答", () => {
       ),
     );
     expect((await f.inject({ url: "/api/paper", headers })).json()).toBeNull();
+  });
+});
+
+describe("学习会话实时同步", () => {
+  it("iPad 会话无法调用桌面笔记工具，也读不到旧工具结果", async () => {
+    const settings = new SettingsRepo(database.db);
+    const vault = join(root, "notes");
+    mkdirSync(vault);
+    const fixture = "仅桌面可读的合成笔记";
+    writeFileSync(join(vault, "test.md"), fixture);
+    await settings.set("notes.vaultPath", vault);
+    await settings.set("models.slots", { main: { provider: FAUX_PROVIDER, model: "faux-echo" } });
+    database.sqlite
+      .prepare("INSERT INTO sessions (id, title, updated_at) VALUES (?, ?, ?)")
+      .run("notes", "合成会话", 1);
+    const toolCall = fauxAssistantMessage([fauxToolCall("notes_read", { path: "test" })]);
+    const reply = fauxAssistantMessage([fauxText("合成回复")]);
+    const ipadHeaders = { ...LAN, "x-vesper-token": await pair() };
+    const mac = await inbox(LOCAL);
+    const ipad = await inbox(ipadHeaders);
+    for (const sender of [mac, ipad]) {
+      const requestId = sender === mac ? "local-notes" : "ipad-notes";
+      app.models.scriptFaux([toolCall, reply]);
+      sender.send({ type: "chat.send", requestId, sessionId: "notes", text: "合成提问" });
+      await vi.waitFor(() =>
+        expect(sender.messages).toContainEqual(
+          expect.objectContaining({
+            type: "chat.event",
+            requestId,
+            event: expect.objectContaining({ type: "done" }),
+          }),
+        ),
+      );
+    }
+    const local = await app.fastify.inject({ url: "/api/sessions/notes", headers: LOCAL });
+    expect(local.body).toContain(fixture);
+    expect(local.body).toContain("notes_unavailable");
+    const lan = await app.fastify.inject({ url: "/api/sessions/notes", headers: ipadHeaders });
+    expect(lan.statusCode).toBe(200);
+    expect(lan.body).toContain("合成回复");
+    expect(lan.body).not.toContain(fixture);
+    expect(lan.body).not.toContain("notes_read");
+  });
+
+  it("iPad 开新会话、追问，两端双向流式显示并接收控件状态", async () => {
+    const f = app.fastify;
+    const headers = { ...LAN, "x-vesper-token": await pair() };
+    expect(
+      (
+        await f.inject({
+          method: "PUT",
+          url: "/api/models/slots",
+          headers: LOCAL,
+          payload: { main: { provider: FAUX_PROVIDER, model: "faux-echo" } },
+        })
+      ).statusCode,
+    ).toBe(200);
+    const mac = await inbox(LOCAL);
+    const ipad = await inbox(headers);
+    const waitDone = (client: typeof mac, requestId: string) =>
+      vi.waitFor(() =>
+        expect(client.messages).toContainEqual(
+          expect.objectContaining({
+            type: "chat.event",
+            requestId,
+            event: expect.objectContaining({ type: "done" }),
+          }),
+        ),
+      );
+    ipad.send({ type: "chat.send", requestId: "new", text: "新会话" });
+    const sessionId =
+      (
+        await vi.waitFor(() => {
+          const created = ipad.messages.find((m) => m.type === "chat.session");
+          expect(created).toBeDefined();
+          return created;
+        })
+      )?.sessionId ?? "";
+    await waitDone(ipad, "new");
+    for (const client of [ipad, mac])
+      client.send({ type: "session.watch", sessionId, watching: true });
+    const others = await inbox(LOCAL);
+    others.send({ type: "session.watch", sessionId: "unrelated", watching: true });
+    for (const [sender, receiver, requestId] of [
+      [mac, ipad, "mac"],
+      [ipad, mac, "ipad"],
+    ] as const) {
+      sender.send({ type: "chat.send", requestId, sessionId, text: "跨端回复" });
+      if (requestId === "mac") {
+        await vi.waitFor(() =>
+          expect(receiver.messages).toContainEqual(
+            expect.objectContaining({
+              type: "chat.event",
+              requestId,
+              event: expect.objectContaining({ type: "text" }),
+            }),
+          ),
+        );
+        const late = await inbox(headers);
+        late.send({ type: "session.watch", sessionId, watching: true });
+        await waitDone(late, requestId);
+        expect(late.messages).toContainEqual(
+          expect.objectContaining({ type: "session.started", sessionId, requestId }),
+        );
+        expect(late.messages).toContainEqual(
+          expect.objectContaining({
+            type: "chat.event",
+            requestId,
+            event: expect.objectContaining({ type: "text" }),
+          }),
+        );
+        late.ws.close();
+      }
+      await waitDone(receiver, requestId);
+      expect(receiver.messages).toContainEqual(
+        expect.objectContaining({
+          type: "session.started",
+          sessionId,
+          requestId,
+          text: "跨端回复",
+          baseSeq: expect.any(Number),
+        }),
+      );
+      expect(receiver.messages).toContainEqual(
+        expect.objectContaining({
+          type: "chat.event",
+          requestId,
+          event: expect.objectContaining({ type: "text" }),
+        }),
+      );
+    }
+    const message = (await f.inject({ url: `/api/sessions/${sessionId}/messages`, headers }))
+      .json()
+      .find((m: { role: string }) => m.role === "assistant");
+    ipad.send({
+      type: "chat.send",
+      requestId: "branch",
+      text: "请详解",
+      branch: { parentId: sessionId, quote: "选中的文字", fromMessageId: message.id },
+    });
+    await waitDone(ipad, "branch");
+    const branch = ipad.messages.find((m) => m.type === "chat.session" && m.requestId === "branch");
+    expect(branch).toBeDefined();
+    expect(
+      (await f.inject({ url: `/api/sessions/${sessionId}`, headers })).json().branches,
+    ).toMatchObject([{ id: branch?.type === "chat.session" ? branch.sessionId : undefined }]);
+
+    database.sqlite
+      .prepare(
+        "INSERT INTO widgets (id, session_id, message_id, kind, payload, status) VALUES (?, ?, ?, 'confirm', ?, 'open')",
+      )
+      .run(
+        "confirm",
+        sessionId,
+        message.id,
+        JSON.stringify({ stem: "明白了吗", options: [{ key: "A", text: "明白了" }] }),
+      );
+    ipad.send({ type: "widget.answer", requestId: "answer", widgetId: "confirm", choice: ["A"] });
+    await waitDone(mac, "answer");
+    expect(mac.messages).toContainEqual(
+      expect.objectContaining({
+        type: "session.event",
+        requestId: "answer",
+        event: expect.objectContaining({
+          type: "widget",
+          widget: expect.objectContaining({ id: "confirm", status: "answered" }),
+        }),
+      }),
+    );
+    expect(
+      others.messages.some((m) => m.type === "session.started" || m.type === "chat.event"),
+    ).toBe(false);
   });
 });
 
@@ -647,7 +774,7 @@ describe("iPad 局域网配对", () => {
     const queryOnly = await app.fastify.inject({
       method: "POST",
       url: `${PAIR}?code=${rotated}`,
-      headers: LAN,
+      headers: { ...LAN, origin: ORIGIN },
       payload: {},
     });
     expect(queryOnly.statusCode).toBe(401);
@@ -689,6 +816,11 @@ describe("iPad 局域网配对", () => {
       "/api/mistakes",
       "/api/specialty?subject=数学",
       "/api/english",
+      "/api/sessions",
+      "/api/sessions/ai",
+      "/api/sessions/ai/messages",
+      "/api/usage/session/ai",
+      "/api/usage/session/ai/summary",
     ]) {
       const response = await f.inject({ url, headers });
       expect(response.statusCode, url).toBe(200);
@@ -720,7 +852,9 @@ describe("iPad 局域网配对", () => {
       ["GET", "/api/usage"],
       ["GET", "/api/ipad"],
       ["GET", "/api/notes/list"],
-      ["GET", "/api/sessions"],
+      ["GET", "/api/usage/quota"],
+      ["POST", "/api/widgets/w1/note"],
+      ["POST", "/api/notes/open"],
       ["GET", "/api/momo"],
       ["GET", "/api/bank/pack"],
       ["POST", "/api/bank/pack/import"],
@@ -780,7 +914,7 @@ describe("iPad 局域网配对", () => {
     ).toBe(403);
   });
 
-  it("拒绝未配对升级和 chat 消息，只给设备推送允许的通知", async () => {
+  it("拒绝未配对升级和笔记命令，只给设备推送允许的通知", async () => {
     const f = app.fastify;
     const token = await pair();
     await expect(f.injectWS("/api/ws", { headers: LAN })).rejects.toThrow("401");
@@ -793,16 +927,102 @@ describe("iPad 局域网配对", () => {
     await vi.waitFor(() =>
       expect(messages).toEqual([
         { type: "hello", clientId: expect.any(String) },
-        { type: "data.changed", what: ["practice"] },
+        { type: "sessions.changed" },
+        { type: "data.changed", what: ["usage", "practice"] },
         { type: "practice.done", setId: "fixture" },
       ]),
     );
     const closed = once(ws, "close");
     ws.send(
-      JSON.stringify({ type: "chat.send", requestId: "fixture", text: "配对设备不可以发会话" }),
+      JSON.stringify({
+        type: "session.command",
+        command: "note",
+        requestId: "fixture",
+        sessionId: "ai",
+      }),
     );
     expect((await closed)[0]).toBe(1003);
     expect(database.sqlite.prepare("SELECT id FROM sessions").all()).toEqual([]);
+  });
+
+  it("数字码与二维码共用一次机会，五次输错时同时作废", async () => {
+    const read = async () =>
+      (await app.fastify.inject({ url: "/api/ipad", headers: LOCAL })).json();
+    const qr = await issue();
+    const digits = (await read()).pairingCode as string;
+    expect(digits).toMatch(/^\d{6}$/);
+    const wrong = digits === "000000" ? "000001" : "000000";
+    for (let i = 0; i < 4; i++) expect((await exchange(wrong)).statusCode).toBe(401);
+    expect((await read()).pairingCode).toBe(digits);
+    expect((await exchange(wrong)).statusCode).toBe(401);
+    expect((await read()).pairingCode).toBeNull();
+    expect((await exchange(digits)).statusCode).toBe(401);
+    expect((await exchange(qr)).statusCode).toBe(401);
+
+    const rotatedQr = await issue(true);
+    const next = (await read()).pairingCode as string;
+    expect((await exchange(next)).statusCode).toBe(200);
+    expect((await exchange(rotatedQr)).statusCode).toBe(401);
+
+    const finalQr = await issue(true);
+    const finalDigits = (await read()).pairingCode as string;
+    expect((await exchange(finalQr)).statusCode).toBe(200);
+    expect((await exchange(finalDigits)).statusCode).toBe(401);
+  });
+
+  it("通过 cookie 读接口、连 WebSocket 和传图，拒绝跨站写入和升级", async () => {
+    const paired = await exchange(await issue());
+    const setCookie = String(paired.headers["set-cookie"]);
+    expect(setCookie).toMatch(
+      /^vesper-ipad-token=[\w-]{43}; Max-Age=\d+; Path=\/; SameSite=Strict; HttpOnly$/,
+    );
+    const headers = { ...LAN, cookie: setCookie.split(";")[0] ?? "" };
+    const f = app.fastify;
+    expect((await f.inject({ url: "/api/today", headers })).statusCode).toBe(200);
+    const upload = (extra: Record<string, string>) =>
+      f.inject({
+        method: "POST",
+        url: "/api/files",
+        headers: { ...headers, "content-type": "image/png", ...extra },
+        payload: Buffer.from("photo"),
+      });
+    expect((await upload({})).statusCode).toBe(403);
+    expect((await upload({ origin: "http://other.local", "x-vesper-lan": "1" })).statusCode).toBe(
+      403,
+    );
+    const accepted = await upload({ "x-vesper-lan": "1" });
+    expect(accepted.statusCode).toBe(200);
+    expect((await upload({ origin: ORIGIN })).statusCode).toBe(200);
+    expect(
+      (await f.inject({ url: `/api/files/${accepted.json().path}`, headers })).statusCode,
+    ).toBe(200);
+    expect(
+      (await f.inject({ method: "POST", url: PAIR, headers: LAN, payload: {} })).statusCode,
+    ).toBe(403);
+    await expect(f.injectWS("/api/ws", { headers })).rejects.toThrow("401");
+    await expect(
+      f.injectWS("/api/ws", { headers: { ...headers, origin: "http://other.local" } }),
+    ).rejects.toThrow("403");
+    const mac = await inbox(LOCAL);
+    await inbox({ ...headers, origin: ORIGIN });
+    await inbox({ ...headers, origin: ORIGIN });
+    const [, first, second] = [...f.websocketServer.clients];
+    if (!first || !second) throw new Error("找不到模拟的设备连接");
+    await vi.waitFor(() =>
+      expect(mac.messages).toContainEqual({ type: "ipad.presence", onlineDevices: 1 }),
+    );
+    const closed = once(first, "close");
+    first.terminate();
+    await closed;
+    expect(
+      mac.messages.filter((m) => m.type === "ipad.presence").map((m) => m.onlineDevices),
+    ).toEqual([0, 1]);
+    second.terminate();
+    await vi.waitFor(() =>
+      expect(
+        mac.messages.filter((m) => m.type === "ipad.presence").map((m) => m.onlineDevices),
+      ).toEqual([0, 1, 0]),
+    );
   });
 
   it("更新最后访问和设备名，作废后拒绝 HTTP 并断开同一设备的两个连接", async () => {

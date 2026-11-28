@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { pairDevice } from "../api.ts";
+import { ReturnIcon } from "../icons.tsx";
 
 export function PairPage() {
   const [code] = useState(() => new URLSearchParams(location.hash.slice(1)).get("code"));
@@ -37,10 +38,55 @@ export function PairPage() {
 }
 
 export function RePairPage() {
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   return (
     <main className="stub">
       <h2>需要重新配对</h2>
-      <p>请在电脑的「设置 → iPad 连接」里换一个二维码，再扫码配对。</p>
+      <form
+        className="pair-code"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (busy || code.length !== 6) return;
+          setBusy(true);
+          setError("");
+          try {
+            await pairDevice(code);
+            location.replace("/");
+          } catch (err) {
+            setError((err as Error).message);
+            setBusy(false);
+          }
+        }}
+      >
+        <label htmlFor="pair-digits">6 位配对码</label>
+        <span className="pair-field">
+          <input
+            id="pair-digits"
+            className="input"
+            type="text"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            pattern="[0-9]{6}"
+            value={code}
+            onChange={(e) => {
+              setCode(e.target.value.replace(/[^0-9]/g, "").slice(0, 6));
+              setError("");
+            }}
+          />
+          <button
+            className="icon-btn"
+            type="submit"
+            aria-label="配对"
+            disabled={busy || code.length !== 6}
+          >
+            <ReturnIcon />
+          </button>
+        </span>
+        {busy && <span role="status">正在配对…</span>}
+        {error && <span role="alert">{error}</span>}
+      </form>
     </main>
   );
 }

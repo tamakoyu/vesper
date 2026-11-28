@@ -3,6 +3,7 @@ import "@vesper/ui/tokens.css";
 import "./app.css";
 import "./pages.css";
 import "./ipad.css";
+import "./ipad-session.css";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
   createRootRoute,
@@ -18,7 +19,7 @@ import {
 import { applyAppearance } from "@vesper/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { isLanClient, isPairingPage, token } from "./api.ts";
+import { checkDevice, isLanClient, isPairingPage } from "./api.ts";
 import { BankPage } from "./pages/bank.tsx";
 import { MistakesPage } from "./pages/mistakes.tsx";
 import { PairPage, RePairPage } from "./pages/pair.tsx";
@@ -42,7 +43,7 @@ if (isLanClient) document.documentElement.dataset.device = "ipad";
 function Root() {
   const path = useRouterState({ select: (s) => s.location.pathname });
   if (isPairingPage(path)) return <Outlet />;
-  return isLanClient && token ? (
+  return isLanClient ? (
     <IpadSessionPaper>
       <Shell />
     </IpadSessionPaper>
@@ -54,8 +55,8 @@ function Root() {
 const root = createRootRoute({
   component: Root,
   errorComponent: PageError,
-  beforeLoad: ({ location }) => {
-    if (isLanClient && !token && !isPairingPage(location.pathname))
+  beforeLoad: async ({ location }) => {
+    if (isLanClient && !isPairingPage(location.pathname) && !(await checkDevice()))
       throw redirect({ to: "/re-pair", replace: true });
   },
 });
@@ -97,7 +98,6 @@ const routes = [
     getParentRoute: () => root,
     path: "/session/{-$id}",
     component: SessionRoute,
-    beforeLoad: desktopOnly,
   }),
   createRoute({
     getParentRoute: () => root,

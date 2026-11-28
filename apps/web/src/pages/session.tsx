@@ -5,6 +5,7 @@
  */
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { isLanClient } from "../api.ts";
 import { useConversation } from "../conversation.ts";
 import { NoteIcon, PanelIcon, SayIcon, StarIcon, StopIcon } from "../icons.tsx";
 import { type FileRef, type ImageRef, uploadImage, uploadTextFile } from "../images.ts";
@@ -32,7 +33,7 @@ const ASK_KINDS = new Set(["choice", "multi", "blank", "essay", "confirm", "scop
 export function SessionPage({ id }: { id?: string | undefined }) {
   const navigate = useNavigate();
   const { data: sessions = [] } = useSessions();
-  const { data: models } = useModels();
+  const { data: models } = useModels(!isLanClient);
   const [draft, setDraft] = useState("");
   const [items, setItems] = useState<Attachment[]>([]);
   const [sayOpen, setSayOpen] = useState(false);
@@ -142,7 +143,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
         for (const file of picked) {
           const image = file.type.startsWith("image/");
           // 一次最多 12 张图、6 个文本文件（服务端也这么限）
-          if (image ? i >= 12 : t >= 6) continue;
+          if (image ? i >= 12 : isLanClient || t >= 6) continue;
           if (image) i++;
           else t++;
           next.push({
@@ -224,7 +225,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
             {/* 顶栏工具：同一种安静的按钮（图标 + 字）；切换右栏是看的东西，用竖线和动作隔开 */}
             <div className="head-acts">
               {!!id && !readOnly && <CtxRing sessionId={id} />}
-              {!!id && !!view && !view.parentId && view.messages.length > 0 && (
+              {!isLanClient && !!id && !!view && !view.parentId && view.messages.length > 0 && (
                 <button
                   className="hbtn"
                   type="button"
@@ -283,22 +284,28 @@ export function SessionPage({ id }: { id?: string | undefined }) {
               )}
             </div>
           </div>
-          <div className="meta">
-            {[view?.subject, readOnly ? "LearnHarness 存档 · 只读" : null]
-              .filter(Boolean)
-              .join(" · ")}
-            {(view?.subject || readOnly) && " · "}
-            {mainName ? (
-              <>主模型 {mainName}</>
-            ) : (
-              <>
-                还没选主模型 ·{" "}
-                <Link to="/settings" className="link">
-                  去设置
-                </Link>
-              </>
-            )}
-          </div>
+          {(!isLanClient || view?.subject || readOnly) && (
+            <div className="meta">
+              {[view?.subject, readOnly ? "LearnHarness 存档 · 只读" : null]
+                .filter(Boolean)
+                .join(" · ")}
+              {!isLanClient && (
+                <>
+                  {(view?.subject || readOnly) && " · "}
+                  {mainName ? (
+                    <>主模型 {mainName}</>
+                  ) : (
+                    <>
+                      还没选主模型 ·{" "}
+                      <Link to="/settings" className="link">
+                        去设置
+                      </Link>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          )}
           {showPhases && !readOnly && track && (
             <ol className="phases" aria-label="会话阶段">
               {track.steps.map((p, i) => {
@@ -331,9 +338,11 @@ export function SessionPage({ id }: { id?: string | undefined }) {
             {empty && (
               <div className="conv-empty">
                 <h2>开始一个学习会话</h2>
-                <p>
-                  说说想学什么，比如「二重积分的极坐标换元」。夕星会先摸一下底，再排计划、讲解、出题，做的题自动记进拾星和错题本。
-                </p>
+                {!isLanClient && (
+                  <p>
+                    说说想学什么，比如「二重积分的极坐标换元」。夕星会先摸一下底，再排计划、讲解、出题，做的题自动记进拾星和错题本。
+                  </p>
+                )}
               </div>
             )}
             {notFound && <p className="err">{conv.loadError?.message}</p>}
@@ -346,9 +355,11 @@ export function SessionPage({ id }: { id?: string | undefined }) {
         </div>
 
         {readOnly ? (
-          <div className="composer ro">
-            <div className="note">这是从 LearnHarness 导入的存档，只能看，不能接着聊。</div>
-          </div>
+          !isLanClient && (
+            <div className="composer ro">
+              <div className="note">这是从 LearnHarness 导入的存档，只能看，不能接着聊。</div>
+            </div>
+          )
         ) : !id ? (
           <div className="composer">
             <Composer

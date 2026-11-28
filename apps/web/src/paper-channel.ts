@@ -3,7 +3,6 @@ import { useSyncExternalStore } from "react";
 import { api, isLanClient, socket } from "./api.ts";
 import { toast } from "./motion.tsx";
 
-type Relay = Extract<ServerMessage, { type: "paper.submit" }>;
 type InkMessage = Extract<ServerMessage, { type: "paper.ink" }>;
 type WidgetPaper = { job: PaperJob; active: boolean };
 
@@ -11,9 +10,7 @@ let current: WidgetPaper | undefined;
 let connected = false;
 let lastInk: InkMessage | undefined;
 let lifecycle = 0;
-let watched: string | null = null;
 const retained = new Map<string, WidgetPaper>();
-const viewers = new Map<symbol, { sessionId: string; relay: (m: Relay) => void }>();
 const listeners = new Set<() => void>();
 
 function subscribe(listener: () => void) {
@@ -23,18 +20,6 @@ function subscribe(listener: () => void) {
 
 function notify() {
   for (const listener of listeners) listener();
-}
-
-function updateWatch() {
-  if (!socket.isConnected() || isLanClient) return;
-  const visible = [...viewers.values()];
-  const sessionId =
-    visible.find((view) => view.sessionId === current?.job.sessionId)?.sessionId ??
-    visible[0]?.sessionId ??
-    null;
-  if (watched === sessionId) return;
-  watched = sessionId;
-  socket.send({ type: "paper.watch", sessionId });
 }
 
 function withRecentInk(job: PaperJob): PaperJob {
@@ -52,7 +37,6 @@ function restoreCurrent(job: PaperJob | null) {
   } else {
     current = undefined;
   }
-  updateWatch();
   notify();
 }
 
@@ -78,20 +62,20 @@ export async function refreshPaper(sessionId?: string) {
   }
 }
 
-export function watchPaper(sessionId: string, relay: (m: Relay) => void) {
-  const key = Symbol();
-  viewers.set(key, { sessionId, relay });
-  updateWatch();
+const paperViewers = new Map<string, number>();
+
+export function watchPaper(sessionId: string) {
+  paperViewers.set(sessionId, (paperViewers.get(sessionId) ?? 0) + 1);
   void refreshPaper(sessionId).catch(() => {});
   return () => {
-    viewers.delete(key);
-    updateWatch();
+    const count = (paperViewers.get(sessionId) ?? 1) - 1;
+    if (count) paperViewers.set(sessionId, count);
+    else paperViewers.delete(sessionId);
   };
 }
 
 socket.onConnection(() => {
   if (socket.isConnected()) return;
-  watched = null;
   connected = false;
   notify();
 });
@@ -99,13 +83,9 @@ socket.onConnection(() => {
 socket.on((message) => {
   switch (message.type) {
     case "hello":
-      if (isLanClient) {
-        void refreshPaper().catch(() => {});
-      } else {
-        updateWatch();
-        for (const sessionId of new Set([...viewers.values()].map((view) => view.sessionId)))
-          void refreshPaper(sessionId).catch(() => {});
-      }
+      if (isLanClient) void refreshPaper().catch(() => {});
+      else
+        for (const sessionId of paperViewers.keys()) void refreshPaper(sessionId).catch(() => {});
       break;
     case "paper.presence":
       connected = message.connected;
@@ -131,9 +111,6 @@ socket.on((message) => {
         retained.set(current.job.widgetId, { ...current, active: false });
       }
       restoreCurrent(null);
-      break;
-    case "paper.submit":
-      [...viewers.values()].find((view) => view.sessionId === message.sessionId)?.relay(message);
       break;
   }
 });

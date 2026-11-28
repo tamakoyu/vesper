@@ -1,34 +1,30 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { checkImages, IMAGE_TYPES, type ImageRef, type WidgetPayload } from "@vesper/agent";
+import {
+  checkImages,
+  IMAGE_TYPES,
+  type ImageRef,
+  type WidgetAnswer,
+  type WidgetPayload,
+} from "@vesper/agent";
 import type { FastifyInstance } from "fastify";
-import type { WebSocket } from "ws";
 import type { Hub, PaperCloseReason, PaperJob, SessionPaper } from "../hub.ts";
 import { validStrokes } from "../ink.ts";
 
 const WIDTH = 1000;
 const HEIGHT = 2400;
-const RELAY_TIMEOUT = 10_000;
-const NO_RECEIVER = "电脑上的会话页没开着";
-
-interface Submission {
-  id: string;
-  socket: WebSocket;
-  image: ImageRef;
-  timer?: ReturnType<typeof setTimeout>;
-}
-
 export function paperRoutes(
   app: FastifyInstance,
   sqlite: DatabaseSync,
   hub: Hub,
   filesDir: string | undefined,
-  answering: ReadonlySet<string>,
+  sessionBusy: (sessionId: string) => boolean,
+  essayBusy: (job: PaperJob) => boolean,
+  submitAnswer: (job: PaperJob, answer: WidgetAnswer) => Promise<string>,
 ) {
   const drafts = new Map<string, PaperJob>();
-  const watching = new Map<WebSocket, string>();
   let current: PaperJob | null = null;
-  let submission: Submission | undefined;
+  let submitting = false;
   const findEssay = sqlite.prepare(
     `SELECT s.title, w.question_id, w.payload
        FROM widgets w JOIN sessions s ON s.id = w.session_id
@@ -39,23 +35,12 @@ export function paperRoutes(
     "SELECT path FROM question_assets WHERE question_id = ? AND kind = 'figure' ORDER BY ord, id",
   );
 
-  function clearSubmission() {
-    clearTimeout(submission?.timer);
-    submission = undefined;
-  }
-
-  function failSubmission(id: string, error: string) {
-    if (!current || submission?.id !== id) return;
-    clearSubmission();
-    hub.broadcast({ type: "paper.submit.failed", jobId: current.id, submissionId: id, error });
-  }
-
   function close(reason: PaperCloseReason) {
     if (!current) return;
     const jobId = current.id;
     if (reason !== "submitted") drafts.set(current.widgetId, current);
     current = null;
-    clearSubmission();
+    submitting = false;
     hub.broadcast({ type: "paper.closed", jobId, reason });
   }
 
@@ -84,7 +69,7 @@ export function paperRoutes(
         | { title: string; question_id: string | null; payload: string }
         | undefined;
       if (!row) return reply.code(404).send({ error: "找不到待作答的解答题" });
-      if (answering.has(widgetId) || (current && answering.has(current.widgetId)))
+      if (sessionBusy(sessionId) || submitting || (current && essayBusy(current)))
         return reply.code(409).send({ error: "正在提交纸上作答" });
       if (current?.widgetId === widgetId) return current;
       const { stem } = JSON.parse(row.payload) as WidgetPayload;
@@ -117,7 +102,7 @@ export function paperRoutes(
       if (!req.ipadDeviceId) return reply.code(403).send({ error: "请在 iPad 上写" });
       if (current?.id !== req.params.id)
         return reply.code(404).send({ error: "这道题已不在 iPad 上" });
-      if (submission || answering.has(current.widgetId))
+      if (submitting || essayBusy(current))
         return reply.code(409).send({ error: "正在提交纸上作答" });
       const { strokes, redStrokes = [] } = req.body ?? {};
       if (
@@ -148,7 +133,7 @@ export function paperRoutes(
         return reply.code(404).send({ error: "这道题已不在 iPad 上" });
       const reason = req.ipadDeviceId ? "left" : "recalled";
       if (req.body?.reason !== reason) return reply.code(400).send({ error: "关闭原因不对" });
-      if (answering.has(current.widgetId))
+      if (submitting || essayBusy(current))
         return reply.code(409).send({ error: "正在提交纸上作答" });
       close(reason);
       return { ok: true };
@@ -158,15 +143,11 @@ export function paperRoutes(
   app.post<{ Params: { id: string }; Body: { image?: ImageRef; revision?: number } }>(
     "/api/paper/:id/submit",
     async (req, reply) => {
-      if (!req.ipadDeviceId) return reply.code(403).send({ error: "请从 iPad 转交作答" });
+      if (!req.ipadDeviceId) return reply.code(403).send({ error: "请从 iPad 提交作答" });
       if (current?.id !== req.params.id)
         return reply.code(404).send({ error: "这道题已不在 iPad 上" });
-      if (submission || answering.has(current.widgetId))
-        return reply.code(409).send({ error: "正在提交纸上作答" });
-      const socket = [...watching].find(
-        ([ws, sessionId]) => sessionId === current?.sessionId && ws.readyState === ws.OPEN,
-      )?.[0];
-      if (!socket) return reply.code(409).send({ error: NO_RECEIVER });
+      if (submitting || sessionBusy(current.sessionId))
+        return reply.code(409).send({ error: "会话正在处理消息" });
       if (req.body?.revision !== undefined && req.body.revision !== current.revision)
         return reply.code(409).send({ error: "笔迹已更新，请重新生成图片" });
       if (!current.ink.strokes.length) return reply.code(400).send({ error: "还没写答案" });
@@ -180,57 +161,29 @@ export function paperRoutes(
       } catch (err) {
         return reply.code(400).send({ error: (err as Error).message });
       }
-      const id = randomUUID();
-      const timer = setTimeout(() => failSubmission(id, "电脑没有接收作答，请重试"), RELAY_TIMEOUT);
-      timer.unref();
-      submission = { id, socket, timer, image };
-      hub.send(socket, {
-        type: "paper.submit",
-        jobId: current.id,
-        submissionId: id,
-        sessionId: current.sessionId,
-        widgetId: current.widgetId,
-        image,
-        ink: current.ink,
-      });
-      return reply.code(202).send({ submissionId: id });
+      const job = current;
+      const submissionId = randomUUID();
+      submitting = true;
+      const settle = (error: string) => {
+        if (current?.id !== job.id) return;
+        submitting = false;
+        hub.broadcast({ type: "paper.submit.failed", jobId: job.id, submissionId, error });
+      };
+      void submitAnswer(job, { images: [image], ink: job.ink }).then(settle, (err: Error) =>
+        settle(err.message),
+      );
+      return reply.code(202).send({ submissionId });
     },
   );
 
   return {
-    watch(socket: WebSocket, sessionId: string | null) {
-      if (sessionId) watching.set(socket, sessionId);
-      else watching.delete(socket);
-      if (submission?.timer && submission.socket === socket && sessionId !== current?.sessionId)
-        failSubmission(submission.id, NO_RECEIVER);
-    },
-    answerInput(
-      socket: WebSocket,
-      widgetId: string,
-      jobId?: string,
-      submissionId?: string,
-      revision?: number,
-    ) {
+    checkAnswer(widgetId: string, jobId?: string, revision?: number) {
       const job = current?.widgetId === widgetId ? current : null;
       if (jobId !== undefined && job?.id !== jobId) throw new Error("这道题已不在 iPad 上");
       if (revision !== undefined && job?.revision !== revision)
         throw new Error("笔迹已更新，请重新生成图片");
-      if (!job || !submission) {
-        if (submissionId !== undefined) throw new Error("这次作答转交已失效");
-        return;
-      }
-      if (
-        jobId !== job.id ||
-        submissionId !== submission.id ||
-        submission.socket !== socket ||
-        !submission.timer
-      )
-        throw new Error("正在提交 iPad 上的作答");
-      clearTimeout(submission.timer);
-      delete submission.timer;
-      return { images: [submission.image], ink: job.ink };
+      if (job && submitting) throw new Error("正在提交 iPad 上的作答");
     },
-    failSubmission,
     answered(widgetId: string) {
       drafts.delete(widgetId);
       if (current?.widgetId === widgetId) close("submitted");

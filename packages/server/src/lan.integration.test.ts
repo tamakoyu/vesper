@@ -54,12 +54,14 @@ it.skipIf(process.env.VESPER_TEST_LAN !== "1")(
       );
       const pair = await fetch(`${lan}/api/ipad/pair`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", origin: lan },
         body: JSON.stringify({ code }),
       });
       expect(pair.status).toBe(200);
-      const token = ((await pair.json()) as { token: string }).token;
-      const deviceHeaders = { "x-vesper-token": token };
+      const cookie = pair.headers.get("set-cookie")?.split(";")[0];
+      expect(cookie).toMatch(/^vesper-ipad-token=/);
+      const { token } = (await pair.json()) as { token: string };
+      const deviceHeaders = { cookie: cookie ?? "" };
       const getToday = () => fetch(`${lan}/api/today`, { headers: deviceHeaders });
       expect((await getToday()).status).toBe(200);
       socket = new WebSocket(`${lan.replace(/^http:/, "ws:")}/api/ws?token=${token}`);

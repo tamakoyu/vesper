@@ -18,7 +18,15 @@ export const queryClient = new QueryClient({
 // 服务端广播变化时，让对应的数据重新拉一次
 socket.on((m) => {
   if (m.type === "sessions.changed") queryClient.invalidateQueries({ queryKey: ["sessions"] });
-  if (m.type === "models.changed") queryClient.invalidateQueries({ queryKey: ["models"] });
+  if (m.type === "models.changed") {
+    queryClient.invalidateQueries({ queryKey: ["models"] });
+    queryClient.invalidateQueries({ queryKey: ["usage", "session"] });
+  }
+  if (m.type === "session.changed") {
+    queryClient.invalidateQueries({ queryKey: ["session", m.sessionId] }, { cancelRefetch: false });
+    queryClient.invalidateQueries({ queryKey: ["messages", m.sessionId] });
+    queryClient.invalidateQueries({ queryKey: ["usage", "session", m.sessionId] });
+  }
   if (m.type === "appearance.changed") queryClient.invalidateQueries({ queryKey: ["appearance"] });
 });
 
@@ -31,8 +39,8 @@ export interface ModelsInfo {
   presets: readonly { name: string; baseUrl: string }[];
 }
 
-export const useModels = () =>
-  useQuery({ queryKey: ["models"], queryFn: () => api<ModelsInfo>("/api/models") });
+export const useModels = (enabled = true) =>
+  useQuery({ queryKey: ["models"], queryFn: () => api<ModelsInfo>("/api/models"), enabled });
 
 export const useUsage = (days: number) =>
   useQuery({
@@ -115,7 +123,7 @@ export const discoverCompatible = (baseUrl: string, key: string) =>
 export const setModelCaps = (
   provider: string,
   model: string,
-  caps: { vision?: boolean; reasoning?: boolean },
+  caps: { vision?: boolean; reasoning?: boolean; contextWindow?: number | null },
 ) =>
   api(`/api/models/compatible/${provider}/models`, {
     method: "PATCH",

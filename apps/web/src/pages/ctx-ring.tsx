@@ -6,6 +6,7 @@
 import { Link } from "@tanstack/react-router";
 import type { QuotaWindow } from "@vesper/models";
 import { useEffect, useId, useRef, useState } from "react";
+import { isLanClient } from "../api.ts";
 import { useModels, useQuota, useSessionUsage } from "../queries.ts";
 
 const R = 7.2;
@@ -60,8 +61,8 @@ export function CtxRing({ sessionId }: { sessionId: string }) {
   const sum = usage.data;
   const sub = !!sum?.subscription;
   // 打开浮层时才去查一次订阅额度；平时用回复时顺带读到的
-  const quota = useQuota(sub, open);
-  const { data: models } = useModels();
+  const quota = useQuota(sub && !isLanClient, open);
+  const { data: models } = useModels(!isLanClient);
 
   useEffect(() => {
     if (!open) return;
@@ -176,7 +177,7 @@ export function CtxRing({ sessionId }: { sessionId: string }) {
                 </>
               )}
             </dl>
-            {sub && (
+            {sub && !isLanClient && (
               <>
                 <div className="cp-h">ChatGPT 订阅额度</div>
                 {windows.length ? (
@@ -206,9 +207,11 @@ export function CtxRing({ sessionId }: { sessionId: string }) {
             )}
             <div className="cp-foot">
               <span className="cp-muted">{modelName ?? ""}</span>
-              <Link to="/settings" hash="usage" className="link">
-                全部用量
-              </Link>
+              {!isLanClient && (
+                <Link to="/settings" hash="usage" className="link">
+                  全部用量
+                </Link>
+              )}
             </div>
           </>
         )}

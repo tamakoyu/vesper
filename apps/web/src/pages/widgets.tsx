@@ -10,7 +10,7 @@ import { LEVELS } from "@vesper/core";
 import type { PaperJob } from "@vesper/server";
 import { useEffect, useRef, useState } from "react";
 import { inkInput, loadDraft, usePasteImages, useSaveDraft } from "../answer-input.ts";
-import { api } from "../api.ts";
+import { api, isLanClient } from "../api.ts";
 import { Dialog } from "../dialog.tsx";
 import { KeyboardIcon, PenIcon, ReturnIcon } from "../icons.tsx";
 import { fileUrl, type ImageRef, imagesFrom, uploadImage } from "../images.ts";
@@ -27,7 +27,7 @@ import {
   type WidgetView,
 } from "../session-model.ts";
 import { ScopeMap, ScopeSummary, scopeCount } from "./scope-map.tsx";
-import { SessionPaperStatus, submitDesktopPaper } from "./session-paper.tsx";
+import { openIpadPaper, SessionPaperStatus, submitDesktopPaper } from "./session-paper.tsx";
 
 /** 手写笔迹的矢量数据，随手写图片一起交，存进 ink 表 */
 export type InkData = { strokes: number[][][]; width: number; height: number };
@@ -108,7 +108,11 @@ export function Widget({ w, act }: { w: WidgetView; act: WidgetActions }) {
       ) : w.kind === "blank" ? (
         <Blank w={w} open={open} act={act} />
       ) : w.kind === "essay" ? (
-        <Essay w={w} open={open} act={act} />
+        isLanClient ? (
+          <IpadEssay w={w} open={open} act={act} />
+        ) : (
+          <Essay w={w} open={open} act={act} />
+        )
       ) : w.kind === "grading" ? (
         <Grading w={w} act={act} />
       ) : w.kind === "settle" ? (
@@ -653,6 +657,70 @@ function inkToBlob(strokes: Pt[][]): Promise<Blob> {
   drawStrokes(g, strokes);
   return new Promise((ok, no) =>
     c.toBlob((b) => (b ? ok(b) : no(new Error("手写转换失败"))), "image/png"),
+  );
+}
+
+function IpadEssay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActions }) {
+  const [busy, setBusy] = useState(false);
+  const state = w.state;
+  const answered = w.status === "answered";
+  return (
+    <>
+      <div className="ctl-b">
+        <InlineRich className="q" text={w.payload.stem} />
+        {answered && (
+          <>
+            {state?.text && <RichText className="ans-done" text={state.text} />}
+            <Thumbs images={state?.images ?? []} className="shot ans-shot" />
+          </>
+        )}
+      </div>
+      {answered && state?.feedback && (
+        <div className="ctl-b judge">
+          <RichText text={state.feedback} />
+        </div>
+      )}
+      {state?.result ? (
+        <GradedFoot w={w} act={act} />
+      ) : (
+        <div className="ctl-f">
+          {answered ? (
+            <JudgingNote />
+          ) : w.status === "expired" ? (
+            <span>这道题没有作答</span>
+          ) : (
+            <>
+              <button
+                className="btn txt sm"
+                type="button"
+                disabled={!open}
+                onClick={() => act.askHelp(w)}
+              >
+                不会，讲一下
+              </button>
+              <button
+                className="btn pri sm"
+                type="button"
+                disabled={!open || busy || !act.sessionId}
+                onClick={async () => {
+                  if (!act.sessionId) return;
+                  setBusy(true);
+                  try {
+                    await openIpadPaper(act.sessionId, w.id);
+                  } catch (err) {
+                    toast((err as Error).message);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                {busy ? "正在打开…" : "作答"}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </>
   );
 }
 
