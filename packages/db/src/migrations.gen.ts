@@ -112,5 +112,25 @@ export const MIGRATIONS: readonly { tag: string; statements: readonly string[] }
     "statements": [
       "ALTER TABLE `mistakes` ADD `redo_variant` text;"
     ]
+  },
+  {
+    "tag": "0007_model_usage_details",
+    "statements": [
+      "ALTER TABLE `model_usage` ADD `purpose` text DEFAULT 'unknown' NOT NULL;",
+      "ALTER TABLE `model_usage` ADD `cache_write_tokens` integer;",
+      "ALTER TABLE `model_usage` ADD `context_tokens` integer;",
+      "ALTER TABLE `model_usage` ADD `context_window` integer;",
+      "ALTER TABLE `model_usage` ADD `breakdown` text;",
+      "ALTER TABLE `model_usage` ADD `ms` integer;",
+      "ALTER TABLE `model_usage` ADD `stop_reason` text;",
+      "ALTER TABLE `model_usage` ADD `ok` integer;",
+      "CREATE INDEX `model_usage_session_at` ON `model_usage` (`session_id`,`at`);"
+    ]
+  },
+  {
+    "tag": "0008_model_reasoning_tokens",
+    "statements": [
+      "ALTER TABLE `model_usage` ADD `reasoning_tokens` integer;"
+    ]
   }
 ];

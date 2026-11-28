@@ -4,12 +4,16 @@
  */
 import type { Context } from "@earendil-works/pi-ai";
 import type { SettingsRepo } from "@vesper/db";
-import type { ModelRef, ModelService, SlotConfig } from "@vesper/models";
+import type { ModelPurpose, ModelService, SlotConfig } from "@vesper/models";
 import { type ImageRef, readImageBase64 } from "../files.ts";
 
 export interface AskJson {
   /** 用哪个槽位；没设就退回主模型 */
   slot?: "main" | "cheap" | "vision";
+  purpose: Extract<
+    ModelPurpose,
+    "grade" | "diagnose" | "mistake_diagnose" | "english_review" | "english_drill" | "ocr"
+  >;
   system: string;
   text: string;
   images?: ImageRef[];
@@ -18,18 +22,19 @@ export interface AskJson {
 
 export class ModelUnavailable extends Error {}
 
-export async function pickModel(
+async function pickModel(
   models: ModelService,
   settings: SettingsRepo,
   slot: AskJson["slot"] = "main",
-): Promise<ModelRef> {
+) {
   const slots = await settings.get<SlotConfig>("models.slots", {});
-  const ref = slots[slot] ?? slots.main;
+  const selected = slots[slot] ? slot : "main";
+  const ref = slots[selected];
   if (!ref || !models.getModel(ref))
     throw new ModelUnavailable("还没选模型，去「设置 → 模型」选一个主模型");
   if (!(await models.isUsable(ref)))
     throw new ModelUnavailable("模型还没登录或没填 API Key，去「设置 → 模型」看一下");
-  return ref;
+  return { ref, slot: selected };
 }
 
 export const parseJson = (raw: string) => {
@@ -43,7 +48,7 @@ export async function askJson(
   deps: { models: ModelService; settings: SettingsRepo; filesDir?: string | undefined },
   a: AskJson,
 ): Promise<Record<string, unknown>> {
-  const ref = await pickModel(deps.models, deps.settings, a.slot);
+  const { ref, slot } = await pickModel(deps.models, deps.settings, a.slot);
   const content: Exclude<
     Extract<Context["messages"][number], { role: "user" }>["content"],
     string
@@ -61,7 +66,11 @@ export async function askJson(
   for (let attempt = 0; attempt < 2; attempt++) {
     let out = "";
     let err = "";
-    for await (const ev of deps.models.stream(ref, ctx, a.signal ? { signal: a.signal } : {})) {
+    for await (const ev of deps.models.stream(ref, ctx, {
+      purpose: a.purpose,
+      slot,
+      ...(a.signal ? { signal: a.signal } : {}),
+    })) {
       if (ev.type === "text") out += ev.delta;
       else if (ev.type === "error") err = ev.message;
     }

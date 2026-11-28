@@ -269,6 +269,7 @@ ${opts2.map((o) => `${o.key}. ${o.text}`).join("\n")}
       })
       .join("\n\n");
     const res = await askJson(deps, {
+      purpose: "english_review",
       slot: "main",
       system: `你是考研英语一的一对一老师。学生刚做完一组真题，你根据题目、解析书和学生的作答，给出复盘。要具体到这篇文章和这几道题，不要空话。
 阅读 / 新题型的错因从这些里选：${READING_ERRORS.join("、")}；完形可用：词义辨析不清、逻辑关系没抓住、固定搭配不熟、上下文没读、词汇量不足；翻译 / 作文可用：句子结构没拆清、词义选择不当、漏译、语序 / 中文表达、语法错误、要点缺失、用词单一。用时超过限时也要作为问题指出（比如「定位太慢」「逐词读」）。
@@ -346,6 +347,7 @@ export async function aiDrill(
     翻译: "一段约 150 词的原创英文短文，其中 3 个划线长难句（写成 **(1) …**），每题 stem 是那个划线句，answer 是参考译文，analysis 讲句子结构和译法。",
   };
   const res = await askJson(deps, {
+    purpose: "english_drill",
     slot: "main",
     system: `你是考研英语一命题老师。根据学生这次暴露的问题出一组强化题，难度贴近真题。${shape[kind]}
 每题给 answer 和 analysis（Markdown：定位句 → 解题思路 → 各干扰项为什么错，点明对应的错因）。

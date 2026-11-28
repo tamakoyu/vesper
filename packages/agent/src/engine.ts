@@ -21,7 +21,7 @@ import {
   settlements,
   widgets,
 } from "@vesper/db";
-import type { ModelRef, ModelService, SlotConfig } from "@vesper/models";
+import type { ModelRef, ModelService, SlotConfig, TokenUsage } from "@vesper/models";
 import { and, asc, desc, eq, gt, max } from "drizzle-orm";
 import { contextMessages, contextPlan, type HistoryEntry, summarize } from "./compaction.ts";
 import {
@@ -337,7 +337,7 @@ export class SessionEngine {
         this.now(),
       );
       yield { type: "widget", widget };
-      yield { type: "done", usage: { input: 0, output: 0 } };
+      yield { type: "done", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
       return;
     }
     yield* this.run(sessionId, opts);
@@ -505,6 +505,7 @@ export class SessionEngine {
       database: this.deps.database,
       models: this.deps.models,
       ref,
+      slot: slots.notes ? "notes" : "main",
       root,
       sessionId,
       widgetsOf: (id) => listWidgets(this.deps.database, id),
@@ -556,7 +557,7 @@ export class SessionEngine {
       this.now(),
     );
     yield { type: "widget", widget };
-    yield { type: "done", usage: { input: 0, output: 0 } };
+    yield { type: "done", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
   }
 
   /**
@@ -823,7 +824,7 @@ export class SessionEngine {
     const ref = (await this.deps.settings.get<SlotConfig>("models.slots", {})).main;
     if (!ref) return;
     const maxSteps = this.deps.maxSteps ?? 12;
-    const usage = { input: 0, output: 0 };
+    const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     const pending: SessionEvent[] = [];
     const isBranch = !!(
       await this.db
@@ -852,6 +853,9 @@ export class SessionEngine {
       let streamed = false;
       let overflow = false;
       for await (const ev of this.deps.models.stream(ref, context, {
+        slot: "main",
+        purpose: isBranch ? "branch" : "session",
+        sessionId,
         ...(opts.signal ? { signal: opts.signal } : {}),
         onMessage: (m) => {
           final = m;
@@ -892,6 +896,8 @@ export class SessionEngine {
       }
       usage.input += final.usage.input;
       usage.output += final.usage.output;
+      usage.cacheRead += final.usage.cacheRead;
+      usage.cacheWrite += final.usage.cacheWrite;
 
       const calls = final.content.filter((c): c is ToolCall => c.type === "toolCall");
       const parts: MessagePart[] = [];
@@ -1058,7 +1064,7 @@ export class SessionEngine {
     sessionId: string,
     ref: ModelRef,
     tools: Tool[],
-    usage: { input: number; output: number },
+    usage: TokenUsage,
     opts: RunOptions,
     force: boolean,
   ): AsyncGenerator<SessionEvent, Context> {
@@ -1083,6 +1089,7 @@ export class SessionEngine {
         const compact = await summarize(
           this.deps.models,
           ref,
+          sessionId,
           model,
           summary,
           history.slice(0, cut),
@@ -1101,6 +1108,8 @@ export class SessionEngine {
         if (!saved.changes) throw new Error("整理期间会话已变动，请重试");
         usage.input += compact.usage.input;
         usage.output += compact.usage.output;
+        usage.cacheRead += compact.usage.cacheRead;
+        usage.cacheWrite += compact.usage.cacheWrite;
       } catch (err) {
         yield { ...progress, status: "error" };
         throw err;

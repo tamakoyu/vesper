@@ -50,6 +50,20 @@
       "when": 1795617106464,
       "tag": "0006_mistake_redo_variant",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1795831818745,
+      "tag": "0007_model_usage_details",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1795832777282,
+      "tag": "0008_model_reasoning_tokens",
+      "breakpoints": true
     }
   ]
 }

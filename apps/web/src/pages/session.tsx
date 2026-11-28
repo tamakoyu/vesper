@@ -10,7 +10,7 @@ import { NoteIcon, PanelIcon, SayIcon, StarIcon, StopIcon } from "../icons.tsx";
 import { type FileRef, type ImageRef, uploadImage, uploadTextFile } from "../images.ts";
 import { prefersReduced, Tabs, toast } from "../motion.tsx";
 import { useStoredFlag } from "../prefs.ts";
-import { useModels, useSessions } from "../queries.ts";
+import { useMainSessionUsage, useModels, useSessions } from "../queries.ts";
 import { lastContentAt, PHASE_NAMES, phaseTrack, visitedPhases } from "../session-model.ts";
 import { takeStart } from "../start-session.ts";
 import { AskPopup, BranchPane, type BranchTarget } from "./branches.tsx";
@@ -27,11 +27,14 @@ type SideTab = "plan" | "branch";
 
 /** 等学生作答的控件 */
 const ASK_KINDS = new Set(["choice", "multi", "blank", "essay", "confirm", "scope"]);
+const compactTokens = (tokens: number) =>
+  tokens < 1000 ? String(tokens) : `${Math.round(tokens / 100) / 10}k`;
 
 export function SessionPage({ id }: { id?: string | undefined }) {
   const navigate = useNavigate();
   const { data: sessions = [] } = useSessions();
   const { data: models } = useModels();
+  const { data: mainUsage } = useMainSessionUsage(id);
   const [draft, setDraft] = useState("");
   const [items, setItems] = useState<Attachment[]>([]);
   const [sayOpen, setSayOpen] = useState(false);
@@ -295,6 +298,12 @@ export function SessionPage({ id }: { id?: string | undefined }) {
                   去设置
                 </Link>
               </>
+            )}
+            {mainUsage?.contextTokens != null && mainUsage.contextWindow != null && (
+              <span title={`缓存命中 ${mainUsage.cachedTokens?.toLocaleString("zh-CN") ?? "未知"}`}>
+                {" · "}上下文 {compactTokens(mainUsage.contextTokens)} /{" "}
+                {compactTokens(mainUsage.contextWindow)}
+              </span>
             )}
           </div>
           {showPhases && !readOnly && track && (

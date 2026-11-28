@@ -310,7 +310,13 @@ describe("applyEvent", () => {
 
   it("done / error", () => {
     const l = startLive("r", "s1", 3);
-    expect(applyEvent(l, { type: "done", usage: { input: 1, output: 1 } }, null).done).toBe(true);
+    expect(
+      applyEvent(
+        l,
+        { type: "done", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
+        null,
+      ).done,
+    ).toBe(true);
     expect(applyEvent(l, { type: "error", message: "坏了" }, null).error).toBe("坏了");
   });
 });

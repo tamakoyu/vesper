@@ -1,6 +1,6 @@
 import type { WebSocket } from "ws";
 
-export type DataTopic = "bank" | "mistakes" | "score" | "practice" | "today" | "vocab";
+export type DataTopic = "bank" | "mistakes" | "score" | "practice" | "today" | "vocab" | "usage";
 
 /** 服务端推给客户端的消息 */
 export type ServerMessage =

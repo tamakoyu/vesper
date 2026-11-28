@@ -1,13 +1,26 @@
-import type { Context } from "@earendil-works/pi-ai";
-import { describe, expect, it } from "vitest";
+import { type Context, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { describe, expect, it, vi } from "vitest";
 import { SecretCredentialStore } from "./credentials.ts";
 import { MemorySecretStore } from "./secrets.ts";
 import { explainError, FAUX_PROVIDER, ModelService } from "./service.ts";
 import type { ChatEvent } from "./types.ts";
+import type { ModelUsageRecord } from "./usage.ts";
 
 const ctx = (text: string): Context => ({
   messages: [{ role: "user", content: text, timestamp: Date.now() }],
 });
+
+async function collect(stream: AsyncIterable<ChatEvent>) {
+  const events: ChatEvent[] = [];
+  for await (const event of stream) events.push(event);
+  return events;
+}
+
+function requestBody(init?: RequestInit) {
+  const body = init?.body;
+  if (typeof body !== "string") throw new Error("缺少测试请求正文");
+  return JSON.parse(body) as Record<string, unknown>;
+}
 
 describe("SecretCredentialStore", () => {
   it("写入、列出、删除，列出时不带密钥", async () => {
@@ -135,6 +148,145 @@ describe("ModelService", () => {
     for await (const ev of svc.stream({ provider: "nope", model: "x" }, ctx("hi"))) events.push(ev);
     expect(events).toEqual([{ type: "error", message: "找不到模型 nope / x" }]);
   });
+
+  it("模拟百炼：记录缓存和推理分项，保留零与未知，Completions 不发送会话键", async () => {
+    const ref = { provider: "custom-test", model: "deepseek-fixture" };
+    const records: ModelUsageRecord[] = [];
+    const svc = new ModelService({
+      secrets: new MemorySecretStore(),
+      compatible: [
+        {
+          id: ref.provider,
+          name: "模拟百炼",
+          baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+          models: [{ id: ref.model }],
+        },
+      ],
+      onUsage: (record) => {
+        records.push(record);
+      },
+    });
+    await svc.setApiKey(ref.provider, "fixture-key");
+    const response = (
+      details?: { cached_tokens: number; cache_write_tokens?: number },
+      reasoning?: number,
+    ) => {
+      const chunk = {
+        id: "fixture",
+        object: "chat.completion.chunk",
+        model: ref.model,
+        choices: [{ index: 0, delta: { content: "测试" }, finish_reason: "stop" }],
+        usage: {
+          prompt_tokens: 100,
+          completion_tokens: 5,
+          ...(details ? { prompt_tokens_details: details } : {}),
+          ...(reasoning === undefined
+            ? {}
+            : { completion_tokens_details: { reasoning_tokens: reasoning } }),
+        },
+      };
+      return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    };
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(response({ cached_tokens: 60, cache_write_tokens: 10 }, 3))
+      .mockResolvedValueOnce(response({ cached_tokens: 0 }, 0))
+      .mockResolvedValueOnce(response());
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const opts = {
+        slot: "main",
+        purpose: "branch",
+        sessionId: "branch-id",
+        jobId: "job-id",
+      } as const;
+      const request = { ...ctx("本轮"), systemPrompt: "system" };
+      const before = structuredClone(request);
+      const events = await collect(svc.stream(ref, request, opts));
+      await collect(svc.stream({ ...ref, thinking: "off" }, request, opts));
+      await collect(svc.stream(ref, request, opts));
+      expect(request).toEqual(before);
+      expect(fetch).toHaveBeenCalledTimes(3);
+      for (const [, init] of fetch.mock.calls) {
+        expect(requestBody(init)).not.toHaveProperty("prompt_cache_key");
+        expect(new Headers(init?.headers).has("x-session-affinity")).toBe(false);
+      }
+      expect(events.at(-1)).toEqual({
+        type: "done",
+        usage: { input: 30, output: 5, cacheRead: 60, cacheWrite: 10 },
+      });
+      expect(records).toHaveLength(3);
+      expect(records[0]).toMatchObject({
+        at: expect.any(Number),
+        ...opts,
+        provider: ref.provider,
+        model: ref.model,
+        usage: { input: 30, output: 5, cacheRead: 60, cacheWrite: 10, reasoning: 3 },
+        cachedTokens: 60,
+        cacheWriteTokens: 10,
+        reasoningTokens: 3,
+        contextTokens: 100,
+        contextWindow: 128000,
+        breakdown: { system: 2, tools: 0, history: 0, toolResults: 0, images: 0, current: 6 },
+        stopReason: "stop",
+        ok: true,
+      });
+      expect(records[0]?.ms).toBeGreaterThanOrEqual(0);
+      expect(records[1]).toMatchObject({
+        cachedTokens: 0,
+        cacheWriteTokens: null,
+        reasoningTokens: 0,
+        contextTokens: 100,
+      });
+      expect(records[2]).toMatchObject({
+        cachedTokens: null,
+        cacheWriteTokens: null,
+        reasoningTokens: null,
+        contextTokens: 100,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("失败记录一次，回调异常保留模型事件，测试连接不记用量", async () => {
+    const seen: ModelUsageRecord[] = [];
+    const svc = new ModelService({
+      secrets: new MemorySecretStore(),
+      withFaux: { tokensPerSecond: 0 },
+      onUsage: async (record) => {
+        seen.push(record);
+        throw new Error("用量库写入失败");
+      },
+    });
+    const ref = { provider: FAUX_PROVIDER, model: "faux-echo" };
+    svc.scriptFaux([fauxAssistantMessage("", { stopReason: "error", errorMessage: "模拟错误" })]);
+    expect((await collect(svc.stream(ref, ctx("请求")))).at(-1)).toEqual({
+      type: "error",
+      message: "模拟错误",
+    });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({
+      slot: "unknown",
+      purpose: "unknown",
+      stopReason: "error",
+      ok: false,
+    });
+    expect((await collect(svc.stream(ref, ctx("请求")))).at(-1)?.type).toBe("done");
+    expect(
+      (await collect(svc.stream({ ...ref, model: "missing" }, ctx("请求")))).at(-1)?.type,
+    ).toBe("error");
+    expect(seen[2]).toMatchObject({
+      usage: null,
+      contextTokens: null,
+      contextWindow: null,
+      ok: false,
+    });
+    expect((await svc.testConnection(FAUX_PROVIDER)).ok).toBe(true);
+    expect(seen).toHaveLength(3);
+  });
 });
 
 describe("测试连接", () => {
@@ -189,6 +341,122 @@ describe("ChatGPT 订阅能用的模型", () => {
     expect(ids).toContain("gpt-5.6-luna");
     expect(await svc.isUsable({ provider: "openai", model: "gpt-5.4-mini" })).toBe(false);
     expect(await svc.isUsable({ provider: "openai", model: "gpt-5.6-luna" })).toBe(true);
+    expect(svc.getModel({ provider: "openai", model: "gpt-5.6-luna" })?.api).toBe(
+      "openai-responses",
+    );
+  });
+
+  it("模拟 ChatGPT 订阅：会话键保持稳定，记录 Responses 总输入和推理用量", async () => {
+    const secrets = new MemorySecretStore();
+    const credentials = new SecretCredentialStore(secrets);
+    const ref = { provider: "openai", model: "gpt-5.6-luna", thinking: "low" } as const;
+    const access = "fixture-chatgpt-access";
+    const clientId = "fixture-client";
+    const scope = "chatgpt.tokens.use.direct";
+    await credentials.modify("openai", async () => ({
+      type: "oauth",
+      access,
+      refresh: "fixture-refresh",
+      expires: 0,
+      clientId,
+      scopes: [scope],
+    }));
+    const records: ModelUsageRecord[] = [];
+    const svc = new ModelService({
+      secrets,
+      onUsage: (record) => {
+        records.push(record);
+      },
+    });
+    const requests: Record<string, unknown>[] = [];
+    const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
+      if (String(url) === "https://auth.openai.com/api/accounts/oauth/token") {
+        const form = init?.body;
+        if (!(form instanceof URLSearchParams)) throw new Error("缺少 OAuth 刷新表单");
+        expect(form.get("grant_type")).toBe("refresh_token");
+        expect(form.get("client_id")).toBe(clientId);
+        return Response.json({
+          access_token: access,
+          refresh_token: "fixture-rotated",
+          expires_in: 3600,
+          scope,
+        });
+      }
+      expect(String(url)).toBe("https://api.openai.com/v1/responses");
+      expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${access}`);
+      const request = requestBody(init);
+      requests.push(request);
+      const done = {
+        type: "response.completed",
+        response: {
+          id: "resp-fixture",
+          status: "completed",
+          output: [],
+          usage: {
+            input_tokens: 200,
+            input_tokens_details: { cached_tokens: 120, cache_write_tokens: 10 },
+            output_tokens: 40,
+            output_tokens_details: { reasoning_tokens: 27 },
+            total_tokens: 240,
+          },
+        },
+      };
+      return new Response(`event: response.completed\ndata: ${JSON.stringify(done)}\n\n`, {
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    });
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const providers = await svc.listProviders();
+      expect(providers.find((p) => p.id === "openai")).toMatchObject({ configured: "chatgpt" });
+      expect(providers.some((p) => p.id === "openai-codex")).toBe(false);
+      expect(svc.getModel(ref)).toMatchObject({ api: "openai-responses" });
+      expect(await svc.isUsable(ref)).toBe(true);
+      expect(fetch).not.toHaveBeenCalled();
+
+      const request = { ...ctx("本轮"), systemPrompt: "系统指令" };
+      const opts = { slot: "main", purpose: "session", sessionId: "main-id" } as const;
+      const events = await collect(svc.stream(ref, request, opts));
+      await collect(svc.stream(ref, request, opts));
+      await collect(
+        svc.stream(ref, request, { ...opts, purpose: "branch", sessionId: "branch-id" }),
+      );
+      await collect(svc.stream(ref, request, { ...opts, purpose: "notes" }));
+      const ping = await svc.testConnection("openai", ref.model);
+      expect(ping.error).toBeUndefined();
+      expect(ping.ok).toBe(true);
+      expect(fetch).toHaveBeenCalledTimes(6); // 一次刷新，四次推理和一次连接测试
+      expect(requests.map((r) => r.prompt_cache_key)).toEqual([
+        "main-id",
+        "main-id",
+        "branch-id",
+        undefined,
+        undefined,
+      ]);
+      expect(requests[1]?.input).toEqual(requests[0]?.input);
+      expect(requests[2]?.input).toEqual(requests[0]?.input);
+      expect(requests.every((r) => !("previous_response_id" in r))).toBe(true);
+      expect(events.at(-1)).toEqual({
+        type: "done",
+        usage: { input: 70, output: 40, cacheRead: 120, cacheWrite: 10 },
+      });
+      expect(records).toHaveLength(4);
+      expect(records[0]).toMatchObject({
+        ...opts,
+        provider: "openai",
+        model: ref.model,
+        usage: { input: 70, output: 40, cacheRead: 120, cacheWrite: 10, reasoning: 27 },
+        cachedTokens: 120,
+        cacheWriteTokens: 10,
+        reasoningTokens: 27,
+        contextTokens: 200,
+        stopReason: "stop",
+        ok: true,
+      });
+      expect(await credentials.read("openai")).toMatchObject({ refresh: "fixture-rotated" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

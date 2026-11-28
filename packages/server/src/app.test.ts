@@ -391,6 +391,23 @@ describe("会话（WebSocket）", () => {
     ws.send(JSON.stringify({ type: "chat.send", requestId: "r2", sessionId, text: "再说一遍" }));
     await second;
 
+    const usage = (await f.inject({ url: `/api/usage/session/${sessionId}`, headers: h })).json();
+    expect(usage).toHaveLength(2);
+    for (const call of usage) {
+      expect(call).toMatchObject({
+        sessionId,
+        slot: "main",
+        purpose: "session",
+        provider: FAUX_PROVIDER,
+        model: "faux-echo",
+        cachedTokens: 0,
+        stopReason: "stop",
+        ok: true,
+      });
+      expect(call.contextTokens).toBeGreaterThan(0);
+      expect(call.breakdown.current).toBeGreaterThan(0);
+    }
+
     const history = (
       await f.inject({ url: `/api/sessions/${sessionId}/messages`, headers: h })
     ).json();
