@@ -2,10 +2,11 @@
  * 题库页（docs/m4-sample.html）：完成情况格子、按考点 / 考法 / 方法 / 状态筛题、题目详情、
  * 待处理（需复核、笔误）、题库包导入导出。
  */
-import type { BankIndex, BankQuestionRow, PackPreview } from "@vesper/agent";
-import { useMemo, useRef, useState } from "react";
-import { importPack, packUrl, previewPack, removePack, SUBJECTS, useBank } from "../data.ts";
+import type { BankIndex, BankQuestionRow } from "@vesper/agent";
+import { useMemo, useState } from "react";
+import { packUrl, SUBJECTS, useBank } from "../data.ts";
 import { Tabs, toast } from "../motion.tsx";
+import { PackImport } from "../pack-import.tsx";
 import { useGoPractice } from "../practice-store.ts";
 import { Suggest } from "../suggest.tsx";
 import { openQuestion } from "./question-sheet.tsx";
@@ -563,27 +564,11 @@ function Pack({ subject }: { subject: string }) {
   const [subs, setSubs] = useState<Set<string>>(new Set([subject]));
   const [labels, setLabels] = useState(true);
   const [adapted, setAdapted] = useState(true);
-  const [preview, setPreview] = useState<(PackPreview & { file: string }) | null>(null);
-  const [busy, setBusy] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
-  const counts = SUBJECTS.map((s) => ({ ...s }));
-  async function pick(file: File | undefined) {
-    if (!file) return;
-    setBusy(true);
-    try {
-      setPreview({ ...(await previewPack(file)), file: file.name });
-    } catch (e) {
-      toast((e as Error).message);
-    } finally {
-      setBusy(false);
-      if (input.current) input.current.value = "";
-    }
-  }
   return (
     <div className="pack">
       <section>
         <h3>导出</h3>
-        {counts.map((s) => (
+        {SUBJECTS.map((s) => (
           <label className="opt-row" key={s.id}>
             <input
               type="checkbox"
@@ -632,63 +617,7 @@ function Pack({ subject }: { subject: string }) {
       </section>
       <section>
         <h3>导入</h3>
-        <button
-          className="drop"
-          type="button"
-          onClick={() => input.current?.click()}
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            e.preventDefault();
-            void pick(e.dataTransfer.files[0]);
-          }}
-        >
-          {busy ? "正在读…" : preview ? preview.file : "选择或拖入 .vpack 文件"}
-        </button>
-        <input
-          ref={input}
-          type="file"
-          accept=".vpack,.zip,application/zip"
-          hidden
-          onChange={(e) => void pick(e.target.files?.[0])}
-        />
-        {preview && (
-          <>
-            <dl className="kv">
-              <dt>包</dt>
-              <dd className="t">{preview.name}</dd>
-              <dt>题目</dt>
-              <dd>{preview.questions.toLocaleString()}</dd>
-              <dt>新增</dt>
-              <dd>{preview.added.toLocaleString()}</dd>
-              <dt>本机已有（按卷和题号对上）</dt>
-              <dd>{preview.existing.toLocaleString()}</dd>
-              <dt>按小问的标注</dt>
-              <dd>{preview.labels.toLocaleString()}</dd>
-              <dt>你复核过的，保留你的</dt>
-              <dd>{preview.keepReviewed.toLocaleString()}</dd>
-              <dt>改编题，保留出处</dt>
-              <dd>{preview.adapted.toLocaleString()}</dd>
-            </dl>
-            <button
-              className="btn pri"
-              type="button"
-              onClick={async () => {
-                try {
-                  const r = await importPack();
-                  setPreview(null);
-                  toast(`已导入：新增 ${r.added} 题，更新标注 ${r.labels} 条（导入前已备份）`, {
-                    undo: () =>
-                      removePack(r.packId).then((x) => toast(`已删掉新增的 ${x.removed} 题`)),
-                  });
-                } catch (e) {
-                  toast((e as Error).message);
-                }
-              }}
-            >
-              导入 {preview.questions.toLocaleString()} 题
-            </button>
-          </>
-        )}
+        <PackImport />
       </section>
     </div>
   );

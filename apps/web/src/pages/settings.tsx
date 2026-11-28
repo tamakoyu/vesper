@@ -1,12 +1,19 @@
-import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { type Appearance, THEMES } from "@vesper/core";
-import type { ConnectionTest, ModelPurpose, ProviderInfo, SlotId } from "@vesper/models";
+import type { ModelPurpose, ProviderInfo, SlotId } from "@vesper/models";
 // 只引常量：从包入口引会把模型库整个打进网页
 import { THINKING_LEVELS, type ThinkingLevel } from "@vesper/models/types";
-import { useEffect, useRef, useState } from "react";
-import { api, socket } from "../api.ts";
+import { useEffect, useState } from "react";
 import { ReturnIcon } from "../icons.tsx";
+import {
+  ApiKeyForm,
+  ChatGPTLoginStatus,
+  ConnectionStatus,
+  useChatGPTLogin,
+  useProviderConnection,
+} from "../model-connection.tsx";
 import { toast } from "../motion.tsx";
+import { PackImport } from "../pack-import.tsx";
 import {
   addCompatible,
   discoverCompatible,
@@ -21,6 +28,19 @@ import {
   useModels,
   useUsage,
 } from "../queries.ts";
+import {
+  DEFAULT_SUBJECTS,
+  ExamDateField,
+  FolderPicker,
+  LearnHarnessImport,
+  MomoControls,
+  SubjectFields,
+  saveStudySetup,
+  saveVault,
+  useStudySetup,
+  useVaultSettings,
+  VaultStatus,
+} from "../setup-controls.tsx";
 import { IpadSection } from "./ipad-settings.tsx";
 
 export function SettingsPage() {
@@ -30,45 +50,44 @@ export function SettingsPage() {
       <AppearanceSection />
       <IpadSection />
       <ModelsSection />
+      <StudySection />
       <NotesSection />
-      <MomoSection />
+      <section className="sec-block">
+        <div className="sec-h">
+          <h2>墨墨背单词</h2>
+          <p>同步下来的学习记录算进拾星的词汇分；英语复盘里挑的生词推到墨墨的学习计划。</p>
+        </div>
+        <MomoControls />
+      </section>
+      <section className="sec-block">
+        <div className="sec-h">
+          <h2>数据</h2>
+        </div>
+        <h3 className="sub-h">题库包</h3>
+        <PackImport compact />
+        <h3 className="sub-h">从 LearnHarness 导入</h3>
+        <LearnHarnessImport />
+        <Link className="btn txt sm" to="/onboarding">
+          重新运行首次启动向导
+        </Link>
+      </section>
     </div>
   );
 }
 
-/* ───────────── 笔记库 ───────────── */
-
-interface VaultInfo {
-  vaultPath: string;
-  detectedVaults: string[];
-  ok: boolean;
-  error?: string;
-  notes: number;
-  hasSpec: boolean;
-}
-
-/** 笔记库：先支持指向 Obsidian 仓库。「整理到笔记」写到这里，按里面的《笔记格式规范》写。 */
 function NotesSection() {
-  const { data, isPending, error } = useQuery({
-    queryKey: ["notes-settings"],
-    queryFn: () => api<VaultInfo>("/api/notes/settings"),
-  });
-  const [path, setPath] = useState<string | null>(null);
+  const { data, isPending, error } = useVaultSettings();
+  const [draft, setDraft] = useState<string | null>(null);
   const [err, setErr] = useState("");
   const [saving, setSaving] = useState(false);
-  const value = path ?? data?.vaultPath ?? "";
-  const dirty = path != null && path.trim() !== (data?.vaultPath ?? "");
+  const value = draft ?? data?.vaultPath ?? "";
 
-  async function save() {
+  async function save(create = false) {
     setSaving(true);
     setErr("");
     try {
-      const next = await api<VaultInfo>("/api/notes/settings", {
-        method: "PUT",
-        body: { vaultPath: value.trim() },
-      });
-      queryClient.setQueryData(["notes-settings"], next);
-      setPath(null);
+      await saveVault(create ? { create: true } : { vaultPath: value.trim() });
+      setDraft(null);
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -80,177 +99,148 @@ function NotesSection() {
     <section className="sec-block">
       <div className="sec-h">
         <h2 id="notes-settings">笔记库</h2>
-        <p>
-          指向你的 Obsidian 仓库。会话里的「整理到笔记」写到这里，按仓库里
-          「笔记规范/笔记格式规范」的规矩写；改已有笔记之前会先备份原文。
-        </p>
+        <p>会话里的「整理到笔记」写到这里，修改已有笔记前会备份原文。</p>
       </div>
-      <form
-        className="keyform vault-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (dirty) save();
-        }}
-      >
-        <input
-          className="input"
-          aria-label="笔记库文件夹"
-          list={data?.detectedVaults.length ? "obsidian-vaults" : undefined}
-          spellCheck={false}
-          value={value}
-          onChange={(e) => setPath(e.target.value)}
-        />
-        <datalist id="obsidian-vaults">
-          {data?.detectedVaults.map((vault) => (
-            <option key={vault} value={vault} />
-          ))}
-        </datalist>
-        <button className="btn sec sm" type="submit" disabled={!dirty || saving}>
-          {saving ? "保存中…" : "保存"}
-        </button>
-      </form>
-      <p
-        className={`test ${err || error || (data && !data.ok && data.vaultPath) ? "bad" : data?.ok ? "ok" : ""}`}
-      >
-        {err ||
-          error?.message ||
-          (data?.ok
-            ? `找到 ${data.notes} 篇笔记 · ${data.hasSpec ? "有《笔记格式规范》" : "没找到《笔记格式规范》，会按默认的写法整理"}`
-            : data?.vaultPath
-              ? data.error
-              : isPending
-                ? "正在检查笔记库…"
-                : data?.detectedVaults.length
-                  ? "找到 Obsidian 仓库，可从输入框中选择后保存"
-                  : "还没设置")}
-      </p>
+      {isPending && (
+        <p className="test" role="status">
+          正在检查笔记库…
+        </p>
+      )}
+      {error && (
+        <p className="test bad" role="alert">
+          {error.message}
+        </p>
+      )}
+      {data && (
+        <>
+          {data.detectedVaults.length > 0 && (
+            <div className="setup-vaults">
+              {data.detectedVaults.map((path) => (
+                <button
+                  key={path}
+                  type="button"
+                  className="chip"
+                  aria-pressed={path === value}
+                  onClick={() => setDraft(path)}
+                  disabled={saving}
+                >
+                  {path}
+                </button>
+              ))}
+            </div>
+          )}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!saving && value.trim() !== data.vaultPath) void save();
+            }}
+          >
+            <FolderPicker
+              label="笔记库文件夹"
+              value={value}
+              onChange={setDraft}
+              disabled={saving}
+              editable
+            >
+              <button
+                className="btn sec sm"
+                type="submit"
+                disabled={saving || value.trim() === data.vaultPath}
+              >
+                保存
+              </button>
+              <button
+                className="btn txt sm"
+                type="button"
+                disabled={saving}
+                onClick={() => save(true)}
+              >
+                新建内置笔记库
+              </button>
+            </FolderPicker>
+          </form>
+          <VaultStatus data={data} />
+          {!value && !data.vaultPath && <p className="test">还没设置</p>}
+        </>
+      )}
+      {saving && (
+        <p className="test" role="status">
+          保存中…
+        </p>
+      )}
+      {err && (
+        <p className="test bad" role="alert">
+          {err}
+        </p>
+      )}
     </section>
   );
 }
 
-/* ───────────── 墨墨 ───────────── */
+function StudySection() {
+  const study = useStudySetup();
+  const [subjects, setSubjects] = useState<typeof DEFAULT_SUBJECTS>();
+  const [date, setDate] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
-interface MomoInfo {
-  tokenSet: boolean;
-  secretError?: string;
-  learnHarness: boolean;
-  sync: {
-    at: number | null;
-    progress: { finished: number; total: number } | null;
-    error: string;
-  } | null;
-  words: number;
-}
-
-/** 墨墨背单词：token 存系统钥匙串；同步下来的学习记录算拾星的词汇分，生词本里的词推过去 */
-function MomoSection() {
-  const { data } = useQuery({ queryKey: ["momo"], queryFn: () => api<MomoInfo>("/api/momo") });
-  const [token, setToken] = useState("");
-  const [busy, setBusy] = useState("");
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["momo"] });
-  async function save(body: { token?: string; fromLearnHarness?: boolean }) {
-    setBusy("save");
-    setMsg(null);
-    try {
-      const r = await api<{ count: number }>("/api/momo/token", { method: "PUT", body });
-      setToken("");
-      setMsg({ ok: true, text: `连上了，墨墨里有 ${r.count.toLocaleString()} 个词` });
-      refresh();
-    } catch (e) {
-      setMsg({ ok: false, text: (e as Error).message });
-    } finally {
-      setBusy("");
-    }
-  }
-  const s = data?.sync;
   return (
     <section className="sec-block">
       <div className="sec-h">
-        <h2>墨墨背单词</h2>
-        <p>同步下来的学习记录算进拾星的词汇分；英语复盘里挑的生词推到墨墨的学习计划。</p>
+        <h2>科目与考试日期</h2>
       </div>
-      {data?.tokenSet ? (
-        <div className="keyform">
-          <span className="muted">token 已加密保存</span>
-          <button
-            className="btn sec sm"
-            type="button"
-            disabled={!!busy}
-            onClick={async () => {
-              setBusy("sync");
-              setMsg(null);
-              try {
-                const r = await api<{ words: number }>("/api/momo/sync", {
-                  method: "POST",
-                  body: { force: true },
-                });
-                setMsg({ ok: true, text: `已同步 ${r.words.toLocaleString()} 个词` });
-                refresh();
-              } catch (e) {
-                setMsg({ ok: false, text: (e as Error).message });
-              } finally {
-                setBusy("");
-              }
-            }}
-          >
-            {busy === "sync" ? "同步中…" : "立即同步"}
-          </button>
-          <button
-            className="btn txt sm danger"
-            type="button"
-            onClick={async () => {
-              await api("/api/momo/token", { method: "DELETE" });
-              refresh();
-            }}
-          >
-            去掉 token
-          </button>
-        </div>
-      ) : (
+      {study.isPending && (
+        <p className="test" role="status">
+          正在读取考试设置…
+        </p>
+      )}
+      {study.error && (
+        <p className="test bad" role="alert">
+          {study.error.message}
+        </p>
+      )}
+      {study.data && (
         <form
-          className="keyform"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (token.trim()) void save({ token });
+          onSubmit={async (event) => {
+            event.preventDefault();
+            setBusy(true);
+            setError("");
+            try {
+              await saveStudySetup({
+                subjects: subjects ?? study.data.subjects ?? DEFAULT_SUBJECTS,
+                ...(date !== null ? { examDate: date || null } : {}),
+              });
+              setSubjects(undefined);
+              setDate(null);
+            } catch (err) {
+              setError((err as Error).message);
+            } finally {
+              setBusy(false);
+            }
           }}
         >
-          <input
-            className="input"
-            type="password"
-            aria-label="墨墨开放平台 token"
-            autoComplete="off"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-          />
-          <button className="btn sec sm" type="submit" disabled={!token.trim() || !!busy}>
-            {busy === "save" ? "检查中…" : "保存"}
-          </button>
-          {data?.learnHarness && (
+          <fieldset className="setup-fields" disabled={busy}>
+            <SubjectFields
+              value={subjects ?? study.data.subjects ?? DEFAULT_SUBJECTS}
+              onChange={setSubjects}
+            />
+            <h3 className="sub-h">考试日期</h3>
+            <ExamDateField value={date ?? study.data.examDate ?? ""} onChange={setDate} />
             <button
-              className="btn txt sm"
-              type="button"
-              disabled={!!busy}
-              onClick={() => save({ fromLearnHarness: true })}
+              type="submit"
+              className="btn sec sm"
+              disabled={busy || (!subjects && date === null && !!study.data.subjects)}
             >
-              用 LearnHarness 里填过的
+              {busy ? "保存中…" : "保存"}
             </button>
-          )}
+          </fieldset>
         </form>
       )}
-      <p
-        className={`test ${msg ? (msg.ok ? "ok" : "bad") : data?.secretError || s?.error ? "bad" : ""}`}
-      >
-        {msg?.text ??
-          data?.secretError ??
-          (s?.at
-            ? `上次同步 ${new Date(s.at).toLocaleString("zh-CN")} · ${data?.words.toLocaleString()} 个词${s.error ? ` · 出错：${s.error}` : ""}`
-            : s?.error
-              ? `同步失败：${s.error}`
-              : data?.tokenSet
-                ? "还没同步过"
-                : "")}
-      </p>
+      {error && (
+        <p className="test bad" role="alert">
+          {error}
+        </p>
+      )}
     </section>
   );
 }
@@ -526,40 +516,14 @@ function status(p: ProviderInfo) {
   return "未配置";
 }
 
-type TestState = { running: true } | (ConnectionTest & { running?: false }) | undefined;
-
 function ProviderRow({ p }: { p: ProviderInfo }) {
   const [keyOpen, setKeyOpen] = useState(false);
-  const [key, setKey] = useState("");
-  const [err, setErr] = useState("");
-  const [test, setTest] = useState<TestState>();
+  const connection = useProviderConnection(p.id);
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["models"] });
-  const runTest = async () => {
-    setTest({ running: true });
-    try {
-      setTest(await api<ConnectionTest>(`/api/models/providers/${p.id}/test`, { method: "POST" }));
-    } catch (e) {
-      setTest({ ok: false, error: (e as Error).message });
-    }
-  };
-  // 登录成功或保存 Key 之后自动测一次，马上知道能不能用
   const login = useChatGPTLogin(() => {
-    refresh();
-    runTest();
+    void refresh();
+    void connection.runTest();
   }, p.methods.includes("chatgpt"));
-
-  const submitKey = async () => {
-    setErr("");
-    try {
-      await saveApiKey(p.id, key);
-      setKey("");
-      setKeyOpen(false);
-      refresh();
-      runTest();
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-  };
 
   const loggingIn = login.s.step === "waiting";
 
@@ -577,10 +541,10 @@ function ProviderRow({ p }: { p: ProviderInfo }) {
           <button
             className="btn sec sm"
             type="button"
-            onClick={runTest}
-            disabled={test?.running === true}
+            onClick={connection.runTest}
+            disabled={connection.test?.running === true}
           >
-            {test?.running ? "测试中…" : "测试连接"}
+            {connection.test?.running ? "测试中…" : "测试连接"}
           </button>
         )}
         {p.id !== "faux" && !p.configured && p.methods.includes("chatgpt") && !loggingIn && (
@@ -603,7 +567,7 @@ function ProviderRow({ p }: { p: ProviderInfo }) {
             type="button"
             onClick={async () => {
               await removeCredential(p.id);
-              setTest(undefined);
+              connection.clearTest();
               refresh();
             }}
           >
@@ -659,82 +623,15 @@ function ProviderRow({ p }: { p: ProviderInfo }) {
         </div>
       )}
 
-      {test && !test.running && (
-        <div className={`test ${test.ok ? "ok" : "bad"}`} role="status">
-          {test.ok
-            ? `✓ 连接正常 · ${test.model} · ${((test.ms ?? 0) / 1000).toFixed(1)} 秒`
-            : `✗ 连不上${test.model ? `（${test.model}）` : ""}：${test.error}`}
-        </div>
-      )}
-
-      {login.s.step === "error" && <div className="test bad">✗ {login.s.message}</div>}
-
-      {loggingIn && login.s.step === "waiting" && (
-        <div className="login-box">
-          <p>
-            已在浏览器里打开 ChatGPT 登录页，登录完会自动回到这里。
-            {login.s.url && (
-              <>
-                {" "}
-                <a className="link" href={login.s.url} target="_blank" rel="noreferrer">
-                  没打开？点这里
-                </a>
-              </>
-            )}
-          </p>
-          {login.s.needCode && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                login.submit();
-              }}
-            >
-              <span className="faint">
-                浏览器最后停在 127.0.0.1 开头的页面、没有自动跳回？把地址栏里的完整网址贴到这里：
-              </span>
-              <input
-                className="input"
-                value={login.code}
-                onChange={(e) => login.setCode(e.target.value)}
-                placeholder="http://127.0.0.1:1455/auth/callback?code=…"
-                aria-label="回调网址"
-              />
-              <button className="btn sec sm" type="submit" disabled={!login.code.trim()}>
-                提交
-              </button>
-            </form>
-          )}
-          <button className="btn txt sm" type="button" onClick={login.cancel}>
-            取消登录
-          </button>
-        </div>
-      )}
-
+      <ConnectionStatus test={connection.test} />
+      <ChatGPTLoginStatus login={login} />
       {keyOpen && (
-        <form
-          className="keyform"
-          onSubmit={(e) => {
-            e.preventDefault();
-            submitKey();
-          }}
-        >
-          <input
-            className="input"
-            type="password"
-            autoComplete="off"
-            placeholder={`${p.name} 的 API Key`}
-            aria-label={`${p.name} 的 API Key`}
-            value={key}
-            onChange={(e) => setKey(e.target.value)}
-          />
-          <button className="btn sec sm" type="submit" disabled={!key.trim()}>
-            保存
-          </button>
+        <div className="provider-key">
+          <ApiKeyForm provider={p.name} connection={connection} onSaved={() => setKeyOpen(false)} />
           <button className="btn txt sm" type="button" onClick={() => setKeyOpen(false)}>
             取消
           </button>
-          {err && <span className="err">{err}</span>}
-        </form>
+        </div>
       )}
     </div>
   );
@@ -793,60 +690,6 @@ function ModelContext({
       </label>
     </form>
   );
-}
-
-type LoginState =
-  | { step: "idle" }
-  | { step: "waiting"; url?: string; needCode?: boolean }
-  | { step: "error"; message: string };
-
-/** ChatGPT 登录的进度：服务端通过 WebSocket 推 login.event 过来 */
-function useChatGPTLogin(onDone: () => void, enabled: boolean) {
-  const [s, setS] = useState<LoginState>({ step: "idle" });
-  const [code, setCode] = useState("");
-  const doneRef = useRef(onDone);
-  doneRef.current = onDone;
-
-  useEffect(
-    () =>
-      socket.on((m) => {
-        if (m.type !== "login.event" || !enabled) return;
-        const e = m.event;
-        setS((x) => {
-          const cur = x.step === "waiting" ? x : { step: "waiting" as const };
-          if (e.type === "auth_url") return { ...cur, url: e.url };
-          if (e.type === "need_code") return { ...cur, needCode: true };
-          if (e.type === "progress") return cur;
-          if (e.type === "done") return { step: "idle" };
-          if (e.type === "error")
-            return e.message === "已取消登录"
-              ? { step: "idle" }
-              : { step: "error", message: e.message };
-          return x;
-        });
-        if (e.type === "done") doneRef.current();
-      }),
-    [enabled],
-  );
-
-  return {
-    s,
-    code,
-    setCode,
-    start: async () => {
-      setS({ step: "waiting" });
-      try {
-        await api("/api/models/chatgpt/login", { method: "POST" });
-      } catch (e) {
-        setS({ step: "error", message: (e as Error).message });
-      }
-    },
-    submit: async () => {
-      await api("/api/models/chatgpt/code", { method: "POST", body: { code } });
-      setCode("");
-    },
-    cancel: () => api("/api/models/chatgpt/cancel", { method: "POST" }),
-  };
 }
 
 type Found = { id: string; vision: boolean; reasoning: boolean };

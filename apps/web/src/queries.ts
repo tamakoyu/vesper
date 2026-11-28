@@ -8,7 +8,13 @@ import type {
   SLOTS,
   SlotConfig,
 } from "@vesper/models";
-import type { ChatMessage, SessionSummary, SessionUsageSummary, UsageGroup } from "@vesper/server";
+import type {
+  ChatMessage,
+  OnboardingStatus,
+  SessionSummary,
+  SessionUsageSummary,
+  UsageGroup,
+} from "@vesper/server";
 import { api, socket } from "./api.ts";
 
 export const queryClient = new QueryClient({
@@ -79,6 +85,11 @@ export const useMessages = (id: string | undefined) =>
     queryFn: () => api<ChatMessage[]>(`/api/sessions/${id}/messages`),
     enabled: !!id,
   });
+
+export const onboardingQuery = {
+  queryKey: ["onboarding"],
+  queryFn: () => api<{ status: OnboardingStatus | null }>("/api/onboarding"),
+};
 
 const APPEARANCE_CACHE = "vesper-appearance";
 

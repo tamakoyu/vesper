@@ -1,14 +1,14 @@
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import type { SessionSummary } from "@vesper/server";
-import { applyAppearance } from "@vesper/ui";
+import type { ReleaseNotice, SessionSummary } from "@vesper/server";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { isLanClient, socket } from "./api.ts";
+import { api, isLanClient, socket } from "./api.ts";
 import { PanelIcon } from "./icons.tsx";
 import { Lightbox } from "./lightbox.tsx";
-import { Toasts } from "./motion.tsx";
+import { Toasts, toast } from "./motion.tsx";
 import { closeQuestion, QuestionSheet } from "./pages/question-sheet.tsx";
 import { useStoredFlag } from "./prefs.ts";
-import { useAppearance, useSessions } from "./queries.ts";
+import { queryClient, useSessions } from "./queries.ts";
 import { SessionActions, type SessionMenu } from "./session-actions.tsx";
 
 const MENU = [
@@ -97,9 +97,6 @@ function when(ts: number) {
 }
 
 export function Shell() {
-  const { data: appearance } = useAppearance();
-  useEffect(() => (appearance ? applyAppearance(appearance) : undefined), [appearance]);
-
   const path = useRouterState({ select: (s) => s.location.pathname });
   // 换页面时收起题目详情
   useEffect(() => {
@@ -285,6 +282,7 @@ export function Shell() {
               设置
             </Link>
             <DesktopIpadStatus />
+            {window.vesper && <ReleaseRow />}
           </div>
         )}
         {isLanClient && !navOff && <IpadStatus />}
@@ -307,9 +305,63 @@ export function Shell() {
   );
 }
 
+function ReleaseRow() {
+  const key = ["release"];
+  const { data } = useQuery({
+    queryKey: key,
+    queryFn: () => api<ReleaseNotice | null>("/api/release"),
+    refetchInterval: 15 * 60_000,
+    retry: false,
+  });
+  const dismiss = useMutation({
+    mutationFn: (version: string) =>
+      api("/api/release/dismiss", {
+        method: "PUT",
+        body: { version },
+      }),
+    onSuccess: (_, version) => {
+      queryClient.setQueryData<ReleaseNotice | null>(key, (previous) =>
+        previous?.version === version ? null : previous,
+      );
+    },
+    onError: (error) => toast(error.message),
+  });
+
+  if (!data) return null;
+  return (
+    <div className="nav-release">
+      <a className="ni" href={data.url} target="_blank" rel="noreferrer">
+        新版本 {data.version}
+      </a>
+      <button
+        className="btn txt sm"
+        type="button"
+        aria-label={`关闭新版本 ${data.version} 提示`}
+        disabled={dismiss.isPending}
+        onClick={(event) => {
+          const row = event.currentTarget.closest(".nav-release");
+          const fallback = row?.previousElementSibling;
+          dismiss.mutate(data.version, {
+            onSuccess: () => {
+              if (
+                (row?.contains(document.activeElement) ||
+                  document.activeElement === document.body) &&
+                fallback instanceof HTMLElement
+              )
+                fallback.focus();
+            },
+          });
+        }}
+      >
+        ×
+      </button>
+    </div>
+  );
+}
+
 /** 左栏顶上的小标记，三套主题各一个，按 data-theme 显示（docs/plan.md 6.3）：
  *  夕星是地平线上一颗小星，夢番地是一块「夢」字门牌，スパークル是一颗四角星。 */
-function BrandMark() {
+export function BrandMark() {
   return (
     <span className="mk" aria-hidden="true">
       <svg className="mk-yz" aria-hidden="true" width="18" height="18" viewBox="0 0 20 20">

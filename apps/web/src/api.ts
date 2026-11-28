@@ -3,7 +3,7 @@ import type { ClientMessage, ServerMessage } from "@vesper/server";
 declare global {
   interface Window {
     /** Electron 预加载脚本注入；浏览器里打开时没有 */
-    vesper?: { token: string; platform: string };
+    vesper?: { token: string; platform: string; chooseFolder: () => Promise<string | null> };
   }
 }
 

@@ -282,6 +282,7 @@ export interface PackPreview {
   createdAt: number;
   subjects: string[];
   questions: number;
+  subjectCounts: Record<string, number>;
   added: number;
   existing: number;
   labels: number;
@@ -303,7 +304,9 @@ export function previewPack(sqlite: DatabaseSync, buf: Buffer): PackPreview {
   );
   let existing = 0;
   let keep = 0;
+  const subjectCounts = new Map<string, number>();
   for (const q of pack.questions) {
+    subjectCounts.set(q.subject, (subjectCounts.get(q.subject) ?? 0) + 1);
     const id = local.get(q.key);
     if (id) {
       existing++;
@@ -315,6 +318,7 @@ export function previewPack(sqlite: DatabaseSync, buf: Buffer): PackPreview {
     createdAt: pack.createdAt,
     subjects: pack.subjects,
     questions: pack.questions.length,
+    subjectCounts: Object.fromEntries(subjectCounts),
     added: pack.questions.length - existing,
     existing,
     labels: pack.counts.labels,

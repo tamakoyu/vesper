@@ -10,6 +10,7 @@ import {
   app,
   BrowserWindow,
   dialog,
+  ipcMain,
   Menu,
   type MenuItemConstructorOptions,
   nativeTheme,
@@ -92,7 +93,28 @@ function startServer(): Promise<number> {
         app.quit();
       }
     });
-    send({ type: "init", dataDir, token, webRoot: join(here, "..", "web"), dev });
+    const setupHome = dev ? process.env.VESPER_SETUP_HOME : undefined;
+    const release = dev
+      ? undefined
+      : {
+          current: app.getVersion(),
+          ...(process.env.VESPER_RELEASE_REPO ? { repo: process.env.VESPER_RELEASE_REPO } : {}),
+        };
+    send({
+      type: "init",
+      dataDir,
+      token,
+      webRoot: join(here, "..", "web"),
+      dev,
+      setupPaths: setupHome
+        ? {
+            documentsDir: join(setupHome, "Documents"),
+            obsidianConfig: join(setupHome, "obsidian.json"),
+            learnHarnessDir: join(setupHome, "learnharness"),
+          }
+        : { documentsDir: app.getPath("documents") },
+      ...(release ? { release } : {}),
+    });
   });
 }
 
@@ -102,7 +124,7 @@ function createWindow(port: number) {
   win = new BrowserWindow({
     width: 1280,
     height: 820,
-    minWidth: 960,
+    minWidth: 720,
     minHeight: 600,
     title: "夕星",
     show: false,
@@ -136,6 +158,22 @@ function createWindow(port: number) {
   });
   win.loadURL(`${origin}/`);
 }
+
+ipcMain.handle("setup:choose-folder", async (event) => {
+  const origin = `http://127.0.0.1:${serverPort}`;
+  if (
+    !win ||
+    event.sender !== win.webContents ||
+    event.senderFrame !== win.webContents.mainFrame ||
+    !event.senderFrame?.url.startsWith(`${origin}/`)
+  )
+    throw new Error("无法在这个页面选择文件夹");
+  const result = await dialog.showOpenDialog(win, {
+    title: "选择文件夹",
+    properties: ["openDirectory"],
+  });
+  return result.canceled ? null : (result.filePaths[0] ?? null);
+});
 
 function buildMenu() {
   const template: MenuItemConstructorOptions[] = [

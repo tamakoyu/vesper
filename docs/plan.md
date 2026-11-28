@@ -1184,6 +1184,15 @@ T0–T5 的细节见 6.3 节。2026-11-25 已在 `theme` 分支做完 T0–T4，
 | E6 | 说明文档 | 是 | README、题库包怎么分发（题库包不进公开仓库） | — |
 | E7 | 真机验收 | 否（用户） | 找同学在 Windows 上装一次 | 装好能用 |
 
+##### E3/E4 实施结果
+
+- **E3 首次启动向导。** 按已确认的样板实现整窗六步、步骤回跳、逐步跳过和完成页，沿用当前主题与 macOS 红绿灯留位。首次启动检查作答、会话、练习、旧批改和 LearnHarness 导入记录。已有数据的库写入 `onboarding.status = "existing"` 后直接进入应用。向导完成页点击「开始」时写入 `completed`，六步都跳过时写入 `skipped`。设置 → 数据提供「重新运行首次启动向导」。
+- 科目组合存入 `exam.subjectCombination`，包含 `math`、`english`、`professional`、`politics` 四个字段。数学二、数学三、英语二显示为禁用。考试日期沿用 `SCORE_SETTING_KEYS.examDate`（`exam.date`），两个设置均可在「科目与考试日期」中修改。
+- 模型连接共用设置页的 OAuth、API Key 保存及连接测试。向导确认已测试的模型时，若还没有可用的主模型，则用该模型补上主槽位。笔记库共用现有路径设置和 Obsidian 检测，支持原生选目录和在系统文档目录新建「夕星笔记」。浏览器开发版可输入路径。题库包继续预览、确认并备份，每次确认对应自己的预览。设置和向导共用题库包、墨墨和 LearnHarness 控件；LearnHarness 复用命令行迁移器读取旧数据，导入前备份夕星数据库。
+- **E4 新版本提示。** 正式桌面包启动后由本地服务查询 GitHub Releases，仓库默认 `tamakoyu/vesper`，可用 `VESPER_RELEASE_REPO=所有者/仓库` 覆盖。版本从桌面包读取，比较正式版的 SemVer，忽略草稿和预发行。查询时间、结果和关闭的版本号按仓库存进设置，24 小时内最多查询一次，失败静默。左栏底部链接通过系统浏览器打开 Release 页，关闭后只有更新的版本会再提示。开发和测试环境未访问 GitHub。
+- **验证。** `pnpm lint`、`pnpm typecheck`、`theme:lint`、`theme:contrast`、桌面构建通过。16 项新增服务端用例通过，使用临时数据验证启动标记、科目和日期、Obsidian、新建笔记库、LearnHarness、题库包和假 Release。全仓用 `pnpm -r --no-bail test` 跑完，284 项通过，3 项墨墨端口用例因 `EPERM` 失败，1 项局域网集成测试跳过。对合成 LearnHarness 数据用 `node --import tsx` 运行 `lh-verify.ts`，235 个考点一致，重复导入作答数维持 31 条。
+- **桌面待验收。** E5 冒烟夹具预写跳过标记，新增两条全新数据目录用例，覆盖组合路径、全部跳过、刷新和重跑入口。沙箱中运行 `pnpm --filter @vesper/desktop e2e` 时 Electron 在建窗前以 `SIGABRT` 退出，本机端口监听也返回 `EPERM`。桌面点击、720px 布局和原生目录对话框仍待沙箱外验证，目前没有截图。改动留在 `codex/e3` worktree，由 Claude 审查后提交。
+
 ##### E5 实施结果
 
 - `apps/desktop/e2e/` 用 Playwright 驱动开发版 Electron，从左栏打开今日、题库、练习、错题本、专项、拾星、笔记、设置及 iPad 连接锚点，再用已有的 `faux-echo` 新建并重新打开一轮会话。测试检查整页错误边界和主进程、渲染进程的控制台错误。

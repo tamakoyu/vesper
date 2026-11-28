@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, extname, join, posix, resolve } from "node:path";
 import {
   atomicNoteWrite,
@@ -165,7 +166,13 @@ function applyRename(
   }
 }
 
-export function notesRoutes(ctx: Ctx, openExternal?: (url: string) => void) {
+export function notesRoutes(
+  ctx: Ctx,
+  openExternal?: (url: string) => void,
+  paths: { documentsDir?: string; obsidianConfig?: string } = {},
+) {
+  // 首次启动向导「新建一个」用的默认位置
+  const defaultVaultPath = join(paths.documentsDir ?? join(homedir(), "Documents"), "夕星笔记");
   const { app, database, settings, dataDir, changed } = ctx;
   let index: NotesIndex | undefined;
   const renames = new Map<string, UndoRename>();
@@ -243,9 +250,9 @@ export function notesRoutes(ctx: Ctx, openExternal?: (url: string) => void) {
 
   async function vaultInfo() {
     const vaultPath = (await settings.get<string>("notes.vaultPath")) ?? "";
-    const detectedVaults = await detectObsidianVaults();
-    const info = { vaultPath, detectedVaults };
-    if (!vaultPath) return { ...info, ok: false, error: "还没设置", notes: 0, hasSpec: false };
+    const detectedVaults = await detectObsidianVaults(paths.obsidianConfig);
+    const info = { vaultPath, defaultVaultPath, detectedVaults };
+    if (!vaultPath) return { ...info, ok: false, notes: 0, hasSpec: false };
     try {
       const root = checkVault(vaultPath);
       return {
@@ -260,18 +267,23 @@ export function notesRoutes(ctx: Ctx, openExternal?: (url: string) => void) {
   }
 
   app.get("/api/notes/settings", vaultInfo);
-  app.put<{ Body: { vaultPath?: string } }>("/api/notes/settings", async (req, reply) => {
-    const path = String(req.body?.vaultPath ?? "").trim();
-    try {
-      if (path) checkVault(path);
-    } catch (error) {
-      return reply.code(400).send({ error: (error as Error).message });
-    }
-    await settings.set("notes.vaultPath", path);
-    await active().catch((error) => app.log.warn({ err: error }, "无法切换笔记库"));
-    changed("notes");
-    return vaultInfo();
-  });
+  app.put<{ Body: { vaultPath?: string; create?: boolean } }>(
+    "/api/notes/settings",
+    async (req, reply) => {
+      const create = req.body?.create === true;
+      const path = create ? defaultVaultPath : String(req.body?.vaultPath ?? "").trim();
+      try {
+        if (create) mkdirSync(defaultVaultPath, { recursive: true });
+        if (path) checkVault(path);
+      } catch (error) {
+        return reply.code(400).send({ error: (error as Error).message });
+      }
+      await settings.set("notes.vaultPath", path);
+      await active().catch((error) => app.log.warn({ err: error }, "无法切换笔记库"));
+      changed("notes");
+      return vaultInfo();
+    },
+  );
   app.get("/api/notes/list", async (_req, reply) => {
     try {
       return listNotes(checkVault(await settings.get<string>("notes.vaultPath")));

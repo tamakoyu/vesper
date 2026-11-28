@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -22,6 +22,9 @@ function seedQuestion(dataDir: string) {
   const database = openDatabase(join(dataDir, "vesper.db"));
   try {
     migrate(database.sqlite);
+    database.sqlite.exec(
+      `INSERT INTO settings (key, value, updated_at) VALUES ('onboarding.status', '"skipped"', 0)`,
+    );
     // 快练默认从题库的「习题」和「真题」选题。
     database.sqlite
       .prepare(
@@ -53,9 +56,10 @@ async function requireElectronBinary() {
 const blockedProxy = "http://127.0.0.1:1";
 const localHosts = "127.0.0.1,localhost,::1";
 
-export const test = base.extend<{ desktopPage: Page; seedNotes: boolean }>({
+export const test = base.extend<{ desktopPage: Page; freshStart: boolean; seedNotes: boolean }>({
+  freshStart: [false, { option: true }],
   seedNotes: [false, { option: true }],
-  desktopPage: async ({ seedNotes }, use, testInfo) => {
+  desktopPage: async ({ freshStart, seedNotes }, use, testInfo) => {
     if (
       !existsSync(join(desktopDir, "dist", "main.mjs")) ||
       !existsSync(join(desktopDir, "web", "index.html"))
@@ -69,14 +73,38 @@ export const test = base.extend<{ desktopPage: Page; seedNotes: boolean }>({
     let page: Page | undefined;
     let checksPassed = false;
     try {
-      seedQuestion(dataDir);
-      if (seedNotes) {
-        const vault = join(dataDir, "notes");
+      if (freshStart) {
+        const vault = join(dataDir, "已有笔记");
         await mkdir(vault);
+        await writeFile(join(vault, "合成笔记.md"), "模拟 Obsidian 笔记");
         await writeFile(
-          join(vault, "合成索引.md"),
-          "## 预备\n\n阅读 [[合成结论#例子|这条例子]]。\n",
+          join(dataDir, "obsidian.json"),
+          JSON.stringify({
+            vaults: { example: { path: vault, open: true } },
+          }),
         );
+        const learnHarness = join(dataDir, "learnharness");
+        await cp(join(desktopDir, "../../tools/src/learnharness/__fixtures__/lh"), learnHarness, {
+          recursive: true,
+        });
+        // 用合成数据验证迁移界面，不触发墨墨同步。
+        await writeFile(
+          join(learnHarness, "plugins/kaoyan/data/settings.json"),
+          JSON.stringify({
+            version: 1,
+            value: {},
+          }),
+        );
+      } else {
+        seedQuestion(dataDir);
+        if (seedNotes) {
+          const vault = join(dataDir, "notes");
+          await mkdir(vault);
+          await writeFile(
+            join(vault, "合成索引.md"),
+            "## 预备\n\n阅读 [[合成结论#例子|这条例子]]。\n",
+          );
+        }
       }
       desktop = await _electron.launch({
         args: [
@@ -92,6 +120,7 @@ export const test = base.extend<{ desktopPage: Page; seedNotes: boolean }>({
         env: {
           ...process.env,
           VESPER_DATA_DIR: dataDir,
+          VESPER_SETUP_HOME: dataDir,
           NODE_USE_ENV_PROXY: "1",
           HTTP_PROXY: blockedProxy,
           HTTPS_PROXY: blockedProxy,
