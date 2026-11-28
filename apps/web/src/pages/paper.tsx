@@ -8,17 +8,18 @@ import {
   useState,
 } from "react";
 import { fileUrl } from "../images.ts";
-import type { Stroke } from "../ink.ts";
+import { PEN_WIDTHS, type PenWidth, type Stroke } from "../ink.ts";
 import { Toasts } from "../motion.tsx";
-import { PAPER_HEIGHT, PAPER_WIDTH } from "../paper-geometry.ts";
+import { PAPER_HEIGHT } from "../paper-geometry.ts";
+import { type PaperHistory, recordPaperInk, stepPaperInk } from "../paper-ink.ts";
 import { InlineRich, RichText } from "../rich-text.tsx";
-import { PaperCanvas, type PaperTool } from "./paper-canvas.tsx";
+import { type PaperBrush, PaperCanvas, type PaperTool } from "./paper-canvas.tsx";
 
 const EMPTY_INK: Stroke[] = [];
 
 export const SuspendPaper = createContext(false);
 
-export const paperSize = { width: PAPER_WIDTH, height: PAPER_HEIGHT };
+export { paperSize } from "../paper-geometry.ts";
 
 interface PaperQuestion {
   id: string;
@@ -38,18 +39,32 @@ interface PaperNavigation {
   select: (index: number) => void;
 }
 
-interface History {
-  past: Stroke[][];
-  future: Stroke[][];
-}
-
+type PaperPen = Exclude<PaperTool, "eraser">;
 interface ToolSelection {
   tool: PaperTool;
-  pen: Exclude<PaperTool, "eraser">;
+  pen: PaperPen;
 }
 
 export function togglePaperEraser({ tool, pen }: ToolSelection): ToolSelection {
   return { tool: tool === "eraser" ? pen : "eraser", pen };
+}
+
+const toolLabels = { pen: "黑笔", red: "红笔", eraser: "橡皮" } as const;
+const brushTools = ["pen", "red", "eraser"] as const;
+const penLabels = ["细", "中", "粗"];
+const eraserSizes = [
+  { label: "小", radius: 8 },
+  { label: "中", radius: 14 },
+  { label: "大", radius: 24 },
+] as const;
+
+function readPenWidth(pen: PaperPen): PenWidth {
+  try {
+    const saved = Number(localStorage.getItem(`vesper-paper-width-${pen}`));
+    return PEN_WIDTHS.find((width) => width === saved) ?? 1;
+  } catch {
+    return 1;
+  }
 }
 
 export function togglePaperChoice(value: string, key: string, multiple: boolean) {
@@ -96,10 +111,42 @@ function PaperFrame({
   const ref = useRef<HTMLDialogElement>(null);
   const suspended = useContext(SuspendPaper);
   useLayoutEffect(() => {
-    if (suspended) return;
     const dialog = ref.current;
-    dialog?.showModal();
-    return () => dialog?.close();
+    if (!dialog || suspended) return;
+    const listeners = new AbortController();
+    const capture = { capture: true, signal: listeners.signal };
+    const preventDefault = (event: Event) => event.preventDefault();
+    dialog.addEventListener("selectstart", preventDefault, capture);
+    dialog.addEventListener("contextmenu", preventDefault, capture);
+    dialog.addEventListener("dragstart", preventDefault, capture);
+    dialog.addEventListener(
+      "pointerdown",
+      (event) => {
+        if (event.pointerType === "pen") event.preventDefault();
+      },
+      capture,
+    );
+    dialog.addEventListener(
+      "touchstart",
+      (event) => {
+        // Safari 取消触摸事件时也可能取消按钮的原生 click。按钮由 CSS 和 pointerdown 防护。
+        if (event.target instanceof Element && event.target.closest("button, a[href]")) return;
+        for (const touch of Array.from(event.changedTouches) as (Touch & {
+          touchType?: string;
+        })[]) {
+          if (touch.touchType === "stylus") {
+            event.preventDefault();
+            break;
+          }
+        }
+      },
+      { ...capture, passive: false },
+    );
+    dialog.showModal();
+    return () => {
+      listeners.abort();
+      dialog.close();
+    };
   }, [suspended]);
   return (
     <dialog
@@ -195,12 +242,29 @@ export function Paper({
   error?: string | undefined;
   session?: boolean;
 }) {
-  const [tools, setTools] = useState<ToolSelection>({ tool: "pen", pen: "pen" });
+  const [{ tool }, setTools] = useState<ToolSelection>({ tool: "pen", pen: "pen" });
+  const [options, setOptions] = useState<PaperTool | null>(null);
+  const [penWidths, setPenWidths] = useState(() => ({
+    pen: readPenWidth("pen"),
+    red: readPenWidth("red"),
+  }));
+  const [eraserRadius, setEraserRadius] = useState<number>(eraserSizes[1].radius);
+  const [whole, setWhole] = useState(false);
+  const optionsId = useId();
+  const optionsRef = useRef<HTMLFieldSetElement>(null);
+  const toolRef = useRef<HTMLFieldSetElement>(null);
+  const brush: PaperBrush =
+    tool === "eraser"
+      ? { tool, radius: eraserRadius, whole }
+      : {
+          tool,
+          width: penWidths[tool],
+        };
   const [grid, setGrid] = useState(false);
   const gridId = useId();
   const gridToggle = useRef<HTMLButtonElement>(null);
   const gridRef = useRef<HTMLFieldSetElement>(null);
-  const histories = useRef(new Map<string, History>());
+  const histories = useRef(new Map<string, PaperHistory>());
   const history = histories.current.get(question.id);
   const currentInk = strokes ?? EMPTY_INK;
   const previous =
@@ -211,31 +275,29 @@ export function Paper({
     navigation?.answered.findIndex((_, i) => i > navigation.current && !navigation.blocked?.[i]) ??
     -1;
 
-  function commit(next: Stroke[]) {
-    const old = history?.past ?? [];
-    histories.current.set(question.id, { past: [...old, currentInk], future: [] });
+  function commit(next: Stroke[], before: Stroke[]) {
+    histories.current.set(question.id, recordPaperInk(histories.current.get(question.id), before));
     onInk(next);
   }
 
-  function undo() {
-    const past = history?.past ?? [];
-    const target = past.at(-1) ?? currentInk.slice(0, -1);
-    histories.current.set(question.id, {
-      past: past.slice(0, -1),
-      future: [...(history?.future ?? []), currentInk],
-    });
-    onInk(target);
+  function travel(direction: "undo" | "redo") {
+    const next = stepPaperInk(history, currentInk, direction);
+    if (!next) return;
+    histories.current.set(question.id, next.history);
+    onInk(next.strokes);
   }
 
-  function redo() {
-    if (!history) return;
-    const target = history.future.at(-1);
-    if (!target) return;
-    histories.current.set(question.id, {
-      past: [...history.past, currentInk],
-      future: history.future.slice(0, -1),
-    });
-    onInk(target);
+  function closeOptions() {
+    setOptions(null);
+    toolRef.current?.querySelector<HTMLButtonElement>(`[data-brush="${options}"]`)?.focus();
+  }
+
+  function pickWidth(pen: PaperPen, width: PenWidth) {
+    setPenWidths((current) => ({ ...current, [pen]: width }));
+    try {
+      localStorage.setItem(`vesper-paper-width-${pen}`, String(width));
+    } catch {}
+    closeOptions();
   }
 
   function closeGrid() {
@@ -246,6 +308,7 @@ export function Paper({
   function go(index: number) {
     if (busy || !navigation || index < 0 || navigation.blocked?.[index]) return;
     if (grid) closeGrid();
+    setOptions(null);
     navigation.select(index);
   }
 
@@ -253,18 +316,34 @@ export function Paper({
     if (grid) gridRef.current?.querySelector<HTMLButtonElement>('[aria-current="step"]')?.focus();
   }, [grid]);
 
+  useLayoutEffect(() => {
+    if (!options) return;
+    const panel = optionsRef.current;
+    const dialog = panel?.closest("dialog");
+    const trigger = toolRef.current?.querySelector(`[data-brush="${options}"]`);
+    panel?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
+    function closeOutside(e: PointerEvent) {
+      if (!(e.target instanceof Node) || panel?.contains(e.target) || trigger?.contains(e.target))
+        return;
+      setOptions(null);
+    }
+    dialog?.addEventListener("pointerdown", closeOutside, true);
+    return () => dialog?.removeEventListener("pointerdown", closeOutside, true);
+  }, [options]);
+
   return (
     <PaperFrame
       title={title}
       onEscape={() => {
-        if (grid) closeGrid();
+        if (options) closeOptions();
+        else if (grid) closeGrid();
         else if (!busy) onExit();
       }}
     >
       <PaperCanvas
         key={question.id}
         strokes={currentInk}
-        tool={tools.tool}
+        brush={brush}
         onChange={commit}
         onInteract={() => {
           if (grid) closeGrid();
@@ -297,7 +376,13 @@ export function Paper({
             <RichText text={question.stem} />
           </div>
           {question.figures.map((path, i) => (
-            <img className="paper-figure" key={path} src={fileUrl(path)} alt={`插图 ${i + 1}`} />
+            <img
+              className="paper-figure"
+              key={path}
+              src={fileUrl(path)}
+              alt={`插图 ${i + 1}`}
+              draggable={false}
+            />
           ))}
           {!!question.options?.length && (
             <div className="paper-options">
@@ -373,40 +458,28 @@ export function Paper({
             ))}
           </fieldset>
         )}
-        <fieldset className="paper-tools" aria-label="手写工具">
-          <button
-            className="paper-tool"
-            type="button"
-            title="黑笔"
-            aria-label="黑笔"
-            aria-pressed={tools.tool === "pen"}
-            disabled={busy}
-            onClick={() => setTools({ tool: "pen", pen: "pen" })}
-          >
-            <Glyph name="pen" />
-          </button>
-          <button
-            className="paper-tool red"
-            type="button"
-            title="红笔"
-            aria-label="红笔"
-            aria-pressed={tools.tool === "red"}
-            disabled={busy}
-            onClick={() => setTools({ tool: "red", pen: "red" })}
-          >
-            <Glyph name="pen" />
-          </button>
-          <button
-            className="paper-tool"
-            type="button"
-            title="橡皮"
-            aria-label="橡皮"
-            aria-pressed={tools.tool === "eraser"}
-            disabled={busy}
-            onClick={() => setTools(togglePaperEraser)}
-          >
-            <Glyph name="eraser" />
-          </button>
+        <fieldset className="paper-tools" aria-label="手写工具" ref={toolRef}>
+          {brushTools.map((key) => (
+            <button
+              key={key}
+              className={key === "red" ? "paper-tool red" : "paper-tool"}
+              type="button"
+              title={toolLabels[key]}
+              aria-label={toolLabels[key]}
+              aria-pressed={tool === key}
+              aria-expanded={options === key}
+              aria-controls={options === key ? optionsId : undefined}
+              data-brush={key}
+              disabled={busy}
+              onClick={() => {
+                setOptions(tool === key && options !== key ? key : null);
+                if (tool !== key)
+                  setTools(key === "eraser" ? togglePaperEraser : { tool: key, pen: key });
+              }}
+            >
+              <Glyph name={key === "eraser" ? "eraser" : "pen"} />
+            </button>
+          ))}
           <span className="paper-separator" aria-hidden="true" />
           <button
             className="paper-tool"
@@ -414,7 +487,7 @@ export function Paper({
             title="撤销"
             aria-label="撤销"
             disabled={busy || (!history?.past.length && !currentInk.length)}
-            onClick={undo}
+            onClick={() => travel("undo")}
           >
             <Glyph name="undo" />
           </button>
@@ -424,7 +497,7 @@ export function Paper({
             title="重做"
             aria-label="重做"
             disabled={busy || !history?.future.length}
-            onClick={redo}
+            onClick={() => travel("redo")}
           >
             <Glyph name="redo" />
           </button>
@@ -452,6 +525,58 @@ export function Paper({
                 <Glyph name="next" />
               </button>
             </>
+          )}
+          {options && (
+            <fieldset
+              className="paper-tool-options"
+              aria-label={options === "eraser" ? "橡皮大小" : `${toolLabels[options]}粗细`}
+              id={optionsId}
+              ref={optionsRef}
+              disabled={busy}
+            >
+              {options === "eraser" ? (
+                <>
+                  {eraserSizes.map(({ label, radius }) => (
+                    <button
+                      key={radius}
+                      className="paper-tool"
+                      type="button"
+                      aria-pressed={!whole && eraserRadius === radius}
+                      onClick={() => {
+                        setEraserRadius(radius);
+                        setWhole(false);
+                        closeOptions();
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  <button
+                    className="paper-tool"
+                    type="button"
+                    aria-pressed={whole}
+                    onClick={() => {
+                      setWhole(true);
+                      closeOptions();
+                    }}
+                  >
+                    整笔擦
+                  </button>
+                </>
+              ) : (
+                PEN_WIDTHS.map((width, index) => (
+                  <button
+                    key={width}
+                    className="paper-tool"
+                    type="button"
+                    aria-pressed={penWidths[options] === width}
+                    onClick={() => pickWidth(options, width)}
+                  >
+                    {penLabels[index]}
+                  </button>
+                ))
+              )}
+            </fieldset>
           )}
         </fieldset>
       </div>
