@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="yuzutsu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>夕星 iPad 样板</title>
+<!-- 字体、令牌、外壳和页面样式直接用应用里的那几份（和 main.tsx 的引入顺序一样） -->
+<link rel="stylesheet" href="../packages/ui/node_modules/@fontsource-variable/inter/index.css">
+<link rel="stylesheet" href="../packages/ui/node_modules/@fontsource-variable/newsreader/index.css">
+<link rel="stylesheet" href="../packages/ui/node_modules/@fontsource/noto-serif-sc/400.css">
+<link rel="stylesheet" href="../packages/ui/node_modules/lxgw-wenkai-webfont/lxgwwenkai-regular.css">
+<link rel="stylesheet" href="../packages/ui/node_modules/lxgw-wenkai-screen-webfont/lxgwwenkaigbscreen.css">
+<link rel="stylesheet" href="../packages/ui/src/tokens.css">
+<link rel="stylesheet" href="../apps/web/src/app.css">
+<link rel="stylesheet" href="../apps/web/src/pages.css">
+<link rel="stylesheet" href="../apps/web/node_modules/katex/dist/katex.min.css">
+<link rel="stylesheet" href="m5/m5.css">
+<!-- iPad 新加的部分（只引用令牌） -->
+<link rel="stylesheet" href="d/d.css">
+<script defer src="../apps/web/node_modules/katex/dist/katex.min.js"></script>
+<script defer src="d/app.js"></script>
+</head>
+<body>
+<!-- 样板控制条：不属于应用 -->
+<div class="proto" role="region" aria-label="样板控制">
+  <b>iPad 样板</b><span class="faint">虚构数据，刷新后重置</span>
+  <span class="proto-sp"></span>
+  <span>主题</span>
+  <span class="seg" id="p-theme">
+    <button type="button" data-v="yuzutsu" aria-pressed="true">夕星</button>
+    <button type="button" data-v="yumebanchi" aria-pressed="false">夢番地</button>
+    <button type="button" data-v="sparkle" aria-pressed="false">スパークル</button>
+  </span>
+  <span>方向</span>
+  <span class="seg" id="p-ori">
+    <button type="button" data-v="land" aria-pressed="true">横屏</button>
+    <button type="button" data-v="port" aria-pressed="false">竖屏</button>
+  </span>
+  <span>纸上作答写完</span>
+  <span class="seg" id="p-back">
+    <button type="button" data-v="mac" aria-pressed="true">回电脑提交</button>
+    <button type="button" data-v="ipad" aria-pressed="false">iPad 直接提交</button>
+  </span>
+  <span>工具条</span>
+  <span class="seg" id="p-tools">
+    <button type="button" data-v="stay" aria-pressed="true">常驻</button>
+    <button type="button" data-v="auto" aria-pressed="false">落笔收起</button>
+  </span>
+  <span>状态</span>
+  <span class="seg" id="p-state">
+    <button type="button" data-v="ok" aria-pressed="true">正常</button>
+    <button type="button" data-v="loading" aria-pressed="false">加载中</button>
+    <button type="button" data-v="empty" aria-pressed="false">空</button>
+    <button type="button" data-v="error" aria-pressed="false">出错</button>
+  </span>
+  <button class="btn sec sm" type="button" id="p-dbl">模拟 Pencil 双击</button>
+  <button class="btn sec sm" type="button" id="p-off">模拟：iPad 断开</button>
+</div>
+
+<div class="stage" id="stage">
+  <figure class="dev">
+  <div class="mac" id="mac">
+    <div class="app">
+      <nav class="nav" aria-label="主导航">
+        <div class="brand">
+          <span class="mk" aria-hidden="true">
+            <svg class="mk-yz" width="18" height="18" viewBox="0 0 20 20"><line x1="2" y1="14.5" x2="18" y2="14.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity=".5"/><circle cx="12.5" cy="8" r="2.4" fill="var(--star)"/></svg>
+            <span class="mk-yb">夢</span>
+            <svg class="mk-sp" width="18" height="18" viewBox="0 0 20 20"><path d="M10 1.5C10.6 6.6 13.4 9.4 18.5 10C13.4 10.6 10.6 13.4 10 18.5C9.4 13.4 6.6 10.6 1.5 10C6.6 9.4 9.4 6.6 10 1.5Z" fill="var(--star)"/></svg>
+          </span>
+          <b>夕星</b>
+          <span>Vesper</span>
+        </div>
+        <button class="new-sess" type="button"><span class="plus" aria-hidden="true"></span>新会话<kbd>⌘N</kbd></button>
+        <div class="nmenu">
+          <a class="ni" href="#">今日</a><a class="ni" href="#">题库</a><a class="ni" href="#">练习</a><a class="ni" href="#">错题本</a><a class="ni" href="#">专项</a><a class="ni" href="#">拾星</a><a class="ni" href="#">笔记</a>
+        </div>
+        <section class="nsess" aria-label="学习会话">
+          <div class="nsess-h"><span>学习会话</span></div>
+          <div class="scroll">
+            <div class="grp">今天</div>
+            <a class="si" href="#" aria-current="page"><span class="a">泰勒公式求极限：展开到几阶</span><span class="b">10:42</span></a>
+            <a class="si" href="#"><span class="a">带我复习特征值</span><span class="b">09:15</span></a>
+          </div>
+        </section>
+        <div class="nb"><a class="ni" href="#">设置</a></div>
+      </nav>
+      <main class="main">
+        <div class="conv">
+          <header class="chead"><div class="r1"><h1>泰勒公式求极限：展开到几阶</h1><span class="sp"></span></div></header>
+          <div class="msgs"><div class="msgs-in" id="chat"></div></div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <figcaption>电脑</figcaption>
+  </figure>
+  <figure class="dev">
+  <div class="ipad land" id="ipad">
+    <div class="app" id="app">
+      <nav class="nav" aria-label="主导航" id="nav">
+        <div class="brand">
+          <span class="mk" aria-hidden="true">
+            <svg class="mk-yz" width="18" height="18" viewBox="0 0 20 20"><line x1="2" y1="14.5" x2="18" y2="14.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity=".5"/><circle cx="12.5" cy="8" r="2.4" fill="var(--star)"/></svg>
+            <span class="mk-yb">夢</span>
+            <svg class="mk-sp" width="18" height="18" viewBox="0 0 20 20"><path d="M10 1.5C10.6 6.6 13.4 9.4 18.5 10C13.4 10.6 10.6 13.4 10 18.5C9.4 13.4 6.6 10.6 1.5 10C6.6 9.4 9.4 6.6 10 1.5Z" fill="var(--star)"/></svg>
+          </span>
+          <b>夕星</b>
+          <span>Vesper</span>
+          <button class="icon-btn" type="button" id="nav-hide" aria-label="收起左栏" title="收起左栏"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><line x1="6" x2="6" y1="3" y2="13" stroke="currentColor" stroke-width="1.3"/></svg></button>
+        </div>
+        <div class="nmenu" id="menu"></div>
+        <span class="sp-v"></span>
+        <div class="nb">
+          <div class="st on"><i aria-hidden="true"></i>已连上 Mac</div>
+        </div>
+      </nav>
+      <button class="icon-btn nav-show" type="button" id="nav-show" aria-label="展开左栏" title="展开左栏" hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><line x1="6" x2="6" y1="3" y2="13" stroke="currentColor" stroke-width="1.3"/></svg></button>
+      <main class="main" id="main">
+        <div class="page" id="page"></div>
+      </main>
+    </div>
+    <!-- 全屏作答：盖住整个屏幕 -->
+    <div class="ifs" id="ifs" hidden></div>
+    <div class="toasts" id="toasts"></div>
+  </div>
+  <figcaption>iPad</figcaption>
+  </figure>
+</div>
+</body>
+</html>

@@ -1,0 +1,480 @@
+/* iPad 样板新加的样式：设备框（样板用）、iPad 外壳的触屏尺寸、全屏手写作答。
+   只引用 tokens.css 里的令牌。实现时除「样板用」三段外，搬进 pages.css（放在 @media (pointer: coarse) 或 .touch 下）。 */
+
+body {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--sunken);
+}
+
+/* ───────── 样板用：把 iPad 屏幕按比例缩进窗口 ───────── */
+.stage {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  overflow: hidden;
+  padding: 16px;
+}
+.dev {
+  margin: 0;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  place-items: center;
+  overflow: hidden;
+}
+.dev figcaption {
+  font-size: 12px;
+  color: var(--ink3);
+  padding-top: 6px;
+}
+.mac {
+  width: 1280px;
+  height: 800px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-lg);
+  overflow: clip;
+  transform-origin: center;
+  box-shadow: var(--pop-shadow);
+}
+.mac .msgs {
+  overflow: auto;
+}
+.ipad {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border: 1px solid var(--rule2);
+  border-radius: 18px;
+  overflow: clip;
+  transform-origin: center;
+  box-shadow: var(--pop-shadow);
+}
+.ipad.land {
+  width: 1180px;
+  height: 820px;
+}
+.ipad.port {
+  width: 820px;
+  height: 1180px;
+}
+.ipad .toasts {
+  position: absolute;
+}
+
+/* ───────── iPad 外壳：只有四个功能，点击区域 ≥ 44pt ───────── */
+.ipad .nav {
+  display: flex;
+}
+.ipad .sp-v {
+  flex: 1;
+}
+.ipad .ni {
+  min-height: 44px;
+}
+.ipad .nb .st.on i {
+  background: currentColor;
+}
+.ipad .icon-btn,
+.ipad .btn {
+  min-height: 44px;
+}
+.ipad .icon-btn {
+  min-width: 44px;
+}
+.ipad .nav-show {
+  position: absolute;
+}
+.ipad .hist.sets .r {
+  min-height: 56px;
+}
+
+/* 今日：一列就够 */
+.ipad .today-i {
+  display: grid;
+  gap: 28px;
+}
+.ipad .today-i .k {
+  font-size: 12px;
+  color: var(--ink3);
+  margin-bottom: 6px;
+}
+
+/* ───────── 全屏作答 ─────────
+   整块就是一张纸。题干按样板控制条里选的三种摆法之一放；
+   四角只留：左上退出和题号，右上用时和交卷，底部中间一条工具。 */
+.ifs {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  background: var(--sunken);
+  color: var(--ink);
+  animation: ifs-in var(--t-enter) var(--e-enter) both;
+}
+.ifs[hidden] {
+  display: none;
+}
+@keyframes ifs-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* 纸：手指拖动 / 双指缩放，笔和鼠标落笔 */
+.ifs .paper {
+  position: relative;
+  overflow: hidden;
+  touch-action: none;
+  cursor: crosshair;
+}
+.ifs .paper .leaf {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1000px;
+  height: 2400px;
+  transform-origin: 0 0;
+  background: var(--paper-pat), var(--surface);
+  box-shadow: 0 0 0 1px var(--rule);
+}
+/* 题目印在纸上：跟着纸平移缩放，不能点 */
+.ifs .leaf .print {
+  position: absolute;
+  left: 64px;
+  right: 64px;
+  top: 88px;
+  pointer-events: none;
+  user-select: none;
+  font-size: 19px;
+  line-height: 1.8;
+  color: var(--ink);
+}
+.ifs .leaf .print .qh {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 6px;
+  font-size: 14px;
+  color: var(--ink2);
+}
+.ifs .leaf .print .qh b {
+  font: 300 26px var(--num);
+  color: var(--ink);
+}
+.ifs .leaf .print .opts-p {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 32px;
+  margin-top: 12px;
+}
+.ifs .leaf .print .opts-p span b {
+  font: 15px var(--num);
+  margin-right: 10px;
+  color: var(--ink2);
+}
+.ifs .leaf .print .fig {
+  display: block;
+  margin: 12px 0 0;
+  width: 300px;
+}
+.ifs .leaf .print .from {
+  font-size: 13px;
+  color: var(--ink3);
+  margin-bottom: 4px;
+}
+.ifs .paper canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.ifs .zoom {
+  position: absolute;
+  right: 20px;
+  bottom: 24px;
+  z-index: 3;
+  font: 12px var(--num);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink2);
+  background: var(--surface);
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-pill);
+  padding: 0 14px;
+  min-height: 44px;
+  cursor: pointer;
+  transition: opacity var(--t-out) var(--ease);
+}
+.ifs .zoom.idle {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 四角 */
+.ifs .corner {
+  position: absolute;
+  top: 12px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ifs .corner.l {
+  left: 12px;
+}
+.ifs .corner.r {
+  right: 12px;
+}
+.ifs .chip-b {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  transition:
+    background var(--t-hover) var(--ease),
+    border-color var(--t-hover) var(--ease);
+}
+.ifs .chip-b:hover {
+  background: var(--raised);
+  border-color: var(--rule3);
+}
+.ifs .chip-b:active {
+  transform: translateY(1px);
+}
+.ifs .chip-b .n {
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+}
+.ifs .chip-b.icon {
+  padding: 0;
+}
+.ifs .clock {
+  font: 300 18px var(--num);
+  font-variant-numeric: tabular-nums;
+  padding: 0 8px;
+  color: var(--ink2);
+}
+.ifs .clock.sig {
+  color: var(--signal);
+}
+.ifs .sync {
+  font-size: 12px;
+  color: var(--ink3);
+  padding: 0 6px;
+}
+
+/* 题号面板：点「3 / 10」展开 */
+.ifs .qgrid {
+  position: absolute;
+  top: 64px;
+  left: 12px;
+  z-index: 5;
+  display: grid;
+  grid-template-columns: repeat(5, 48px);
+  gap: 4px;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-lg);
+  box-shadow: var(--pop-shadow);
+  animation: pop-in var(--t-enter) var(--e-enter) both;
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+.ifs .qgrid button {
+  height: 48px;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: none;
+  font: 15px var(--num);
+  color: var(--ink3);
+  position: relative;
+  cursor: pointer;
+}
+.ifs .qgrid button.done {
+  color: var(--ink);
+}
+.ifs .qgrid button.done::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 9px;
+  width: 12px;
+  margin-left: -6px;
+  height: 1px;
+  background: var(--ink2);
+}
+.ifs .qgrid button[aria-current="true"] {
+  border-color: var(--rule3);
+  color: var(--ink);
+}
+
+/* 底部工具条 */
+.ifs .tools {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-pill);
+  box-shadow: var(--pop-shadow);
+  transform: translateX(-50%);
+  transition:
+    opacity var(--t-out) var(--ease),
+    transform var(--t-out) var(--ease);
+}
+.ifs .tools.away {
+  opacity: 0;
+  transform: translateX(-50%) translateY(8px);
+  pointer-events: none;
+}
+.ifs .tools .div {
+  width: 1px;
+  height: 24px;
+  margin: 0 4px;
+  background: var(--rule2);
+}
+.ifs .tb {
+  width: 48px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--r-pill);
+  background: none;
+  color: var(--ink2);
+  cursor: pointer;
+  transition:
+    background var(--t-hover) var(--ease),
+    color var(--t-hover) var(--ease);
+}
+.ifs .tb:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.ifs .tb:active {
+  transform: translateY(1px);
+}
+.ifs .tb:disabled {
+  color: var(--ink3);
+  background: none;
+  cursor: default;
+  transform: none;
+}
+.ifs .tb[aria-pressed="true"] {
+  background: var(--sel);
+  border-color: var(--rule2);
+  color: var(--ink);
+}
+.ifs .tb.red {
+  color: var(--pen-red);
+}
+.ifs .tb svg {
+  width: 22px;
+  height: 22px;
+}
+
+/* 退出确认之类的小面板不用；交卷第二次点才交（同电脑端） */
+
+/* 状态 */
+.ifs .state {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 12px;
+  color: var(--ink2);
+}
+.ifs .state .bar {
+  width: 160px;
+  height: 1px;
+  background: var(--rule2);
+  position: relative;
+  overflow: hidden;
+}
+.ifs .state .bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: var(--ink2);
+  animation: slide 1.2s var(--ease) infinite;
+}
+@keyframes slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ifs,
+  .ifs .qgrid,
+  .ifs .tools,
+  .ifs .state .bar::after {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* ───────── 电脑：会话里的解答题控件，多一个「纸上作答」 ───────── */
+.ctl .paper-live {
+  display: grid;
+  gap: 8px;
+  padding: 4px 0 2px;
+}
+.ctl .paper-live .st {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink2);
+}
+.ctl .paper-live .st i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.ctl .paper-live .st.wait i {
+  background: none;
+  border: 1px solid currentColor;
+}
+.ctl .paper-live .st .sp {
+  flex: 1;
+}
+.ctl .paper-live canvas {
+  width: 100%;
+  height: 220px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--paper-pat), var(--surface);
+}
