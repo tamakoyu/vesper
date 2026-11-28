@@ -297,6 +297,57 @@ export function MomoControls({
     }
     refresh();
   }
+  async function syncNow() {
+    setBusy("sync");
+    setMsg(null);
+    try {
+      const r = await api<{ words: number }>("/api/momo/sync", {
+        method: "POST",
+        body: { force: true },
+      });
+      setMsg({ ok: true, text: `已同步 ${r.words.toLocaleString()} 个词` });
+      refresh();
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy("");
+    }
+  }
+  async function removeToken() {
+    try {
+      await api("/api/momo/token", { method: "DELETE" });
+      setMsg(null);
+      refresh();
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    }
+  }
+  const lastSync = s?.at
+    ? `上次同步 ${new Date(s.at).toLocaleString("zh-CN", { dateStyle: "short", timeStyle: "short" })} · ${data?.words.toLocaleString()} 个词`
+    : "还没同步过";
+
+  if (!wizard)
+    return (
+      <MomoRows
+        data={data}
+        loading={isPending}
+        loadError={error?.message}
+        busy={busy}
+        msg={msg}
+        token={token}
+        setToken={setToken}
+        onEnabled={(on) => {
+          if (!busy && data && on !== data.enabled) void setEnabled(on);
+        }}
+        onSave={(fromLearnHarness) =>
+          void save(fromLearnHarness ? { fromLearnHarness: true } : { token })
+        }
+        onSync={() => void syncNow()}
+        onRemove={() => void removeToken()}
+        lastSync={lastSync}
+      />
+    );
+
   return (
     <>
       {data && (
@@ -335,37 +386,14 @@ export function MomoControls({
                 className="btn sec sm"
                 type="button"
                 disabled={!!busy}
-                onClick={async () => {
-                  setBusy("sync");
-                  setMsg(null);
-                  try {
-                    const r = await api<{ words: number }>("/api/momo/sync", {
-                      method: "POST",
-                      body: { force: true },
-                    });
-                    setMsg({ ok: true, text: `已同步 ${r.words.toLocaleString()} 个词` });
-                    refresh();
-                  } catch (e) {
-                    setMsg({ ok: false, text: (e as Error).message });
-                  } finally {
-                    setBusy("");
-                  }
-                }}
+                onClick={() => void syncNow()}
               >
                 {busy === "sync" ? "同步中…" : "立即同步"}
               </button>
               <button
                 className="btn txt sm danger"
                 type="button"
-                onClick={async () => {
-                  try {
-                    await api("/api/momo/token", { method: "DELETE" });
-                    setMsg(null);
-                    refresh();
-                  } catch (e) {
-                    setMsg({ ok: false, text: (e as Error).message });
-                  }
-                }}
+                onClick={() => void removeToken()}
               >
                 去掉 token
               </button>
@@ -424,5 +452,174 @@ export function MomoControls({
         </p>
       )}
     </>
+  );
+}
+
+/**
+ * 设置里的墨墨：和「数据」一样一行一项——左边名字和一行说明，右边操作。
+ * 背单词（用不用）→ 同步（上次同步、立即同步）→ token（已保存 / 填写），消息落在对应那一行的说明里。
+ */
+function MomoRows({
+  data,
+  loading,
+  loadError,
+  busy,
+  msg,
+  token,
+  setToken,
+  onEnabled,
+  onSave,
+  onSync,
+  onRemove,
+  lastSync,
+}: {
+  data: MomoInfo | undefined;
+  loading: boolean;
+  loadError: string | undefined;
+  busy: string;
+  msg: { ok: boolean; text: string } | null;
+  token: string;
+  setToken: (t: string) => void;
+  onEnabled: (on: boolean) => void;
+  onSave: (fromLearnHarness?: boolean) => void;
+  onSync: () => void;
+  onRemove: () => void;
+  lastSync: string;
+}) {
+  // 去掉 token 要点两次：第一次变成「确认去掉」，4 秒内再点才去掉
+  const [arming, setArming] = useState(false);
+  useEffect(() => {
+    if (!arming) return;
+    const t = setTimeout(() => setArming(false), 4000);
+    return () => clearTimeout(t);
+  }, [arming]);
+  // 一行的说明：普通灰字；成功绿字；出错红字（读屏会念出来）
+  const note = (n: string | { ok: boolean; text: string }) =>
+    typeof n === "string" ? (
+      <div className="b">{n}</div>
+    ) : (
+      <div className={`b ${n.ok ? "ok" : "bad"}`} role={n.ok ? "status" : "alert"}>
+        {n.text}
+      </div>
+    );
+  const syncError = data?.sync?.error;
+  // 操作结果落在对应那一行：有 token 时在「同步」行（含刚保存的「连上了」），没有时在「token」行
+  const syncNote = msg ?? (syncError ? { ok: false, text: `同步出错：${syncError}` } : lastSync);
+
+  if (loading)
+    return (
+      <p className="test" role="status">
+        正在读取墨墨设置…
+      </p>
+    );
+  if (loadError || !data)
+    return (
+      <p className="test bad" role="alert">
+        {loadError ?? "读不到墨墨设置"}
+      </p>
+    );
+  return (
+    <div className="list momo-list">
+      <div className="row">
+        <div>
+          <div className="a">背单词</div>
+          <div className="b">
+            {data.enabled ? "用墨墨里的学习记录算词汇分" : "词汇分按比例分到英语其他题型"}
+          </div>
+        </div>
+        <span className="seg">
+          {([true, false] as const).map((on) => (
+            <button
+              key={String(on)}
+              type="button"
+              aria-pressed={data.enabled === on}
+              disabled={!!busy}
+              onClick={() => onEnabled(on)}
+            >
+              {on ? "用墨墨" : "不用"}
+            </button>
+          ))}
+        </span>
+      </div>
+      {data.enabled && data.tokenSet && (
+        <>
+          <div className="row">
+            <div>
+              <div className="a">同步</div>
+              {note(syncNote)}
+            </div>
+            <button className="btn sec sm" type="button" disabled={!!busy} onClick={onSync}>
+              {busy === "sync" ? "同步中…" : "立即同步"}
+            </button>
+          </div>
+          <div className="row">
+            <div>
+              <div className="a">token</div>
+              {note(
+                data.secretError ? { ok: false, text: data.secretError } : "已加密保存在系统钥匙串",
+              )}
+            </div>
+            <button
+              className="btn txt sm danger"
+              type="button"
+              disabled={!!busy}
+              onClick={() => {
+                if (!arming) return setArming(true);
+                setArming(false);
+                onRemove();
+              }}
+              onBlur={() => setArming(false)}
+            >
+              {arming ? "确认去掉" : "去掉"}
+            </button>
+          </div>
+        </>
+      )}
+      {data.enabled && !data.tokenSet && (
+        <form
+          className="row momo-token"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (token.trim() && !busy) onSave();
+          }}
+        >
+          <div>
+            <div className="a">token</div>
+            {note(
+              msg ??
+                (data.secretError
+                  ? { ok: false, text: data.secretError }
+                  : "填墨墨开放平台的 token，加密保存在系统钥匙串"),
+            )}
+          </div>
+          <div className="momo-token-side">
+            <div className="momo-token-input">
+              <input
+                className="input"
+                type="password"
+                aria-label="墨墨开放平台 token"
+                autoComplete="off"
+                value={token}
+                disabled={!!busy}
+                onChange={(e) => setToken(e.target.value)}
+              />
+              <button className="btn sec sm" type="submit" disabled={!token.trim() || !!busy}>
+                {busy === "save" ? "检查中…" : "保存"}
+              </button>
+            </div>
+            {data.learnHarness && (
+              <button
+                className="btn txt sm"
+                type="button"
+                disabled={!!busy}
+                onClick={() => onSave(true)}
+              >
+                用 LearnHarness 里填过的
+              </button>
+            )}
+          </div>
+        </form>
+      )}
+    </div>
   );
 }

@@ -69,9 +69,7 @@ export function MomoPanel() {
     <section className="sec-block">
       <div className="sec-h">
         <h2>墨墨背单词</h2>
-        <p>
-          同步下来的学习记录算进拾星的词汇分；英语复盘里挑的生词推到墨墨的学习计划。不用的话，英语的词汇分按比例分到其他题型。
-        </p>
+        <p>墨墨里的学习记录算进拾星的词汇分，英语复盘里挑的生词推到墨墨的学习计划。</p>
       </div>
       <MomoControls />
     </section>
