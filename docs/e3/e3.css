@@ -1,0 +1,284 @@
+/* E3 首次启动向导样板新加的样式。按钮、输入框、选项、seg、chip 都直接用 tokens.css / app.css。
+   只引用 tokens.css 里的令牌。实现时搬进 pages.css。 */
+
+[hidden] {
+  display: none !important;
+}
+html,
+body {
+  height: 100%;
+}
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ───────── 样板控制条（不属于应用） ───────── */
+.proto {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 16px;
+  border-bottom: 1px dashed var(--rule2);
+  font-size: 12px;
+  color: var(--ink2);
+  flex: none;
+}
+.proto b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.proto-sp {
+  flex: 1;
+}
+
+/* ───────── 向导外壳：没有左栏，整窗一栏 ───────── */
+.wiz {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  background: var(--bg);
+}
+.wiz-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 52px;
+  padding: 0 20px;
+}
+.wiz-top .brand {
+  margin: 0;
+  padding: 0;
+}
+.wiz-top .brand span {
+  margin-left: 0;
+}
+
+/* 步骤：一行短名，当前的下面一条实线，做过的带 ✓，跳过的带 – */
+.steps {
+  display: flex;
+  gap: 2px;
+  margin: 0 auto;
+  padding: 0;
+  list-style: none;
+}
+.steps button {
+  position: relative;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 0;
+  background: none;
+  font: 13px var(--sans);
+  color: var(--ink3);
+  cursor: pointer;
+  border-radius: var(--r-sm);
+  transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.steps button:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.steps button[aria-current="step"] {
+  color: var(--ink);
+}
+.steps button[aria-current="step"]::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 0;
+  height: 1.5px;
+  background: var(--ink);
+}
+.steps .mark {
+  display: inline-block;
+  width: 1em;
+  margin-right: 2px;
+  font-family: var(--num);
+}
+
+.wiz-body {
+  overflow-y: auto;
+  padding: 48px 24px 24px;
+}
+.wiz-col {
+  width: min(520px, 100%);
+  margin: 0 auto;
+}
+.wiz-n {
+  font: 12px var(--num);
+  color: var(--ink3);
+  font-variant-numeric: tabular-nums;
+}
+.wiz-col h1 {
+  font: var(--display-w) 28px / 1.25 var(--font-display);
+  letter-spacing: var(--display-track);
+  margin: 6px 0 28px;
+}
+.wiz-col h3 {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink2);
+  margin: 22px 0 8px;
+}
+.wiz-col h3:first-of-type {
+  margin-top: 0;
+}
+
+/* 底部：左「上一步」，右「跳过」+ 主按钮 */
+.wiz-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(520px, calc(100% - 48px));
+  margin: 0 auto;
+  padding: 16px 0 28px;
+  border-top: 1px solid var(--rule);
+}
+.wiz-foot .sp {
+  flex: 1;
+}
+
+/* 二选一（模型、笔记库）：沿用 .opt 的外形，展开的那一项下面接表单 */
+.pick {
+  display: grid;
+  gap: 8px;
+}
+.pick .opt {
+  grid-template-columns: 26px minmax(0, 1fr);
+  min-height: 52px;
+}
+.pick .opt b {
+  font-weight: 500;
+}
+.pick .opt small {
+  display: block;
+  font-size: 12px;
+  color: var(--ink3);
+}
+.radio {
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--rule3);
+  border-radius: 50%;
+  justify-self: center;
+}
+.opt[aria-pressed="true"] .radio {
+  border: 4.5px solid var(--ink);
+}
+.pick .opt[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--sel);
+}
+.more-form {
+  display: grid;
+  gap: 8px;
+  padding: 4px 0 6px 36px;
+}
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.row .input {
+  flex: 1;
+  min-width: 0;
+}
+select.input {
+  flex: none;
+  width: auto;
+}
+
+/* 题库包导入进度：细线 + 实心段，不用渐变 */
+.prog {
+  position: relative;
+  height: 2px;
+  background: var(--rule);
+  margin: 10px 0 6px;
+}
+.prog i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--ink);
+  transition: width 200ms var(--ease);
+}
+.packs {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+}
+.packs li {
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 13px;
+}
+.packs li span {
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink2);
+}
+
+/* 考试日期：日期框 + 右边一个大数字 */
+.exam {
+  display: flex;
+  align-items: flex-end;
+  gap: 28px;
+}
+.exam .input {
+  width: 180px;
+  font-family: var(--num);
+}
+.days {
+  font: var(--num-display-w) 44px / 1 var(--num-display);
+  font-variant-numeric: tabular-nums;
+}
+.days small {
+  font: 13px var(--sans);
+  color: var(--ink3);
+  margin-left: 6px;
+}
+
+/* 完成页：每一步一行，跳过的标 – 并给出在设置里的位置 */
+.recap {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.recap li {
+  display: grid;
+  grid-template-columns: 18px 72px minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 13px;
+}
+.recap .k {
+  color: var(--ink3);
+}
+.recap .skip {
+  color: var(--ink3);
+}
+
+@media (max-width: 720px) {
+  .steps button {
+    padding: 4px 6px;
+  }
+  .steps .name {
+    display: none;
+  }
+  .steps button[aria-current="step"] .name {
+    display: inline;
+  }
+  .wiz-body {
+    padding-top: 28px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .prog i {
+    transition: none;
+  }
+}
