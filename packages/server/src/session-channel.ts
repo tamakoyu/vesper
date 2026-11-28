@@ -13,6 +13,7 @@ const IPAD_MESSAGES = new Set<ClientMessage["type"]>([
   "chat.stop",
   "widget.answer",
   "session.command",
+  "session.resume",
 ]);
 
 type Start = Extract<ServerMessage, { type: "session.started" }>;
@@ -226,7 +227,8 @@ export function sessionChannel(
         if (
           msg.type !== "chat.send" &&
           msg.type !== "widget.answer" &&
-          msg.type !== "session.command"
+          msg.type !== "session.command" &&
+          msg.type !== "session.resume"
         )
           return;
         const { requestId } = msg;
@@ -243,6 +245,12 @@ export function sessionChannel(
           if (msg.type === "widget.answer") {
             if (deviceId && widget?.kind === "note") throw new Error("不能从 iPad 操作笔记");
             paper.checkAnswer(msg.widgetId, msg.paperJobId, msg.paperRevision);
+          }
+          if (msg.type === "session.resume") {
+            if (typeof sessionId !== "string") throw new Error("会话不存在");
+            const why = await engine.prepareResume(sessionId);
+            if (why) throw new Error(why);
+            if (turns.has(sessionId)) throw new Error("会话正在处理消息");
           }
         } catch (err) {
           hub.send(
@@ -270,31 +278,35 @@ export function sessionChannel(
           typeof sessionId === "string"
             ? begin(sessionId, requestId, abort, socket, input, localOnly, essayId)
             : undefined;
+        // 重试删掉了出错留下的半截回复：发起的窗口也按服务端的起点重新接（别的窗口 begin 时已经收到）
+        if (msg.type === "session.resume" && turn) hub.send(socket, turn.start);
         const opts = { signal: abort.signal };
         const events =
-          msg.type === "session.command"
-            ? engine.command({ sessionId: msg.sessionId, name: msg.command }, opts)
-            : msg.type === "chat.send"
-              ? engine.send(
-                  {
-                    sessionId: msg.sessionId,
-                    text: input?.text ?? "",
-                    ...(msg.branch && !msg.sessionId ? { branch: msg.branch } : {}),
-                    ...(input?.images ? { images: input.images } : {}),
-                    ...(input?.files ? { files: input.files } : {}),
-                  },
-                  opts,
-                )
-              : engine.answer(
-                  msg.widgetId,
-                  {
-                    ...(msg.choice ? { choice: msg.choice } : {}),
-                    ...(msg.text ? { text: msg.text } : {}),
-                    ...(msg.images ? { images: msg.images } : {}),
-                    ...(msg.images?.length && validInk(msg.ink) ? { ink: msg.ink } : {}),
-                  },
-                  opts,
-                );
+          msg.type === "session.resume"
+            ? engine.resume(msg.sessionId, opts)
+            : msg.type === "session.command"
+              ? engine.command({ sessionId: msg.sessionId, name: msg.command }, opts)
+              : msg.type === "chat.send"
+                ? engine.send(
+                    {
+                      sessionId: msg.sessionId,
+                      text: input?.text ?? "",
+                      ...(msg.branch && !msg.sessionId ? { branch: msg.branch } : {}),
+                      ...(input?.images ? { images: input.images } : {}),
+                      ...(input?.files ? { files: input.files } : {}),
+                    },
+                    opts,
+                  )
+                : engine.answer(
+                    msg.widgetId,
+                    {
+                      ...(msg.choice ? { choice: msg.choice } : {}),
+                      ...(msg.text ? { text: msg.text } : {}),
+                      ...(msg.images ? { images: msg.images } : {}),
+                      ...(msg.images?.length && validInk(msg.ink) ? { ink: msg.ink } : {}),
+                    },
+                    opts,
+                  );
         try {
           const execute = () =>
             run(events, requestId, abort, socket, turn, {

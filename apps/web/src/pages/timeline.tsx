@@ -19,6 +19,7 @@ import { toast } from "../motion.tsx";
 import { InlineRich, RichText } from "../rich-text.tsx";
 import {
   type BranchSummary,
+  canRetry,
   type FileRef,
   type Item,
   PHASE_NAMES,
@@ -97,6 +98,14 @@ export function Thread({ conv, extras = {} }: { conv: Conversation; extras?: Thr
               {" "}
               <button type="button" className="link" onClick={() => openSettings("models")}>
                 打开设置
+              </button>
+            </>
+          )}
+          {canRetry(live.error) && !conv.readOnly && (
+            <>
+              {" "}
+              <button type="button" className="link" onClick={() => conv.retry()}>
+                重试
               </button>
             </>
           )}

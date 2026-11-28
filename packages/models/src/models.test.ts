@@ -2,7 +2,7 @@ import { type Context, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { describe, expect, it, vi } from "vitest";
 import { SecretCredentialStore } from "./credentials.ts";
 import { MemorySecretStore } from "./secrets.ts";
-import { explainError, FAUX_PROVIDER, ModelService } from "./service.ts";
+import { explainError, FAUX_PROVIDER, isConnectionDrop, ModelService } from "./service.ts";
 import type { ChatEvent } from "./types.ts";
 import type { ModelUsageRecord } from "./usage.ts";
 
@@ -317,6 +317,16 @@ describe("测试连接", () => {
     expect(explainError("401 Unauthorized")).toMatch(/^Key 不对/);
     expect(explainError("Insufficient Balance")).toMatch(/^账户余额/);
     expect(explainError("fetch failed")).toMatch(/^连不上接口/);
+    // 回复到一半断开（Windows 上常见）：提示点重试
+    expect(explainError("terminated")).toMatch(/^接口连接中途断了/);
+    expect(explainError("read ECONNRESET")).toMatch(/^接口连接中途断了/);
+    expect(explainError("Connection error.")).toMatch(/^接口连接中途断了/);
+    // 自动重发认原文，也认翻译过的话；余额、Key 这类不算
+    expect(isConnectionDrop("terminated: read ECONNRESET")).toBe(true);
+    expect(isConnectionDrop(explainError("socket hang up"))).toBe(true);
+    expect(isConnectionDrop("fetch failed")).toBe(true);
+    expect(isConnectionDrop("Insufficient Balance")).toBe(false);
+    expect(isConnectionDrop("401 Unauthorized")).toBe(false);
     expect(explainError("奇怪的错误")).toBe("奇怪的错误");
   });
 });

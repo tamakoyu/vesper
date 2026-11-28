@@ -82,6 +82,7 @@ async function setup(filesDir?: string) {
     models,
     settings,
     now: () => (t += 1000),
+    retryDelayMs: 0,
     ...(filesDir ? { filesDir } : {}),
   });
   return { engine, models };
@@ -1281,6 +1282,404 @@ describe("学习会话引擎（假模型）", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("答错后先讲解再出控件", () => {
+  const EXPLAIN =
+    "不对，答案是 B。你选 A，多半是把面积元素写成了 $dr\\,d\\theta$，漏了那个 $r$。极坐标下 $d\\sigma=r\\,dr\\,d\\theta$，这个 $r$ 是换元的雅可比行列式。";
+  const confirmCall = (opts = ["看懂了，继续", "第 1 步：面积元素为什么多一个 r"]) =>
+    fauxToolCall("ask_confirm", { question: "看懂了吗？", options: opts });
+  const toolUse = { stopReason: "toolUse" } as const;
+
+  /** 出一道题库选择题，返回会话 id 和控件 */
+  async function openChoice() {
+    const s = await setup();
+    s.models.scriptFaux([
+      fauxAssistantMessage([fauxToolCall("open_question", { id: "q-polar" })], toolUse),
+    ]);
+    const ev = await drain(s.engine.send({ text: "考我一道" }));
+    const sid = (ev[0] as { sessionId: string }).sessionId;
+    const w = (ev.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
+    return { ...s, sid, w };
+  }
+  const widgetsOf = (ev: SessionEvent[]) =>
+    ev.flatMap((e) => (e.type === "widget" ? [e.widget] : []));
+  const lastResult = (context: { messages: unknown[] }) => JSON.stringify(context.messages.at(-1));
+  const textOf = (ev: SessionEvent[]) =>
+    ev.flatMap((e) => (e.type === "text" ? [e.delta] : [])).join("");
+
+  it("截图里的情形：只在思考里讲、正文没字就问「看懂了吗」→ 退回，写完讲解再问", async () => {
+    const { engine, models, sid, w } = await openChoice();
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          { type: "thinking", thinking: "讲评：正确答案 B……写讲评文字。" },
+          fauxToolCall("log_mistake", { widgetId: w.id, errorType: "概念不清", diagnosis: "漏 r" }),
+          confirmCall(),
+        ],
+        toolUse,
+      ),
+      (context) => {
+        expect(lastResult(context)).toContain("【先讲解】");
+        expect(lastResult(context)).toContain("选择题答错了");
+        return fauxAssistantMessage([fauxText(EXPLAIN), confirmCall()], toolUse);
+      },
+    ]);
+    const ev = await drain(engine.answer(w.id, { choice: ["A"] }));
+    // 只出了一个确认控件，且在讲解之后
+    const confirms = widgetsOf(ev).filter((x) => x.kind === "confirm");
+    expect(confirms).toHaveLength(1);
+    const text = ev.flatMap((e) => (e.type === "text" ? [e.delta] : [])).join("");
+    expect(text).toContain("答案是 B");
+    expect(ev.findIndex((e) => e.type === "text")).toBeLessThan(
+      ev.findIndex((e) => e.type === "widget" && e.widget.kind === "confirm"),
+    );
+    // 被退回的那次不在消息流里显示「出错了」，错因照常记了一次
+    expect(ev.some((e) => e.type === "tool" && e.status === "error")).toBe(false);
+    expect(one("SELECT count(*) AS n FROM widgets WHERE kind = 'confirm'").n).toBe(1);
+    expect(one("SELECT diagnosis FROM mistakes WHERE question_id = 'q-polar'").diagnosis).toBe(
+      "漏 r",
+    );
+    expect(ev.at(-1)?.type).toBe("done");
+    // 存下来的消息里，退回的调用带着标记（界面据此隐藏）
+    const view = await engine.getSession(sid);
+    const held = view?.messages
+      .flatMap((m) => m.parts)
+      .find((p) => p.type === "tool_result" && String(p.output).startsWith("【先讲解】"));
+    expect(held).toBeTruthy();
+  });
+
+  it("答错后不讲就直接出下一题，也退回", async () => {
+    const { engine, models, w } = await openChoice();
+    models.scriptFaux([
+      fauxAssistantMessage([fauxToolCall("open_question", { id: "q-polar" })], toolUse),
+      (context) => {
+        expect(lastResult(context)).toContain("【先讲解】");
+        return fauxAssistantMessage([fauxText(EXPLAIN), confirmCall()], toolUse);
+      },
+    ]);
+    const ev = await drain(engine.answer(w.id, { choice: ["A"] }));
+    expect(widgetsOf(ev).map((x) => x.kind)).toEqual(["choice", "confirm"]);
+    expect(textOf(ev)).toContain("答案是 B");
+  });
+
+  it("讲解写在前一步（先记错因再讲）也算数，不退回", async () => {
+    const { engine, models, w } = await openChoice();
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          fauxText(EXPLAIN),
+          fauxToolCall("log_mistake", { widgetId: w.id, errorType: "概念不清", diagnosis: "漏 r" }),
+        ],
+        toolUse,
+      ),
+      fauxAssistantMessage([confirmCall()], toolUse),
+    ]);
+    const ev = await drain(engine.answer(w.id, { choice: ["A"] }));
+    expect(widgetsOf(ev).filter((x) => x.kind === "confirm")).toHaveLength(1);
+  });
+
+  it("答对了不要求讲解，简单确认就能出下一题", async () => {
+    const { engine, models, w } = await openChoice();
+    models.scriptFaux([
+      fauxAssistantMessage([fauxText("对。"), confirmCall(["继续", "换个专题"])], toolUse),
+    ]);
+    const ev = await drain(engine.answer(w.id, { choice: ["B"] }));
+    expect(widgetsOf(ev).filter((x) => x.kind === "confirm")).toHaveLength(1);
+  });
+
+  it("学生点「第 1 步」不懂：不讲那一步就再问，退回；选「看懂了」直接往下走", async () => {
+    const { engine, models, w } = await openChoice();
+    models.scriptFaux([fauxAssistantMessage([fauxText(EXPLAIN), confirmCall()], toolUse)]);
+    const c1 = widgetsOf(await drain(engine.answer(w.id, { choice: ["A"] }))).at(-1) as WidgetView;
+    models.scriptFaux([
+      fauxAssistantMessage([confirmCall(["看懂了，继续", "第 2 步：θ 的范围"])], toolUse),
+      (context) => {
+        expect(lastResult(context)).toContain("第 1 步：面积元素为什么多一个 r");
+        return fauxAssistantMessage(
+          [
+            fauxText(
+              "单看第 1 步。把直角坐标里的小方块换成极坐标里的小扇环，扇环的径向宽是 $dr$，弧长是 $r\\,d\\theta$，面积就是两者相乘。",
+            ),
+            confirmCall(["看懂了，继续", "第 2 步：θ 的范围"]),
+          ],
+          toolUse,
+        );
+      },
+    ]);
+    const ev = await drain(engine.answer(c1.id, { choice: ["第 1 步：面积元素为什么多一个 r"] }));
+    const c2 = widgetsOf(ev).at(-1) as WidgetView;
+    expect(c2.kind).toBe("confirm");
+    // 看懂了 → 直接出题，不要求讲解
+    models.scriptFaux([
+      fauxAssistantMessage([fauxToolCall("open_question", { id: "q-polar" })], toolUse),
+    ]);
+    const ev3 = await drain(engine.answer(c2.id, { choice: ["看懂了，继续"] }));
+    expect(widgetsOf(ev3).at(-1)?.kind).toBe("choice");
+  });
+
+  it("学生在确认框里打字提问：不回答就出控件，退回", async () => {
+    const { engine, models, w } = await openChoice();
+    models.scriptFaux([fauxAssistantMessage([fauxText(EXPLAIN), confirmCall()], toolUse)]);
+    const c1 = widgetsOf(await drain(engine.answer(w.id, { choice: ["A"] }))).at(-1) as WidgetView;
+    models.scriptFaux([
+      fauxAssistantMessage([confirmCall()], toolUse),
+      (context) => {
+        expect(lastResult(context)).toContain("打字问了问题");
+        return fauxAssistantMessage(
+          [
+            fauxText(
+              "可以。圆 $x^2+y^2\\le 2x$ 换成极坐标是 $r\\le 2\\cos\\theta$，所以 $\\theta$ 从 $-\\pi/2$ 到 $\\pi/2$。",
+            ),
+            confirmCall(),
+          ],
+          toolUse,
+        );
+      },
+    ]);
+    const ev = await drain(engine.answer(c1.id, { text: "θ 的范围怎么定？" }));
+    // 第一个 widget 事件是刚答完的那个确认控件，新出的只有一个
+    expect(widgetsOf(ev).filter((x) => x.status === "open")).toHaveLength(1);
+    expect(textOf(ev)).toContain("r\\le 2\\cos\\theta");
+  });
+
+  it("填空题判错后同一批直接问「看懂了吗」：判分照常写，控件退回", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("ask_question", {
+            type: "填空",
+            subject: "数学",
+            stem: "面积元素 $d\\sigma=$ ___",
+            answer: "r dr dθ",
+            difficulty: 2,
+          }),
+        ],
+        toolUse,
+      ),
+    ]);
+    const ev = await drain(engine.send({ text: "出道填空" }));
+    const blank = (ev.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("grade_answer", { widgetId: blank.id, result: "wrong", feedback: "漏了 r" }),
+          confirmCall(),
+        ],
+        toolUse,
+      ),
+      (context) => {
+        expect(lastResult(context)).toContain("判了他没做对");
+        return fauxAssistantMessage([fauxText(EXPLAIN), confirmCall()], toolUse);
+      },
+    ]);
+    const ev2 = await drain(engine.answer(blank.id, { text: "dr dθ" }));
+    expect(widgetsOf(ev2).filter((x) => x.kind === "confirm")).toHaveLength(1);
+    expect(textOf(ev2)).toContain("答案是 B");
+    expect(one("SELECT result FROM answer_events ORDER BY rowid DESC LIMIT 1").result).toBe(
+      "wrong",
+    );
+  });
+
+  it("模型一直不写讲解：退回两次后放行，不卡死", async () => {
+    const { engine, models, w } = await openChoice();
+    models.scriptFaux([
+      fauxAssistantMessage([confirmCall()], toolUse),
+      fauxAssistantMessage([confirmCall()], toolUse),
+      fauxAssistantMessage([confirmCall()], toolUse),
+    ]);
+    const ev = await drain(engine.answer(w.id, { choice: ["A"] }));
+    expect(widgetsOf(ev).filter((x) => x.kind === "confirm")).toHaveLength(1);
+    expect(ev.at(-1)?.type).toBe("done");
+  });
+});
+
+describe("中途出错后重试（prepareResume + resume）", () => {
+  const toolUse = { stopReason: "toolUse" } as const;
+  const broken = (text = "") =>
+    fauxAssistantMessage(text, { stopReason: "error", errorMessage: "terminated" });
+  const roles = async (engine: SessionEngine, sid: string) =>
+    (await engine.getSession(sid))?.messages.map((m) => m.role);
+
+  it("工具做完、下一步接口断了：重试从工具结果接着回，做完的工具不重跑", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [fauxText("先查一下。"), fauxToolCall("bank_search", { query: "二重积分" })],
+        toolUse,
+      ),
+      broken("搜到了，这道"),
+    ]);
+    const ev = await drain(engine.send({ text: "找道二重积分题" }));
+    const sid = (ev[0] as { sessionId: string }).sessionId;
+    expect(ev.at(-1)).toMatchObject({
+      type: "error",
+      message: expect.stringMatching(/^接口连接中途断了/),
+    });
+    // 出错时存下来给人看的半截回复（只有文字、没有原始消息）：重试前去掉，免得显示两遍
+    d.sqlite
+      .prepare(
+        "INSERT INTO messages (id, session_id, seq, role, parts) VALUES ('half', ?, 3, 'assistant', ?)",
+      )
+      .run(sid, JSON.stringify([{ type: "text", text: "搜到了，这道" }]));
+    expect(await roles(engine, sid)).toEqual(["user", "assistant", "tool", "assistant"]);
+    expect(await engine.prepareResume(sid)).toBeNull();
+    expect(await roles(engine, sid)).toEqual(["user", "assistant", "tool"]);
+    models.scriptFaux([
+      (context) => {
+        // 模型看到的最后一条是工具结果，学生的话没有重发
+        expect(context.messages.at(-1)?.role).toBe("toolResult");
+        expect(JSON.stringify(context.messages).match(/找道二重积分题/g)).toHaveLength(1);
+        return fauxAssistantMessage([fauxToolCall("open_question", { id: "q-polar" })], toolUse);
+      },
+    ]);
+    const ev2 = await drain(engine.resume(sid));
+    expect(ev2.some((e) => e.type === "widget")).toBe(true);
+    expect(ev2.at(-1)?.type).toBe("done");
+    expect(
+      one("SELECT count(*) AS n FROM messages WHERE session_id = ? AND role = 'user'", sid).n,
+    ).toBe(1);
+    // 出了题就算回完了，再点重试不做任何事
+    expect(await engine.prepareResume(sid)).toBe("这一回合已经回完了，不用重试");
+  });
+
+  it("刚答错就断了：重试时照样要求先讲解再问「看懂了吗」", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      fauxAssistantMessage([fauxToolCall("open_question", { id: "q-polar" })], toolUse),
+    ]);
+    const ev = await drain(engine.send({ text: "考我" }));
+    const sid = (ev[0] as { sessionId: string }).sessionId;
+    const w = (ev.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
+    // 一个字没出就断：先悄悄重发两次，都断才报错
+    models.scriptFaux([broken(), broken(), broken()]);
+    expect((await drain(engine.answer(w.id, { choice: ["A"] }))).at(-1)?.type).toBe("error");
+    expect(await engine.prepareResume(sid)).toBeNull();
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [fauxToolCall("ask_confirm", { question: "看懂了吗？", options: ["看懂了，继续"] })],
+        toolUse,
+      ),
+      (context) => {
+        expect(JSON.stringify(context.messages.at(-1))).toContain("【先讲解】");
+        return fauxAssistantMessage(
+          [
+            fauxText(
+              "不对，答案是 B。面积元素是 $r\\,dr\\,d\\theta$，你漏了那个 $r$，所以算小了。",
+            ),
+            fauxToolCall("ask_confirm", { question: "看懂了吗？", options: ["看懂了，继续"] }),
+          ],
+          toolUse,
+        );
+      },
+    ]);
+    const ev2 = await drain(engine.resume(sid));
+    expect(ev2.filter((e) => e.type === "widget")).toHaveLength(1);
+  });
+
+  it("工具做完再请求模型时连接断了、一个字没出：悄悄重发，回合照常完成，看不到报错", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      fauxAssistantMessage([fauxToolCall("bank_search", { query: "二重积分" })], toolUse),
+      fauxAssistantMessage("", {
+        stopReason: "error",
+        errorMessage: "terminated: read ECONNRESET",
+      }),
+      (context) => {
+        // 重发的是同一个请求：最后一条还是工具结果
+        expect(context.messages.at(-1)?.role).toBe("toolResult");
+        return fauxAssistantMessage("找到一道 2024 年的。");
+      },
+    ]);
+    const ev = await drain(engine.send({ text: "找道二重积分题" }));
+    expect(ev.some((e) => e.type === "error")).toBe(false);
+    expect(ev.at(-1)?.type).toBe("done");
+    const sid = (ev[0] as { sessionId: string }).sessionId;
+    expect(await roles(engine, sid)).toEqual(["user", "assistant", "tool", "assistant"]);
+  });
+
+  it("已经出了字才断：不自动重发（免得界面重复），报错并可以点重试", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([broken("极限说的是"), fauxAssistantMessage("不该被用到")]);
+    const ev = await drain(engine.send({ text: "极限是什么" }));
+    expect(ev.at(-1)).toMatchObject({
+      type: "error",
+      message: expect.stringMatching(/^接口连接中途断了/),
+    });
+    const sid = (ev[0] as { sessionId: string }).sessionId;
+    expect(await engine.prepareResume(sid)).toBeNull();
+  });
+
+  it("一直断：重发两次后报错，之后点重试能接上", async () => {
+    const { engine, models } = await setup();
+    let calls = 0;
+    models.scriptFaux(
+      Array(3).fill(() => {
+        calls++;
+        return broken();
+      }),
+    );
+    const ev = await drain(engine.send({ text: "极限是什么" }));
+    expect(calls).toBe(3);
+    expect(ev.filter((e) => e.type === "error")).toHaveLength(1);
+    const sid = (ev[0] as { sessionId: string }).sessionId;
+    expect(await engine.prepareResume(sid)).toBeNull();
+    models.scriptFaux([fauxAssistantMessage("极限描述的是趋近时的走向。")]);
+    expect((await drain(engine.resume(sid))).at(-1)?.type).toBe("done");
+  });
+
+  it("不是连接问题的错误（余额不够）不重发", async () => {
+    const { engine, models } = await setup();
+    let calls = 0;
+    models.scriptFaux([
+      () => {
+        calls++;
+        return fauxAssistantMessage("", {
+          stopReason: "error",
+          errorMessage: "Insufficient Balance",
+        });
+      },
+      () => {
+        calls++;
+        return fauxAssistantMessage("不该被用到");
+      },
+    ]);
+    const ev = await drain(engine.send({ text: "你好" }));
+    expect(calls).toBe(1);
+    expect(ev.at(-1)).toMatchObject({ type: "error", message: expect.stringMatching(/^账户余额/) });
+  });
+
+  it("学生点了停止：哪怕是连接断开也不重发", async () => {
+    const { engine, models } = await setup();
+    const stop = new AbortController();
+    let calls = 0;
+    models.scriptFaux([
+      () => {
+        calls++;
+        stop.abort();
+        return broken();
+      },
+      () => {
+        calls++;
+        return fauxAssistantMessage("不该被用到");
+      },
+    ]);
+    const ev2 = await drain(engine.send({ text: "再来" }, { signal: stop.signal }));
+    expect(calls).toBe(1);
+    expect(ev2.at(-1)?.type).toBe("error");
+  });
+
+  it("没有可重试的：正常回完的、存档会话、没选模型", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([fauxAssistantMessage("你好。")]);
+    const ev = await drain(engine.send({ text: "你好" }));
+    const sid = (ev[0] as { sessionId: string }).sessionId;
+    expect(await engine.prepareResume(sid)).toBe("这一回合已经回完了，不用重试");
+    expect(await engine.prepareResume("nope")).toBe("会话不存在");
+    d.sqlite.prepare("UPDATE sessions SET archived_from = 'learnharness'").run();
+    expect(await engine.prepareResume(sid)).toBe("这是只读的存档会话，不能接着聊");
   });
 });
 

@@ -210,6 +210,8 @@ function assistantItems(
       }
       if (QUIET_TOOLS.has(p.name)) return;
       const r = results.get(p.id);
+      // 没写讲解就出的控件被引擎退回了（engine.ts HOLD_MARK），没到学生面前，不显示
+      if (r?.isError && r.output.startsWith("【先讲解】")) return;
       out.push({
         k: "tool",
         key: `${m.id}:${i}`,
@@ -353,6 +355,16 @@ export function applyEvent(live: Live, ev: SessionEvent, phase: Phase | null): L
     default:
       return live;
   }
+}
+
+/**
+ * 这一回合的报错能不能点「重试」接着回：接口或连接中途断了、模型没返回这类可以；
+ * 要去设置里改的（没选模型、Key 不对）、学生自己点的停止、重试也没用的（存档会话、已经回完）不给。
+ */
+export function canRetry(error: string): boolean {
+  return !/主模型|Key|登录|auth|401|unauthor|余额|额度不够|已停止|只读|会话不存在|已经回完了|没存完整|正在处理消息|已经答过了|消息是空的|不能看图|没有可以重试/i.test(
+    error,
+  );
 }
 
 /** 走过的阶段：阶段条上标成「已过」 */

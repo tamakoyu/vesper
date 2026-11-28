@@ -6,6 +6,7 @@ export {
   CHATGPT_PROVIDER,
   explainError,
   FAUX_PROVIDER,
+  isConnectionDrop,
   ModelService,
   type ModelServiceOptions,
   type ModelStreamOptions,

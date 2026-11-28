@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyEvent,
   buildTimeline,
+  canRetry,
   type Item,
   lastContentAt,
   lastSeq,
@@ -106,6 +107,56 @@ describe("buildTimeline", () => {
       status: "done",
     });
     expect(items[4]).toMatchObject({ widgetId: "w1", mid: "a1" });
+  });
+
+  it("没写讲解就出、被引擎退回的出题调用不显示；别的出错照常显示「出错了」", () => {
+    const call = (id: string) => ({
+      type: "tool_call" as const,
+      id,
+      name: "open_question",
+      input: {},
+      summary: "从题库取了一道题",
+    });
+    const items = buildTimeline({
+      ...view,
+      widgets: [],
+      messages: [
+        {
+          id: "a9",
+          seq: 0,
+          role: "assistant",
+          phase: null,
+          createdAt: 0,
+          parts: [call("h"), call("e")],
+        },
+        {
+          id: "t9",
+          seq: 1,
+          role: "tool",
+          phase: null,
+          createdAt: 0,
+          parts: [
+            {
+              type: "tool_result",
+              id: "h",
+              name: "open_question",
+              output: "【先讲解】这个控件没有出给学生",
+              isError: true,
+            },
+            {
+              type: "tool_result",
+              id: "e",
+              name: "open_question",
+              output: "题库里没有这道题",
+              isError: true,
+            },
+          ],
+        },
+      ],
+    });
+    expect(items.filter((x) => x.k === "tool")).toEqual([
+      expect.objectContaining({ id: "e", status: "error" }),
+    ]);
   });
 
   it("并入主线的支线结论单独成一项", () => {
@@ -360,5 +411,27 @@ describe("phaseTrack：阶段条按会话类型变", () => {
   });
   it("流式回复里刚进的阶段（还没进时间线）也算", () => {
     expect(phaseTrack([], "review")?.steps).toEqual(["review", "settle"]);
+  });
+});
+
+describe("canRetry", () => {
+  it("接口、连接中途断了给重试；要去设置改的、自己停的、重试也没用的不给", () => {
+    for (const e of [
+      "接口连接中途断了，点「重试」接着回（terminated）",
+      "连不上接口，检查网络或接口地址（fetch failed）",
+      "电脑连接已断开，请重试",
+      "模型没有返回",
+      "请求太频繁，稍后再试（429）",
+    ])
+      expect(canRetry(e), e).toBe(true);
+    for (const e of [
+      "还没选主模型。去「设置 → 模型」登录或填 API Key，再选一个主模型。",
+      "Key 不对或已失效（401）",
+      "账户余额或额度不够（402）",
+      "已停止",
+      "这一回合已经回完了，不用重试",
+      "会话正在处理消息",
+    ])
+      expect(canRetry(e), e).toBe(false);
   });
 });

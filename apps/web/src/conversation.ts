@@ -256,6 +256,22 @@ export function useConversation(
     return true;
   }
 
+  /**
+   * 上一回合中途出错后点「重试」：让模型从断开的地方接着回（学生的话、做完的步骤都已经在库里，不重发）。
+   * 连接还没恢复时消息先排队，连上就发。
+   */
+  function retry(): boolean {
+    if (!id || isBusy() || readOnly) return false;
+    const requestId = newRequestId();
+    localRequest.current = requestId;
+    const l = startLive(requestId, id, lastSeq(viewRef.current));
+    liveRef.current = l;
+    setLive(l);
+    optsRef.current.onActivity?.();
+    socket.send({ type: "session.resume", requestId, sessionId: id });
+    return true;
+  }
+
   function stop() {
     if (ownLive)
       socket.send({
@@ -401,6 +417,7 @@ export function useConversation(
     widgets,
     send,
     command,
+    retry,
     isBusy,
     stop,
     act,

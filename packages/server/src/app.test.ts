@@ -525,6 +525,55 @@ describe("会话（WebSocket）", () => {
     ws.terminate();
   });
 
+  it("回复到一半接口断了：点重试（session.resume）接着回，半截回复去掉，不重发学生的话", async () => {
+    const f = await make();
+    await f.inject({
+      method: "PUT",
+      url: "/api/models/slots",
+      headers: h,
+      payload: { main: { provider: FAUX_PROVIDER, model: "faux-echo" } },
+    });
+    await f.ready();
+    const models = (app as App).models;
+    models.scriptFaux([
+      fauxAssistantMessage("先说结论：极限", { stopReason: "error", errorMessage: "terminated" }),
+    ]);
+    const ws = await f.injectWS("/api/ws", { headers: h });
+    // 等到这一回合收尾（session.changed）再点重试
+    const failed = collect(ws, (m) => m.type === "session.changed");
+    ws.send(JSON.stringify({ type: "chat.send", requestId: "r1", text: "极限是什么" }));
+    const msgs = await failed;
+    const err = msgs.find((m) => m.type === "chat.event" && m.event.type === "error");
+    expect(err?.type === "chat.event" && err.event.type === "error" && err.event.message).toMatch(
+      /^接口连接中途断了/,
+    );
+    const sessionId = (msgs.find((m) => m.type === "chat.session") as { sessionId: string })
+      .sessionId;
+
+    models.scriptFaux([fauxAssistantMessage("极限描述的是自变量趋近某处时函数值的走向。")]);
+    const resumed = collect(ws, (m) => m.type === "chat.event" && m.event.type === "done");
+    ws.send(JSON.stringify({ type: "session.resume", requestId: "r2", sessionId }));
+    const msgs2 = await resumed;
+    // 发起的窗口也收到服务端的起点，按它重新接
+    expect(msgs2[0]).toMatchObject({ type: "session.started", sessionId, requestId: "r2" });
+    const history = (
+      await f.inject({ url: `/api/sessions/${sessionId}/messages`, headers: h })
+    ).json();
+    expect(history.map((m: { role: string; text: string }) => [m.role, m.text])).toEqual([
+      ["user", "极限是什么"],
+      ["assistant", "极限描述的是自变量趋近某处时函数值的走向。"],
+    ]);
+
+    // 已经回完了再点：告诉他不用重试，什么都不改
+    const again = collect(ws, (m) => m.type === "chat.event" && m.event.type === "error");
+    ws.send(JSON.stringify({ type: "session.resume", requestId: "r3", sessionId }));
+    const last = (await again).at(-1);
+    expect(last?.type === "chat.event" && last.event.type === "error" && last.event.message).toBe(
+      "这一回合已经回完了，不用重试",
+    );
+    ws.terminate();
+  });
+
   it("出题控件：作答走 WebSocket，服务端判分记录；纠正走接口；会话视图带控件", async () => {
     const f = await make();
     await f.inject({

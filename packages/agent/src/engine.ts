@@ -21,7 +21,13 @@ import {
   settlements,
   widgets,
 } from "@vesper/db";
-import type { ModelRef, ModelService, SlotConfig, TokenUsage } from "@vesper/models";
+import {
+  isConnectionDrop,
+  type ModelRef,
+  type ModelService,
+  type SlotConfig,
+  type TokenUsage,
+} from "@vesper/models";
 import { and, asc, desc, eq, gt, max } from "drizzle-orm";
 import { contextMessages, contextPlan, type HistoryEntry, summarize } from "./compaction.ts";
 import {
@@ -80,6 +86,8 @@ export interface EngineDeps {
   now?: () => number;
   /** 一回合里最多调几轮模型（防止工具调用停不下来），默认 12 */
   maxSteps?: number;
+  /** 连接中途断开、还没输出时自动重发前等多久（毫秒），默认 800；测试里设 0 */
+  retryDelayMs?: number;
   /** 数据目录下的 files/：学生发来的图片存在这里（没有就不能发图片） */
   filesDir?: string;
 }
@@ -160,6 +168,53 @@ const MAIN_ONLY = new Set([
   "show_scope",
   "scope_mark",
 ]);
+
+/** 连接中途断开时，同一个模型请求最多悄悄重发几次 */
+const MAX_DROP_RETRIES = 2;
+/** 等一会儿；学生点了停止就马上返回 */
+const wait = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((done) => {
+    if (!ms || signal?.aborted) return done();
+    const t = setTimeout(done, ms);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(t);
+        done();
+      },
+      { once: true },
+    );
+  });
+
+/** 出给学生、要他作答的控件（调用后这一回合就结束） */
+const ASK_TOOLS = new Set(["ask_confirm", "open_question", "ask_question", "open_probe"]);
+/** 需要讲解的回合里，出控件之前正文至少要写这么多字（不算空白）。思考过程学生看不到，不算。 */
+const MIN_EXPLAIN = 40;
+/** 同一回合最多退回几次，模型一直不写就放行，免得卡死 */
+const MAX_HOLDS = 2;
+/** 退回的控件调用的结果以这个开头，界面据此不显示那一行 */
+export const HOLD_MARK = "【先讲解】";
+/** grade_answer 判成这几种，后面要讲 */
+const NOT_RIGHT = new Set(["wrong", "partial", "careless"]);
+
+/**
+ * 学生这次作答之后，模型出下一个控件之前必须先在正文里讲解的情形，返回给模型看的原因；不需要返回 undefined。
+ * 填空、解答题要等模型 grade_answer 判完才知道对错，在回合里另判。
+ */
+export function needsExplanation(w: WidgetView, answer: WidgetAnswer): string | undefined {
+  if (w.kind === "choice" || w.kind === "multi")
+    return w.state?.result === "correct" ? undefined : "他这道选择题答错了";
+  if (w.kind === "grading") return "他要你讲批改表里的这道题";
+  if (w.kind === "confirm") {
+    const pick = answer.choice?.[0]?.trim();
+    if (!pick) return answer.text?.trim() ? "他在输入框里打字问了问题" : undefined;
+    if (/^第\s*\d+\s*步/.test(pick)) return `他说「${pick}」没看懂`;
+  }
+  return undefined;
+}
+
+const holdNote = (why: string, tool: string) =>
+  `${HOLD_MARK}这个控件没有出给学生：${why}，可你这一轮还没在正文里给他写讲解（思考过程他看不到）。先在正文里把讲解写出来——答错的按「答错之后」讲（正确答案、为什么会错、正确过程、一句话规律）；他点了某一步就只把那一步讲透；他打字提问就先回答他的问题——再在同一条回复里重新调用 ${tool}。`;
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 /** 一条消息里给人看的文字（回复、学生的话、作答说明、并入的支线结论） */
@@ -340,7 +395,80 @@ export class SessionEngine {
       yield { type: "done", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
       return;
     }
-    yield* this.run(sessionId, opts);
+    yield* this.run(sessionId, opts, needsExplanation(res.widget, answer));
+  }
+
+  /**
+   * 重试前的准备：这一回合中途出错（接口断了、连接断了）时，学生的话和做完的步骤都已经在库里，
+   * 只差模型接着回。这里检查能不能接着回，并删掉出错时留下的半截回复（重试会重新写一遍，不然显示两遍）。
+   * 返回 null 表示可以重试，否则返回给学生看的原因。要在 resume 之前调用。
+   */
+  async prepareResume(sessionId: string): Promise<string | null> {
+    const s = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
+    if (!s || s.archivedFrom === DELETED_SESSION) return "会话不存在";
+    if (s.archivedFrom) return "这是只读的存档会话，不能接着聊";
+    const rows = await this.db
+      .select()
+      .from(messages)
+      .where(eq(messages.sessionId, sessionId))
+      .orderBy(desc(messages.seq))
+      .all();
+    const withWidget = new Set(
+      (
+        this.deps.database.sqlite
+          .prepare("SELECT DISTINCT message_id AS id FROM widgets WHERE session_id = ?")
+          .all(sessionId) as { id: string }[]
+      ).map((r) => r.id),
+    );
+    // 出错时只存了文字、没存原始消息的半截回复（模型看不到它们）
+    const partial = (r: (typeof rows)[number]) =>
+      r.role === "assistant" &&
+      !withWidget.has(r.id) &&
+      (s.summaryUpTo == null || r.seq > s.summaryUpTo) &&
+      r.parts.every((p) => p.type === "text" || p.type === "reasoning");
+    const drop: string[] = [];
+    for (const r of rows) {
+      if (!partial(r)) break;
+      drop.push(r.id);
+    }
+    const last = rows[drop.length];
+    if (!last) return "还没有可以重试的消息";
+    // 出控件的工具（出题、确认问题……）执行完这一回合就结束了：控件挂在调用它的那条回复上
+    const caller = rows[drop.length + 1];
+    if (last.role === "tool" && caller?.role === "assistant" && withWidget.has(caller.id))
+      return "这一回合已经回完了，不用重试";
+    if (last.role === "assistant") {
+      // 正常结束的回复：出了控件在等作答，或者没再调工具
+      const done = withWidget.has(last.id) || !last.parts.some((p) => p.type === "tool_call");
+      if (done) return "这一回合已经回完了，不用重试";
+      return "上一次回复没存完整，换个说法再发一次";
+    }
+    for (const id of drop)
+      this.deps.database.sqlite.prepare("DELETE FROM messages WHERE id = ?").run(id);
+    return null;
+  }
+
+  /** 接着上次出错的地方让模型再回一次（先调 prepareResume）。不新增学生消息。 */
+  async *resume(sessionId: string, opts: RunOptions = {}): AsyncGenerator<SessionEvent> {
+    const ready = await this.checkModel();
+    if (ready) return yield ready;
+    // 学生刚作答完就断了：照原来的规则判断要不要先讲解
+    const last = await this.db
+      .select()
+      .from(messages)
+      .where(eq(messages.sessionId, sessionId))
+      .orderBy(desc(messages.seq))
+      .get();
+    const ans = last?.role === "user" ? last.parts.find((p) => p.type === "answer") : undefined;
+    let explain: string | undefined;
+    if (ans?.type === "answer") {
+      const row = await this.db.select().from(widgets).where(eq(widgets.id, ans.widgetId)).get();
+      if (row) {
+        const w = toView(row);
+        explain = needsExplanation(w, { choice: w.state?.choice ?? [] });
+      }
+    }
+    yield* this.run(sessionId, opts, explain);
   }
 
   /** 学生纠正判分：改作答记录和错题本，留一句话给模型下一回合看到。不马上调用模型。 */
@@ -820,7 +948,12 @@ export class SessionEngine {
   }
 
   /** 跑一回合：模型 → 工具 → 模型 …… 直到不再调工具，或出了控件要等作答。 */
-  private async *run(sessionId: string, opts: RunOptions): AsyncGenerator<SessionEvent> {
+  private async *run(
+    sessionId: string,
+    opts: RunOptions,
+    /** 这一回合要先讲解再出控件的原因（学生答错、点了「第 n 步」……），见 needsExplanation */
+    explain?: string,
+  ): AsyncGenerator<SessionEvent> {
     const ref = (await this.deps.settings.get<SlotConfig>("models.slots", {})).main;
     if (!ref) return;
     const maxSteps = this.deps.maxSteps ?? 12;
@@ -838,6 +971,12 @@ export class SessionEngine {
       .map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }));
 
     let retryOverflow = false;
+    // 连接断开后已经静默重发了几次（每次模型请求单独计）
+    let drops = 0;
+    // 这一回合正文写了多少字、退回过几次没讲解就出的控件
+    let wrote = 0;
+    let holds = 0;
+    let why = explain;
     for (let step = 0; step < maxSteps; step++) {
       let context: Context;
       try {
@@ -852,6 +991,7 @@ export class SessionEngine {
       let failed = false;
       let streamed = false;
       let overflow = false;
+      let dropped = false;
       for await (const ev of this.deps.models.stream(ref, context, {
         slot: "main",
         purpose: isBranch ? "branch" : "session",
@@ -873,6 +1013,15 @@ export class SessionEngine {
             context.messages.length > 1
           ) {
             overflow = true;
+          } else if (
+            // 连接中途断了、这次请求还一个字没出：多半是复用了对方已关掉的空闲连接，悄悄重发。
+            // 已经出过字的不重发（界面上会重复），交给「重试」按钮；学生点了停止也不重发。
+            !streamed &&
+            !opts.signal?.aborted &&
+            drops < MAX_DROP_RETRIES &&
+            isConnectionDrop(ev.message)
+          ) {
+            dropped = true;
           } else {
             yield ev;
             failed = true;
@@ -885,6 +1034,13 @@ export class SessionEngine {
         step--;
         continue;
       }
+      if (dropped) {
+        drops++;
+        await wait(this.deps.retryDelayMs ?? 800, opts.signal);
+        step--;
+        continue;
+      }
+      drops = 0;
       retryOverflow = false;
       if (!final || final.stopReason === "error" || final.stopReason === "aborted") {
         // 出错或中断：已经生成的文字照样存下来，但不放回上下文（没有原始消息），免得半句话干扰模型
@@ -904,8 +1060,10 @@ export class SessionEngine {
       for (const c of final.content) {
         if (c.type === "thinking" && c.thinking)
           parts.push({ type: "reasoning", text: c.thinking });
-        else if (c.type === "text" && c.text) parts.push({ type: "text", text: c.text });
-        else if (c.type === "toolCall")
+        else if (c.type === "text" && c.text) {
+          parts.push({ type: "text", text: c.text });
+          wrote += c.text.replace(/\s/g, "").length;
+        } else if (c.type === "toolCall")
           parts.push({ type: "tool_call", id: c.id, name: c.name, input: c.arguments });
       }
       parts.push({ type: "provider_message", message: final });
@@ -924,25 +1082,43 @@ export class SessionEngine {
         now: this.now,
         emit: (e) => pending.push(e),
       };
-      for (const c of calls)
+      // 答错后模型常把讲解只写进思考（学生看不到）就直接出「看懂了吗」。正文没讲解时把控件退回去，
+      // 让它先写讲解再出；同批的其他工具（记错因等）照常执行。
+      const graded = calls.find(
+        (c) => c.name === "grade_answer" && NOT_RIGHT.has(String(c.arguments?.result)),
+      );
+      if (graded) why ??= "你刚判了他没做对";
+      const hold = new Set(
+        why && wrote < MIN_EXPLAIN && holds < MAX_HOLDS
+          ? calls.filter((c) => ASK_TOOLS.has(c.name)).map((c) => c.id)
+          : [],
+      );
+      if (hold.size) holds++;
+      const shown = calls.filter((c) => !hold.has(c.id));
+      for (const c of shown)
         yield { type: "tool", id: c.id, name: c.name, summary: this.summary(c), status: "running" };
+      const runOne = (c: ToolCall): Promise<ToolResult> =>
+        hold.has(c.id)
+          ? Promise.resolve({ output: holdNote(why as string, c.name), isError: true })
+          : this.exec(ctx, c, isBranch);
       const ordered = calls.some((c) =>
         ["show_scope", "scope_mark", "set_phase", "plan_init", "grade_answer"].includes(c.name),
       );
       const results: ToolResult[] = [];
       if (ordered) {
-        for (const c of calls) results.push(await this.exec(ctx, c, isBranch));
+        for (const c of calls) results.push(await runOne(c));
       } else {
-        results.push(...(await Promise.all(calls.map((c) => this.exec(ctx, c, isBranch)))));
+        results.push(...(await Promise.all(calls.map(runOne))));
       }
       for (const [i, c] of calls.entries())
-        yield {
-          type: "tool",
-          id: c.id,
-          name: c.name,
-          summary: this.summary(c),
-          status: results[i]?.isError ? "error" : "done",
-        };
+        if (!hold.has(c.id))
+          yield {
+            type: "tool",
+            id: c.id,
+            name: c.name,
+            summary: this.summary(c),
+            status: results[i]?.isError ? "error" : "done",
+          };
       while (pending.length) yield pending.shift() as SessionEvent;
       await this.append(
         sessionId,

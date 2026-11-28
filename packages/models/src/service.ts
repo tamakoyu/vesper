@@ -68,6 +68,18 @@ const TEST_MODEL: Record<string, string> = {
   [`${CHATGPT_PROVIDER}:chatgpt`]: "gpt-5.6-luna",
 };
 
+/** 回复途中连接被断开（Windows 上常见 terminated / ECONNRESET，多半是复用了对方已关掉的空闲连接） */
+const DROPPED =
+  /terminated|ECONNRESET|EPIPE|socket hang up|other side closed|premature close|connection error|stream (was )?(closed|ended)/i;
+
+/**
+ * 这个错误是不是连接断了、请求没成：重发同一个请求通常就好。
+ * 也认 explainError 翻译过的话（原文在括号里）。fetch failed 是 undici 包了一层的同类错误。
+ */
+export function isConnectionDrop(message: string): boolean {
+  return DROPPED.test(message) || /fetch failed/i.test(message);
+}
+
 /** 把常见的接口错误翻成能照着做的话 */
 export function explainError(message: string): string {
   if (/401|unauthori[sz]ed|invalid.*(api.?key|token)|incorrect api key/i.test(message))
@@ -77,6 +89,8 @@ export function explainError(message: string): string {
   if (/429|rate.?limit|too many/i.test(message)) return `请求太频繁，稍后再试（${message}）`;
   if (/404|not.?found|does not exist|model/i.test(message) && /model/i.test(message))
     return `这个账号用不了这个模型（${message}）`;
+  // 回复到一半连接断了（Windows 上常见 terminated / ECONNRESET）：多半是网络抖了一下，重试就好
+  if (DROPPED.test(message)) return `接口连接中途断了，点「重试」接着回（${message}）`;
   if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|fetch failed|network|timeout|aborted/i.test(message))
     return `连不上接口，检查网络或接口地址（${message}）`;
   return message;
