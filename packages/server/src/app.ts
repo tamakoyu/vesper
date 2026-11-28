@@ -151,7 +151,13 @@ export async function createApp(opts: AppOptions): Promise<App> {
     reply.header("referrer-policy", "no-referrer");
     // 页面和静态资源用于启动配对流程，应用的数据接口一律鉴权。
     const publicFrontend =
-      !route || route === "/" || route === "/index.html" || route.startsWith("/assets/");
+      !route ||
+      route === "/" ||
+      route === "/index.html" ||
+      route.startsWith("/assets/") ||
+      // 主屏幕图标和 manifest：iOS 取这些时不带 cookie
+      route === "/manifest.webmanifest" ||
+      route.startsWith("/app-icons/");
     if (!isApi && publicFrontend && (req.method === "GET" || req.method === "HEAD")) return;
     reply.header("cache-control", "no-store");
     const expectedOrigin = `http://${host?.toLowerCase()}`;
