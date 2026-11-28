@@ -33,7 +33,7 @@ export function learnHarnessToken(root = systemPaths().learnHarnessData): string
   }
 }
 
-export function englishRoutes(ctx: Ctx, syncOnStart: boolean) {
+export function englishRoutes(ctx: Ctx, syncOnStart: boolean, learnHarnessDir?: string) {
   const { app, database, models, settings, filesDir, secrets } = ctx;
   const sqlite = database.sqlite;
   const deps = { models, settings, filesDir };
@@ -163,7 +163,7 @@ export function englishRoutes(ctx: Ctx, syncOnStart: boolean) {
     return {
       tokenSet,
       ...(secretError ? { secretError } : {}),
-      learnHarness: !!learnHarnessToken(),
+      learnHarness: !!learnHarnessToken(learnHarnessDir),
       sync: await settings.get(SCORE_SETTING_KEYS.momoSync, null),
       words: (sqlite.prepare("SELECT count(*) n FROM momo_words").get() as { n: number }).n,
     };
@@ -172,7 +172,7 @@ export function englishRoutes(ctx: Ctx, syncOnStart: boolean) {
     "/api/momo/token",
     async (req, reply) => {
       const t = req.body?.fromLearnHarness
-        ? learnHarnessToken()
+        ? learnHarnessToken(learnHarnessDir)
         : String(req.body?.token ?? "").trim();
       if (!t) return reply.code(400).send({ error: "token 是空的" });
       try {

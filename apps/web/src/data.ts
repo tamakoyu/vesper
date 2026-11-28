@@ -93,7 +93,7 @@ export const undoTypo = (id: string) => api(`/api/questions/${id}/typo`, { metho
 export const packUrl = (subjects: string[], labels: boolean, adapted: boolean) =>
   `/api/bank/pack?subjects=${encodeURIComponent(subjects.join(","))}&labels=${labels ? 1 : 0}&adapted=${adapted ? 1 : 0}&token=${encodeURIComponent(token)}`;
 
-export async function previewPack(file: File): Promise<PackPreview> {
+export async function previewPack(file: File): Promise<PackPreview & { previewId: string }> {
   const res = await fetch("/api/bank/pack/preview", {
     method: "POST",
     headers: { "x-vesper-token": token, "content-type": "application/zip" },
@@ -101,9 +101,9 @@ export async function previewPack(file: File): Promise<PackPreview> {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((data as { error?: string }).error ?? "读不了这个文件");
-  return data as PackPreview;
+  return data as PackPreview & { previewId: string };
 }
-export const importPack = () =>
+export const importPack = (previewId: string) =>
   api<{
     packId: string;
     added: number;
@@ -112,7 +112,7 @@ export const importPack = () =>
     keepReviewed: number;
     images: number;
     adapted: number;
-  }>("/api/bank/pack/import", { method: "POST", body: {} });
+  }>("/api/bank/pack/import", { method: "POST", body: { previewId } });
 export const removePack = (packId: string) =>
   api<{ removed: number }>(`/api/bank/pack/${packId}`, { method: "DELETE" });
 

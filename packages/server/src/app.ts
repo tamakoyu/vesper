@@ -38,6 +38,7 @@ import {
 } from "./ipad.ts";
 import { allowedLanHost } from "./lan.ts";
 import { appendModelTrace, writeModelUsage } from "./model-usage.ts";
+import { releaseRoutes } from "./releases.ts";
 import { bankRoutes } from "./routes/bank.ts";
 import type { Ctx } from "./routes/ctx.ts";
 import { englishRoutes } from "./routes/english.ts";
@@ -45,6 +46,7 @@ import { mistakeRoutes } from "./routes/mistakes.ts";
 import { notesRoutes } from "./routes/notes.ts";
 import { paperRoutes } from "./routes/paper.ts";
 import { practiceRoutes } from "./routes/practice.ts";
+import { type SetupPaths, setupRoutes } from "./routes/setup.ts";
 import { skyRoutes } from "./routes/sky.ts";
 import { specialtyRoutes } from "./routes/specialty.ts";
 import { todayRoutes } from "./routes/today.ts";
@@ -70,6 +72,9 @@ export interface AppOptions {
   /** 数据目录：relabel/ 工作库、勘误清单、整库备份 */
   dataDir?: string;
   logger?: boolean;
+  setupPaths?: SetupPaths;
+  /** 仅正式桌面包传入，浏览器开发和测试不查询 GitHub。 */
+  release?: { current: string; repo?: string };
 }
 
 export interface App {
@@ -647,15 +652,17 @@ export async function createApp(opts: AppOptions): Promise<App> {
       backedUp.add(tag);
     },
   };
+  setupRoutes(ctx, opts.setupPaths ?? {}, () => hub.broadcast({ type: "sessions.changed" }));
+  releaseRoutes(app, settings, opts.dev ? undefined : opts.release);
   bankRoutes(ctx);
   practiceRoutes(ctx, hub);
   specialtyRoutes(ctx);
   mistakeRoutes(ctx);
   todayRoutes(ctx);
   skyRoutes(ctx);
-  englishRoutes(ctx, opts.syncMomoOnStart ?? false);
+  englishRoutes(ctx, opts.syncMomoOnStart ?? false, opts.setupPaths?.learnHarnessDir);
   usageRoutes(ctx);
-  notesRoutes(ctx, opts.openExternal);
+  notesRoutes(ctx, opts.openExternal, opts.setupPaths ?? {});
 
   // ── 前端静态文件（打包后的应用和 iPad 都从这里拿页面） ──
   if (opts.webRoot && existsSync(join(opts.webRoot, "index.html"))) {

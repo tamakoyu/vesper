@@ -1,4 +1,5 @@
 /** 题库页接口：索引、题目详情、复核、勘误、题库包。 */
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -175,23 +176,24 @@ export function bankRoutes(ctx: Ctx) {
     { parseAs: "buffer", bodyLimit: 1024 * 1024 * 1024 },
     (_req, body, done) => done(null, body),
   );
-  let pending: Buffer | null = null;
+  let pending: { id: string; data: Buffer } | undefined;
   app.post("/api/bank/pack/preview", { bodyLimit: 1024 * 1024 * 1024 }, async (req, reply) => {
     if (!Buffer.isBuffer(req.body)) return reply.code(400).send({ error: "不是文件" });
     try {
       const p = previewPack(sqlite, req.body);
-      pending = req.body;
-      return p;
+      pending = { id: randomUUID(), data: req.body };
+      return { ...p, previewId: pending.id };
     } catch (err) {
       return reply.code(400).send({ error: (err as Error).message });
     }
   });
-  app.post("/api/bank/pack/import", async (_req, reply) => {
-    if (!pending) return reply.code(400).send({ error: "先选题库包" });
+  app.post<{ Body: { previewId?: string } }>("/api/bank/pack/import", async (req, reply) => {
+    if (!pending || pending.id !== req.body?.previewId)
+      return reply.code(409).send({ error: "题库包预览已失效，请重新选择文件" });
     try {
       ctx.backup("before-pack");
-      const r = importPack(sqlite, filesDir, pending);
-      pending = null;
+      const r = importPack(sqlite, filesDir, pending.data);
+      pending = undefined;
       ctx.changed("bank", "score");
       return r;
     } catch (err) {

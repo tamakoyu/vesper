@@ -5,6 +5,7 @@ import "./pages.css";
 import "./notes.css";
 import "./ipad.css";
 import "./ipad-session.css";
+import "./onboarding.css";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
   createRootRoute,
@@ -19,7 +20,7 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import { applyAppearance } from "@vesper/ui";
-import { StrictMode } from "react";
+import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { checkDevice, isLanClient, isPairingPage } from "./api.ts";
 import { BankPage } from "./pages/bank.tsx";
@@ -32,7 +33,7 @@ import { SettingsPage } from "./pages/settings.tsx";
 import { SkyPage } from "./pages/sky.tsx";
 import { SpecialPage } from "./pages/special.tsx";
 import { TodayPage } from "./pages/today.tsx";
-import { cachedAppearance, queryClient } from "./queries.ts";
+import { cachedAppearance, onboardingQuery, queryClient, useAppearance } from "./queries.ts";
 import { Shell } from "./shell.tsx";
 
 // 先用上次的配色，避免启动时闪一下默认色
@@ -41,9 +42,10 @@ applyAppearance(cachedAppearance());
 if (window.vesper) document.documentElement.dataset.platform = window.vesper.platform;
 if (isLanClient) document.documentElement.dataset.device = "ipad";
 
-function Root() {
-  const path = useRouterState({ select: (s) => s.location.pathname });
-  if (isPairingPage(path)) return <Outlet />;
+function ThemedApp({ onboarding }: { onboarding: boolean }) {
+  const { data: appearance } = useAppearance();
+  useEffect(() => (appearance ? applyAppearance(appearance) : undefined), [appearance]);
+  if (onboarding) return <Outlet />;
   return isLanClient ? (
     <IpadSessionPaper>
       <Shell />
@@ -53,12 +55,29 @@ function Root() {
   );
 }
 
+function Root() {
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  if (isPairingPage(path)) return <Outlet />;
+  return <ThemedApp onboarding={path === "/onboarding"} />;
+}
+
 const root = createRootRoute({
   component: Root,
   errorComponent: PageError,
+  pendingMs: 150,
+  pendingMinMs: 0,
+  pendingComponent: () => (
+    <p className="stub" role="status">
+      正在读取启动设置…
+    </p>
+  ),
   beforeLoad: async ({ location }) => {
     if (isLanClient && !isPairingPage(location.pathname) && !(await checkDevice()))
       throw redirect({ to: "/re-pair", replace: true });
+    if (!isLanClient && !isPairingPage(location.pathname) && location.pathname !== "/onboarding") {
+      const { status } = await queryClient.ensureQueryData(onboardingQuery);
+      if (!status) throw redirect({ to: "/onboarding", replace: true });
+    }
   },
 });
 
@@ -94,6 +113,12 @@ const routes = [
   createRoute({ getParentRoute: () => root, path: "/", component: TodayPage }),
   createRoute({ getParentRoute: () => root, path: "/pair", component: PairPage }),
   createRoute({ getParentRoute: () => root, path: "/re-pair", component: RePairPage }),
+  createRoute({
+    getParentRoute: () => root,
+    path: "/onboarding",
+    component: lazyRouteComponent(() => import("./pages/onboarding.tsx"), "OnboardingPage"),
+    beforeLoad: desktopOnly,
+  }),
   // 可选参数：新会话（/session）和已有会话（/session/xxx）是同一个组件，建好会话跳转时不会丢掉正在流式输出的回复
   createRoute({
     getParentRoute: () => root,

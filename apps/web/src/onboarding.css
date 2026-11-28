@@ -1,0 +1,353 @@
+/* 首次启动向导沿用 docs/e3-sample.html 的布局。 */
+/* ───────── 向导外壳：没有左栏，整窗一栏 ───────── */
+.wiz {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: var(--bg);
+}
+.wiz-top {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 64px;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 0 20px;
+}
+.wiz-top .brand {
+  margin: 0;
+  padding: 0;
+}
+.wiz-top :where(.brand) span {
+  margin-left: 0;
+}
+
+/* 步骤：一行短名，当前的下面一条实线，做过的带 ✓，跳过的带 – */
+.wiz-steps {
+  display: flex;
+  gap: 2px;
+  margin: 0 auto;
+  padding: 0;
+  list-style: none;
+}
+.wiz-steps button {
+  position: relative;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 0;
+  background: none;
+  font: 13px var(--sans);
+  color: var(--ink3);
+  cursor: pointer;
+  border-radius: var(--r-sm);
+  transition:
+    color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease);
+}
+.wiz-steps button:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.wiz-steps button[aria-current="step"] {
+  color: var(--ink);
+}
+.wiz-steps button[aria-current="step"]::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 0;
+  height: 1.5px;
+  background: var(--ink);
+}
+.wiz-steps .mark {
+  display: inline-block;
+  width: 1em;
+  margin-right: 2px;
+  font-family: var(--num);
+}
+
+.wiz-body {
+  overflow-y: auto;
+  padding: 48px 24px 24px;
+}
+.wiz-col {
+  width: min(520px, 100%);
+  margin: 0 auto;
+  overflow-wrap: anywhere;
+}
+.wiz-n {
+  font: 12px var(--num);
+  color: var(--ink3);
+  font-variant-numeric: tabular-nums;
+}
+.wiz-col h1 {
+  font: var(--display-w) 28px / 1.25 var(--font-display);
+  letter-spacing: var(--display-track);
+  margin: 6px 0 28px;
+}
+.wiz-col h3 {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink2);
+  margin: 22px 0 8px;
+}
+.wiz-other > h3:first-child {
+  margin-top: 0;
+}
+
+/* 底部：左「上一步」，右「跳过」+ 主按钮 */
+.wiz-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(520px, calc(100% - 48px));
+  margin: 0 auto;
+  padding: 16px 0 28px;
+  border-top: 1px solid var(--rule);
+}
+.wiz-foot .sp {
+  flex: 1;
+}
+
+/* 二选一（模型、笔记库）：沿用 .opt 的外形，展开的那一项下面接表单 */
+.wiz-pick {
+  display: grid;
+  gap: 8px;
+}
+.wiz-pick .opt {
+  grid-template-columns: 26px minmax(0, 1fr);
+  min-height: 52px;
+}
+.wiz-pick .opt b {
+  font-weight: 500;
+}
+.setup-exam-days small {
+  font: 13px var(--sans);
+  color: var(--ink3);
+  margin-left: 6px;
+}
+.wiz-pick .opt small {
+  display: block;
+  font-size: 12px;
+  color: var(--ink3);
+}
+.wiz-radio {
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--rule3);
+  border-radius: var(--r-pill);
+  justify-self: center;
+}
+.opt[aria-pressed="true"] .wiz-radio {
+  border: 4.5px solid var(--ink);
+}
+.wiz-pick .opt[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--sel);
+}
+.wiz-more {
+  display: grid;
+  gap: 8px;
+  padding: 4px 0 6px 36px;
+}
+.packs {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+}
+.packs li {
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 13px;
+}
+.packs li span {
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink2);
+}
+
+/* 考试日期：日期框 + 右边一个大数字 */
+.setup-exam-date {
+  display: flex;
+  align-items: flex-end;
+  gap: 28px;
+}
+.setup-exam-date .input {
+  width: 180px;
+  font-family: var(--num);
+}
+.setup-exam-days {
+  font: var(--num-display-w) 44px / 1 var(--num-display);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 完成页：每一步一行，跳过的标 – 并给出在设置里的位置 */
+.recap {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.recap li {
+  display: grid;
+  grid-template-columns: 18px 72px minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 13px;
+}
+.recap .k {
+  color: var(--ink3);
+}
+.recap .skip {
+  color: var(--ink3);
+}
+
+.wiz [hidden] {
+  display: none;
+}
+[data-platform="darwin"] .wiz-top {
+  padding-top: 40px;
+  -webkit-app-region: drag;
+}
+[data-platform="darwin"] .wiz-top button {
+  -webkit-app-region: no-drag;
+}
+.wiz-steps {
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.wiz-steps button:disabled {
+  cursor: default;
+}
+.wiz-steps button:hover:enabled {
+  background: var(--hover);
+}
+.wiz-pick .opt {
+  text-align: left;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.wiz-more {
+  justify-items: start;
+  min-width: 0;
+}
+.wiz-more .keyform {
+  flex-wrap: wrap;
+  width: 100%;
+}
+.wiz-more .keyform select.input {
+  width: auto;
+  flex: none;
+  max-width: 100%;
+}
+.wiz-more .keyform input.input {
+  min-width: min(150px, 100%);
+}
+.wiz .row,
+.setup-folder-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.setup-folder-row .input {
+  flex: 1;
+  min-width: 0;
+}
+.setup-fields {
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.setup-fields > .btn {
+  margin-top: 12px;
+}
+.subject-fields {
+  display: grid;
+  gap: 20px;
+}
+.subject-field {
+  padding: 0;
+  border: 0;
+  margin: 0;
+  min-width: 0;
+}
+.subject-field legend {
+  padding: 0;
+  color: var(--ink2);
+  font-size: 13px;
+  font-weight: 500;
+  margin: 0 0 8px;
+}
+.subject-seg button:disabled {
+  cursor: default;
+  color: var(--ink3);
+  background: var(--sunken);
+}
+.setup-vaults {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  margin: 4px 0;
+}
+.setup-vaults .chip {
+  height: auto;
+  min-height: 24px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: start;
+  white-space: normal;
+}
+.setup-path,
+.recap li > :last-child,
+.pack-import .kv dd {
+  overflow-wrap: anywhere;
+}
+.pack-import .kv {
+  margin-bottom: 12px;
+}
+.provider-key {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+  align-items: start;
+}
+.provider-key .keyform {
+  flex: 1;
+}
+.login-box label {
+  display: grid;
+  gap: 6px;
+}
+.nav-release {
+  display: flex;
+  align-items: center;
+}
+.nav-release .ni {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.nav-release .btn {
+  min-width: 24px;
+}
+@media (max-width: 720px) {
+  .wiz-steps button {
+    padding-inline: 6px;
+  }
+  .wiz-body {
+    padding-top: 28px;
+  }
+}
+@media (max-width: 510px) {
+  .wiz-top {
+    grid-template-columns: 1fr;
+    padding-bottom: 8px;
+  }
+}

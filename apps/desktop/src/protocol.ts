@@ -1,11 +1,15 @@
 /** 主进程和本地服务进程（utilityProcess）之间的消息。 */
 
+import type { AppOptions } from "@vesper/server";
+
 export interface InitMessage {
   type: "init";
   dataDir: string;
   token: string;
   webRoot: string;
   dev: boolean;
+  setupPaths: NonNullable<AppOptions["setupPaths"]>;
+  release?: NonNullable<AppOptions["release"]>;
 }
 
 export type ToMain =
