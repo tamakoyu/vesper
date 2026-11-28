@@ -32,16 +32,13 @@ import {
 import {
   DEFAULT_SUBJECTS,
   ExamDateField,
-  FolderPicker,
   LearnHarnessImport,
   MomoControls,
   SubjectFields,
   saveStudySetup,
-  saveVault,
   useStudySetup,
-  useVaultSettings,
-  VaultStatus,
 } from "../setup-controls.tsx";
+import { useVaultPicker, VaultPicker } from "../vault-picker.tsx";
 import { IpadSection } from "./ipad-settings.tsx";
 
 /* 设置弹窗（settings-dialog.tsx）里每个分类一页。分类本身的标题由弹窗画，各分区不再画大标题。 */
@@ -159,104 +156,48 @@ function DataRow({
 }
 
 function NotesSection() {
-  const { data, isPending, error } = useVaultSettings();
-  const [draft, setDraft] = useState<string | null>(null);
-  const [err, setErr] = useState("");
+  const picker = useVaultPicker();
+  const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const value = draft ?? data?.vaultPath ?? "";
 
-  async function save(create = false) {
+  async function save() {
+    if (!picker.canSave || saving) return;
     setSaving(true);
-    setErr("");
+    setError("");
     try {
-      await saveVault(create ? { create: true } : { vaultPath: value.trim() });
-      setDraft(null);
+      await picker.save();
     } catch (e) {
-      setErr((e as Error).message);
+      setError((e as Error).message);
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <section className="sec-block">
-      <div className="sec-h">
-        <h2 id="notes-settings">笔记库</h2>
-        <p>会话里的「整理到笔记」写到这里，修改已有笔记前会备份原文。</p>
-      </div>
-      {isPending && (
-        <p className="test" role="status">
-          正在检查笔记库…
-        </p>
-      )}
-      {error && (
-        <p className="test bad" role="alert">
-          {error.message}
-        </p>
-      )}
-      {data && (
-        <>
-          {data.detectedVaults.length > 0 && (
-            <div className="setup-vaults">
-              {data.detectedVaults.map((path) => (
-                <button
-                  key={path}
-                  type="button"
-                  className="chip"
-                  aria-pressed={path === value}
-                  onClick={() => setDraft(path)}
-                  disabled={saving}
-                >
-                  {path}
-                </button>
-              ))}
-            </div>
-          )}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!saving && value.trim() !== data.vaultPath) void save();
-            }}
-          >
-            <FolderPicker
-              label="笔记库文件夹"
-              value={value}
-              onChange={setDraft}
-              disabled={saving}
-              editable
-            >
-              <button
-                className="btn sec sm"
-                type="submit"
-                disabled={saving || value.trim() === data.vaultPath}
-              >
-                保存
-              </button>
-              <button
-                className="btn txt sm"
-                type="button"
-                disabled={saving}
-                onClick={() => save(true)}
-              >
-                新建内置笔记库
-              </button>
-            </FolderPicker>
-          </form>
-          <VaultStatus data={data} />
-          {!value && !data.vaultPath && <p className="test">还没设置</p>}
-        </>
+    <form
+      className="sec-block setup-vault-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      <VaultPicker picker={picker} disabled={saving} showCurrent />
+      {picker.settings.data && (
+        <button className="btn pri" type="submit" disabled={!picker.canSave || saving}>
+          保存
+        </button>
       )}
       {saving && (
         <p className="test" role="status">
           保存中…
         </p>
       )}
-      {err && (
-        <p className="test bad" role="alert">
-          {err}
+      {error && (
+        <p className="test bad setup-path" role="alert">
+          {error}
         </p>
       )}
-    </section>
+    </form>
   );
 }
 

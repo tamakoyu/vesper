@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, extname, join, posix, resolve } from "node:path";
+import { basename, extname, isAbsolute, join, parse, posix, resolve } from "node:path";
 import {
   atomicNoteWrite,
   checkNoteDestination,
@@ -27,6 +27,7 @@ import {
   parseWikiLinks,
   splitNoteSource,
 } from "@vesper/core";
+import { expandHomePath, isWindowsPathName } from "@vesper/core/platform-paths";
 import { NotesIndex } from "../notes-index.ts";
 import { detectObsidianVaults } from "../obsidian.ts";
 import type { Ctx } from "./ctx.ts";
@@ -34,8 +35,31 @@ import type { Ctx } from "./ctx.ts";
 export interface NoteTree {
   id: string;
   name: string;
-  kind: "内置" | "Obsidian";
+  kind: "内置" | "文件夹" | "Obsidian";
   paths: string[];
+}
+
+export type VaultSelection =
+  | { create: true; parentDir?: string; name?: string }
+  | { create?: false; vaultPath: string };
+
+export interface VaultPreview {
+  vaultPath: string;
+  exists: boolean;
+  obsidian: boolean;
+}
+
+export interface VaultInfo {
+  vaultPath: string;
+  defaultVaultPath: string;
+  defaultVaultParent: string;
+  defaultVaultName: string;
+  detectedVaults: string[];
+  ok: boolean;
+  error?: string;
+  notes: number;
+  hasSpec: boolean;
+  obsidian: boolean;
 }
 
 export interface NoteDocument {
@@ -76,6 +100,7 @@ interface UndoRename {
 }
 
 const SPEC_PATH = "笔记规范/笔记格式规范.md";
+const defaultVaultName = "夕星笔记";
 const imageTypes = new Map([
   [".png", "image/png"],
   [".jpeg", "image/jpeg"],
@@ -166,13 +191,21 @@ function applyRename(
   }
 }
 
+function isObsidianVault(root: string) {
+  try {
+    return statSync(join(root, ".obsidian"), { throwIfNoEntry: false })?.isDirectory() ?? false;
+  } catch {
+    return false;
+  }
+}
+
 export function notesRoutes(
   ctx: Ctx,
   openExternal?: (url: string) => void,
   paths: { documentsDir?: string; obsidianConfig?: string } = {},
 ) {
-  // 首次启动向导「新建一个」用的默认位置
-  const defaultVaultPath = join(paths.documentsDir ?? join(homedir(), "Documents"), "夕星笔记");
+  const defaultVaultParent = paths.documentsDir ?? join(homedir(), "Documents");
+  const defaultVaultPath = join(defaultVaultParent, defaultVaultName);
   const { app, database, settings, dataDir, changed } = ctx;
   let index: NotesIndex | undefined;
   const renames = new Map<string, UndoRename>();
@@ -192,7 +225,8 @@ export function notesRoutes(
     try {
       if (configured) {
         root = checkVault(configured);
-        name = basename(resolve(configured));
+        const location = resolve(expandHomePath(configured));
+        name = basename(location) || location;
       } else if (dataDir) {
         root = join(realpathSync(dataDir), "notes");
         mkdirSync(root, { recursive: true });
@@ -229,7 +263,7 @@ export function notesRoutes(
     }
     if (expected !== undefined && index.id !== expected)
       throw new NoteFileError(409, "笔记库位置已变更，请重新打开");
-    return { index, name, kind: configured ? ("Obsidian" as const) : ("内置" as const) };
+    return { index, name, configured: !!configured };
   }
 
   async function requireIndex(id: string) {
@@ -248,11 +282,18 @@ export function notesRoutes(
     deactivate();
   });
 
-  async function vaultInfo() {
+  async function vaultInfo(): Promise<VaultInfo> {
     const vaultPath = (await settings.get<string>("notes.vaultPath")) ?? "";
     const detectedVaults = await detectObsidianVaults(paths.obsidianConfig);
-    const info = { vaultPath, defaultVaultPath, detectedVaults };
-    if (!vaultPath) return { ...info, ok: false, notes: 0, hasSpec: false };
+    const info = {
+      vaultPath,
+      defaultVaultPath,
+      defaultVaultParent,
+      defaultVaultName,
+      detectedVaults,
+    };
+    const unavailable = { ...info, ok: false, notes: 0, hasSpec: false, obsidian: false };
+    if (!vaultPath) return unavailable;
     try {
       const root = checkVault(vaultPath);
       return {
@@ -260,30 +301,71 @@ export function notesRoutes(
         ok: true,
         notes: listNotes(root).length,
         hasSpec: !!readNoteFile(root, SPEC_PATH),
+        obsidian: isObsidianVault(root),
       };
     } catch (error) {
-      return { ...info, ok: false, error: (error as Error).message, notes: 0, hasSpec: false };
+      return { ...unavailable, error: (error as Error).message };
     }
   }
 
+  function vaultTarget(selection: VaultSelection | undefined) {
+    if (selection?.create !== true) return String(selection?.vaultPath ?? "").trim();
+
+    const { parentDir = defaultVaultParent, name = defaultVaultName } = selection;
+    if (typeof name !== "string" || !isWindowsPathName(name))
+      throw new NoteFileError(400, "文件夹名无效");
+    if (typeof parentDir !== "string" || !parentDir.trim())
+      throw new NoteFileError(400, "请选择上级文件夹");
+    const parent = expandHomePath(parentDir);
+    if (!isAbsolute(parent) || (process.platform === "win32" && parse(parent).root.length === 1))
+      throw new NoteFileError(400, "请输入上级文件夹的完整路径");
+    if (selection.parentDir !== undefined) checkVault(parent);
+    return join(parent, name);
+  }
+
+  function previewVault(selection: VaultSelection | undefined): VaultPreview {
+    const vaultPath = vaultTarget(selection);
+    if (!vaultPath) throw new NoteFileError(400, "请选择笔记库文件夹");
+    if (selection?.create === true && !lstatSync(vaultPath, { throwIfNoEntry: false }))
+      return { vaultPath, exists: false, obsidian: false };
+    const root = checkVault(vaultPath);
+    return { vaultPath, exists: true, obsidian: isObsidianVault(root) };
+  }
+
   app.get("/api/notes/settings", vaultInfo);
-  app.put<{ Body: { vaultPath?: string; create?: boolean } }>(
-    "/api/notes/settings",
-    async (req, reply) => {
-      const create = req.body?.create === true;
-      const path = create ? defaultVaultPath : String(req.body?.vaultPath ?? "").trim();
-      try {
-        if (create) mkdirSync(defaultVaultPath, { recursive: true });
+  app.post<{ Body: VaultSelection }>("/api/notes/settings/preview", async ({ body }, reply) => {
+    try {
+      return previewVault(body);
+    } catch (error) {
+      return reply.code(400).send({ error: (error as Error).message });
+    }
+  });
+  app.put<{ Body: VaultSelection }>("/api/notes/settings", async ({ body }, reply) => {
+    let path: string;
+    try {
+      if (body?.create === true) {
+        const target = previewVault(body);
+        path = target.vaultPath;
+        if (!target.exists) {
+          try {
+            mkdirSync(path, { recursive: body.parentDir === undefined });
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+          }
+          checkVault(path);
+        }
+      } else {
+        path = vaultTarget(body);
         if (path) checkVault(path);
-      } catch (error) {
-        return reply.code(400).send({ error: (error as Error).message });
       }
-      await settings.set("notes.vaultPath", path);
-      await active().catch((error) => app.log.warn({ err: error }, "无法切换笔记库"));
-      changed("notes");
-      return vaultInfo();
-    },
-  );
+    } catch (error) {
+      return reply.code(400).send({ error: (error as Error).message });
+    }
+    await settings.set("notes.vaultPath", path);
+    await active().catch((error) => app.log.warn({ err: error }, "无法切换笔记库"));
+    changed("notes");
+    return vaultInfo();
+  });
   app.get("/api/notes/list", async (_req, reply) => {
     try {
       return listNotes(checkVault(await settings.get<string>("notes.vaultPath")));
@@ -313,7 +395,7 @@ export function notesRoutes(
     return {
       id: vault.index.id,
       name: vault.name,
-      kind: vault.kind,
+      kind: vault.configured ? (isObsidianVault(vault.index.root) ? "Obsidian" : "文件夹") : "内置",
       paths: vault.index
         .rows()
         .map((note) => note.path)

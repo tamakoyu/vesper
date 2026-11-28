@@ -28,16 +28,6 @@ export interface StudySetup {
   examDate: string | null;
 }
 
-export interface VaultInfo {
-  vaultPath: string;
-  defaultVaultPath: string;
-  detectedVaults: string[];
-  ok: boolean;
-  error?: string;
-  notes: number;
-  hasSpec: boolean;
-}
-
 function validSubjects(value: unknown): value is SubjectCombination {
   if (!value || typeof value !== "object") return false;
   const s = value as Partial<SubjectCombination>;
