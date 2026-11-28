@@ -20,12 +20,14 @@ import {
   useModels,
   useUsage,
 } from "../queries.ts";
+import { IpadSection } from "./ipad-settings.tsx";
 
 export function SettingsPage() {
   return (
     <div className="page-in settings">
       <h1 className="ptitle">设置</h1>
       <AppearanceSection />
+      <IpadSection />
       <ModelsSection />
       <NotesSection />
       <MomoSection />

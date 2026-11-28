@@ -2,7 +2,7 @@
  * 图片：上传前在浏览器里缩到长边 2400 像素以内、转成 JPEG（手机照片动辄几 MB，模型也用不到那么大），
  * 再原样字节 POST /api/files，拿回存放路径。显示用 fileUrl（<img> 带不了请求头，令牌放在地址里）。
  */
-import { ApiError, token } from "./api.ts";
+import { readApiResponse, token } from "./api.ts";
 
 export interface ImageRef {
   path: string;
@@ -49,10 +49,7 @@ export async function uploadImage(file: Blob): Promise<ImageRef> {
     headers: { "x-vesper-token": token, "content-type": blob.type || "image/jpeg" },
     body: blob,
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok)
-    throw new ApiError((data as { error?: string }).error ?? `上传失败（${res.status}）`);
-  return data as ImageRef;
+  return readApiResponse<ImageRef>(res, "上传");
 }
 
 /** 从粘贴 / 拖进来的东西里挑出图片文件 */
@@ -104,8 +101,5 @@ export async function uploadTextFile(file: File): Promise<FileRef> {
     },
     body: file,
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok)
-    throw new ApiError((data as { error?: string }).error ?? `上传失败（${res.status}）`);
-  return data as FileRef;
+  return readApiResponse<FileRef>(res, "上传");
 }
