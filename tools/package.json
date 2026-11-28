@@ -21,15 +21,18 @@
     "score:diff": "node --experimental-transform-types src/cli/score-diff.ts",
     "relabel:review": "node --experimental-transform-types src/cli/relabel-review.ts",
     "gap:export": "node --experimental-transform-types src/cli/gap-export.ts",
+    "specialty:check": "node --import tsx src/cli/specialty-check.ts",
     "theme:lint": "node --experimental-transform-types src/cli/theme-check.ts lint",
     "theme:contrast": "node --experimental-transform-types src/cli/theme-check.ts contrast"
   },
   "dependencies": {
     "@vesper/core": "workspace:*",
     "@vesper/db": "workspace:*",
+    "@vesper/subject-packs": "workspace:*",
     "drizzle-orm": "^0.45.4"
   },
   "devDependencies": {
+    "ajv": "8.20.0",
     "tsx": "^4.23.15"
   }
 }

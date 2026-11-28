@@ -35,6 +35,7 @@ import { englishRoutes } from "./routes/english.ts";
 import { mistakeRoutes } from "./routes/mistakes.ts";
 import { practiceRoutes } from "./routes/practice.ts";
 import { skyRoutes } from "./routes/sky.ts";
+import { specialtyRoutes } from "./routes/specialty.ts";
 import { todayRoutes } from "./routes/today.ts";
 
 export interface AppOptions {
@@ -609,6 +610,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
   };
   bankRoutes(ctx);
   practiceRoutes(ctx, hub);
+  specialtyRoutes(ctx);
   mistakeRoutes(ctx);
   todayRoutes(ctx);
   skyRoutes(ctx);

@@ -22,9 +22,9 @@ import { api, socket, token } from "./api.ts";
 import { queryClient } from "./queries.ts";
 
 const TOPIC_KEYS: Record<DataTopic, string[]> = {
-  bank: ["bank", "question", "review-queue"],
+  bank: ["bank", "question", "review-queue", "specialty"],
   mistakes: ["mistakes", "bank", "question", "today"],
-  score: ["score", "today", "sky"],
+  score: ["score", "today", "sky", "specialty"],
   practice: ["practice", "bank", "today", "english"],
   today: ["today"],
   vocab: ["vocab", "english", "today", "momo"],
@@ -156,7 +156,7 @@ export const planPractice = (rule: Partial<QuickRule>) =>
     { method: "POST", body: rule },
   );
 export const createPractice = (body: {
-  mode: "quick" | "exam";
+  mode: "quick" | "exam" | "drill";
   rule?: Partial<QuickRule>;
   paper?: string;
   ids?: string[];

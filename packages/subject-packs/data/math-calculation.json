@@ -1,0 +1,710 @@
+[
+  {
+    "id": "calc.power-limit",
+    "chapterId": "数学/高等数学/函数、极限、连续",
+    "name": "化幂为积求极限",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.power-limit.1",
+          "pointIds": [
+            "数学/高等数学/函数、极限、连续/数列极限与函数极限#幂指型极限"
+          ],
+          "stem": "求 $\\lim_{x\\to0}(1+3x)^{2/x}$。",
+          "answer": "e^6",
+          "analysis": "对数为 2ln(1+3x)/x，趋于 6。"
+        },
+        {
+          "id": "calc.power-limit.2",
+          "pointIds": [
+            "数学/高等数学/函数、极限、连续/数列极限与函数极限#幂指型极限"
+          ],
+          "stem": "求 $\\lim_{x\\to0}(1-2x^2)^{1/x^2}$。",
+          "answer": "e^(-2)",
+          "analysis": "令 u=−2x²，利用 ln(1+u)/u→1，对数趋于 −2。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "calc.power-bank",
+    "chapterId": "数学/高等数学/函数、极限、连续",
+    "name": "幂指极限填空",
+    "source": {
+      "kind": "bank",
+      "patternIds": [
+        "m003.1"
+      ],
+      "questionIds": [
+        "5ecc728b-d0cc-4e97-8e30-38401d9e3d86",
+        "fd28641c-d859-442b-a265-c7a448182c41"
+      ]
+    }
+  },
+  {
+    "id": "calc.difference-quotient",
+    "chapterId": "数学/高等数学/一元函数微分学",
+    "name": "差商里的增量系数",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.difference-quotient.1",
+          "pointIds": [
+            "数学/高等数学/一元函数微分学/导数与微分的概念#导数的定义"
+          ],
+          "stem": "若 $f^\\prime(2)=-3$，求 $\\lim_{h\\to0}[f(2+4h)-f(2)]/h$。",
+          "answer": "-12",
+          "analysis": "分母换为 4h 得导数，原差商还要乘 4。"
+        },
+        {
+          "id": "calc.difference-quotient.2",
+          "pointIds": [
+            "数学/高等数学/一元函数微分学/导数与微分的概念#导数的定义"
+          ],
+          "stem": "若 $g^\\prime(0)=5$，求 $\\lim_{t\\to0}[g(-2t)-g(t)]/t$。",
+          "answer": "-15",
+          "analysis": "在分子中加减 g(0)，两项极限分别为 −10 和 −5。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "calc.derivative-bank",
+    "chapterId": "数学/高等数学/一元函数微分学",
+    "name": "差商极限填空",
+    "source": {
+      "kind": "bank",
+      "patternIds": [
+        "m009.1"
+      ],
+      "questionIds": [
+        "54674945-4dfe-4664-a741-2818beea9357",
+        "68c70bc0-55f4-4530-b094-711978e47a64"
+      ]
+    }
+  },
+  {
+    "id": "calc.improper-power",
+    "chapterId": "数学/高等数学/一元函数积分学",
+    "name": "截断后计算幂函数积分",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.improper-power.1",
+          "pointIds": [
+            "数学/高等数学/一元函数积分学/反常积分#反常积分敛散性判别"
+          ],
+          "stem": "求 $\\int_0^1 x^{-3/4}\\,dx$。",
+          "answer": "4",
+          "analysis": "下端取 ε>0，原函数为 4x^(1/4)，令 ε→0。"
+        },
+        {
+          "id": "calc.improper-power.2",
+          "pointIds": [
+            "数学/高等数学/一元函数积分学/反常积分#反常积分敛散性判别"
+          ],
+          "stem": "求 $\\int_2^\\infty x^{-3}\\,dx$。",
+          "answer": "1/8",
+          "analysis": "在 [2,R] 上积分得 1/8−1/(2R²)，再令 R→∞。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "calc.point-normal",
+    "chapterId": "数学/高等数学/向量代数与空间解析几何",
+    "name": "由点与法向量定平面",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.point-normal.1",
+          "pointIds": [
+            "数学/高等数学/向量代数与空间解析几何/平面与直线#平面方程"
+          ],
+          "stem": "平面过点 (2,−1,3)，法向量为 (1,2,−1)。写成 x+2y−z=d，求 d。",
+          "answer": "-3",
+          "analysis": "代入已知点得到 2−2−3=−3。"
+        },
+        {
+          "id": "calc.point-normal.2",
+          "pointIds": [
+            "数学/高等数学/向量代数与空间解析几何/平面与直线#平面方程"
+          ],
+          "stem": "平面经过 (1,2,0)，且垂直于方向向量为 (2,−1,3) 的直线。点 (4,5,z) 在此平面上，求 z。",
+          "answer": "-1",
+          "analysis": "坐标差为 (3,3,z)，内积为 6−3+3z=0。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "calc.implicit-partials",
+    "chapterId": "数学/高等数学/多元函数微分学",
+    "name": "隐函数在指定点的偏导",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.implicit-partials.1",
+          "pointIds": [
+            "数学/高等数学/多元函数微分学/多元复合函数与隐函数求导#多元隐函数求导"
+          ],
+          "stem": "由 x²+y+z³=3 在 (1,1,1) 附近确定 z，求该点 z 对 x 的偏导。",
+          "answer": "-2/3",
+          "analysis": "固定 y 得 2x+3z²zₓ=0，代入该点。"
+        },
+        {
+          "id": "calc.implicit-partials.2",
+          "pointIds": [
+            "数学/高等数学/多元函数微分学/多元复合函数与隐函数求导#多元隐函数求导"
+          ],
+          "stem": "由 xz+y²+z=6 在 (1,2,1) 附近确定 z，求该点 z 对 y 的偏导。",
+          "answer": "-2",
+          "analysis": "固定 x，(x+1)zᵧ=−2y，代入得 −4/2。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "calc.implicit-bank",
+    "chapterId": "数学/高等数学/多元函数微分学",
+    "name": "定点隐函数一、二阶偏导填空",
+    "source": {
+      "kind": "bank",
+      "patternIds": [
+        "m030.2"
+      ],
+      "questionIds": [
+        "da430da9-a723-4c13-bd6f-9025099bd0d0",
+        "4b1249bb-d4ee-4c86-97e3-d9261d6b31ac"
+      ]
+    }
+  },
+  {
+    "id": "calc.polar-area",
+    "chapterId": "数学/高等数学/多元函数积分学",
+    "name": "扇形区域上积分",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.polar-area.1",
+          "pointIds": [
+            "数学/高等数学/多元函数积分学/二重积分#极坐标下的二重积分"
+          ],
+          "stem": "在半径为 2 的第一象限四分之一圆盘上积分 $x^2+y^2$。结果是 $k\\pi$，求 k。",
+          "answer": "2",
+          "analysis": "角宽 π/2，径向积分 ∫₀²r³dr=4。"
+        },
+        {
+          "id": "calc.polar-area.2",
+          "pointIds": [
+            "数学/高等数学/多元函数积分学/二重积分#极坐标下的二重积分"
+          ],
+          "stem": "在 $1\\le x^2+y^2\\le4$ 上积分 $1/\\sqrt{x^2+y^2}$。结果是 $k\\pi$，求 k。",
+          "answer": "2",
+          "analysis": "半径从 1 到 2，被积函数与面积因子相消，剩下 2π(2−1)。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "calc.geometric-series",
+    "chapterId": "数学/高等数学/无穷级数",
+    "name": "识别首项与公比",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.geometric-series.1",
+          "pointIds": [
+            "数学/高等数学/无穷级数/常数项级数及审敛法#几何级数与p级数"
+          ],
+          "stem": "求 $\\sum_{k=2}^{\\infty}(1/3)^k$。",
+          "answer": "1/6",
+          "analysis": "首项 1/9，除以 1−1/3 得 1/6。"
+        },
+        {
+          "id": "calc.geometric-series.2",
+          "pointIds": [
+            "数学/高等数学/无穷级数/常数项级数及审敛法#几何级数与p级数"
+          ],
+          "stem": "求 $\\sum_{j=0}^{\\infty}3(-1/2)^j$。",
+          "answer": "2",
+          "analysis": "公比绝对值小于 1，和为 3/(1+1/2)。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "calc.integrating-factor",
+    "chapterId": "数学/高等数学/常微分方程",
+    "name": "积分因子与初值",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.integrating-factor.1",
+          "pointIds": [
+            "数学/高等数学/常微分方程/一阶微分方程#一阶线性方程"
+          ],
+          "stem": "已知 y′+2y=6，y(0)=1，求 y(ln 2)。",
+          "answer": "5/2",
+          "analysis": "积分因子为 exp(2x)，解为 3−2exp(−2x)，代入得 5/2。"
+        },
+        {
+          "id": "calc.integrating-factor.2",
+          "pointIds": [
+            "数学/高等数学/常微分方程/一阶微分方程#一阶线性方程"
+          ],
+          "stem": "在 x>0 上，y′+y/x=2，y(1)=3，求 y(2)。",
+          "answer": "3",
+          "analysis": "乘 x 后 (xy)′=2x，所以 xy=x²+2，得到 y(2)=3。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "calc.cofactor",
+    "chapterId": "数学/线性代数/行列式",
+    "name": "稀疏行展开",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.cofactor.1",
+          "pointIds": [
+            "数学/线性代数/行列式/行列式的计算与展开#行列式按行列展开定理"
+          ],
+          "stem": "求 $\\begin{vmatrix}0&2&0\\\\3&1&4\\\\2&0&1\\end{vmatrix}$。",
+          "answer": "10",
+          "analysis": "沿首行得 −2(3−8)=10。"
+        },
+        {
+          "id": "calc.cofactor.2",
+          "pointIds": [
+            "数学/线性代数/行列式/行列式的计算与展开#行列式按行列展开定理"
+          ],
+          "stem": "求 $\\begin{vmatrix}1&0&2\\\\0&0&3\\\\4&1&0\\end{vmatrix}$。",
+          "answer": "-3",
+          "analysis": "沿第二行得 −3(1−0)=−3。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "calc.det-bank",
+    "chapterId": "数学/线性代数/行列式",
+    "name": "代数余子式与行列式展开填空",
+    "source": {
+      "kind": "bank",
+      "patternIds": [
+        "m052.3"
+      ],
+      "questionIds": [
+        "8250990e-a9f1-4656-87a8-d2cb5c8f3dec",
+        "e8dd318a-79e1-44b8-a850-01e2638b4dcc"
+      ]
+    }
+  },
+  {
+    "id": "calc.inverse-product",
+    "chapterId": "数学/线性代数/矩阵",
+    "name": "逆矩阵作用次序",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.inverse-product.1",
+          "pointIds": [
+            "数学/线性代数/矩阵/逆矩阵与伴随矩阵#逆矩阵的概念和性质"
+          ],
+          "stem": "$A=\\mathrm{diag}(2,1)$，$B=\\begin{pmatrix}1&1\\\\0&1\\end{pmatrix}$。求 $(AB)^{-1}$ 的第 1 行第 2 列元素。",
+          "answer": "-1",
+          "analysis": "B⁻¹ 的首行为 (1,−1)，右乘 A⁻¹ 后第二列元素仍为 −1。"
+        },
+        {
+          "id": "calc.inverse-product.2",
+          "pointIds": [
+            "数学/线性代数/矩阵/逆矩阵与伴随矩阵#逆矩阵的概念和性质"
+          ],
+          "stem": "$A=\\begin{pmatrix}1&0\\\\2&1\\end{pmatrix}$，$B=\\mathrm{diag}(3,1)$。求 $(AB)^{-1}$ 的第 2 行第 1 列元素。",
+          "answer": "-2",
+          "analysis": "A⁻¹ 的第二行为 (−2,1)，左乘 B⁻¹ 时第二行保持原值。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "calc.gram-schmidt",
+    "chapterId": "数学/线性代数/向量",
+    "name": "投影系数与正交余量",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.gram-schmidt.1",
+          "pointIds": [
+            "数学/线性代数/向量/施密特正交化与正交矩阵#施密特正交化"
+          ],
+          "stem": "取标准内积，v₁=(1,2)，v₂=(3,1)。使 v₂−cv₁ 与 v₁ 正交的 c 是多少？",
+          "answer": "1",
+          "analysis": "内积为 5−5c，故 c=1。"
+        },
+        {
+          "id": "calc.gram-schmidt.2",
+          "pointIds": [
+            "数学/线性代数/向量/施密特正交化与正交矩阵#施密特正交化"
+          ],
+          "stem": "取标准内积，v₁=(1,1,0)，v₂=(1,0,2)。求去掉 v₂ 在 v₁ 方向的投影后余量的长度平方。",
+          "answer": "9/2",
+          "analysis": "余量为 (1/2,−1/2,2)，长度平方为 1/4+1/4+4。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "calc.nullity",
+    "chapterId": "数学/线性代数/线性方程组",
+    "name": "从主元数到解空间维数",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.nullity.1",
+          "pointIds": [
+            "数学/线性代数/线性方程组/齐次线性方程组#基础解系"
+          ],
+          "stem": "一个 3×7 系数矩阵有 3 个主元，齐次方程组的基础解系含几个向量？",
+          "answer": "4",
+          "analysis": "7 个未知数减 3 个主元得 4。"
+        },
+        {
+          "id": "calc.nullity.2",
+          "pointIds": [
+            "数学/线性代数/线性方程组/齐次线性方程组#基础解系"
+          ],
+          "stem": "一个有 8 个未知数的齐次线性方程组，其解空间维数为 3。求系数矩阵的秩。",
+          "answer": "5",
+          "analysis": "主元数等于 8−3。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "calc.spectral-power",
+    "chapterId": "数学/线性代数/特征值与特征向量",
+    "name": "特征向量上的多项式",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.spectral-power.1",
+          "pointIds": [
+            "数学/线性代数/特征值与特征向量/特征值与特征向量#特征值的性质"
+          ],
+          "stem": "若 Av=−2v 且 v≠0，(A³−2A+I)v=cv，求 c。",
+          "answer": "-3",
+          "analysis": "代入特征值得 −8+4+1=−3。"
+        },
+        {
+          "id": "calc.spectral-power.2",
+          "pointIds": [
+            "数学/线性代数/特征值与特征向量/特征值与特征向量#特征值的性质"
+          ],
+          "stem": "若 Av=3v 且 v≠0，(A−2I)⁴v=cv，求 c。",
+          "answer": "1",
+          "analysis": "A−2I 在 v 方向的特征值为 1，四次幂仍为 1。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "calc.inertia",
+    "chapterId": "数学/线性代数/二次型",
+    "name": "从标准形数惯性指数",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.inertia.1",
+          "pointIds": [
+            "数学/线性代数/二次型/标准形与规范形#惯性定理"
+          ],
+          "stem": "某实二次型经正交变换成为 4u²−2v²+5w²，求正惯性指数。",
+          "answer": "2",
+          "analysis": "两个平方项系数为正。"
+        },
+        {
+          "id": "calc.inertia.2",
+          "pointIds": [
+            "数学/线性代数/二次型/标准形与规范形#惯性定理"
+          ],
+          "stem": "五元实二次型的秩为 4，正惯性指数为 1，求负惯性指数。",
+          "answer": "3",
+          "analysis": "正负惯性指数之和等于秩，故为 4−1。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "calc.conditional",
+    "chapterId": "数学/概率论与数理统计/随机事件和概率",
+    "name": "在给定事件中重新归一化",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.conditional.1",
+          "pointIds": [
+            "数学/概率论与数理统计/随机事件和概率/条件概率与独立性#条件概率"
+          ],
+          "stem": "若 P(B)=0.6，P(A∩B)=0.18，求给定 B 后 A 的概率。",
+          "answer": "3/10",
+          "analysis": "用交集概率除以 0.6 得 0.3。"
+        },
+        {
+          "id": "calc.conditional.2",
+          "pointIds": [
+            "数学/概率论与数理统计/随机事件和概率/条件概率与独立性#条件概率"
+          ],
+          "stem": "袋内有 4 白 3 黑共 7 球，不放回随机抽两个。已知第一球为黑，第二球为白的概率是多少？",
+          "answer": "2/3",
+          "analysis": "剩余 6 球中仍有 4 白球，所以为 4/6。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "calc.cdf",
+    "chapterId": "数学/概率论与数理统计/随机变量及其分布",
+    "name": "分段密度的累计概率",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.cdf.1",
+          "pointIds": [
+            "数学/概率论与数理统计/随机变量及其分布/分布函数与离散型分布#分布函数的概念与性质",
+            "数学/概率论与数理统计/随机变量及其分布/连续型分布#概率密度的概念与性质"
+          ],
+          "stem": "连续型变量在 (0,1) 上的密度为 3x²，其余为 0。求 F(1/2)。",
+          "answer": "1/8",
+          "analysis": "将 3x² 从 0 积到 1/2 得 (1/2)³。"
+        },
+        {
+          "id": "calc.cdf.2",
+          "pointIds": [
+            "数学/概率论与数理统计/随机变量及其分布/分布函数与离散型分布#分布函数的概念与性质",
+            "数学/概率论与数理统计/随机变量及其分布/连续型分布#概率密度的概念与性质"
+          ],
+          "stem": "变量的密度在 (0,1) 上为 1/2，在 (1,3) 上为 1/4，其余为 0。求 F(2)。",
+          "answer": "3/4",
+          "analysis": "第一段质量 1/2，第二段从 1 到 2 再积出 1/4。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "calc.maximum",
+    "chapterId": "数学/概率论与数理统计/多维随机变量",
+    "name": "最大值事件的拆分",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.maximum.1",
+          "pointIds": [
+            "数学/概率论与数理统计/多维随机变量/独立性与函数的分布#最大值与最小值的分布"
+          ],
+          "stem": "X 与 Y 独立且在 (0,1) 上均匀分布。求 P(max(X,Y)≤1/3)。",
+          "answer": "1/9",
+          "analysis": "两者同时落入下三分之一区间的概率为 (1/3)²。"
+        },
+        {
+          "id": "calc.maximum.2",
+          "pointIds": [
+            "数学/概率论与数理统计/多维随机变量/独立性与函数的分布#最大值与最小值的分布"
+          ],
+          "stem": "X、Y 独立，P(X≤2)=0.4，P(Y≤2)=0.75。求 P(max(X,Y)>2)。",
+          "answer": "7/10",
+          "analysis": "取对立事件，1−0.4×0.75=0.7。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "calc.max-bank",
+    "chapterId": "数学/概率论与数理统计/多维随机变量",
+    "name": "最大值的概率填空",
+    "source": {
+      "kind": "bank",
+      "patternIds": [
+        "m077.2"
+      ],
+      "questionIds": [
+        "3557d6d6-943b-4609-ab53-b88e847c3a57",
+        "b17e77ab-26a8-46c7-bf3b-ef3fe6dd813f"
+      ]
+    }
+  },
+  {
+    "id": "calc.linear-variance",
+    "chapterId": "数学/概率论与数理统计/数字特征",
+    "name": "保留方差展开中的交叉项",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.linear-variance.1",
+          "pointIds": [
+            "数学/概率论与数理统计/数字特征/协方差与相关系数#协方差及其性质"
+          ],
+          "stem": "D(X)=4，D(Y)=1，Cov(X,Y)=1，求 D(X−2Y)。",
+          "answer": "4",
+          "analysis": "4+4−4=4。"
+        },
+        {
+          "id": "calc.linear-variance.2",
+          "pointIds": [
+            "数学/概率论与数理统计/数字特征/协方差与相关系数#协方差及其性质"
+          ],
+          "stem": "D(X)=2，D(Y)=3，D(X+Y)=7，求 Cov(X,Y)。",
+          "answer": "1",
+          "analysis": "由 7=2+3+2Cov(X,Y) 解得 1。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "calc.expectation-bank",
+    "chapterId": "数学/概率论与数理统计/数字特征",
+    "name": "由分布计算期望填空",
+    "source": {
+      "kind": "bank",
+      "patternIds": [
+        "m078.1"
+      ],
+      "questionIds": [
+        "475db21a-1163-48d3-8ae6-177f5b88175d",
+        "66d60e53-13bb-465f-b0f8-0db748922d82"
+      ]
+    }
+  },
+  {
+    "id": "calc.chebyshev",
+    "chapterId": "数学/概率论与数理统计/大数定律与中心极限定理",
+    "name": "切比雪夫上界",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.chebyshev.1",
+          "pointIds": [
+            "数学/概率论与数理统计/大数定律与中心极限定理/切比雪夫不等式与大数定律#切比雪夫不等式"
+          ],
+          "stem": "变量的方差为 3，按切比雪夫不等式，偏离均值至少 6 的概率上界是多少？",
+          "answer": "1/12",
+          "analysis": "3/6²=1/12。"
+        },
+        {
+          "id": "calc.chebyshev.2",
+          "pointIds": [
+            "数学/概率论与数理统计/大数定律与中心极限定理/切比雪夫不等式与大数定律#切比雪夫不等式"
+          ],
+          "stem": "16 个独立同分布观测各有方差 4。样本均值偏离总体均值至少 2 的切比雪夫上界是多少？",
+          "answer": "1/16",
+          "analysis": "样本均值方差为 4/16，除以 2² 得 1/16。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "calc.sample-variance",
+    "chapterId": "数学/概率论与数理统计/数理统计的基本概念",
+    "name": "样本方差与卡方统计量",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.sample-variance.1",
+          "pointIds": [
+            "数学/概率论与数理统计/数理统计的基本概念/三大抽样分布#卡方分布"
+          ],
+          "stem": "取容量 9 的正态简单随机样本，样本方差（分母为 8）是 6，总体方差为 4。求对应的卡方统计量值。",
+          "answer": "12",
+          "analysis": "8×6/4=12。"
+        },
+        {
+          "id": "calc.sample-variance.2",
+          "pointIds": [
+            "数学/概率论与数理统计/数理统计的基本概念/三大抽样分布#卡方分布"
+          ],
+          "stem": "正态简单随机样本容量为 13。用样本均值中心化后，离均差平方和除以总体方差，所得卡方变量有几个自由度？",
+          "answer": "12",
+          "analysis": "估计一个均值消耗一个自由度，故为 13−1。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "calc.bernoulli-mle",
+    "chapterId": "数学/概率论与数理统计/参数估计",
+    "name": "成功次数与参数估计",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.bernoulli-mle.1",
+          "pointIds": [
+            "数学/概率论与数理统计/参数估计/矩估计与最大似然估计#最大似然估计"
+          ],
+          "stem": "对同一伯努利参数独立观测 24 次，其中 9 次成功。求成功概率的最大似然估计。",
+          "answer": "3/8",
+          "analysis": "9/24=3/8。"
+        },
+        {
+          "id": "calc.bernoulli-mle.2",
+          "pointIds": [
+            "数学/概率论与数理统计/参数估计/矩估计与最大似然估计#最大似然估计"
+          ],
+          "stem": "对参数 p∈[0,1] 的伯努利变量独立观测 6 次全为 0。求 p 的最大似然估计。",
+          "answer": "0",
+          "analysis": "似然 (1−p)⁶ 在 [0,1] 上递减，最大值在左端。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "calc.mean-z",
+    "chapterId": "数学/概率论与数理统计/假设检验",
+    "name": "总体方差已知时的标准化",
+    "source": {
+      "kind": "authored",
+      "questions": [
+        {
+          "id": "calc.mean-z.1",
+          "pointIds": [
+            "数学/概率论与数理统计/假设检验/正态总体参数的检验#单正态总体均值的检验"
+          ],
+          "stem": "总体标准差为 6，容量 36 的正态简单随机样本均值为 52，原假设均值为 50。求 Z。",
+          "answer": "2",
+          "analysis": "标准误为 6/6=1，Z=(52−50)/1=2。"
+        },
+        {
+          "id": "calc.mean-z.2",
+          "pointIds": [
+            "数学/概率论与数理统计/假设检验/正态总体参数的检验#单正态总体均值的检验"
+          ],
+          "stem": "某正态总体的标准差为 4，取容量为 16 的简单随机样本。原假设的边界均值为 10。若按 Z<−2 拒绝，样本均值的临界值是多少？",
+          "answer": "8",
+          "analysis": "标准误为 1，临界样本均值为 10−2×1=8。"
+        }
+      ]
+    }
+  }
+]

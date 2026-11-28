@@ -310,7 +310,7 @@ export interface PracticeSetView {
 export function createSet(
   sqlite: DatabaseSync,
   s: {
-    mode: "quick" | "exam";
+    mode: "quick" | "exam" | "drill";
     subject: string;
     paper?: string | null;
     title: string;
@@ -447,7 +447,7 @@ export function recentSets(sqlite: DatabaseSync, limit = 20) {
       .prepare(
         `SELECT s.id, s.mode, s.subject, s.paper, s.title, s.status, s.started_at, s.submitted_at, s.result,
            (SELECT count(*) FROM practice_set_items i WHERE i.set_id = s.id) n
-           FROM practice_sets s WHERE s.status != 'abandoned' AND s.mode IN ('quick','exam')
+           FROM practice_sets s WHERE s.status != 'abandoned' AND s.mode IN ('quick','exam','drill')
           ORDER BY (s.status = 'doing') DESC, coalesce(s.submitted_at, s.started_at) DESC LIMIT ?`,
       )
       .all(limit) as Row[]
@@ -626,6 +626,12 @@ export function evaluateNow(sqlite: DatabaseSync, now = Date.now()): Evaluation 
   });
 }
 
+function practiceSource(value: unknown) {
+  if (value === "drill") return { mode: "drill", label: "专项" };
+  if (value === "exam") return { mode: "exam", label: "模考" };
+  return { mode: "quick", label: "快练" };
+}
+
 const r1 = (x: number) => Math.round(x * 10) / 10;
 
 export async function submitSet(
@@ -694,8 +700,7 @@ export async function submitSet(
     before = null;
   }
   const at = now();
-  const mode = row.mode === "exam" ? "exam" : "quick";
-  const label = mode === "exam" ? "模考" : "快练";
+  const { mode, label } = practiceSource(row.mode);
   let inkId: string | null = null;
   const pages = Object.entries(draft.ink ?? {}).filter(([, s]) => s.length);
   if (pages.length) {
@@ -825,6 +830,7 @@ export async function correctItem(
     number: string | null;
   };
   const before = evaluateNow(sqlite, now);
+  const { mode, label } = practiceSource(row.mode);
   const score = Math.round(it.max * SCORE_OF[result] * 10) / 10;
   if (it.eventId)
     sqlite
@@ -847,8 +853,8 @@ export async function correctItem(
         it.max,
         a.text ?? null,
         a.choice ?? null,
-        row.mode === "exam" ? "exam" : "quick",
-        row.mode === "exam" ? "模考" : "快练",
+        mode,
+        label,
         setId,
         "学生自己判的",
       );
@@ -862,7 +868,7 @@ export async function correctItem(
       errorType: it.errorType ?? null,
       diagnosis: it.diagnosis ?? (it.feedback || null),
       learnerAnswer: res.answers?.[qid]?.choice || res.answers?.[qid]?.text || null,
-      source: `${row.mode === "exam" ? "模考" : "快练"} · ${row.paper ?? row.title}${q.number ? ` 第${q.number}题` : ""}`,
+      source: `${label} · ${row.paper ?? row.title}${q.number ? ` 第${q.number}题` : ""}`,
       at: now,
     });
   } else if (!wrong && it.mistakeId) {

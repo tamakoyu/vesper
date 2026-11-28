@@ -69,7 +69,7 @@ export function practiceRoutes(ctx: Ctx, hub: Hub) {
 
   app.post<{
     Body: {
-      mode?: "quick" | "exam";
+      mode?: "quick" | "exam" | "drill";
       rule?: Partial<QuickRule>;
       paper?: string;
       ids?: string[];
@@ -83,9 +83,11 @@ export function practiceRoutes(ctx: Ctx, hub: Hub) {
       let ids: string[];
       let title = String(b.title ?? "").slice(0, 100);
       let subject = String(b.subject ?? "");
-      const mode = b.mode === "exam" ? "exam" : "quick";
-      if (Array.isArray(b.ids) && b.ids.length) ids = b.ids.map(String).slice(0, 100);
-      else if (mode === "exam" && b.paper) {
+      const mode = b.mode === "exam" || b.mode === "drill" ? b.mode : "quick";
+      if (Array.isArray(b.ids) && b.ids.length) {
+        const requested = b.ids.map(String);
+        ids = mode === "drill" ? [...new Set(requested)].slice(0, 1000) : requested.slice(0, 100);
+      } else if (mode === "exam" && b.paper) {
         ids = paperQuestions(sqlite, b.paper);
         title ||= b.paper;
       } else {
@@ -106,7 +108,8 @@ export function practiceRoutes(ctx: Ctx, hub: Hub) {
         mode,
         subject,
         paper: mode === "exam" ? (b.paper ?? null) : null,
-        title: title || `${mode === "exam" ? "模考" : "快练"} · ${subject}`,
+        title:
+          title || `${mode === "drill" ? "专项" : mode === "exam" ? "模考" : "快练"} · ${subject}`,
         minutes: Math.max(0, Math.min(300, Number(b.minutes) || 0)),
         rule: b.rule ?? null,
         ids,

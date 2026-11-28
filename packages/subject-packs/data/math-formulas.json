@@ -1,0 +1,444 @@
+[
+  {
+    "id": "formula.power-limit",
+    "chapterId": "数学/高等数学/函数、极限、连续",
+    "name": "幂指型极限的对数变换",
+    "latex": "f(x)^{g(x)}=\\exp\\!\\big(g(x)\\ln f(x)\\big)\\longrightarrow e^L",
+    "conditions": [
+      "在所取极限的去心邻域内底数为正。",
+      "乘积 g(x) ln f(x) 趋于有限实数 L。"
+    ],
+    "derivation": [
+      "对底数取自然对数，把指数移到对数外。",
+      "先求乘积的极限，再用指数函数的连续性还原。"
+    ],
+    "pointIds": [
+      "数学/高等数学/函数、极限、连续/数列极限与函数极限#幂指型极限"
+    ],
+    "questionIds": [
+      "104e29c4-7461-48f5-8e81-68782102ecd2",
+      "5ecc728b-d0cc-4e97-8e30-38401d9e3d86"
+    ]
+  },
+  {
+    "id": "formula.difference-quotient",
+    "chapterId": "数学/高等数学/一元函数微分学",
+    "name": "增量与导数",
+    "latex": "f(a+h)=f(a)+f^{\\prime}(a)h+o(h)\\quad(h\\to0)",
+    "conditions": [
+      "f 在 a 处可导。"
+    ],
+    "derivation": [
+      "以 h 为分母写出导数定义。",
+      "差商减去导数趋于零，乘回 h 得到一阶余项。"
+    ],
+    "pointIds": [
+      "数学/高等数学/一元函数微分学/导数与微分的概念#导数的定义"
+    ],
+    "questionIds": [
+      "68c70bc0-55f4-4530-b094-711978e47a64",
+      "54674945-4dfe-4664-a741-2818beea9357"
+    ]
+  },
+  {
+    "id": "formula.improper-power",
+    "chapterId": "数学/高等数学/一元函数积分学",
+    "name": "幂函数在零点与无穷远的可积条件",
+    "latex": "\\int_0^1 x^{-p}\\,dx<\\infty\\iff p<1,\\qquad \\int_1^\\infty x^{-p}\\,dx<\\infty\\iff p>1",
+    "conditions": [
+      "p 为实数，积分端点按单侧极限处理。"
+    ],
+    "derivation": [
+      "p≠1 时在截断区间使用原函数 x^(1−p)/(1−p)，检查截断端的幂是否趋零。",
+      "p=1 时原函数为 ln x，两处反常积分均发散。"
+    ],
+    "pointIds": [
+      "数学/高等数学/一元函数积分学/反常积分#反常积分敛散性判别"
+    ],
+    "questionIds": [
+      "9e5f0216-f785-497e-a4f5-c254fbfd480c",
+      "633d00d4-0f6d-4e3a-81a9-31ec31a7a393"
+    ]
+  },
+  {
+    "id": "formula.point-normal",
+    "chapterId": "数学/高等数学/向量代数与空间解析几何",
+    "name": "平面的点法式",
+    "latex": "\\mathbf n\\cdot(\\mathbf r-\\mathbf r_0)=0",
+    "conditions": [
+      "n 为非零法向量，r₀ 是平面上的已知点。"
+    ],
+    "derivation": [
+      "任一面内点到基点的位移均与法向量正交。",
+      "内积为零给出一次方程，其所有解构成经过基点的平面。"
+    ],
+    "pointIds": [
+      "数学/高等数学/向量代数与空间解析几何/平面与直线#平面方程"
+    ],
+    "questionIds": [
+      "f51d7f55-4e12-4d61-81be-2da9d5acc220"
+    ]
+  },
+  {
+    "id": "formula.implicit-partials",
+    "chapterId": "数学/高等数学/多元函数微分学",
+    "name": "一个约束确定的两个偏导数",
+    "latex": "z_x=-\\frac{F_x}{F_z},\\qquad z_y=-\\frac{F_y}{F_z}",
+    "conditions": [
+      "在考察点 F(x,y,z)=0，F 的一阶偏导在邻域连续。",
+      "该点 F_z≠0。"
+    ],
+    "derivation": [
+      "固定 y，对恒等式 F(x,y,z(x,y))=0 求导得 F_x+F_z z_x=0。",
+      "固定 x 同理，分别除以 F_z。"
+    ],
+    "pointIds": [
+      "数学/高等数学/多元函数微分学/多元复合函数与隐函数求导#多元隐函数求导"
+    ],
+    "questionIds": [
+      "99251310-a95a-4106-8878-d9771e67d723",
+      "c4f4ef70-816e-4b84-9143-d1ff5af4234f"
+    ]
+  },
+  {
+    "id": "formula.polar-area",
+    "chapterId": "数学/高等数学/多元函数积分学",
+    "name": "极坐标的面积因子",
+    "latex": "\\iint_D f(x,y)\\,dx\\,dy=\\iint_G f(r\\cos\\theta,r\\sin\\theta)\\,r\\,dr\\,d\\theta",
+    "conditions": [
+      "区域可用极坐标分片覆盖且除边界外不重复，r≥0，被积函数可积。"
+    ],
+    "derivation": [
+      "令 x=r cos θ，y=r sin θ。",
+      "雅可比行列式为 r(cos²θ+sin²θ)=r，代入变量替换公式。"
+    ],
+    "pointIds": [
+      "数学/高等数学/多元函数积分学/二重积分#极坐标下的二重积分"
+    ],
+    "questionIds": [
+      "d81675cc-d863-4274-8383-49da5a67b1b2",
+      "6cb9ae83-70e0-41e9-836b-2e57853a8473"
+    ]
+  },
+  {
+    "id": "formula.geometric-series",
+    "chapterId": "数学/高等数学/无穷级数",
+    "name": "无穷等比级数的和",
+    "latex": "\\sum_{k=0}^{\\infty}a r^k=\\frac{a}{1-r}",
+    "conditions": [
+      "公比满足 ",
+      "r",
+      "<1。"
+    ],
+    "derivation": [
+      "将前 N+1 项的部分和乘以 1−r 得 a(1−r^(N+1))。",
+      "尾项幂趋零，解出部分和的极限。"
+    ],
+    "pointIds": [
+      "数学/高等数学/无穷级数/常数项级数及审敛法#几何级数与p级数"
+    ],
+    "questionIds": [
+      "f7356901-a940-4275-98ed-ee07861838d9"
+    ]
+  },
+  {
+    "id": "formula.integrating-factor",
+    "chapterId": "数学/高等数学/常微分方程",
+    "name": "一阶线性方程的积分因子",
+    "latex": "I(x)=e^{\\int p(x)\\,dx},\\qquad (Iy)^{\\prime}=Iq",
+    "conditions": [
+      "在同一区间上 y′+py=q，p 和 q 连续。"
+    ],
+    "derivation": [
+      "取 I 满足 I′=pI 且 I 非零。",
+      "两边乘 I，将左边按乘积求导合并，积分后以初值确定常数。"
+    ],
+    "pointIds": [
+      "数学/高等数学/常微分方程/一阶微分方程#一阶线性方程"
+    ],
+    "questionIds": [
+      "64b8fe73-3080-4604-add2-6975fda7d55f",
+      "980ecc00-b40c-4dc3-bc2f-7d3351e3c0df"
+    ]
+  },
+  {
+    "id": "formula.cofactor",
+    "chapterId": "数学/线性代数/行列式",
+    "name": "沿固定行展开行列式",
+    "latex": "\\det A=\\sum_{j=1}^n a_{ij}(-1)^{i+j}M_{ij}",
+    "conditions": [
+      "A 为方阵，i 为固定行号，Mᵢⱼ 是划去该行与第 j 列后的余子式。"
+    ],
+    "derivation": [
+      "将排列展开式按第 i 行选取的列分组。",
+      "移去该行列后每组留下一个低阶行列式，移动行列带来 (−1)^(i+j) 的符号。"
+    ],
+    "pointIds": [
+      "数学/线性代数/行列式/行列式的计算与展开#行列式按行列展开定理"
+    ],
+    "questionIds": [
+      "485663d0-5bf1-41f9-b8a1-56bebbc2770e",
+      "72d87248-aa73-4824-9c32-ef2399ee8cf4"
+    ]
+  },
+  {
+    "id": "formula.inverse-product",
+    "chapterId": "数学/线性代数/矩阵",
+    "name": "乘积的逆矩阵",
+    "latex": "(AB)^{-1}=B^{-1}A^{-1}",
+    "conditions": [
+      "A、B 是同阶可逆方阵。"
+    ],
+    "derivation": [
+      "将 AB 与候选逆 B⁻¹A⁻¹ 依次从左右相乘。",
+      "相邻的逆因子抵消，两种顺序均得到单位阵。"
+    ],
+    "pointIds": [
+      "数学/线性代数/矩阵/逆矩阵与伴随矩阵#逆矩阵的概念和性质"
+    ],
+    "questionIds": [
+      "59d6580d-93a9-4545-acd8-7d828d899a2e"
+    ]
+  },
+  {
+    "id": "formula.gram-schmidt",
+    "chapterId": "数学/线性代数/向量",
+    "name": "从第二个向量减去平行分量",
+    "latex": "u_2=v_2-\\frac{\\langle v_2,v_1\\rangle}{\\langle v_1,v_1\\rangle}v_1",
+    "conditions": [
+      "在实内积空间中，v₁ 和 v₂ 线性无关。"
+    ],
+    "derivation": [
+      "令 u₂=v₂−cv₁，要求它与 v₁ 的内积为零。",
+      "解出系数 c，线性无关保证 u₂ 非零，可再单位化。"
+    ],
+    "pointIds": [
+      "数学/线性代数/向量/施密特正交化与正交矩阵#施密特正交化"
+    ],
+    "questionIds": [
+      "aa5275c1-2e1b-4f33-becc-085229b475d0"
+    ]
+  },
+  {
+    "id": "formula.nullity",
+    "chapterId": "数学/线性代数/线性方程组",
+    "name": "基础解系的向量个数",
+    "latex": "\\dim\\ker A=n-\\operatorname{rank}A",
+    "conditions": [
+      "齐次线性方程组 Ax=0 有 n 个未知数。"
+    ],
+    "derivation": [
+      "化为阶梯形时主元数等于秩。",
+      "每个自由变量依次取 1、其余取 0，得到独立且张成全部解的 n−r 个向量。"
+    ],
+    "pointIds": [
+      "数学/线性代数/线性方程组/齐次线性方程组#基础解系"
+    ],
+    "questionIds": [
+      "778003ad-a0b6-4a40-abe5-2268ba0e0b7e"
+    ]
+  },
+  {
+    "id": "formula.spectral-power",
+    "chapterId": "数学/线性代数/特征值与特征向量",
+    "name": "矩阵幂作用于特征向量",
+    "latex": "Av=\\lambda v\\quad\\Longrightarrow\\quad A^k v=\\lambda^k v",
+    "conditions": [
+      "v≠0，k 为正整数。"
+    ],
+    "derivation": [
+      "先用 A(λv)=λAv 得二次幂的结果。",
+      "再乘一次 A 使标量因子多一个 λ，归纳得到 k 次幂。"
+    ],
+    "pointIds": [
+      "数学/线性代数/特征值与特征向量/特征值与特征向量#特征值的性质"
+    ],
+    "questionIds": [
+      "db401d50-7493-486b-a674-650716660adb"
+    ]
+  },
+  {
+    "id": "formula.inertia",
+    "chapterId": "数学/线性代数/二次型",
+    "name": "正负惯性指数与特征值符号",
+    "latex": "p=n_+(A),\\qquad q=n_-(A),\\qquad p+q=\\operatorname{rank}A",
+    "conditions": [
+      "A 是实二次型的对称矩阵。正负特征值均按重数计。"
+    ],
+    "derivation": [
+      "用正交变换将 A 对角化，非零平方项的符号与特征值一致。",
+      "将非零坐标再缩放到系数 ±1，依据惯性定理，正负项数在可逆合同变换下唯一。"
+    ],
+    "pointIds": [
+      "数学/线性代数/二次型/标准形与规范形#惯性定理"
+    ],
+    "questionIds": [
+      "857e7362-86ca-458b-9610-5fe5c55a3d91",
+      "1c89ca29-5e80-462d-8557-f915f2c1d7c0"
+    ]
+  },
+  {
+    "id": "formula.conditional",
+    "chapterId": "数学/概率论与数理统计/随机事件和概率",
+    "name": "给定事件后的概率",
+    "latex": "P(A\\mid B)=\\frac{P(A\\cap B)}{P(B)}",
+    "conditions": [
+      "P(B)>0。"
+    ],
+    "derivation": [
+      "将样本空间限制在 B 内，保留 A 与 B 的交集。",
+      "按 B 的概率质量归一化，使条件空间总概率为 1。"
+    ],
+    "pointIds": [
+      "数学/概率论与数理统计/随机事件和概率/条件概率与独立性#条件概率"
+    ],
+    "questionIds": [
+      "43aac22a-3251-472a-87f3-691ec1df443d",
+      "295bec8d-3767-41af-9c75-6b580e91a743"
+    ]
+  },
+  {
+    "id": "formula.cdf",
+    "chapterId": "数学/概率论与数理统计/随机变量及其分布",
+    "name": "由密度累计到分布函数",
+    "latex": "F(x)=\\int_{-\\infty}^{x} f(t)\\,dt",
+    "conditions": [
+      "变量服从连续型分布，f 为其概率密度。"
+    ],
+    "derivation": [
+      "F(x) 是 X≤x 的概率，即对左侧半轴累加密度。",
+      "密度为零的区间只保留此前的累计值。"
+    ],
+    "pointIds": [
+      "数学/概率论与数理统计/随机变量及其分布/分布函数与离散型分布#分布函数的概念与性质",
+      "数学/概率论与数理统计/随机变量及其分布/连续型分布#概率密度的概念与性质"
+    ],
+    "questionIds": [
+      "cb50f131-f7ce-429a-aa3d-6a5934cd2d76",
+      "d25f7866-e1b4-40a7-a5ee-3e3d1f22b432"
+    ]
+  },
+  {
+    "id": "formula.maximum",
+    "chapterId": "数学/概率论与数理统计/多维随机变量",
+    "name": "独立变量最大值的分布函数",
+    "latex": "F_{\\max(X,Y)}(t)=F_X(t)F_Y(t)",
+    "conditions": [
+      "X 与 Y 独立，允许两者分布不同。"
+    ],
+    "derivation": [
+      "最大值不超过 t 等价于两个变量同时不超过 t。",
+      "用独立性把交事件的概率拆成两个边缘概率的乘积。"
+    ],
+    "pointIds": [
+      "数学/概率论与数理统计/多维随机变量/独立性与函数的分布#最大值与最小值的分布"
+    ],
+    "questionIds": [
+      "07752d69-a703-4e1f-b5c8-8b03ce8c45c0",
+      "41c472b5-f696-423b-97b0-59441bf0100b"
+    ]
+  },
+  {
+    "id": "formula.linear-variance",
+    "chapterId": "数学/概率论与数理统计/数字特征",
+    "name": "线性组合的方差",
+    "latex": "D(aX+bY)=a^2D(X)+2ab\\,\\operatorname{Cov}(X,Y)+b^2D(Y)",
+    "conditions": [
+      "X、Y 有有限二阶矩，a、b 为常数。"
+    ],
+    "derivation": [
+      "将线性组合减去其期望，展开中心化后的平方。",
+      "取期望，交叉项的期望等于 2ab 倍协方差。"
+    ],
+    "pointIds": [
+      "数学/概率论与数理统计/数字特征/协方差与相关系数#协方差及其性质"
+    ],
+    "questionIds": [
+      "515524fe-6011-4ec6-8b23-5f4a91ccfd4f",
+      "6097de29-f16e-41aa-9f46-88c710dce167"
+    ]
+  },
+  {
+    "id": "formula.chebyshev",
+    "chapterId": "数学/概率论与数理统计/大数定律与中心极限定理",
+    "name": "用方差控制双侧尾概率",
+    "latex": "P(|X-\\mu|\\ge a)\\le\\frac{\\sigma^2}{a^2}",
+    "conditions": [
+      "μ=E(X)，σ²=D(X)<∞，a>0。"
+    ],
+    "derivation": [
+      "在偏差至少为 a 的事件上，中心化平方至少为 a²。",
+      "对中心化平方取期望得 σ²≥a²P(",
+      "X−μ",
+      "≥a)。"
+    ],
+    "pointIds": [
+      "数学/概率论与数理统计/大数定律与中心极限定理/切比雪夫不等式与大数定律#切比雪夫不等式"
+    ],
+    "questionIds": [
+      "e0076e34-99ec-4371-98f9-87576c447c82",
+      "ebcea6c8-c3c3-484b-beee-cbb6dcf2a4f9"
+    ]
+  },
+  {
+    "id": "formula.sample-variance",
+    "chapterId": "数学/概率论与数理统计/数理统计的基本概念",
+    "name": "正态样本的离均差平方和",
+    "latex": "\\frac{(n-1)S^2}{\\sigma^2}\\sim\\chi^2_{n-1}",
+    "conditions": [
+      "样本独立同分布于 N(μ,σ²)，σ²>0，n≥2。",
+      "S² 的分母取 n−1。"
+    ],
+    "derivation": [
+      "把标准化样本向量正交分解到全 1 向量方向及其正交补。",
+      "正交补有 n−1 个独立标准正态坐标，其平方和等于样本离均差平方和除以 σ²。"
+    ],
+    "pointIds": [
+      "数学/概率论与数理统计/数理统计的基本概念/三大抽样分布#卡方分布"
+    ],
+    "questionIds": [
+      "ef7ce2b6-91cb-4679-b629-5143e6414965",
+      "9d3d2e25-4b84-43b4-967c-407a4bcef2fa"
+    ]
+  },
+  {
+    "id": "formula.bernoulli-mle",
+    "chapterId": "数学/概率论与数理统计/参数估计",
+    "name": "伯努利参数的最大似然估计",
+    "latex": "\\hat p=\\frac1n\\sum_{i=1}^n x_i",
+    "conditions": [
+      "各观测独立且服从同一伯努利分布，参数空间为 [0,1]，n≥1。"
+    ],
+    "derivation": [
+      "记成功次数为 k，似然函数为 p^k(1−p)^(n−k)。",
+      "0<k<n 时对数似然的导数为 k/p−(n−k)/(1−p)，唯一零点 k/n 是最大值点。",
+      "k=0 或 n 时由单调性分别取边界 0 或 1。"
+    ],
+    "pointIds": [
+      "数学/概率论与数理统计/参数估计/矩估计与最大似然估计#最大似然估计"
+    ],
+    "questionIds": [
+      "c9e39a4a-75e0-426d-a593-ebed79d49a2f"
+    ]
+  },
+  {
+    "id": "formula.mean-z",
+    "chapterId": "数学/概率论与数理统计/假设检验",
+    "name": "已知方差的均值检验统计量",
+    "latex": "Z=\\frac{\\bar X-\\mu_0}{\\sigma/\\sqrt n}\\sim N(0,1)\\quad(H_0:\\mu=\\mu_0)",
+    "conditions": [
+      "样本独立同分布于 N(μ,σ²)，总体标准差 σ 已知且为正。",
+      "标准正态分布结论在 μ=μ₀ 时成立。对于单侧复合原假设，μ₀ 为校准临界值的边界。"
+    ],
+    "derivation": [
+      "原假设下样本均值服从 N(μ₀,σ²/n)。",
+      "减去原假设均值，再除以样本均值的标准差。"
+    ],
+    "pointIds": [
+      "数学/概率论与数理统计/假设检验/正态总体参数的检验#单正态总体均值的检验"
+    ],
+    "questionIds": [
+      "48869c57-46c5-4f93-bcc8-33483dd10291"
+    ]
+  }
+]

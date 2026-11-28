@@ -325,7 +325,7 @@ function Browse({ data }: { data: BankIndex }) {
                 </button>
                 <div className="cells">
                   {p.qs.map((q, i) => (
-                    <Cell
+                    <BankCell
                       key={q.id}
                       q={q}
                       gap={i > 0 && p.qs[i - 1]?.type !== q.type}
@@ -455,7 +455,7 @@ const num = (n: string | null) => {
 
 const MARK_TEXT = { ok: "做对", half: "部分对", bad: "做错" } as const;
 
-function Cell({
+export function BankCell({
   q,
   gap,
   dim,

@@ -99,6 +99,9 @@ importers:
       '@vesper/models':
         specifier: workspace:*
         version: link:../models
+      '@vesper/subject-packs':
+        specifier: workspace:*
+        version: link:../subject-packs
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4
@@ -196,10 +199,16 @@ importers:
       '@vesper/db':
         specifier: workspace:*
         version: link:../packages/db
+      '@vesper/subject-packs':
+        specifier: workspace:*
+        version: link:../packages/subject-packs
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4
     devDependencies:
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
       tsx:
         specifier: ^4.23.15
         version: 4.23.15

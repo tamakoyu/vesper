@@ -1,5 +1,5 @@
 /**
- * 专项：英语（按题型刷真题、复盘、AI 强化题、生词本推墨墨）。数学和 408 专项在 M5 做。
+ * 专项：英语（按题型刷真题、复盘、AI 强化题、生词本推墨墨）。数学与 408 专项。
  */
 
 import { useNavigate } from "@tanstack/react-router";
@@ -22,6 +22,9 @@ import {
 import { Tabs, toast } from "../motion.tsx";
 import { queryClient } from "../queries.ts";
 import { RichText } from "../rich-text.tsx";
+
+import { closeQuestion } from "./question-sheet.tsx";
+import { Specialty } from "./specialty.tsx";
 
 const UNIT_NAME: Record<string, string> = {
   完形: "完形",
@@ -48,7 +51,10 @@ export function SpecialPage() {
           <Tabs
             label="科目"
             value={tab}
-            onChange={setTab}
+            onChange={(value) => {
+              closeQuestion();
+              setTab(value);
+            }}
             tabs={[
               { id: "英语", label: "英语" },
               { id: "数学", label: "数学" },
@@ -56,7 +62,7 @@ export function SpecialPage() {
             ]}
           />
         </div>
-        {tab === "英语" ? <English /> : <p className="empty faint">{tab}专项在下一阶段（M5）做</p>}
+        {tab === "英语" ? <English /> : <Specialty key={tab} subject={tab} />}
       </div>
     </div>
   );
