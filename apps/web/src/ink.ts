@@ -1,5 +1,23 @@
 /** 手写笔迹：[x, y, 压感, 红笔标记（可选）] 点列。旧笔迹没有红笔标记。 */
 export type Stroke = number[][];
+export type InkSize = { width: number; height: number };
+
+export function fitInkScale(from: InkSize, to: InkSize) {
+  return from.width > 0 && from.height > 0
+    ? Math.min(to.width / from.width, to.height / from.height)
+    : 1;
+}
+
+export function scaleInk(strokes: Stroke[], factor: number): Stroke[] {
+  if (factor === 1) return strokes;
+  return strokes.map((stroke) =>
+    stroke.map(([x, y, ...attributes]) => [
+      (x as number) * factor,
+      (y as number) * factor,
+      ...attributes,
+    ]),
+  );
+}
 
 export function drawStrokes(
   g: CanvasRenderingContext2D,
@@ -30,8 +48,8 @@ export function drawStrokes(
   }
 }
 
-/** 笔迹 → 白底 PNG（裁到写过的范围，留点边）；没写东西返回 null */
-export function strokesToBlob(strokes: readonly Stroke[]): Promise<Blob | null> {
+/** 笔迹范围留边，包含单点和笔尖宽度。 */
+export function inkBounds(strokes: readonly Stroke[], pad = 16) {
   let left = Infinity;
   let top = Infinity;
   let right = -Infinity;
@@ -44,21 +62,28 @@ export function strokesToBlob(strokes: readonly Stroke[]): Promise<Blob | null> 
       bottom = Math.max(bottom, y as number);
     }
   }
-  if (!Number.isFinite(left)) return Promise.resolve(null);
-  const pad = 16;
-  const x0 = left - pad;
-  const y0 = top - pad;
-  const w = right - x0 + pad;
-  const h = bottom - y0 + pad;
+  if (!Number.isFinite(left)) return null;
+  return {
+    x: left - pad,
+    y: top - pad,
+    width: right - left + pad * 2,
+    height: bottom - top + pad * 2,
+  };
+}
+
+/** 笔迹 → 白底 PNG（裁到写过的范围，留点边）；没写东西返回 null */
+export function strokesToBlob(strokes: readonly Stroke[]): Promise<Blob | null> {
+  const bounds = inkBounds(strokes);
+  if (!bounds) return Promise.resolve(null);
   const scale = 2;
   const c = document.createElement("canvas");
-  c.width = Math.ceil(w * scale);
-  c.height = Math.ceil(h * scale);
+  c.width = Math.ceil(bounds.width * scale);
+  c.height = Math.ceil(bounds.height * scale);
   const g = c.getContext("2d") as CanvasRenderingContext2D;
   // theme-ok: 交给模型判分的图永远白底黑字（红笔保留红色），不随主题
   g.fillStyle = "#fff";
   g.fillRect(0, 0, c.width, c.height);
-  g.setTransform(scale, 0, 0, scale, -x0 * scale, -y0 * scale);
+  g.setTransform(scale, 0, 0, scale, -bounds.x * scale, -bounds.y * scale);
   drawStrokes(g, strokes, "#111", "#b91c1c"); // theme-ok: 判分图固定黑笔红笔
   return new Promise((ok, no) =>
     c.toBlob((b) => (b ? ok(b) : no(new Error("手写转换失败"))), "image/png"),

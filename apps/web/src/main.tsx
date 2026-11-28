@@ -25,6 +25,7 @@ import { PairPage, RePairPage } from "./pages/pair.tsx";
 import { Placeholder } from "./pages/placeholder.tsx";
 import { PracticePage } from "./pages/practice.tsx";
 import { SessionPage } from "./pages/session.tsx";
+import { IpadSessionPaper } from "./pages/session-paper.tsx";
 import { SettingsPage } from "./pages/settings.tsx";
 import { SkyPage } from "./pages/sky.tsx";
 import { SpecialPage } from "./pages/special.tsx";
@@ -40,7 +41,14 @@ if (isLanClient) document.documentElement.dataset.device = "ipad";
 
 function Root() {
   const path = useRouterState({ select: (s) => s.location.pathname });
-  return isPairingPage(path) ? <Outlet /> : <Shell />;
+  if (isPairingPage(path)) return <Outlet />;
+  return isLanClient && token ? (
+    <IpadSessionPaper>
+      <Shell />
+    </IpadSessionPaper>
+  ) : (
+    <Shell />
+  );
 }
 
 const root = createRootRoute({

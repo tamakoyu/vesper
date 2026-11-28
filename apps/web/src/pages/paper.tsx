@@ -1,11 +1,22 @@
-import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { fileUrl } from "../images.ts";
 import type { Stroke } from "../ink.ts";
+import { Toasts } from "../motion.tsx";
 import { PAPER_HEIGHT, PAPER_WIDTH } from "../paper-geometry.ts";
 import { InlineRich, RichText } from "../rich-text.tsx";
 import { PaperCanvas, type PaperTool } from "./paper-canvas.tsx";
 
 const EMPTY_INK: Stroke[] = [];
+
+export const SuspendPaper = createContext(false);
 
 export const paperSize = { width: PAPER_WIDTH, height: PAPER_HEIGHT };
 
@@ -83,11 +94,13 @@ function PaperFrame({
   onEscape: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const suspended = useContext(SuspendPaper);
   useLayoutEffect(() => {
+    if (suspended) return;
     const dialog = ref.current;
     dialog?.showModal();
     return () => dialog?.close();
-  }, []);
+  }, [suspended]);
   return (
     <dialog
       className="paper-frame"
@@ -99,6 +112,7 @@ function PaperFrame({
       }}
     >
       {children}
+      {!suspended && <Toasts />}
     </dialog>
   );
 }
@@ -167,6 +181,7 @@ export function Paper({
   actions,
   busy = false,
   error,
+  session = false,
 }: {
   title: string;
   question: PaperQuestion;
@@ -178,6 +193,7 @@ export function Paper({
   actions: ReactNode;
   busy?: boolean;
   error?: string | undefined;
+  session?: boolean;
 }) {
   const [tools, setTools] = useState<ToolSelection>({ tool: "pen", pen: "pen" });
   const [grid, setGrid] = useState(false);
@@ -265,7 +281,11 @@ export function Paper({
                   {question.score ? ` · ${question.score} 分` : ""}
                 </span>
               )}
-              {question.source && <span className="faint">{question.source}</span>}
+              {question.source && (
+                <span className="faint">
+                  {session ? `来源 · ${question.source}` : question.source}
+                </span>
+              )}
             </div>
           )}
           {question.material && (

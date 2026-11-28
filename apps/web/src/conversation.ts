@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, socket } from "./api.ts";
 import { type Outcome, toast } from "./motion.tsx";
 import type { WidgetActions } from "./pages/widgets.tsx";
+import { watchPaper } from "./paper-channel.ts";
 import { queryClient } from "./queries.ts";
 import {
   applyEvent,
@@ -69,6 +70,7 @@ export function useConversation(
   const pendingAnswer = useRef<{
     requestId: string;
     widgetId: string;
+    paper: boolean;
     resolve: (o: Outcome) => void;
   } | null>(null);
 
@@ -121,6 +123,26 @@ export function useConversation(
         queryClient.invalidateQueries({ queryKey: ["session", next.sessionId] });
     });
   }, []);
+
+  useEffect(
+    () =>
+      socket.onConnection(() => {
+        const pending = pendingAnswer.current;
+        const cur = liveRef.current;
+        if (socket.isConnected() || !pending?.paper || cur?.requestId !== pending.requestId) return;
+        pendingAnswer.current = null;
+        pending.resolve("bad");
+        const next = applyEvent(
+          cur,
+          { type: "error", message: "电脑连接已断开，请重试" },
+          viewRef.current?.phase ?? null,
+        );
+        liveRef.current = next;
+        setLive(next);
+        void queryClient.invalidateQueries({ queryKey: ["session", cur.sessionId] });
+      }),
+    [],
+  );
 
   /* ───────── 时间线 ───────── */
   const history = useMemo(
@@ -191,22 +213,44 @@ export function useConversation(
   }
 
   const answer = useCallback<WidgetActions["answer"]>(
-    (w, a) => {
+    (w, a, options) => {
       const cur = liveRef.current;
       if (!id || readOnly || (cur && !cur.done && !cur.error && cur.sessionId === id))
         return Promise.resolve(null);
+      const paper = !!(a.paperJobId || options?.paper);
+      if (paper && !socket.isConnected()) return Promise.resolve("bad");
       const requestId = `${id}:${w.id}:${Date.now()}`;
       const l = startLive(requestId, id, lastSeq(viewRef.current));
       liveRef.current = l;
       setLive(l);
       optsRef.current.onActivity?.();
       return new Promise<Outcome>((resolve) => {
-        pendingAnswer.current = { requestId, widgetId: w.id, resolve };
+        pendingAnswer.current = {
+          requestId,
+          widgetId: w.id,
+          paper,
+          resolve,
+        };
         socket.send({ type: "widget.answer", requestId, widgetId: w.id, ...a });
       });
     },
     [id, readOnly],
   );
+
+  useEffect(() => {
+    if (!id || readOnly) return;
+    return watchPaper(id, (submission) => {
+      void answer(
+        { id: submission.widgetId },
+        {
+          images: [submission.image],
+          ink: submission.ink,
+          paperJobId: submission.jobId,
+          paperSubmissionId: submission.submissionId,
+        },
+      );
+    });
+  }, [id, readOnly, answer]);
 
   const correct = useCallback<WidgetActions["correct"]>(
     async (w, to, row) => {
@@ -245,6 +289,7 @@ export function useConversation(
   );
 
   const act: WidgetActions = {
+    sessionId: id,
     canAnswer: !readOnly && !busy,
     answer,
     correct,

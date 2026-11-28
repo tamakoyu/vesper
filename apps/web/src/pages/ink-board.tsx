@@ -3,7 +3,14 @@
  * 笔迹由外面保管（每题一页），这里只负责画和改。
  */
 import { useEffect, useRef, useState } from "react";
-import { drawStrokes, eraseAt, type Stroke, strokesToBlob } from "../ink.ts";
+import {
+  drawStrokes,
+  eraseAt,
+  fitInkScale,
+  type InkSize,
+  type Stroke,
+  strokesToBlob,
+} from "../ink.ts";
 import { toast } from "../motion.tsx";
 
 function paintInk(g: CanvasRenderingContext2D, el: HTMLElement, strokes: Stroke[]) {
@@ -15,17 +22,20 @@ export function InkBoard({
   strokes,
   onChange,
   page,
+  inkSize,
   className = "",
 }: {
   strokes: Stroke[];
   onChange: (s: Stroke[]) => void;
   /** 右下角的页名：「第 3 题」 */
   page?: string;
+  inkSize?: InkSize;
   className?: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const cv = useRef<HTMLCanvasElement>(null);
   const drawing = useRef<Stroke | null>(null);
+  const scale = useRef(1);
   const [tool, setTool] = useState<"pen" | "red" | "eraser">("pen");
   const latest = useRef(strokes);
   latest.current = strokes;
@@ -42,29 +52,34 @@ export function InkBoard({
       c.height = r.height * d;
       const g = c.getContext("2d");
       if (!g) return;
-      g.setTransform(d, 0, 0, d, 0, 0);
+      scale.current = inkSize ? fitInkScale(inkSize, r) : 1;
+      const ratio = d * scale.current;
+      g.setTransform(ratio, 0, 0, ratio, 0, 0);
       paintInk(g, el, latest.current);
     };
     paint();
     const ro = new ResizeObserver(paint);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [inkSize]);
   // 换页、撤销、清空：整张重画
   useEffect(() => {
     const el = box.current;
     const c = cv.current;
     const g = c?.getContext("2d");
     if (!el || !c || !g) return;
+    g.save();
+    g.resetTransform();
     g.clearRect(0, 0, c.width, c.height);
+    g.restore();
     paintInk(g, el, strokes);
   }, [strokes]);
 
   const pt = (e: React.PointerEvent) => {
     const r = (cv.current as HTMLCanvasElement).getBoundingClientRect();
     return [
-      Math.round((e.clientX - r.left) * 10) / 10,
-      Math.round((e.clientY - r.top) * 10) / 10,
+      Math.round(((e.clientX - r.left) / scale.current) * 10) / 10,
+      Math.round(((e.clientY - r.top) / scale.current) * 10) / 10,
       Math.round((e.pressure || 0.5) * 100) / 100,
       ...(tool === "red" ? [1] : []),
     ];
@@ -127,14 +142,20 @@ export function InkBoard({
           if (e.pointerType === "touch") return;
           e.currentTarget.setPointerCapture(e.pointerId);
           const p = pt(e);
-          if (tool === "eraser") onChange(eraseAt(strokes, p[0] as number, p[1] as number));
+          if (tool === "eraser")
+            onChange(eraseAt(strokes, p[0] as number, p[1] as number, 10 / scale.current));
           else drawing.current = [p];
         }}
         onPointerMove={(e) => {
           if (tool === "eraser") {
             if (e.buttons !== 1 || e.pointerType === "touch") return;
             const p = pt(e);
-            const next = eraseAt(latest.current, p[0] as number, p[1] as number);
+            const next = eraseAt(
+              latest.current,
+              p[0] as number,
+              p[1] as number,
+              10 / scale.current,
+            );
             if (next.length !== latest.current.length) onChange(next);
             return;
           }

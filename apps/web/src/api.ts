@@ -38,27 +38,40 @@ function requirePairing() {
   location.replace("/re-pair");
 }
 
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
 
 export async function readApiResponse<T>(res: Response, action = "请求"): Promise<T> {
   if (res.status === 401) requirePairing();
   const data = await res.json().catch(() => ({}));
   if (!res.ok)
-    throw new ApiError((data as { error?: string }).error ?? `${action}失败（${res.status}）`);
+    throw new ApiError(
+      (data as { error?: string }).error ?? `${action}失败（${res.status}）`,
+      res.status,
+    );
   return data as T;
 }
 
 export async function api<T>(
   path: string,
-  init: { method?: string; body?: unknown } = {},
+  init: { method?: string; body?: unknown; identifyClient?: boolean; signal?: AbortSignal } = {},
 ): Promise<T> {
+  const clientId = init.identifyClient ? socket.clientId : null;
   const res = await fetch(path, {
     method: init.method ?? "GET",
     headers: {
       "x-vesper-token": token,
+      ...(clientId ? { "x-vesper-client": clientId } : {}),
       ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
     },
     ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+    ...(init.signal ? { signal: init.signal } : {}),
   });
   return readApiResponse<T>(res);
 }
@@ -88,6 +101,7 @@ class Socket {
   private readonly connectionListeners = new Set<() => void>();
   private readonly queue: ClientMessage[] = [];
   private retry = 0;
+  clientId: string | null = null;
 
   constructor() {
     if (!isLanClient || (token && !isPairingPage(location.pathname))) this.connect();
@@ -107,9 +121,11 @@ class Socket {
     };
     ws.onmessage = (e) => {
       const msg = JSON.parse(e.data as string) as ServerMessage;
+      if (msg.type === "hello") this.clientId = msg.clientId;
       for (const l of this.listeners) l(msg);
     };
     ws.onclose = (event) => {
+      this.clientId = null;
       for (const notify of this.connectionListeners) notify();
       if (isLanClient && event.code === 1008) {
         requirePairing();

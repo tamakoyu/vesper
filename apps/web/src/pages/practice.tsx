@@ -7,16 +7,17 @@ import { useNavigate } from "@tanstack/react-router";
 import type { Answer, Draft, ExamQuestion, PracticeSetView, QuickRule } from "@vesper/agent";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { inkInput, usePasteImages } from "../answer-input.ts";
-import { isLanClient, socket } from "../api.ts";
+import { ApiError, isLanClient, socket } from "../api.ts";
 import {
   abandonPractice,
   correctPractice,
   createPractice,
   dayLabel,
+  getPracticeSet,
+  type LivePracticeSet,
   planPractice,
   resumePractice,
   SUBJECTS,
-  saveDraft,
   submitPractice,
   useBank,
   usePapers,
@@ -24,7 +25,7 @@ import {
   usePracticeSet,
 } from "../data.ts";
 import { fileUrl, type ImageRef, uploadImage } from "../images.ts";
-import { type Stroke, strokesToBlob } from "../ink.ts";
+import { fitInkScale, scaleInk, strokesToBlob } from "../ink.ts";
 import { openImages } from "../lightbox.tsx";
 import { Tabs, toast } from "../motion.tsx";
 import { takePractice } from "../practice-store.ts";
@@ -32,6 +33,7 @@ import { queryClient } from "../queries.ts";
 import { InlineRich, RichText } from "../rich-text.tsx";
 import { useStartSession } from "../start-session.ts";
 import { Suggest } from "../suggest.tsx";
+import { usePracticeDraft } from "../use-practice-draft.ts";
 import { InkBoard, InkView } from "./ink-board.tsx";
 import { Paper, PaperStatus, paperSize } from "./paper.tsx";
 import { openQuestion } from "./question-sheet.tsx";
@@ -487,46 +489,68 @@ function Setup() {
 function SetView({ id }: { id: string }) {
   const { data: set, error, isFetchedAfterMount, refetch } = usePracticeSet(id);
   const navigate = useNavigate();
-  const exit = () => void navigate({ to: "/practice" });
-  const [grading, setGrading] = useState<{ done: number; total: number; label: string } | null>(
+  const exit = useCallback(() => void navigate({ to: "/practice" }), [navigate]);
+  const [progress, setProgress] = useState<{ done: number; total: number; label: string } | null>(
     null,
   );
-  const finished = useRef(false);
-  const submittedDraft = useRef<Draft | null>(null);
   const [gradeError, setGradeError] = useState("");
-  const waitingForGrading = !!grading && set?.status !== "submitted";
+  const waitingForGrading = !!set?.grading && set.status === "doing";
+  const refresh = useCallback(
+    () => queryClient.invalidateQueries({ queryKey: ["practice", "set", id] }),
+    [id],
+  );
+
   useEffect(
     () =>
       socket.on((m) => {
-        if (m.type === "practice.progress" && m.setId === id)
-          setGrading({ done: m.done, total: m.total, label: m.label });
-        if (m.type === "practice.done" && m.setId === id) {
-          finished.current = true;
-          if (!isLanClient || m.error) setGrading(null);
-          if (m.error) {
-            if (isLanClient) {
-              const snapshot = submittedDraft.current;
-              if (snapshot)
-                queryClient.setQueryData<PracticeSetView>(["practice", "set", id], (cached) =>
-                  cached ? { ...cached, draft: snapshot } : cached,
-                );
-              setGradeError(`判分出错：${m.error}`);
-              return;
-            }
-            toast(`判分出错：${m.error}`);
-          }
-          queryClient.invalidateQueries({ queryKey: ["practice", "set", id] });
+        if (m.type === "hello") {
+          void refresh();
+          return;
         }
+        if (!("setId" in m) || m.setId !== id) return;
+        if (m.type === "practice.draft") {
+          if (!m.by || m.by !== socket.clientId) void refresh();
+          return;
+        }
+        if (m.type === "practice.progress") {
+          setProgress({ done: m.done, total: m.total, label: m.label });
+          return;
+        }
+        if (m.type === "practice.state" && m.status === "abandoned") {
+          exit();
+          return;
+        }
+        if (m.type !== "practice.state" && m.type !== "practice.done") return;
+        const grading = m.type === "practice.state" && m.status === "grading";
+        const message = m.type === "practice.done" && m.error ? `判分出错：${m.error}` : "";
+        setGradeError(message);
+        if (!isLanClient && message) toast(message);
+        if (m.type === "practice.state") setProgress(null);
+        const queryKey = ["practice", "set", id];
+        // 丢弃状态通知之前发出的详情请求，再同步服务端的状态。
+        void queryClient.cancelQueries({ queryKey });
+        if (m.type === "practice.state")
+          queryClient.setQueryData<LivePracticeSet>(queryKey, (cached) =>
+            cached ? { ...cached, grading } : cached,
+          );
+        void refresh();
       }),
-    [id],
+    [id, exit, refresh],
   );
+
   useEffect(() => {
-    if (!isLanClient || !waitingForGrading) return;
+    if (set?.status === "abandoned" && isFetchedAfterMount) exit();
+  }, [set?.status, isFetchedAfterMount, exit]);
+
+  useEffect(() => {
+    if (!waitingForGrading) return;
     const timer = setInterval(() => void refetch(), 3000);
     return () => clearInterval(timer);
   }, [waitingForGrading, refetch]);
+
+  const grading = progress ?? { done: 0, total: set?.questions.length ?? 0, label: "开始判分" };
   if (isLanClient) {
-    if (error && (!set || !grading)) {
+    if (error && !set) {
       return (
         <PaperStatus
           title="练习"
@@ -536,9 +560,10 @@ function SetView({ id }: { id: string }) {
         />
       );
     }
-    if (!set || !isFetchedAfterMount) return <PaperStatus title="练习" onExit={exit} />;
+    if (!set || !isFetchedAfterMount || set.status === "abandoned")
+      return <PaperStatus title="练习" onExit={exit} />;
     if (set.status === "submitted") return <Result set={set} />;
-    if (grading)
+    if (waitingForGrading)
       return (
         <PaperStatus title={set.title} onExit={exit}>
           <Grading g={grading} />
@@ -546,40 +571,18 @@ function SetView({ id }: { id: string }) {
       );
     if (!set.questions.length)
       return <PaperStatus title={set.title} onExit={exit} error="这套练习没有题目" />;
-    return (
-      <PaperExam
-        set={set}
-        error={gradeError}
-        onExit={exit}
-        onSubmit={(snapshot) => {
-          finished.current = false;
-          submittedDraft.current = snapshot;
-          setGradeError("");
-          queryClient.setQueryData<PracticeSetView>(["practice", "set", id], (cached) =>
-            cached ? { ...cached, draft: snapshot } : cached,
-          );
-        }}
-        onSubmitted={() => {
-          if (!finished.current)
-            setGrading(
-              (current) => current ?? { done: 0, total: set.questions.length, label: "开始判分" },
-            );
-        }}
-      />
-    );
+    return <PaperExam set={set} error={gradeError} onExit={exit} onSubmitted={refresh} />;
   }
-  if (error)
+  if (!set && error)
     return (
       <div className="stub">
-        <p>{(error as Error).message}</p>
+        <p>{error.message}</p>
       </div>
     );
-  if (!set || !isFetchedAfterMount) return <div className="page" />;
-  if (grading) return <Grading g={grading} />;
+  if (!set || !isFetchedAfterMount || set.status === "abandoned") return <div className="page" />;
   if (set.status === "submitted") return <Result set={set} />;
-  return (
-    <Exam set={set} onSubmitted={(total) => setGrading({ done: 0, total, label: "开始判分" })} />
-  );
+  if (waitingForGrading) return <Grading g={grading} />;
+  return <Exam set={set} onSubmitted={refresh} />;
 }
 
 function Grading({ g }: { g: { done: number; total: number; label: string } }) {
@@ -603,30 +606,51 @@ const pad = (n: number) => String(Math.max(0, Math.floor(n))).padStart(2, "0");
 const clock = (s: number) => `${pad(s / 60)}:${pad(s % 60)}`;
 
 async function answersWithInk(qs: ExamQuestion[], { answers, ink }: Draft) {
-  const next = { ...answers };
+  const next: Record<string, Answer> = {};
   for (const x of qs) {
     const strokes = ink[x.id];
     if (isChoice(x) || !strokes?.length) continue;
     const blob = await strokesToBlob(strokes);
     if (!blob) continue;
     const ref = await uploadImage(blob);
-    next[x.id] = { ...next[x.id], images: [...(next[x.id]?.images ?? []), ref] };
+    next[x.id] = { ...answers[x.id], images: [...(answers[x.id]?.images ?? []), ref] };
   }
   return next;
+}
+
+async function handInPractice(id: string, flush: () => Promise<void>) {
+  try {
+    await flush();
+  } catch (error) {
+    // 对端可能已经交卷。由详情判断是否继续，而不是重复提交。
+    const set = await getPracticeSet(id);
+    if (set.grading || set.status === "submitted") return;
+    throw error;
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const set = await getPracticeSet(id);
+    if (set.grading || set.status === "submitted") return;
+    if (set.status === "abandoned") throw new Error("这套题已放弃");
+    const answers = set.draft ? await answersWithInk(set.questions, set.draft) : {};
+    try {
+      await submitPractice(id, { answers }, set.draft?.revision ?? 0);
+      return;
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 409 || attempt > 0) throw error;
+    }
+  }
 }
 
 function PaperExam({
   set,
   error,
   onExit,
-  onSubmit,
   onSubmitted,
 }: {
-  set: PracticeSetView;
+  set: LivePracticeSet;
   error: string;
   onExit: () => void;
-  onSubmit: (snapshot: Draft) => void;
-  onSubmitted: () => void;
+  onSubmitted: () => Promise<void>;
 }) {
   const qs = set.questions;
   const cursorKey = `vesper-paper-position-${set.id}`;
@@ -639,20 +663,18 @@ function PaperExam({
     }
   });
   const q = qs[cur] as ExamQuestion;
-  const [draft, setDraft] = useState<Draft>(() => ({
-    answers: set.draft?.answers ?? {},
-    ink: set.draft?.ink ?? {},
-    inkSize: set.draft?.inkSize ?? paperSize,
-    elapsedSec: set.draft?.elapsedSec ?? 0,
-  }));
-  const latest = useRef(draft);
-  const queue = useRef<Promise<unknown>>(Promise.resolve());
   const [busy, setBusy] = useState<"submit" | "exit" | null>(null);
   const active = useRef(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const confirmTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [confirm, setConfirm] = useState(false);
   const [problem, setProblem] = useState("");
+  const { draft, flush, setAnswer, setInk } = usePracticeDraft(set, !!busy);
+  const inkScale = fitInkScale(draft.inkSize ?? paperSize, paperSize);
+  const currentInk = draft.ink[q.id];
+  const paperInk = useMemo(
+    () => currentInk && scaleInk(currentInk, inkScale),
+    [currentInk, inkScale],
+  );
   const answered = qs.map((x) => {
     const a = draft.answers[x.id];
     if (isChoice(x)) return !!a?.choice;
@@ -661,36 +683,17 @@ function PaperExam({
   const missing = answered.filter((done) => !done).length;
   const left = set.minutes ? set.minutes * 60 - draft.elapsedSec : null;
 
-  const update = useCallback((patch: Partial<Draft>) => {
-    latest.current = { ...latest.current, ...patch };
-    setDraft(latest.current);
-  }, []);
-
-  const persist = useCallback(() => {
-    const snapshot = latest.current;
-    const save = queue.current.catch(() => {}).then(() => saveDraft(set.id, snapshot));
-    queue.current = save;
-    return save;
-  }, [set.id]);
-
   function resetConfirm() {
     clearTimeout(confirmTimer.current);
     setConfirm(false);
   }
 
-  function changed(patch: Partial<Draft>) {
-    if (active.current) return;
-    resetConfirm();
-    update(patch);
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      if (!active.current) void persist().catch(() => {});
-    }, 1500);
-  }
+  useEffect(() => () => clearTimeout(confirmTimer.current), []);
 
   function go(index: number) {
     const next = qs[index];
     if (!next) return;
+    if (index !== cur) void flush().catch(() => {});
     setCur(index);
     try {
       sessionStorage.setItem(cursorKey, next.id);
@@ -703,9 +706,8 @@ function PaperExam({
     setBusy("exit");
     setProblem("");
     resetConfirm();
-    clearTimeout(timer.current);
     try {
-      await persist();
+      await flush();
       void queryClient.invalidateQueries({ queryKey: ["practice", "list"] });
       onExit();
     } catch (e) {
@@ -726,36 +728,16 @@ function PaperExam({
     setBusy("submit");
     setProblem("");
     resetConfirm();
-    clearTimeout(timer.current);
-    const snapshot = latest.current;
     try {
-      // 先存原始草稿，保证图片渲染或上传失败时还能继续作答。
-      await persist();
-      const answers = await answersWithInk(qs, snapshot);
-      onSubmit(snapshot);
-      await submitPractice(set.id, { ...snapshot, answers });
-      onSubmitted();
+      await handInPractice(set.id, flush);
+      await onSubmitted();
     } catch (e) {
       setProblem(`没交上去：${(e as Error).message}`);
+    } finally {
       active.current = false;
       setBusy(null);
     }
   }
-
-  useEffect(() => {
-    const tick = setInterval(() => {
-      if (!active.current) update({ elapsedSec: latest.current.elapsedSec + 1 });
-    }, 1000);
-    const save = setInterval(() => {
-      if (!active.current) void persist().catch(() => {});
-    }, 30_000);
-    return () => {
-      clearInterval(tick);
-      clearInterval(save);
-      clearTimeout(timer.current);
-      clearTimeout(confirmTimer.current);
-    };
-  }, [persist, update]);
 
   const expired = left !== null && left <= 0;
   // biome-ignore lint/correctness/useExhaustiveDependencies: 限时到了只触发一次，失败后可手动重试
@@ -771,22 +753,20 @@ function PaperExam({
         material: q.material?.body,
         source: set.mode === "exam" ? null : q.paper,
       }}
-      strokes={draft.ink[q.id]}
-      onInk={(strokes) =>
-        changed({ ink: { ...latest.current.ink, [q.id]: strokes }, inkSize: paperSize })
-      }
+      strokes={paperInk}
+      onInk={(strokes) => {
+        resetConfirm();
+        setInk(q.id, scaleInk(strokes, 1 / inkScale));
+      }}
       navigation={{ current: cur, answered, select: go }}
       choice={
         isChoice(q)
           ? {
               value: draft.answers[q.id]?.choice ?? "",
-              onChange: (choice) =>
-                changed({
-                  answers: {
-                    ...latest.current.answers,
-                    [q.id]: { ...latest.current.answers[q.id], choice },
-                  },
-                }),
+              onChange: (choice) => {
+                resetConfirm();
+                setAnswer(q.id, { choice });
+              },
             }
           : undefined
       }
@@ -823,39 +803,18 @@ function PaperExam({
   );
 }
 
-function Exam({ set, onSubmitted }: { set: PracticeSetView; onSubmitted: (n: number) => void }) {
+function Exam({ set, onSubmitted }: { set: LivePracticeSet; onSubmitted: () => Promise<void> }) {
   const navigate = useNavigate();
-  const [answers, setAnswers] = useState<Record<string, Answer>>(set.draft?.answers ?? {});
-  const [ink, setInk] = useState<Record<string, Stroke[]>>(set.draft?.ink ?? {});
-  const [elapsed, setElapsed] = useState(set.draft?.elapsedSec ?? 0);
   const [cur, setCur] = useState(0);
   const [confirm, setConfirm] = useState(false);
   const [sending, setSending] = useState(false);
+  const active = useRef(false);
   const [boardOpen, setBoardOpen] = useState(false);
-  const boardRef = useRef<HTMLDivElement>(null);
+  const { draft, flush, setAnswer, setInk } = usePracticeDraft(set, sending);
+  const { answers, ink, elapsedSec: elapsed } = draft;
   const qs = set.questions;
   const q = qs[cur] as ExamQuestion;
-  const draft = (): Draft => {
-    const c = boardRef.current?.querySelector("canvas");
-    return {
-      answers,
-      ink,
-      elapsedSec: elapsed,
-      ...(c
-        ? { inkSize: { width: c.clientWidth, height: c.clientHeight } }
-        : set.draft?.inkSize
-          ? { inkSize: set.draft.inkSize }
-          : {}),
-    };
-  };
-  const latest = useRef(draft);
-  latest.current = draft;
 
-  // 计时；限时到了自动交卷
-  useEffect(() => {
-    const t = setInterval(() => setElapsed((e) => e + 1), 1000);
-    return () => clearInterval(t);
-  }, []);
   const left = set.minutes ? set.minutes * 60 - elapsed : null;
   // biome-ignore lint/correctness/useExhaustiveDependencies: 只在时间到的那一刻触发
   useEffect(() => {
@@ -864,41 +823,35 @@ function Exam({ set, onSubmitted }: { set: PracticeSetView; onSubmitted: (n: num
       void handIn(true);
     }
   }, [left !== null && left <= 0]);
-  // 作答和手写停下 1.5 秒存一次，计时每 30 秒存一次
-  // biome-ignore lint/correctness/useExhaustiveDependencies: answers / ink 变了才存
-  useEffect(() => {
-    const t = setTimeout(() => void saveDraft(set.id, latest.current()).catch(() => {}), 1500);
-    return () => clearTimeout(t);
-  }, [answers, ink]);
-  useEffect(() => {
-    const t = setInterval(() => void saveDraft(set.id, latest.current()).catch(() => {}), 30_000);
-    return () => clearInterval(t);
-  }, [set.id]);
 
   const answered = (x: ExamQuestion) => {
     const a = answers[x.id];
     return !!(a?.choice || a?.text?.trim() || a?.images?.length || ink[x.id]?.length);
   };
   const nDone = qs.filter(answered).length;
-  const setA = (qid: string, patch: Partial<Answer>) =>
-    setAnswers((s) => ({ ...s, [qid]: { ...s[qid], ...patch } }));
+
+  function go(index: number) {
+    if (index !== cur) void flush().catch(() => {});
+    setCur(index);
+  }
 
   async function handIn(force = false) {
-    if (sending) return;
+    if (active.current) return;
     const missing = qs.length - nDone;
     if (missing && !force && !confirm) {
       setConfirm(true);
       setTimeout(() => setConfirm(false), 3200);
       return;
     }
+    active.current = true;
     setSending(true);
     try {
-      // 非选择题的手写页渲染成图，交给模型看
-      const next = await answersWithInk(qs, { answers, ink, elapsedSec: elapsed });
-      await submitPractice(set.id, { ...draft(), answers: next });
-      onSubmitted(qs.length);
+      await handInPractice(set.id, flush);
+      await onSubmitted();
     } catch (e) {
       toast(`没交上去：${(e as Error).message}`);
+    } finally {
+      active.current = false;
       setSending(false);
     }
   }
@@ -934,8 +887,16 @@ function Exam({ set, onSubmitted }: { set: PracticeSetView; onSubmitted: (n: num
           className="btn txt"
           type="button"
           onClick={async () => {
-            await saveDraft(set.id, draft()).catch(() => {});
-            await abandonPractice(set.id);
+            if (active.current) return;
+            active.current = true;
+            try {
+              await flush();
+              await abandonPractice(set.id);
+            } catch (error) {
+              toast(`没能放弃练习：${(error as Error).message}`);
+              active.current = false;
+              return;
+            }
             navigate({ to: "/practice" });
             toast("已放弃这一套", {
               undo: () =>
@@ -960,7 +921,7 @@ function Exam({ set, onSubmitted }: { set: PracticeSetView; onSubmitted: (n: num
               className={answered(x) ? "done" : ""}
               aria-current={i === cur}
               aria-label={`第 ${i + 1} 题${answered(x) ? "，已作答" : ""}`}
-              onClick={() => setCur(i)}
+              onClick={() => go(i)}
             >
               {i + 1}
             </button>
@@ -1018,7 +979,7 @@ function Exam({ set, onSubmitted }: { set: PracticeSetView; onSubmitted: (n: num
           <AnswerInput
             q={q}
             a={answers[q.id]}
-            set={(p) => setA(q.id, p)}
+            set={(p) => setAnswer(q.id, p)}
             hasInk={!!ink[q.id]?.length}
           />
           {!inkInput && !isChoice(q) && !!ink[q.id]?.length && (
@@ -1029,24 +990,25 @@ function Exam({ set, onSubmitted }: { set: PracticeSetView; onSubmitted: (n: num
               className="btn txt"
               type="button"
               disabled={cur === 0}
-              onClick={() => setCur(cur - 1)}
+              onClick={() => go(cur - 1)}
             >
               ← 上一题
             </button>
             <span className="sp" />
             {cur < qs.length - 1 && (
-              <button className="btn sec" type="button" onClick={() => setCur(cur + 1)}>
+              <button className="btn sec" type="button" onClick={() => go(cur + 1)}>
                 下一题 →
               </button>
             )}
           </div>
         </div>
         {inkInput && (
-          <div ref={boardRef} className={`board-wrap${boardOpen ? " peek" : ""}`}>
+          <div className={`board-wrap${boardOpen ? " peek" : ""}`}>
             <InkBoard
               key={q.id}
               strokes={ink[q.id] ?? []}
-              onChange={(s) => setInk((m) => ({ ...m, [q.id]: s }))}
+              onChange={(s) => setInk(q.id, s)}
+              inkSize={draft.inkSize ?? paperSize}
               page={`第 ${cur + 1} 题`}
             />
           </div>
