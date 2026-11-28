@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { checkImages, IMAGE_TYPES, type ImageRef, type WidgetPayload } from "@vesper/agent";
 import type { FastifyInstance } from "fastify";
 import type { WebSocket } from "ws";
-import type { Hub, PaperCloseReason, PaperInk, PaperJob } from "../hub.ts";
+import type { Hub, PaperCloseReason, PaperJob, SessionPaper } from "../hub.ts";
 import { validStrokes } from "../ink.ts";
 
 const WIDTH = 1000;
@@ -25,7 +25,7 @@ export function paperRoutes(
   filesDir: string | undefined,
   answering: ReadonlySet<string>,
 ) {
-  const drafts = new Map<string, PaperInk>();
+  const drafts = new Map<string, PaperJob>();
   const watching = new Map<WebSocket, string>();
   let current: PaperJob | null = null;
   let submission: Submission | undefined;
@@ -53,13 +53,24 @@ export function paperRoutes(
   function close(reason: PaperCloseReason) {
     if (!current) return;
     const jobId = current.id;
+    if (reason !== "submitted") drafts.set(current.widgetId, current);
     current = null;
     clearSubmission();
     hub.broadcast({ type: "paper.closed", jobId, reason });
   }
 
-  app.get("/api/paper", async (_req, reply) => {
+  app.get<{ Querystring: { sessionId?: string } }>("/api/paper", async (req, reply) => {
     reply.header("cache-control", "no-store");
+    const { sessionId } = req.query;
+    if (sessionId !== undefined) {
+      if (req.ipadDeviceId) return reply.code(403).send({ error: "请在电脑上读取会话纸面" });
+      return {
+        job: current,
+        drafts: [...drafts.values()].filter(
+          (job) => job.sessionId === sessionId && job.widgetId !== current?.widgetId,
+        ),
+      } satisfies SessionPaper;
+    }
     return current;
   });
 
@@ -86,7 +97,12 @@ export function paperRoutes(
         source: row.title,
         stem,
         figures,
-        ink: drafts.get(widgetId) ?? { width: WIDTH, height: HEIGHT, strokes: [], redStrokes: [] },
+        ink: drafts.get(widgetId)?.ink ?? {
+          width: WIDTH,
+          height: HEIGHT,
+          strokes: [],
+          redStrokes: [],
+        },
         revision: 0,
       };
       hub.broadcast({ type: "paper.open", job: current });
@@ -113,7 +129,6 @@ export function paperRoutes(
       )
         return reply.code(400).send({ error: "笔迹格式不对或笔迹太多" });
       current.ink = { width: WIDTH, height: HEIGHT, strokes, redStrokes: [...new Set(redStrokes)] };
-      drafts.set(current.widgetId, current.ink);
       const revision = ++current.revision;
       hub.broadcastLocal({
         type: "paper.ink",
@@ -222,10 +237,10 @@ export function paperRoutes(
     },
     prune() {
       const exists = sqlite.prepare("SELECT 1 FROM widgets WHERE id = ?");
+      if (current && !exists.get(current.widgetId)) close("recalled");
       for (const widgetId of drafts.keys()) {
         if (!exists.get(widgetId)) drafts.delete(widgetId);
       }
-      if (current && !exists.get(current.widgetId)) close("recalled");
     },
   };
 }

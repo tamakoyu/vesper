@@ -17,7 +17,7 @@ import type {
   TodaySummary,
   UnitReview,
 } from "@vesper/agent";
-import type { DataTopic } from "@vesper/server";
+import type { DataTopic, PracticeDraft } from "@vesper/server";
 import { api, socket, token } from "./api.ts";
 import { queryClient } from "./queries.ts";
 
@@ -31,6 +31,10 @@ const TOPIC_KEYS: Record<DataTopic, string[]> = {
   usage: ["usage"],
 };
 socket.on((m) => {
+  if (m.type === "hello") {
+    void queryClient.invalidateQueries({ queryKey: ["practice", "list"] });
+    return;
+  }
   if (m.type !== "data.changed") return;
   const keys = new Set(m.what.flatMap((w) => TOPIC_KEYS[w] ?? []));
   for (const k of keys) queryClient.invalidateQueries({ queryKey: [k] });
@@ -131,10 +135,16 @@ export const usePracticeList = () =>
     queryKey: ["practice", "list"],
     queryFn: () => api<PracticeSummary[]>("/api/practice"),
   });
+export type LivePracticeSet = Omit<PracticeSetView, "draft"> & {
+  draft: PracticeDraft | null;
+  grading: boolean;
+};
+export const getPracticeSet = (id: string, signal?: AbortSignal) =>
+  api<LivePracticeSet>(`/api/practice/${id}`, signal ? { signal } : {});
 export const usePracticeSet = (id: string | undefined) =>
   useQuery({
     queryKey: ["practice", "set", id],
-    queryFn: () => api<PracticeSetView>(`/api/practice/${id}`),
+    queryFn: ({ signal }) => getPracticeSet(id as string, signal),
     enabled: !!id,
     staleTime: Number.POSITIVE_INFINITY,
     // 重新打开同一套练习时，从电脑和 iPad 共用的草稿读取。
@@ -167,19 +177,27 @@ export const createPractice = (body: {
   subject?: string;
   minutes?: number;
 }) => api<{ id: string }>("/api/practice", { method: "POST", body });
-export const saveDraft = (id: string, draft: Draft) =>
-  api(`/api/practice/${id}/draft`, { method: "PUT", body: { draft } });
-export const submitPractice = (id: string, draft: Draft) =>
-  api(`/api/practice/${id}/submit`, { method: "POST", body: { draft } });
+export const saveDraft = (id: string, draft: Partial<Draft>) =>
+  api<{ revision: number }>(`/api/practice/${id}/draft`, {
+    method: "PUT",
+    body: { draft },
+    identifyClient: true,
+  });
+export const submitPractice = (id: string, draft: Partial<Draft>, expectedRevision: number) =>
+  api(`/api/practice/${id}/submit`, {
+    method: "POST",
+    body: { draft, expectedRevision },
+    identifyClient: true,
+  });
 export const correctPractice = (id: string, questionId: string, result: string) =>
   api<{ got: number; total: number; delta: number }>(`/api/practice/${id}/correct`, {
     method: "POST",
     body: { questionId, result },
   });
 export const abandonPractice = (id: string) =>
-  api(`/api/practice/${id}/abandon`, { method: "POST", body: {} });
+  api(`/api/practice/${id}/abandon`, { method: "POST", body: {}, identifyClient: true });
 export const resumePractice = (id: string) =>
-  api(`/api/practice/${id}/resume`, { method: "POST", body: {} });
+  api(`/api/practice/${id}/resume`, { method: "POST", body: {}, identifyClient: true });
 
 /* ───────── 今日 ───────── */
 

@@ -7,6 +7,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { AnswerResult } from "@vesper/core";
 import { LEVELS } from "@vesper/core";
+import type { PaperJob } from "@vesper/server";
 import { useEffect, useRef, useState } from "react";
 import { inkInput, loadDraft, usePasteImages, useSaveDraft } from "../answer-input.ts";
 import { api } from "../api.ts";
@@ -15,6 +16,7 @@ import { KeyboardIcon, PenIcon, ReturnIcon } from "../icons.tsx";
 import { fileUrl, type ImageRef, imagesFrom, uploadImage } from "../images.ts";
 import { Thumbs } from "../lightbox.tsx";
 import { type Outcome, Roller, SubmitButton, Tabs, toast } from "../motion.tsx";
+import { refreshPaper, usePaperPresence, useWidgetPaper } from "../paper-channel.ts";
 import { InlineRich, RichText } from "../rich-text.tsx";
 import {
   CORRECT_TO,
@@ -25,16 +27,27 @@ import {
   type WidgetView,
 } from "../session-model.ts";
 import { ScopeMap, ScopeSummary, scopeCount } from "./scope-map.tsx";
+import { SessionPaperStatus, submitDesktopPaper } from "./session-paper.tsx";
 
 /** 手写笔迹的矢量数据，随手写图片一起交，存进 ink 表 */
 export type InkData = { strokes: number[][][]; width: number; height: number };
 
 export interface WidgetActions {
+  sessionId: string | undefined;
   /** 能不能作答：只读存档、这一回合还没结束时不能 */
   canAnswer: boolean;
   answer: (
-    w: WidgetView,
-    a: { choice?: string[]; text?: string; images?: ImageRef[]; ink?: InkData },
+    w: Pick<WidgetView, "id">,
+    a: {
+      choice?: string[];
+      text?: string;
+      images?: ImageRef[];
+      ink?: InkData;
+      paperJobId?: string;
+      paperSubmissionId?: string;
+      paperRevision?: number;
+    },
+    options?: { paper?: boolean },
   ) => Promise<Outcome>;
   /** 纠正判分；批改表带题号 */
   correct: (w: WidgetView, to: AnswerResult, row?: string) => void;
@@ -643,11 +656,16 @@ function inkToBlob(strokes: Pt[][]): Promise<Blob> {
   );
 }
 
-type EssayTab = "type" | "ink" | "photo";
+type EssayTab = "type" | "ink" | "photo" | "paper";
 
 function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActions }) {
   const st = w.state;
   const answered = w.status === "answered";
+  const paper = useWidgetPaper(w.id);
+  const connected = usePaperPresence();
+  const sessionId = act.sessionId;
+  const showPaper = !!sessionId && !inkInput;
+  const paperId = showPaper ? paper?.job.id : undefined;
   // 刷新后接着写：文字和已经传上去的照片记在本机，交了就删
   const draftKey = `vesper-essay-${w.id}`;
   const [saved] = useState(() =>
@@ -664,6 +682,34 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const pick = useRef<HTMLInputElement>(null);
+  const [paperPending, setPaperPending] = useState(false);
+  const viewing = useRef(true);
+  useEffect(() => {
+    viewing.current = true;
+    return () => {
+      viewing.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (paperId) setTab("paper");
+  }, [paperId]);
+
+  async function dispatchPaper(action: "send" | "recall") {
+    if (!sessionId || !open || !connected || paperPending) return;
+    setPaperPending(true);
+    try {
+      if (action === "send") {
+        await api<PaperJob>("/api/paper", { method: "POST", body: { sessionId, widgetId: w.id } });
+      } else if (paper?.active) {
+        await api(`/api/paper/${paper.job.id}`, { method: "DELETE", body: { reason: "recalled" } });
+      }
+      await refreshPaper(sessionId);
+    } catch (error) {
+      toast((error as Error).message);
+    } finally {
+      setPaperPending(false);
+    }
+  }
 
   const addPhotos = async (files: File[]) => {
     const take = files.slice(0, Math.max(0, 6 - photos.length - uploading));
@@ -680,8 +726,17 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
       setUploading(0);
     }
   };
-  const has = { type: !!text.trim(), ink: strokes.length > 0, photo: photos.length > 0 };
-  const ready = open && !uploading && (has.type || has.ink || has.photo);
+  const has = {
+    type: !!text.trim(),
+    ink: strokes.length > 0,
+    photo: photos.length > 0,
+    paper: !!paper?.job.ink.strokes.length,
+  };
+  const ready =
+    open &&
+    (tab === "paper"
+      ? has.paper && !paperPending
+      : !uploading && (has.type || has.ink || has.photo));
   useSaveDraft(draftKey, w.status === "open" && (has.type || has.photo) ? { text, photos } : null);
   usePasteImages(
     open && !answered,
@@ -693,6 +748,8 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
   );
 
   async function submit(): Promise<Outcome> {
+    if (tab === "paper" && sessionId)
+      return submitDesktopPaper(w.id, sessionId, act.answer, () => viewing.current);
     let images: ImageRef[] = [];
     try {
       images = [...(has.ink ? [await uploadImage(await inkToBlob(strokes))] : []), ...photos];
@@ -708,7 +765,7 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
   }
 
   function clear() {
-    if (!open) return;
+    if (!open || tab === "paper") return;
     if (tab === "type") setText("");
     else if (tab === "ink") setStrokes([]);
     else setPhotos([]);
@@ -735,7 +792,10 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
             <Tabs<EssayTab>
               label="作答方式"
               value={tab}
-              onChange={setTab}
+              onChange={(next) => {
+                setTab(next);
+                if (next === "paper" && !paper) void dispatchPaper("send");
+              }}
               tabs={
                 inkInput
                   ? [
@@ -746,6 +806,15 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
                   : [
                       { id: "type", label: <>打字{mark("type")}</>, controls: `${w.id}-type` },
                       { id: "photo", label: <>照片{mark("photo")}</>, controls: `${w.id}-photo` },
+                      ...(showPaper
+                        ? [
+                            {
+                              id: "paper" as const,
+                              label: <>纸上作答{mark("paper")}</>,
+                              controls: `${w.id}-paper`,
+                            },
+                          ]
+                        : []),
                     ]
               }
             />
@@ -761,6 +830,14 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
                 />
               ) : tab === "ink" ? (
                 <InkPad strokes={strokes} setStrokes={setStrokes} disabled={!open} />
+              ) : tab === "paper" ? (
+                <SessionPaperStatus
+                  job={paper?.job}
+                  active={!!paper?.active}
+                  disabled={!open || paperPending}
+                  onSend={() => void dispatchPaper("send")}
+                  onRecall={() => void dispatchPaper("recall")}
+                />
               ) : (
                 // biome-ignore lint/a11y/noStaticElementInteractions: 拖图片进来；里面的按钮各自可以用键盘
                 <div
@@ -836,7 +913,7 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
                 className="btn txt sm"
                 type="button"
                 onClick={clear}
-                aria-disabled={!open || undefined}
+                aria-disabled={!open || tab === "paper" || undefined}
               >
                 清空
               </button>
@@ -858,6 +935,7 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
             doneLabel="已提交"
             done={answered}
             ready={ready}
+            disableWhenNotReady={tab === "paper"}
             onNotReady={() => {
               if (tab === "type") areaRef.current?.focus();
             }}

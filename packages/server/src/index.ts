@@ -8,6 +8,7 @@ export type {
   PaperInk,
   PaperJob,
   ServerMessage,
+  SessionPaper,
 } from "./hub.ts";
 export type { IpadDevice, IpadStatus } from "./ipad.ts";
 export type { PracticeDraft } from "./routes/practice.ts";

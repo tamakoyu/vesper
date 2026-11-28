@@ -278,6 +278,9 @@
   gap: 8px;
   pointer-events: none;
 }
+[data-device="ipad"] .paper-frame .toasts {
+  bottom: calc(max(20px, env(safe-area-inset-bottom)) + 64px);
+}
 [data-device="ipad"] :is(.paper-tools, .paper-letters) {
   display: flex;
   align-items: center;
@@ -420,4 +423,48 @@
     border-top: 0;
     white-space: nowrap;
   }
+}
+
+/* 电脑会话里的纸上作答镜像 */
+.paper-live {
+  display: grid;
+  gap: 8px;
+  padding: 4px 0 2px;
+}
+.paper-live-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  color: var(--ink2);
+  font-size: 13px;
+}
+.paper-live-row > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.paper-live-row > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+.paper-live-row > span::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: 1px solid currentColor;
+  border-radius: var(--r-pill);
+}
+.paper-live-row[data-active="true"] > span::before {
+  background: currentColor;
+}
+.ctl .paper-live canvas {
+  display: block;
+  width: 100%;
+  height: 220px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--paper-pat), var(--surface);
 }
