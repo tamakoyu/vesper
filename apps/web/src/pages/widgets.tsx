@@ -660,19 +660,89 @@ function inkToBlob(strokes: Pt[][]): Promise<Blob> {
   );
 }
 
+/** 解答题的照片：选好就上传（和练习、错题重做一样），最多 6 张 */
+function usePhotos(initial: ImageRef[] = []) {
+  const [photos, setPhotos] = useState<ImageRef[]>(initial);
+  const [uploading, setUploading] = useState(0);
+  const add = async (files: File[]) => {
+    const take = files.slice(0, Math.max(0, 6 - photos.length - uploading));
+    if (!take.length) return;
+    setUploading((n) => n + take.length);
+    try {
+      for (const f of take) {
+        const ref = await uploadImage(f);
+        setPhotos((p) => [...p, ref]);
+        setUploading((n) => n - 1);
+      }
+    } catch (e) {
+      toast(`图片没传上去：${(e as Error).message}`);
+      setUploading(0);
+    }
+  };
+  return { photos, setPhotos, uploading, add };
+}
+
+/** 选好的照片缩略图，每张右上角一个 × 去掉 */
+function PickedPhotos({
+  photos,
+  setPhotos,
+}: {
+  photos: ImageRef[];
+  setPhotos: (f: (all: ImageRef[]) => ImageRef[]) => void;
+}) {
+  if (!photos.length) return null;
+  return (
+    <div className="shot pick-shot">
+      {photos.map((p, i) => (
+        <span key={p.path}>
+          <img src={fileUrl(p.path)} alt="" />
+          <button
+            type="button"
+            className="x"
+            aria-label={`去掉第 ${i + 1} 张`}
+            onClick={() => setPhotos((all) => all.filter((x) => x !== p))}
+          >
+            ×
+          </button>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * iPad（局域网打开的网页）上的解答题：「作答」打开全屏纸面手写；也可以「拍照」直接开后置相机拍纸上写的，
+ * 或「选照片」从相册挑。有了照片就在这里直接提交，不用进纸面。
+ */
 function IpadEssay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActions }) {
   const [busy, setBusy] = useState(false);
   const state = w.state;
   const answered = w.status === "answered";
+  // 刷新后照片还在：和桌面版解答题共用一份草稿
+  const draftKey = `vesper-essay-${w.id}`;
+  const { photos, setPhotos, uploading, add } = usePhotos(
+    w.status === "open" ? (loadDraft<{ photos?: ImageRef[] }>(draftKey)?.photos ?? []) : [],
+  );
+  useSaveDraft(draftKey, w.status === "open" && photos.length ? { photos } : null);
+  const camera = useRef<HTMLInputElement>(null);
+  const album = useRef<HTMLInputElement>(null);
+  const picked = (e: React.ChangeEvent<HTMLInputElement>) => {
+    void add(imagesFrom(e.currentTarget.files));
+    e.currentTarget.value = "";
+  };
+  const hasPhotos = photos.length > 0 || uploading > 0;
+  const full = photos.length + uploading >= 6;
   return (
     <>
       <div className="ctl-b">
         <InlineRich className="q" text={w.payload.stem} />
-        {answered && (
+        {answered ? (
           <>
             {state?.text && <RichText className="ans-done" text={state.text} />}
             <Thumbs images={state?.images ?? []} className="shot ans-shot" />
           </>
+        ) : (
+          <PickedPhotos photos={photos} setPhotos={setPhotos} />
         )}
       </div>
       {answered && state?.feedback && (
@@ -698,24 +768,62 @@ function IpadEssay({ w, open, act }: { w: WidgetView; open: boolean; act: Widget
               >
                 不会，讲一下
               </button>
+              <span className="sp" />
               <button
-                className="btn pri sm"
+                className="btn sec sm"
                 type="button"
-                disabled={!open || busy || !act.sessionId}
-                onClick={async () => {
-                  if (!act.sessionId) return;
-                  setBusy(true);
-                  try {
-                    await openIpadPaper(act.sessionId, w.id);
-                  } catch (err) {
-                    toast((err as Error).message);
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
+                disabled={!open || full}
+                onClick={() => camera.current?.click()}
               >
-                {busy ? "正在打开…" : "作答"}
+                {uploading ? "正在上传…" : hasPhotos ? "再拍一张" : "拍照"}
               </button>
+              <button
+                className="btn sec sm"
+                type="button"
+                disabled={!open || full}
+                onClick={() => album.current?.click()}
+              >
+                选照片
+              </button>
+              {/* 拍照：直接开后置相机；选照片：相册里挑，可以多选 */}
+              <input
+                ref={camera}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                hidden
+                onChange={picked}
+              />
+              <input ref={album} type="file" accept="image/*" multiple hidden onChange={picked} />
+              {hasPhotos ? (
+                <SubmitButton
+                  className="btn pri sm"
+                  label="提交答案"
+                  doneLabel="已提交"
+                  done={answered}
+                  ready={open && !uploading && photos.length > 0}
+                  run={() => act.answer(w, { images: photos })}
+                />
+              ) : (
+                <button
+                  className="btn pri sm"
+                  type="button"
+                  disabled={!open || busy || !act.sessionId}
+                  onClick={async () => {
+                    if (!act.sessionId) return;
+                    setBusy(true);
+                    try {
+                      await openIpadPaper(act.sessionId, w.id);
+                    } catch (err) {
+                      toast((err as Error).message);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  {busy ? "正在打开…" : "作答"}
+                </button>
+              )}
             </>
           )}
         </div>
@@ -744,9 +852,8 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
   );
   const [text, setText] = useState(saved?.text ?? "");
   const [strokes, setStrokes] = useState<Pt[][]>([]);
-  // 照片选好就上传（和练习、错题重做一样），草稿里存的是上传后的路径
-  const [photos, setPhotos] = useState<ImageRef[]>(saved?.photos ?? []);
-  const [uploading, setUploading] = useState(0);
+  // 照片选好就上传，草稿里存的是上传后的路径
+  const { photos, setPhotos, uploading, add: addPhotos } = usePhotos(saved?.photos ?? []);
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const pick = useRef<HTMLInputElement>(null);
@@ -779,21 +886,6 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
     }
   }
 
-  const addPhotos = async (files: File[]) => {
-    const take = files.slice(0, Math.max(0, 6 - photos.length - uploading));
-    if (!take.length) return;
-    setUploading((n) => n + take.length);
-    try {
-      for (const f of take) {
-        const ref = await uploadImage(f);
-        setPhotos((p) => [...p, ref]);
-        setUploading((n) => n - 1);
-      }
-    } catch (e) {
-      toast(`图片没传上去：${(e as Error).message}`);
-      setUploading(0);
-    }
-  };
   const has = {
     type: !!text.trim(),
     ink: strokes.length > 0,
@@ -916,23 +1008,7 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
                     if (open) void addPhotos(imagesFrom(e.dataTransfer));
                   }}
                 >
-                  {photos.length > 0 && (
-                    <div className="shot pick-shot">
-                      {photos.map((p, i) => (
-                        <span key={p.path}>
-                          <img src={fileUrl(p.path)} alt="" />
-                          <button
-                            type="button"
-                            className="x"
-                            aria-label={`去掉第 ${i + 1} 张`}
-                            onClick={() => setPhotos((all) => all.filter((x) => x !== p))}
-                          >
-                            ×
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  )}
+                  <PickedPhotos photos={photos} setPhotos={setPhotos} />
                   <button
                     className="btn sec sm"
                     type="button"

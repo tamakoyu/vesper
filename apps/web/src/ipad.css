@@ -498,3 +498,32 @@
   border-radius: var(--r-md);
   background: var(--paper-pat), var(--surface);
 }
+
+/* 选好的照片：缩略图放大些；去掉按钮不跟着撑成 44px 的圆盖住照片，
+   点按区域 40px 贴在右上角，看得见的圆还是小圆 */
+[data-device="ipad"] .shot > span {
+  width: 104px;
+  height: 104px;
+}
+[data-device="ipad"] .shot .x {
+  top: 0;
+  right: 0;
+  z-index: 0;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  min-inline-size: 0;
+  min-block-size: 0;
+  border: 0;
+  background: transparent;
+}
+[data-device="ipad"] .shot .x::before {
+  content: "";
+  position: absolute;
+  inset: 8px;
+  z-index: -1;
+  border: 1px solid var(--rule2);
+  border-radius: 50%;
+  background: var(--surface);
+}
