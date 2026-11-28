@@ -20,19 +20,23 @@ export function learnHarnessPluginData(root: string, paths = path) {
   return paths.join(root, "plugins", "kaoyan", "data");
 }
 
+export function isWindowsPathName(name: string): boolean {
+  const stem = name.split(".")[0]?.trimEnd() ?? "";
+  return (
+    !!name &&
+    !/[<>:"/\\|?*]|[ .]$/.test(name) &&
+    !Array.from(name).some((char) => char.charCodeAt(0) < 32) &&
+    !/^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])$/i.test(stem)
+  );
+}
+
 /** Vesper 用 / 保存相对资源路径。这里只检查文件系统路径的语法和范围。 */
 export function resolveLocalChild(root: string, rel: string, paths = path): string | null {
   if (!rel || rel.includes("\0") || paths.isAbsolute(rel)) return null;
   if (paths === path.win32) {
     for (const part of rel.split(/[\\/]/)) {
-      if (part === "." || part === "..") continue;
-      const stem = part.split(".")[0]?.trimEnd() ?? "";
-      if (
-        /[<>:"|?*]|[ .]$/.test(part) ||
-        Array.from(part).some((char) => char.charCodeAt(0) < 32) ||
-        /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])$/i.test(stem)
-      )
-        return null;
+      if (!part || part === "." || part === "..") continue;
+      if (!isWindowsPathName(part)) return null;
     }
   }
   const full = paths.resolve(root, rel);

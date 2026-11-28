@@ -13,13 +13,15 @@ export type {
 export type { IpadDevice, IpadStatus } from "./ipad.ts";
 export type { NoteMatch } from "./notes-index.ts";
 export type { ReleaseNotice } from "./releases.ts";
-export type { NoteDocument, NoteRename, NoteTree } from "./routes/notes.ts";
-export type { PracticeDraft } from "./routes/practice.ts";
 export type {
-  OnboardingStatus,
-  StudySetup,
-  SubjectCombination,
+  NoteDocument,
+  NoteRename,
+  NoteTree,
   VaultInfo,
-} from "./routes/setup.ts";
+  VaultPreview,
+  VaultSelection,
+} from "./routes/notes.ts";
+export type { PracticeDraft } from "./routes/practice.ts";
+export type { OnboardingStatus, StudySetup, SubjectCombination } from "./routes/setup.ts";
 export type { Price, SessionUsageSummary, UsageDetail, UsageGroup } from "./routes/usage.ts";
 export { type StartOptions, startServer } from "./start.ts";

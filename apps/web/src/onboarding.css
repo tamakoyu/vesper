@@ -113,7 +113,7 @@
   flex: 1;
 }
 
-/* 二选一（模型、笔记库）：沿用 .opt 的外形，展开的那一项下面接表单 */
+/* 模型和笔记库选项沿用 .opt 的外形。 */
 .wiz-pick {
   display: grid;
   gap: 8px;
@@ -260,6 +260,36 @@
 .setup-folder-row .input {
   flex: 1;
   min-width: 0;
+}
+.setup-vault-picker {
+  grid-template-columns: minmax(0, 1fr);
+}
+.setup-vault-picker .wiz-more {
+  justify-items: stretch;
+}
+.setup-vault-picker .test {
+  margin: 0;
+}
+.setup-folder-field {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+}
+.setup-folder-field .input {
+  width: 100%;
+  min-height: 52px;
+}
+.setup-vault-form > .btn {
+  margin-top: 12px;
+}
+@media (any-pointer: coarse) {
+  .setup-vault-picker .btn,
+  .setup-vault-picker .setup-vaults .chip,
+  .setup-vault-form > .btn {
+    min-height: 44px;
+  }
 }
 .setup-fields {
   padding: 0;

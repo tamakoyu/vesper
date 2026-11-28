@@ -14,18 +14,15 @@ import { onboardingQuery, queryClient, saveSlots, useModels } from "../queries.t
 import {
   DEFAULT_SUBJECTS,
   ExamDateField,
-  FolderPicker,
   LearnHarnessImport,
   MomoControls,
   SubjectFields,
   saveStudySetup,
-  saveVault,
   useMomo,
   useStudySetup,
-  useVaultSettings,
-  VaultStatus,
 } from "../setup-controls.tsx";
 import { BrandMark } from "../shell.tsx";
+import { useVaultPicker, VaultPicker } from "../vault-picker.tsx";
 
 const STEPS = [
   { name: "科目", title: "考哪几门", settings: "科目与考试日期" },
@@ -131,13 +128,7 @@ export function OnboardingPage() {
     keyConnection.saving ||
     keyConnection.test?.running;
 
-  const vault = useVaultSettings(visited.has(2));
-  const [vaultChoice, setVaultChoice] = useState<"new" | "obsidian">();
-  const [vaultDraft, setVaultDraft] = useState<string>();
-  const vaultPath = vaultDraft ?? vault.data?.vaultPath ?? "";
-  const selectedVault =
-    vaultChoice ??
-    (vault.data?.ok ? (vaultPath === vault.data.defaultVaultPath ? "new" : "obsidian") : undefined);
+  const vault = useVaultPicker(step === 2, true);
 
   const [pack, setPack] = useState<number>();
   const [packBusy, setPackBusy] = useState(false);
@@ -153,8 +144,7 @@ export function OnboardingPage() {
   const filled = [
     !!study.data,
     !!chosenModel,
-    !!vault.data &&
-      (selectedVault === "new" || (selectedVault === "obsidian" && !!vaultPath.trim())),
+    vault.canSave,
     pack !== undefined,
     !!date && !!study.data,
     !!other,
@@ -211,11 +201,7 @@ export function OnboardingPage() {
             selectedMethod === "chatgpt" ? chosenProvider.name : `${chosenProvider.name} API Key`;
           break;
         case 2: {
-          const info = await saveVault(
-            selectedVault === "new" ? { create: true } : { vaultPath: vaultPath.trim() },
-          );
-          if (!info.ok) throw new Error(info.error ?? "读不到笔记库");
-          setVaultDraft(undefined);
+          const info = await vault.save();
           summary = info.vaultPath;
           break;
         }
@@ -410,78 +396,7 @@ export function OnboardingPage() {
             </div>
           )}
 
-          {step === 2 && (
-            <>
-              {vault.isPending && (
-                <p className="test" role="status">
-                  正在查找笔记库…
-                </p>
-              )}
-              {vault.error && (
-                <p className="test bad" role="alert">
-                  {vault.error.message}
-                </p>
-              )}
-              {vault.data && (
-                <div className="wiz-pick">
-                  <Option
-                    selected={selectedVault === "new"}
-                    onClick={() => setVaultChoice("new")}
-                    title="新建一个"
-                    disabled={saving}
-                  >
-                    {vault.data.defaultVaultPath}
-                  </Option>
-                  <Option
-                    selected={selectedVault === "obsidian"}
-                    onClick={() => {
-                      if (vaultPath === vault.data?.defaultVaultPath && selectedVault === "new")
-                        setVaultDraft("");
-                      setVaultChoice("obsidian");
-                    }}
-                    title="用已有的 Obsidian 仓库"
-                    disabled={saving}
-                  >
-                    {vault.data.detectedVaults.length
-                      ? `在本机找到 ${vault.data.detectedVaults.length} 个`
-                      : "选一个文件夹"}
-                  </Option>
-                  {selectedVault === "obsidian" && (
-                    <div className="wiz-more">
-                      {vault.data.detectedVaults.length > 0 && (
-                        <div className="setup-vaults">
-                          {vault.data.detectedVaults.map((path) => (
-                            <button
-                              key={path}
-                              type="button"
-                              className="chip"
-                              aria-pressed={path === vaultPath}
-                              disabled={saving}
-                              onClick={() => setVaultDraft(path)}
-                            >
-                              {path}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                      {window.vesper?.chooseFolder &&
-                        vaultPath &&
-                        !vault.data.detectedVaults.includes(vaultPath) && (
-                          <p className="faint setup-path">{vaultPath}</p>
-                        )}
-                      <FolderPicker
-                        label="笔记库文件夹"
-                        value={vaultPath}
-                        onChange={setVaultDraft}
-                        disabled={saving}
-                      />
-                      {vaultPath === vault.data.vaultPath && <VaultStatus data={vault.data} />}
-                    </div>
-                  )}
-                </div>
-              )}
-            </>
-          )}
+          {step === 2 && <VaultPicker picker={vault} disabled={saving} />}
 
           {visited.has(3) && (
             <div hidden={step !== 3}>

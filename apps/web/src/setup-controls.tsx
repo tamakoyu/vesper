@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import type { StudySetup, SubjectCombination, VaultInfo } from "@vesper/server";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { StudySetup, SubjectCombination } from "@vesper/server";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { api } from "./api.ts";
 import { queryClient } from "./queries.ts";
 
@@ -116,31 +116,6 @@ export function ExamDateField({
   );
 }
 
-export const useVaultSettings = (enabled = true) =>
-  useQuery({
-    queryKey: ["notes-settings"],
-    queryFn: () => api<VaultInfo>("/api/notes/settings"),
-    enabled,
-  });
-
-export async function saveVault(body: { vaultPath?: string; create?: boolean }) {
-  const value = await api<VaultInfo>("/api/notes/settings", { method: "PUT", body });
-  queryClient.setQueryData(["notes-settings"], value);
-  return value;
-}
-
-export function VaultStatus({ data }: { data: VaultInfo }) {
-  return data.ok ? (
-    <p className="test ok" role="status">
-      ✓ 找到 {data.notes} 篇笔记{data.hasSpec && " · 有《笔记格式规范》"}
-    </p>
-  ) : data.error ? (
-    <p className="test bad" role="alert">
-      {data.error}
-    </p>
-  ) : null;
-}
-
 type FolderPickerRow = (actions: ReactNode, details: ReactNode) => ReactNode;
 
 export function FolderPicker({
@@ -149,7 +124,8 @@ export function FolderPicker({
   onChange,
   children,
   disabled = false,
-  editable = false,
+  buttonLabel = "选择文件夹…",
+  showLabel = false,
   renderRow,
 }: {
   label: string;
@@ -157,12 +133,14 @@ export function FolderPicker({
   onChange: (value: string) => void;
   children?: ReactNode;
   disabled?: boolean;
-  editable?: boolean;
+  buttonLabel?: string;
+  showLabel?: boolean;
   renderRow?: FolderPickerRow | undefined;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(false);
+  const inputId = useId();
   const input = useRef<HTMLInputElement>(null);
   const chooseFolder = window.vesper?.chooseFolder;
 
@@ -173,8 +151,9 @@ export function FolderPicker({
   const pathInput = (
     <input
       ref={input}
+      id={inputId}
       className="input"
-      aria-label={label}
+      aria-label={showLabel ? undefined : label}
       spellCheck={false}
       value={value}
       disabled={disabled || pending}
@@ -205,7 +184,7 @@ export function FolderPicker({
         }
       }}
     >
-      选择文件夹…
+      {buttonLabel}
     </button>
   );
   const status = (
@@ -237,7 +216,15 @@ export function FolderPicker({
   ) : (
     <>
       <div className="setup-folder-row">
-        {(!chooseFolder || editable) && pathInput}
+        {!chooseFolder &&
+          (showLabel ? (
+            <label className="setup-folder-field" htmlFor={inputId}>
+              {label}
+              {pathInput}
+            </label>
+          ) : (
+            pathInput
+          ))}
         {pickButton}
         {children}
       </div>

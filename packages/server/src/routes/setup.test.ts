@@ -20,6 +20,8 @@ const get = (url: string) => app.inject({ method: "GET", url, headers });
 const put = (url: string, payload: object) => app.inject({ method: "PUT", url, headers, payload });
 const post = (url: string, payload: object) =>
   app.inject({ method: "POST", url, headers, payload });
+const notesSettings = "/api/notes/settings";
+const previewVault = (payload: object) => post(`${notesSettings}/preview`, payload);
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "vesper-setup-"));
@@ -93,23 +95,128 @@ it("列出临时 Obsidian 仓库，选择后可切到文档目录下新建的笔
   const obsidian = join(dir, "已有笔记");
   const config = join(dir, "obsidian.json");
   await mkdir(obsidian);
+  await mkdir(join(obsidian, ".obsidian"));
   await writeFile(join(obsidian, "一篇笔记.md"), "临时内容");
   const original = JSON.stringify({ vaults: { one: { path: obsidian, open: true } } });
   await writeFile(config, original);
-  expect((await get("/api/notes/settings")).json()).toMatchObject({ detectedVaults: [obsidian] });
-  expect((await put("/api/notes/settings", { vaultPath: obsidian })).json()).toMatchObject({
+  expect((await get(notesSettings)).json()).toMatchObject({ detectedVaults: [obsidian] });
+  expect((await put(notesSettings, { vaultPath: obsidian })).json()).toMatchObject({
     vaultPath: obsidian,
     notes: 1,
     ok: true,
+    obsidian: true,
   });
   const builtIn = join(dir, "Documents", "夕星笔记");
-  expect((await put("/api/notes/settings", { create: true })).json()).toMatchObject({
+  expect((await previewVault({ create: true })).json()).toEqual({
+    vaultPath: builtIn,
+    exists: false,
+    obsidian: false,
+  });
+  expect((await put(notesSettings, { create: true })).json()).toMatchObject({
     vaultPath: builtIn,
     notes: 0,
     ok: true,
   });
   expect((await stat(builtIn)).isDirectory()).toBe(true);
   expect(await readFile(config, "utf8")).toBe(original);
+});
+
+it("在带中文和空格的自选目录中新建笔记库并读写笔记", async () => {
+  const parentDir = join(dir, "学习 资料");
+  const name = "数学 笔记";
+  const vaultPath = join(parentDir, name);
+  const input = { create: true, parentDir, name };
+  await mkdir(parentDir);
+
+  expect((await previewVault(input)).json()).toEqual({ vaultPath, exists: false, obsidian: false });
+  await expect(stat(vaultPath)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await settings.get("notes.vaultPath")).toBeUndefined();
+
+  expect((await put(notesSettings, input)).json()).toMatchObject({
+    vaultPath,
+    ok: true,
+    obsidian: false,
+  });
+  expect(await settings.get("notes.vaultPath")).toBe(vaultPath);
+  const tree = (await get("/api/notes/tree")).json();
+  expect(tree).toMatchObject({ name, kind: "文件夹", paths: [] });
+  const path = "高数 例题.md";
+  const source = "临时笔记正文";
+  expect((await post("/api/notes/document", { vault: tree.id, path, source })).statusCode).toBe(
+    200,
+  );
+  expect(await readFile(join(vaultPath, path), "utf8")).toBe(source);
+  const query = new URLSearchParams({ vault: tree.id, path });
+  expect((await get(`/api/notes/document?${query}`)).json()).toMatchObject({ body: source });
+});
+
+it("选已有普通文件夹并识别未被自动检测的 Obsidian 仓库，重名时复用原文件", async () => {
+  const name = "已有 笔记";
+  const vaultPath = join(dir, name);
+  const note = join(vaultPath, "要保留.md");
+  const marker = join(vaultPath, ".obsidian");
+  const existing = { vaultPath };
+  await mkdir(vaultPath);
+  await writeFile(note, "原内容");
+  await writeFile(marker, "普通文件");
+  expect((await previewVault(existing)).json()).toEqual({
+    vaultPath,
+    exists: true,
+    obsidian: false,
+  });
+  expect((await put(notesSettings, existing)).json()).toMatchObject({ vaultPath, ok: true });
+
+  await rm(marker);
+  await mkdir(marker);
+  const create = { create: true, parentDir: dir, name };
+  expect((await previewVault(existing)).json()).toEqual({
+    vaultPath,
+    exists: true,
+    obsidian: true,
+  });
+  expect((await previewVault(create)).json()).toEqual({ vaultPath, exists: true, obsidian: true });
+  expect((await put(notesSettings, create)).json()).toMatchObject({
+    detectedVaults: [],
+    vaultPath,
+    notes: 1,
+    ok: true,
+    obsidian: true,
+  });
+  expect((await get("/api/notes/tree")).json()).toMatchObject({ kind: "Obsidian" });
+  expect(await readFile(note, "utf8")).toBe("原内容");
+});
+
+it("拒绝无效名称、无效上级目录和同名文件，保留原笔记库", async () => {
+  await settings.set("notes.vaultPath", dir);
+  await writeFile(join(dir, "同名"), "原内容");
+  const attempts = [
+    ...[
+      "",
+      " ",
+      ".",
+      "..",
+      "../逃逸",
+      "一级\\二级",
+      "D:笔记",
+      "NUL.md",
+      "COM¹",
+      "笔记?",
+      "笔记.",
+      "笔记 ",
+      "笔记\0",
+    ].map((name) => ({ parentDir: dir, name })),
+    { parentDir: join(dir, "不存在"), name: "有效" },
+    { parentDir: ".", name: "有效" },
+    { parentDir: dir, name: "同名" },
+  ];
+  for (const attempt of attempts) {
+    const input = { create: true, ...attempt };
+    expect((await previewVault(input)).statusCode, JSON.stringify(attempt)).toBe(400);
+    expect((await put(notesSettings, input)).statusCode, JSON.stringify(attempt)).toBe(400);
+  }
+  expect((await previewVault({ vaultPath: join(dir, "不存在") })).statusCode).toBe(400);
+  expect(await settings.get("notes.vaultPath")).toBe(dir);
+  expect(await readFile(join(dir, "同名"), "utf8")).toBe("原内容");
 });
 
 it("从临时 LearnHarness 导入，保存已有的墨墨 token 并识别旧库", async () => {
