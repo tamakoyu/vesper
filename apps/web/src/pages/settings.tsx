@@ -5,6 +5,7 @@ import type { ConnectionTest, ModelPurpose, ProviderInfo, SlotId } from "@vesper
 import { THINKING_LEVELS, type ThinkingLevel } from "@vesper/models/types";
 import { useEffect, useRef, useState } from "react";
 import { api, socket } from "../api.ts";
+import { ReturnIcon } from "../icons.tsx";
 import { toast } from "../motion.tsx";
 import {
   addCompatible,
@@ -636,6 +637,7 @@ function ProviderRow({ p }: { p: ProviderInfo }) {
                 >
                   思考
                 </button>
+                <ModelContext key={m.contextWindow ?? "default"} model={m} provider={p.id} />
               </div>
             );
           })}
@@ -720,6 +722,61 @@ function ProviderRow({ p }: { p: ProviderInfo }) {
         </form>
       )}
     </div>
+  );
+}
+
+function ModelContext({
+  model,
+  provider,
+}: {
+  model: ProviderInfo["models"][number];
+  provider: string;
+}) {
+  const saved = model.contextWindow?.toString() ?? "";
+  const [value, setValue] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="model-context"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (busy || value === saved) return;
+        setBusy(true);
+        try {
+          await setModelCaps(provider, model.id, { contextWindow: value ? Number(value) : null });
+          await queryClient.invalidateQueries({ queryKey: ["models"] });
+          await queryClient.invalidateQueries({ queryKey: ["usage", "session"] });
+        } catch (err) {
+          toast((err as Error).message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <label>
+        上下文
+        <span className="model-context-field">
+          <input
+            className="input"
+            type="number"
+            min={1}
+            step={1}
+            value={value}
+            aria-label={`${model.name} 上下文（token）`}
+            onChange={(e) => setValue(e.target.value)}
+          />
+          <button
+            className="icon-btn"
+            type="submit"
+            aria-label="保存上下文"
+            disabled={busy || value === saved}
+          >
+            <ReturnIcon />
+          </button>
+        </span>
+        token
+      </label>
+    </form>
   );
 }
 

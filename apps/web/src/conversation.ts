@@ -8,7 +8,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { AnswerResult } from "@vesper/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, socket } from "./api.ts";
+import { api, isLanClient, socket, watchSession } from "./api.ts";
 import { type Outcome, toast } from "./motion.tsx";
 import type { WidgetActions } from "./pages/widgets.tsx";
 import { watchPaper } from "./paper-channel.ts";
@@ -34,6 +34,7 @@ export const useSessionView = (id: string | undefined) =>
     queryKey: ["session", id],
     queryFn: () => api<SessionView>(`/api/sessions/${id}`),
     enabled: !!id,
+    refetchOnMount: "always",
   });
 
 /** 改缓存里的一个控件（纠正之后） */
@@ -42,6 +43,10 @@ function patchWidget(id: string | undefined, w: WidgetView) {
     v ? { ...v, widgets: v.widgets.map((x) => (x.id === w.id ? w : x)) } : v,
   );
 }
+
+// 局域网 HTTP 下没有 crypto.randomUUID，getRandomValues 仍可用。
+const newRequestId = () =>
+  Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(16)).join("-");
 
 export interface BranchStart {
   parentId: string;
@@ -62,15 +67,17 @@ export function useConversation(
   const [live, setLive] = useState<Live | undefined>();
   const liveRef = useRef(live);
   liveRef.current = live;
+  const localRequest = useRef<string | undefined>(undefined);
   const viewRef = useRef(view);
   viewRef.current = view;
+  const idRef = useRef(id);
+  idRef.current = id;
   const optsRef = useRef(opts);
   optsRef.current = opts;
   /** 正在等结果的控件作答：服务端推回这个控件（已记录）就算交上去了，先报错就算失败 */
   const pendingAnswer = useRef<{
     requestId: string;
     widgetId: string;
-    paper: boolean;
     resolve: (o: Outcome) => void;
   } | null>(null);
 
@@ -82,19 +89,60 @@ export function useConversation(
 
   // 换了会话：清掉别的会话还在显示的流式回复（服务端会自己写完）
   useEffect(() => {
-    setLive((l) => (l && l.sessionId === id ? l : undefined));
+    const current = liveRef.current;
+    if (current && current.sessionId !== id) {
+      liveRef.current = undefined;
+      setLive(undefined);
+    }
+    if (id) return watchSession(id);
   }, [id]);
 
   useEffect(() => {
     // 回合结束：重新读一次会话，读到之后再收起流式显示，避免闪一下
     async function finish(cur: Live) {
       if (cur.sessionId)
-        await queryClient.invalidateQueries({ queryKey: ["session", cur.sessionId] });
+        await queryClient.invalidateQueries(
+          { queryKey: ["session", cur.sessionId] },
+          { cancelRefetch: false },
+        );
       setLive((l) => (l?.requestId === cur.requestId && !l.error ? undefined : l));
     }
     return socket.on((m) => {
+      if (m.type === "hello" && idRef.current) {
+        const live = liveRef.current;
+        if (live?.done) void finish(live);
+        else void queryClient.invalidateQueries({ queryKey: ["session", idRef.current] });
+      }
+      if (m.type === "session.started") {
+        if (m.sessionId !== idRef.current) return;
+        const next = startLive(m.requestId, m.sessionId, m.baseSeq, m.text, m.images, m.files);
+        liveRef.current = next;
+        setLive(next);
+        return;
+      }
       const cur = liveRef.current;
-      if (!cur || !("requestId" in m) || m.requestId !== cur.requestId) return;
+      if (m.type === "session.changed" && cur?.sessionId === m.sessionId && cur.done) {
+        void finish(cur);
+        return;
+      }
+      if (!("requestId" in m)) return;
+      if (
+        m.type === "chat.event" &&
+        localRequest.current === m.requestId &&
+        (m.event.type === "done" || m.event.type === "error")
+      ) {
+        localRequest.current = undefined;
+        if (cur?.requestId !== m.requestId && m.event.type === "error") toast(m.event.message);
+      }
+      if (
+        m.type === "chat.event" &&
+        m.event.type === "error" &&
+        pendingAnswer.current?.requestId === m.requestId
+      ) {
+        pendingAnswer.current.resolve("bad");
+        pendingAnswer.current = null;
+      }
+      if (!cur || m.requestId !== cur.requestId) return;
       if (m.type === "chat.session") {
         const next = { ...cur, sessionId: m.sessionId };
         liveRef.current = next;
@@ -109,15 +157,11 @@ export function useConversation(
         if (ev.type === "widget" && ev.widget.id === pa.widgetId) {
           pa.resolve("ok");
           pendingAnswer.current = null;
-        } else if (ev.type === "error") {
-          pa.resolve("bad");
-          pendingAnswer.current = null;
         }
       }
       const next = applyEvent(cur, ev, viewRef.current?.phase ?? null);
       liveRef.current = next;
       setLive(next);
-      if (ev.type === "done") finish(next);
       // 出错了：已经写进库的部分（比如作答记录）也读回来，下一回合从对的位置接上
       if (ev.type === "error" && next.sessionId)
         queryClient.invalidateQueries({ queryKey: ["session", next.sessionId] });
@@ -129,9 +173,10 @@ export function useConversation(
       socket.onConnection(() => {
         const pending = pendingAnswer.current;
         const cur = liveRef.current;
-        if (socket.isConnected() || !pending?.paper || cur?.requestId !== pending.requestId) return;
+        if (socket.isConnected()) return;
         pendingAnswer.current = null;
-        pending.resolve("bad");
+        pending?.resolve("bad");
+        if (!cur || cur.done || cur.error) return;
         const next = applyEvent(
           cur,
           { type: "error", message: "电脑连接已断开，请重试" },
@@ -176,7 +221,8 @@ export function useConversation(
   ): boolean {
     const t = text.trim();
     if ((!t && !images.length && !files.length) || isBusy() || readOnly) return false;
-    const requestId = `${id ?? "new"}:${Date.now()}`;
+    const requestId = newRequestId();
+    localRequest.current = requestId;
     const l = startLive(requestId, id, lastSeq(viewRef.current), t, images, files);
     liveRef.current = l;
     setLive(l);
@@ -198,8 +244,10 @@ export function useConversation(
    * 存档会话不能结算，但可以整理到笔记（整理的是对话，不改会话）。
    */
   function command(name: "settle" | "note"): boolean {
-    if (!id || isBusy() || (readOnly && name !== "note")) return false;
-    const requestId = `${id}:${name}:${Date.now()}`;
+    if (!id || isBusy() || (readOnly && name !== "note") || (isLanClient && name === "note"))
+      return false;
+    const requestId = newRequestId();
+    localRequest.current = requestId;
     const l = startLive(requestId, id, lastSeq(viewRef.current));
     liveRef.current = l;
     setLive(l);
@@ -209,7 +257,12 @@ export function useConversation(
   }
 
   function stop() {
-    if (ownLive) socket.send({ type: "chat.stop", requestId: ownLive.requestId });
+    if (ownLive)
+      socket.send({
+        type: "chat.stop",
+        requestId: ownLive.requestId,
+        ...(ownLive.sessionId ? { sessionId: ownLive.sessionId } : {}),
+      });
   }
 
   const answer = useCallback<WidgetActions["answer"]>(
@@ -219,7 +272,8 @@ export function useConversation(
         return Promise.resolve(null);
       const paper = !!(a.paperJobId || options?.paper);
       if (paper && !socket.isConnected()) return Promise.resolve("bad");
-      const requestId = `${id}:${w.id}:${Date.now()}`;
+      const requestId = newRequestId();
+      localRequest.current = requestId;
       const l = startLive(requestId, id, lastSeq(viewRef.current));
       liveRef.current = l;
       setLive(l);
@@ -228,7 +282,6 @@ export function useConversation(
         pendingAnswer.current = {
           requestId,
           widgetId: w.id,
-          paper,
           resolve,
         };
         socket.send({ type: "widget.answer", requestId, widgetId: w.id, ...a });
@@ -238,19 +291,8 @@ export function useConversation(
   );
 
   useEffect(() => {
-    if (!id || readOnly) return;
-    return watchPaper(id, (submission) => {
-      void answer(
-        { id: submission.widgetId },
-        {
-          images: [submission.image],
-          ink: submission.ink,
-          paperJobId: submission.jobId,
-          paperSubmissionId: submission.submissionId,
-        },
-      );
-    });
-  }, [id, readOnly, answer]);
+    if (!isLanClient && id && !readOnly) return watchPaper(id);
+  }, [id, readOnly]);
 
   const correct = useCallback<WidgetActions["correct"]>(
     async (w, to, row) => {

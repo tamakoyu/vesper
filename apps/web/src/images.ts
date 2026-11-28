@@ -1,8 +1,8 @@
 /**
  * 图片：上传前在浏览器里缩到长边 2400 像素以内、转成 JPEG（手机照片动辄几 MB，模型也用不到那么大），
- * 再原样字节 POST /api/files，拿回存放路径。显示用 fileUrl（<img> 带不了请求头，令牌放在地址里）。
+ * 再原样字节 POST /api/files，拿回存放路径。显示用 fileUrl。
  */
-import { readApiResponse, token } from "./api.ts";
+import { authHeaders, readApiResponse, resourceToken } from "./api.ts";
 
 export interface ImageRef {
   path: string;
@@ -12,7 +12,7 @@ export interface ImageRef {
 const MAX_SIDE = 2400;
 
 export const fileUrl = (path: string) =>
-  `/api/files/${path.split("/").map(encodeURIComponent).join("/")}?token=${encodeURIComponent(token)}`;
+  `/api/files/${path.split("/").map(encodeURIComponent).join("/")}${resourceToken()}`;
 
 /** 照片 → 缩小的 JPEG；手写板这种本来就小的 PNG 原样交 */
 export async function prepareImage(file: Blob): Promise<Blob> {
@@ -46,7 +46,7 @@ export async function uploadImage(file: Blob): Promise<ImageRef> {
   const blob = await prepareImage(file);
   const res = await fetch("/api/files", {
     method: "POST",
-    headers: { "x-vesper-token": token, "content-type": blob.type || "image/jpeg" },
+    headers: { ...authHeaders(), "content-type": blob.type || "image/jpeg" },
     body: blob,
   });
   return readApiResponse<ImageRef>(res, "上传");
@@ -94,7 +94,7 @@ export async function uploadTextFile(file: File): Promise<FileRef> {
   const res = await fetch("/api/files", {
     method: "POST",
     headers: {
-      "x-vesper-token": token,
+      ...authHeaders(),
       "content-type": "application/octet-stream",
       "x-vesper-mime": mime,
       "x-vesper-name": encodeURIComponent(file.name),

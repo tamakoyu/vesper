@@ -20,13 +20,49 @@ function readDeviceToken() {
   }
 }
 
-/** 桌面令牌继续由 Electron 注入。局域网设备只使用当前站点保存的配对令牌。 */
+/** 桌面令牌由 Electron 注入，局域网优先使用服务端下发的 cookie。 */
 export const token: string = isLanClient
   ? readDeviceToken()
   : (window.vesper?.token ??
     (import.meta.env.DEV
       ? "dev"
       : (new URLSearchParams(location.hash.slice(1)).get("token") ?? "")));
+
+let useCookie = false;
+let deviceCheck: Promise<boolean> | undefined;
+
+export function checkDevice() {
+  deviceCheck ??= (async () => {
+    const probe = (headers?: HeadersInit) =>
+      fetch("/api/appearance", { ...(headers ? { headers } : {}), cache: "no-store" });
+    const response = await probe();
+    useCookie = response.ok;
+    if (response.status === 401) {
+      if (!token) return false;
+      const legacy = await probe({ "x-vesper-token": token });
+      if (legacy.status === 401) return false;
+      if (!legacy.ok) throw new ApiError(`连接电脑失败（${legacy.status}）`, legacy.status);
+      // 旧版只存了 localStorage，服务端会在成功时补下发 cookie。
+      useCookie = (await probe()).ok;
+    } else if (!response.ok) {
+      throw new ApiError(`连接电脑失败（${response.status}）`, response.status);
+    }
+    socket.start();
+    return true;
+  })().catch((error: unknown) => {
+    deviceCheck = undefined;
+    throw error;
+  });
+  return deviceCheck;
+}
+
+export const authHeaders = () =>
+  isLanClient
+    ? { "x-vesper-lan": "1", ...(!useCookie && token ? { "x-vesper-token": token } : {}) }
+    : { "x-vesper-token": token };
+
+export const resourceToken = () =>
+  isLanClient && (useCookie || !token) ? "" : `?token=${encodeURIComponent(token)}`;
 
 let leaving = false;
 function requirePairing() {
@@ -66,7 +102,7 @@ export async function api<T>(
   const res = await fetch(path, {
     method: init.method ?? "GET",
     headers: {
-      "x-vesper-token": token,
+      ...authHeaders(),
       ...(clientId ? { "x-vesper-client": clientId } : {}),
       ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
     },
@@ -80,7 +116,7 @@ export async function pairDevice(code: string) {
   const { token: deviceToken } = await readApiResponse<{ token: string }>(
     await fetch("/api/ipad/pair", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", "x-vesper-lan": "1" },
       body: JSON.stringify({ code }),
     }),
     "配对",
@@ -88,7 +124,7 @@ export async function pairDevice(code: string) {
   try {
     localStorage.setItem(DEVICE_TOKEN_KEY, deviceToken);
   } catch {
-    throw new ApiError("无法保存设备令牌，请允许网站存储后回电脑上换一个口令。");
+    // 内置浏览器可能限制 localStorage，随后仍可用服务端下发的 cookie 登录。
   }
 }
 
@@ -102,17 +138,20 @@ class Socket {
   private readonly queue: ClientMessage[] = [];
   private retry = 0;
   clientId: string | null = null;
+  ipadOnlineDevices = 0;
 
   constructor() {
-    if (!isLanClient || (token && !isPairingPage(location.pathname))) this.connect();
+    if (!isLanClient) this.start();
+  }
+
+  start() {
+    if (!this.ws) this.connect();
   }
 
   private connect() {
     if (leaving) return;
     const proto = location.protocol === "https:" ? "wss" : "ws";
-    const ws = new WebSocket(
-      `${proto}://${location.host}/api/ws?token=${encodeURIComponent(token)}`,
-    );
+    const ws = new WebSocket(`${proto}://${location.host}/api/ws${resourceToken()}`);
     this.ws = ws;
     ws.onopen = () => {
       this.retry = 0;
@@ -122,10 +161,12 @@ class Socket {
     ws.onmessage = (e) => {
       const msg = JSON.parse(e.data as string) as ServerMessage;
       if (msg.type === "hello") this.clientId = msg.clientId;
+      if (msg.type === "ipad.presence") this.ipadOnlineDevices = msg.onlineDevices;
       for (const l of this.listeners) l(msg);
     };
     ws.onclose = (event) => {
       this.clientId = null;
+      this.ipadOnlineDevices = 0;
       for (const notify of this.connectionListeners) notify();
       if (isLanClient && event.code === 1008) {
         requirePairing();
@@ -139,7 +180,6 @@ class Socket {
   }
 
   send(m: ClientMessage) {
-    if (isLanClient) return;
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m));
     else this.queue.push(m);
   }
@@ -162,3 +202,25 @@ class Socket {
 }
 
 export const socket = new Socket();
+
+const sessionViewers = new Map<string, number>();
+socket.on((message) => {
+  if (message.type !== "hello") return;
+  for (const sessionId of sessionViewers.keys())
+    socket.send({ type: "session.watch", sessionId, watching: true });
+});
+
+export function watchSession(sessionId: string) {
+  const count = sessionViewers.get(sessionId) ?? 0;
+  sessionViewers.set(sessionId, count + 1);
+  if (count === 0 && socket.isConnected())
+    socket.send({ type: "session.watch", sessionId, watching: true });
+  return () => {
+    const remaining = (sessionViewers.get(sessionId) ?? 1) - 1;
+    if (remaining) sessionViewers.set(sessionId, remaining);
+    else {
+      sessionViewers.delete(sessionId);
+      if (socket.isConnected()) socket.send({ type: "session.watch", sessionId, watching: false });
+    }
+  };
+}

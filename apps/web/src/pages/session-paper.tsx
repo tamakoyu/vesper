@@ -127,6 +127,11 @@ export async function submitDesktopPaper(
   }
 }
 
+export async function openIpadPaper(sessionId: string, widgetId: string) {
+  await api<PaperJob>("/api/paper", { method: "POST", body: { sessionId, widgetId } });
+  await refreshPaper();
+}
+
 export function IpadSessionPaper({ children }: { children: ReactNode }) {
   const job = useCurrentPaper();
   useEffect(() => {
@@ -150,8 +155,8 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
   const lastSend = useRef(-Infinity);
   const inFlight = useRef<Promise<void> | null>(null);
   const alive = useRef(true);
-  const relayTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const operation = useRef<"exit" | "submit" | "relay" | null>(null);
+  const submitTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const operation = useRef<"exit" | "submit" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const path = `/api/paper/${job.id}`;
@@ -180,7 +185,7 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
   }, [path]);
 
   const fail = useCallback((message: string) => {
-    clearTimeout(relayTimer.current);
+    clearTimeout(submitTimer.current);
     operation.current = null;
     setBusy(false);
     setError(message);
@@ -200,7 +205,7 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
       if (
         message.type === "paper.submit.failed" &&
         message.jobId === job.id &&
-        operation.current === "relay"
+        operation.current === "submit"
       )
         fail(message.error);
       if (message.type === "hello" && !operation.current && latest.current !== saved.current)
@@ -215,7 +220,7 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
     });
     return () => {
       alive.current = false;
-      clearTimeout(relayTimer.current);
+      clearTimeout(submitTimer.current);
       unsubscribe();
     };
   }, [fail, job.id, persist]);
@@ -237,10 +242,9 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
       if (!blob) throw new Error("还没写答案");
       const image = await uploadImage(blob);
       if (!alive.current) return;
-      operation.current = "relay";
       await api(`${path}/submit`, { method: "POST", body: { image, revision: revision.current } });
-      if (alive.current && operation.current === "relay")
-        relayTimer.current = setTimeout(() => fail("电脑尚未确认作答，请重试"), 15_000);
+      if (alive.current && operation.current === "submit")
+        submitTimer.current = setTimeout(() => fail("尚未确认作答，请重试"), 15_000);
     } catch (error) {
       if (alive.current) fail((error as Error).message);
     }

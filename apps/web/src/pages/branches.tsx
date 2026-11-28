@@ -4,7 +4,7 @@
  * 支线的结论可以「并入主线」（作为一条引用消息插回去，提示条可撤销）。
  */
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api } from "../api.ts";
+import { api, isLanClient } from "../api.ts";
 import { useConversation } from "../conversation.ts";
 import { toast } from "../motion.tsx";
 import { queryClient } from "../queries.ts";
@@ -100,18 +100,24 @@ export function AskPopup({
     const w = el.offsetWidth;
     const h = el.offsetHeight;
     el.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, at.x - w / 2))}px`;
-    el.style.top = `${at.top - h - 8 >= 8 ? at.top - h - 8 : at.bottom + 8}px`;
+    const top = at.top - h - 8;
+    const bottom = at.bottom + 8;
+    el.style.top = `${(isLanClient && bottom + h <= innerHeight - 8) || top < 8 ? bottom : top}px`;
   }, [at]);
 
   if (!at) return null;
   // 按下时不让选区丢掉
   const keep = (e: React.MouseEvent) => e.preventDefault();
+  const keepTouch = (e: React.PointerEvent) => {
+    if (isLanClient && e.pointerType !== "mouse") e.preventDefault();
+  };
   return (
     <div className="ask" ref={box} role="toolbar" aria-label="选中的文字">
       <button
         className="btn txt sm"
         type="button"
         onMouseDown={keep}
+        onPointerDown={keepTouch}
         onClick={() => {
           const { quote, mid } = picked.current;
           setAt(null);
@@ -125,11 +131,29 @@ export function AskPopup({
         className="btn txt sm"
         type="button"
         onMouseDown={keep}
+        onPointerDown={keepTouch}
         onClick={() => {
-          navigator.clipboard?.writeText(picked.current.quote).then(
-            () => toast("已复制"),
-            () => toast("没复制成功"),
-          );
+          const { quote } = picked.current;
+          if (navigator.clipboard) {
+            void navigator.clipboard.writeText(quote).then(
+              () => toast("已复制"),
+              () => toast("没复制成功"),
+            );
+          } else {
+            const copy = (event: ClipboardEvent) => {
+              if (!event.clipboardData) return;
+              event.clipboardData.setData("text/plain", quote);
+              event.preventDefault();
+            };
+            document.addEventListener("copy", copy, { once: true });
+            try {
+              toast(document.execCommand("copy") ? "已复制" : "没复制成功");
+            } catch {
+              toast("没复制成功");
+            } finally {
+              document.removeEventListener("copy", copy);
+            }
+          }
           setAt(null);
         }}
       >
