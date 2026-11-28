@@ -1,4 +1,4 @@
-# 每次推送和 PR：代码检查、类型检查、测试、前端构建。只用 Linux，便宜。
+# 每次推送和 PR：代码检查、类型检查、测试、前端构建和桌面版冒烟测试。
 name: 检查
 
 on:
@@ -29,3 +29,40 @@ jobs:
       - run: pnpm --filter @vesper/web build
       - name: 桌面版打包脚本能跑通（不出安装包）
         run: node apps/desktop/build.mjs
+
+  desktop-e2e:
+    strategy:
+      matrix:
+        os:
+          - ubuntu-latest
+          # - windows-latest # 待用户确认后开启，直接驱动 Electron，无需 Xvfb。
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: 安装 Electron 二进制
+        run: pnpm --filter @vesper/desktop exec install-electron
+      - name: 安装 Linux 虚拟显示器、运行库和中文字体
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgtk-3-0t64 libnss3 libasound2t64 libgbm1 fonts-noto-cjk
+      - run: pnpm --filter @vesper/desktop build
+      - name: Linux 桌面界面冒烟测试
+        if: runner.os == 'Linux'
+        run: xvfb-run -a --server-args="-screen 0 1440x900x24" pnpm --filter @vesper/desktop e2e
+      - name: Windows 桌面界面冒烟测试
+        if: runner.os == 'Windows'
+        run: pnpm --filter @vesper/desktop e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: desktop-e2e-results-${{ runner.os }}
+          path: apps/desktop/e2e-results/
+          if-no-files-found: ignore

@@ -1175,6 +1175,15 @@ T0–T5 的细节见 6.3 节。2026-11-25 已在 `theme` 分支做完 T0–T4，
 | E6 | 说明文档 | 是 | README、题库包怎么分发（题库包不进公开仓库） | — |
 | E7 | 真机验收 | 否（用户） | 找同学在 Windows 上装一次 | 装好能用 |
 
+##### E5 实施结果
+
+- `apps/desktop/e2e/` 用 Playwright 驱动开发版 Electron，从左栏打开今日、题库、练习、错题本、专项、拾星、笔记、设置及 iPad 连接锚点，再用已有的 `faux-echo` 新建并重新打开一轮会话。测试检查整页错误边界和主进程、渲染进程的控制台错误。
+- 在设置页依次切换夢番地、スパークル、夕星，检查页面根节点的 `data-theme` 和当前选中项。每条用例都用新的 `VESPER_DATA_DIR`，运行迁移后写入一道合成单选题。快练选择 B 并交卷，检查成绩单显示作答 B、判对和 2/2。测试只使用本地服务和假模型，未增加应用测试钩子。
+- `check.yml` 的 `desktop-e2e` 任务先构建桌面版，再在 Ubuntu 用 `xvfb-run` 跑测试，拾星走软件 WebGL。失败报告在 `apps/desktop/e2e-results/results.json`，建窗后的失败截图在各用例目录下的 `failure.png`，CI 失败时上传整个结果目录。Windows 步骤已写好，矩阵入口留在注释中，待用户决定开启。
+- 本地复跑先执行 `pnpm --filter @vesper/desktop exec install-electron`（已有 Electron 二进制时可跳过），再执行 `pnpm --filter @vesper/desktop build` 和 `pnpm --filter @vesper/desktop e2e`。无需下载 Playwright 浏览器。
+- 沙箱中桌面构建、`pnpm lint`、`pnpm typecheck` 和 Playwright 的三条用例发现检查均通过。实际运行 `pnpm test` 时，墨墨的 3 项监听测试返回 `EPERM`。用 `pnpm -r --no-bail test` 跑完其余包，共 244 项通过，1 项未启用的局域网集成测试跳过。桌面 Vitest 确认排除了 `e2e/`。另用 Fastify 进程内请求验证了合成题判对并获得 2/2、三套主题写回、假模型连接和拾星概览。
+- macOS 沙箱里三条用例均尝试启动 Electron，进程在建窗前以 `SIGABRT` 退出。另测 `127.0.0.1` 监听返回 `EPERM`。已生成失败报告，未进入页面，因此没有截图。桌面界面实际运行由 Claude 在沙箱外复跑，Ubuntu CI 结果待首次运行。改动留在 `codex/e5` worktree，由 Claude 审查后提交。
+
 #### F M8：编程题和科目包扩展（v0.4）
 
 | 编号 | 任务 | 交给 GPT | 做法和要点 | 完成标准 |
