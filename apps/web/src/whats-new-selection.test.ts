@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { type WhatsNewRelease, whatsNew } from "./whats-new.ts";
 import { unseenReleases } from "./whats-new-selection.ts";
@@ -24,12 +25,21 @@ it("新装在首次向导结束时已记为当前版本，不弹", () => {
   expect(unseenReleases(whatsNew, "0.1.6", "0.1.6")).toEqual([]);
 });
 
-it("老用户第一次遇到功能只看当前版本，当前版本没条目时不弹", () => {
+it("没有已读记录的老用户（0.1.5 及以前升上来）从 0.1.6 起全部列出，不漏中间版本", () => {
   expect(unseenReleases(releases, "0.1.10", null).map(({ version }) => version)).toEqual([
     "0.1.10",
+    "0.1.6",
   ]);
-  expect(unseenReleases(releases, "0.1.8", null)).toEqual([]);
-  expect(unseenReleases(releases, "0.1.9", null)).toEqual([]);
+  expect(unseenReleases(releases, "0.1.9", null).map(({ version }) => version)).toEqual(["0.1.6"]);
+  expect(unseenReleases(releases, "0.1.5", null)).toEqual([]);
+});
+
+it("每个发出去的版本都要写更新介绍：桌面端版本号必须是第一条", () => {
+  const pkg = JSON.parse(
+    readFileSync(new URL("../../desktop/package.json", import.meta.url), "utf8"),
+  ) as { version: string };
+  expect(whatsNew[0]?.version).toBe(pkg.version);
+  expect(whatsNew[0]?.items.length).toBeGreaterThan(0);
 });
 
 it("回退版本、范围内没条目或当前版本无效时不弹", () => {

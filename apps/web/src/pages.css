@@ -2309,6 +2309,13 @@ details.material summary {
 }
 
 /* ───────────── 专项 · 英语 ───────────── */
+.chip-sep {
+  align-self: center;
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--rule2);
+}
 .eng {
   width: 100%;
   border-collapse: collapse;
@@ -2429,10 +2436,22 @@ details.material summary {
   flex-wrap: wrap;
   gap: 6px;
 }
+.eng-page {
+  margin-top: 18px;
+}
 .vb-acts {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
-  margin: 8px 0 4px;
+  margin: 0 0 4px;
+}
+.vb-acts .sp {
+  flex: 1;
+}
+.vb-acts .side {
+  font-size: 12px;
+  color: var(--ink3);
 }
 .vocab {
   display: grid;

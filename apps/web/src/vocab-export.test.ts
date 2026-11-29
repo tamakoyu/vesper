@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { reviewTxtName, vocabToReviewTxt } from "./vocab-export.ts";
+import { reviewTxtName, stripContext, vocabToReviewTxt } from "./vocab-export.ts";
 
 /** 照「单词复习助手」的 parseLine 抄一份，确认导出的每一行都能原样读回来 */
 function parseLine(input: string) {
@@ -43,6 +43,7 @@ describe("生词本导出给单词复习助手", () => {
   it("每行一个词，单词和释义都能被那边读对", () => {
     const { text, count } = vocabToReviewTxt([
       { word: "curb", pos: "v.", meaning: "遏制、限制（疾病传播）" },
+      { word: "blaze", pos: "n.", meaning: "大火，此处指野火" },
       { word: "peter out", pos: "phr. v.", meaning: "逐渐减弱直至熄灭" },
       { word: "prescribed burn", pos: "n. phr.", meaning: "计划烧除" },
       { word: "resilient", pos: "adj.", meaning: "能恢复的\n有韧性的" },
@@ -50,10 +51,11 @@ describe("生词本导出给单词复习助手", () => {
       { word: "gist", meaning: "main idea" },
       { word: "abandon" },
     ]);
-    expect(count).toBe(7);
+    expect(count).toBe(8);
     expect(text.endsWith("\r\n")).toBe(true);
     expect(readBack(text)).toEqual([
-      { word: "curb", meaning: "v.遏制、限制（疾病传播）" },
+      { word: "curb", meaning: "v.遏制、限制" },
+      { word: "blaze", meaning: "n.大火" },
       { word: "peter out", meaning: "逐渐减弱直至熄灭" },
       { word: "prescribed burn", meaning: "计划烧除" },
       { word: "resilient", meaning: "adj.能恢复的 有韧性的" },
@@ -74,6 +76,28 @@ describe("生词本导出给单词复习助手", () => {
     expect(r.skipped).toEqual(["中文词", "'tis"]);
     expect(readBack(r.text)).toEqual([{ word: "Curb", meaning: "遏制" }]);
     expect(vocabToReviewTxt([]).text).toBe("");
+  });
+
+  it("去掉语境说明，只留词义", () => {
+    expect(stripContext("大火，此处指野火")).toBe("大火");
+    expect(stripContext("发生的节律，此处指历史上的火灾发生频率")).toBe("发生的节律");
+    expect(stripContext("压制；此处指人为扑灭野火的措施")).toBe("压制");
+    expect(stripContext("遏制、限制（疾病传播）")).toBe("遏制、限制");
+    expect(stripContext("逐渐削弱（扑灭火灾的能力）")).toBe("逐渐削弱");
+    expect(stripContext("看见；文中指意识到")).toBe("看见");
+    expect(stripContext("证明、明证；a testament to 表示「是……的证明」")).toBe(
+      "证明、明证；a testament to 表示「是……的证明」",
+    );
+    expect(stripContext("计划烧除，即有计划、受控制的燃烧")).toBe(
+      "计划烧除，即有计划、受控制的燃烧",
+    );
+    expect(stripContext("上级下达的任务或指令")).toBe("上级下达的任务或指令");
+    // 全是说明时保留原文，不导出空释义
+    expect(stripContext("此处指野火")).toBe("此处指野火");
+    expect(stripContext("（美）")).toBe("（美）");
+    expect(stripContext("这里；在这里")).toBe("这里；在这里");
+    expect(stripContext("同时；在此期间")).toBe("同时；在此期间");
+    expect(stripContext("文本，这里指合同条文")).toBe("文本");
   });
 
   it("文件名带日期", () => {

@@ -82,9 +82,19 @@ function useStart() {
   };
 }
 
+/** 题型旁边的两个单独页：复盘和生词本（局域网里的 iPad 没有生词本） */
+const PAGES = isLanClient ? ["复盘"] : ["复盘", "生词本"];
+
 function English() {
   const { data, error } = useEnglish();
-  const [part, setPart] = useState("Text1");
+  // 从练习成绩单点「去复盘」过来时直接打开复盘页
+  const [part, setPart] = useState(() => {
+    try {
+      if (sessionStorage.getItem(OPEN_REVIEW)) return "复盘";
+    } catch {}
+    return "Text1";
+  });
+  const page = PAGES.includes(part) ? part : null;
   const start = useStart();
   if (error) return <p className="muted">{(error as Error).message}</p>;
   if (!data) return <p className="faint">正在读…</p>;
@@ -119,82 +129,97 @@ function English() {
               {k}
             </button>
           ))}
+          <span className="chip-sep" aria-hidden="true" />
+          {PAGES.map((k) => (
+            <button
+              key={k}
+              type="button"
+              className="chip"
+              aria-pressed={part === k}
+              onClick={() => setPart(k)}
+            >
+              {k}
+            </button>
+          ))}
           <span className="sp" />
-          {(() => {
-            const kind = part.startsWith("Text") ? "阅读" : part;
-            const list = freshOf(kind);
-            const next = list[0];
-            return next ? (
-              <button
-                className="btn pri sm"
-                type="button"
-                onClick={() =>
-                  start(
-                    next.u.ids,
-                    `${next.paper} ${UNIT_NAME[next.u.key] ?? next.u.key}`,
-                    next.u.minutes,
+          {!page &&
+            (() => {
+              const kind = part.startsWith("Text") ? "阅读" : part;
+              const list = freshOf(kind);
+              const next = list[0];
+              return next ? (
+                <button
+                  className="btn pri sm"
+                  type="button"
+                  onClick={() =>
+                    start(
+                      next.u.ids,
+                      `${next.paper} ${UNIT_NAME[next.u.key] ?? next.u.key}`,
+                      next.u.minutes,
+                    )
+                  }
+                >
+                  来一篇没做过的 · {next.paper.replace(/\s.*$/, "")} {UNIT_NAME[next.u.key]}
+                </button>
+              ) : (
+                <span className="faint small">
+                  {isLanClient &&
+                  !data.papers.some((p) =>
+                    kind === "阅读"
+                      ? keys.some((k) => k.startsWith("Text") && p.units[k])
+                      : p.units[kind],
                   )
-                }
-              >
-                来一篇没做过的 · {next.paper.replace(/\s.*$/, "")} {UNIT_NAME[next.u.key]}
-              </button>
-            ) : (
-              <span className="faint small">
-                {isLanClient &&
-                !data.papers.some((p) =>
-                  kind === "阅读"
-                    ? keys.some((k) => k.startsWith("Text") && p.units[k])
-                    : p.units[kind],
-                )
-                  ? "这个题型暂无真题"
-                  : "这个题型的真题都做过了"}
-              </span>
-            );
-          })()}
+                    ? "这个题型暂无真题"
+                    : "这个题型的真题都做过了"}
+                </span>
+              );
+            })()}
         </div>
       </section>
-      <table className="eng" aria-label="英语真题完成情况">
-        <thead>
-          <tr>
-            <th />
-            {keys.map((k) => (
-              <th key={k}>{UNIT_NAME[k]}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {data.papers.map((p) => (
-            <tr key={p.paper}>
-              <th className="n">{p.year}</th>
-              {keys.map((k) => {
-                const u = p.units[k];
-                if (!u) return <td key={k} />;
-                const cls = !u.done
-                  ? ""
-                  : u.max && u.score / u.max >= 0.8
-                    ? "ok"
-                    : u.max && u.score / u.max >= 0.5
-                      ? "half"
-                      : "bad";
-                return (
-                  <td key={k}>
-                    <button
-                      type="button"
-                      className={`ucell ${cls}`}
-                      title={`${p.paper} ${UNIT_NAME[k]} · ${u.minutes} 分钟${u.done ? ` · 上次 ${u.score}/${u.max}` : ""}`}
-                      onClick={() => start(u.ids, `${p.paper} ${UNIT_NAME[k]}`, u.minutes)}
-                    >
-                      {u.done ? `${u.score}/${u.max}` : ""}
-                    </button>
-                  </td>
-                );
-              })}
+      {page === "复盘" && <Reviews data={data} />}
+      {page === "生词本" && <VocabBox />}
+      {!page && (
+        <table className="eng" aria-label="英语真题完成情况">
+          <thead>
+            <tr>
+              <th />
+              {keys.map((k) => (
+                <th key={k}>{UNIT_NAME[k]}</th>
+              ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
-      <Reviews data={data} />
-      {!isLanClient && <VocabBox />}
+          </thead>
+          <tbody>
+            {data.papers.map((p) => (
+              <tr key={p.paper}>
+                <th className="n">{p.year}</th>
+                {keys.map((k) => {
+                  const u = p.units[k];
+                  if (!u) return <td key={k} />;
+                  const cls = !u.done
+                    ? ""
+                    : u.max && u.score / u.max >= 0.8
+                      ? "ok"
+                      : u.max && u.score / u.max >= 0.5
+                        ? "half"
+                        : "bad";
+                  return (
+                    <td key={k}>
+                      <button
+                        type="button"
+                        className={`ucell ${cls}`}
+                        title={`${p.paper} ${UNIT_NAME[k]} · ${u.minutes} 分钟${u.done ? ` · 上次 ${u.score}/${u.max}` : ""}`}
+                        onClick={() => start(u.ids, `${p.paper} ${UNIT_NAME[k]}`, u.minutes)}
+                      >
+                        {u.done ? `${u.score}/${u.max}` : ""}
+                      </button>
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </>
   );
 }
@@ -213,13 +238,12 @@ function Reviews({ data }: { data: EnglishData }) {
       }
     } catch {}
   }, []);
-  if (!data.reviews.length) return null;
   return (
-    <section className="blk" aria-label="复盘">
-      <div className="h2">
-        <h2>复盘</h2>
-      </div>
+    <section className="eng-page" aria-label="复盘">
       <div className="rev">
+        {!data.reviews.length && (
+          <p className="empty faint">还没有复盘：做完一篇英语真题，在成绩单里点「去复盘」</p>
+        )}
         {data.reviews.slice(0, 20).map((r) => (
           <details
             className="rr"
@@ -430,9 +454,77 @@ function VocabBox() {
   // 选了不用墨墨：只留生词本，不显示同步、推送和「接墨墨」
   const on = momo?.enabled !== false;
   return (
-    <section className="blk" aria-label="生词本">
-      <div className="h2">
-        <h2>生词本</h2>
+    <section className="eng-page" aria-label="生词本">
+      <div className="vb-acts">
+        {words.length > 0 && (
+          <button
+            className="btn sec sm"
+            type="button"
+            title="存成 txt，在单词复习助手里点「导入」选这个文件"
+            onClick={() => {
+              const r = vocabToReviewTxt(words);
+              if (!r.count) {
+                toast("没有能导出的词");
+                return;
+              }
+              saveTextFile(reviewTxtName(), r.text);
+              toast(
+                `导出 ${r.count} 个词${r.skipped.length ? `，跳过 ${r.skipped.length} 个不是英文开头的` : ""}`,
+              );
+            }}
+          >
+            导出给单词复习助手
+          </button>
+        )}
+        {on && momo?.tokenSet && (
+          <>
+            <button
+              className="btn sec sm"
+              type="button"
+              disabled={!!busy}
+              onClick={async () => {
+                setBusy("sync");
+                try {
+                  const r = await syncMomo();
+                  toast(`已同步墨墨 ${r.words.toLocaleString()} 个词`);
+                } catch (e) {
+                  toast((e as Error).message);
+                } finally {
+                  setBusy("");
+                }
+              }}
+            >
+              {busy === "sync" ? "同步中…" : "同步墨墨"}
+            </button>
+            {unpushed > 0 && (
+              <button
+                className="btn sec sm"
+                type="button"
+                disabled={!!busy}
+                onClick={async () => {
+                  setBusy("push");
+                  try {
+                    const r = await pushVocab();
+                    const miss = Object.entries(r.result)
+                      .filter(([, v]) => v === "notfound")
+                      .map(([k]) => k);
+                    toast(
+                      `推到墨墨 ${r.added} 个${miss.length ? `，墨墨词库里没有：${miss.slice(0, 5).join("、")}` : ""}`,
+                    );
+                    refresh();
+                  } catch (e) {
+                    toast((e as Error).message);
+                  } finally {
+                    setBusy("");
+                  }
+                }}
+              >
+                {busy === "push" ? "推送中…" : `把 ${unpushed} 个没推的推到墨墨`}
+              </button>
+            )}
+          </>
+        )}
+        <span className="sp" />
         <span className="side">
           {!on ? null : momo?.tokenSet ? (
             <>
@@ -449,78 +541,6 @@ function VocabBox() {
           )}
         </span>
       </div>
-      {(words.length > 0 || (on && momo?.tokenSet)) && (
-        <div className="vb-acts">
-          {words.length > 0 && (
-            <button
-              className="btn sec sm"
-              type="button"
-              title="存成 txt，在单词复习助手里点「导入」选这个文件"
-              onClick={() => {
-                const r = vocabToReviewTxt(words);
-                if (!r.count) {
-                  toast("没有能导出的词");
-                  return;
-                }
-                saveTextFile(reviewTxtName(), r.text);
-                toast(
-                  `导出 ${r.count} 个词${r.skipped.length ? `，跳过 ${r.skipped.length} 个不是英文开头的` : ""}`,
-                );
-              }}
-            >
-              导出给单词复习助手
-            </button>
-          )}
-          {on && momo?.tokenSet && (
-            <>
-              <button
-                className="btn sec sm"
-                type="button"
-                disabled={!!busy}
-                onClick={async () => {
-                  setBusy("sync");
-                  try {
-                    const r = await syncMomo();
-                    toast(`已同步墨墨 ${r.words.toLocaleString()} 个词`);
-                  } catch (e) {
-                    toast((e as Error).message);
-                  } finally {
-                    setBusy("");
-                  }
-                }}
-              >
-                {busy === "sync" ? "同步中…" : "同步墨墨"}
-              </button>
-              {unpushed > 0 && (
-                <button
-                  className="btn sec sm"
-                  type="button"
-                  disabled={!!busy}
-                  onClick={async () => {
-                    setBusy("push");
-                    try {
-                      const r = await pushVocab();
-                      const miss = Object.entries(r.result)
-                        .filter(([, v]) => v === "notfound")
-                        .map(([k]) => k);
-                      toast(
-                        `推到墨墨 ${r.added} 个${miss.length ? `，墨墨词库里没有：${miss.slice(0, 5).join("、")}` : ""}`,
-                      );
-                      refresh();
-                    } catch (e) {
-                      toast((e as Error).message);
-                    } finally {
-                      setBusy("");
-                    }
-                  }}
-                >
-                  {busy === "push" ? "推送中…" : `把 ${unpushed} 个没推的推到墨墨`}
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      )}
       <div className="vocab">
         {words.map((w) => (
           <div className="vw" key={w.id}>

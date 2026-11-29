@@ -5,6 +5,7 @@
  * `= , : ; | Tab` 这些分隔符。单词前面只认一个结尾的单一词性（如 `abandon v.`），
  * 会把它挪到释义前。所以这里保证：单词里没有汉字、以英文字母开头；释义一行写完、
  * 以汉字开头；组合词性（`phr. v.`、`n. phr.`）不写出去，免得被当成单词的一部分。
+ * 复盘给的释义是「在本文中的意思」，导出时去掉语境说明，只留词义本身。
  */
 
 const CJK = /[一-鿿]/;
@@ -18,10 +19,31 @@ export interface ExportWord {
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
+/** 「此处指」「文中指」这类说明从标记处一直到这一义项结尾都去掉 */
+const CONTEXT_NOTE =
+  /[，,、]?\s*(?:(?:此处|文中|本文中?|在本文中?)(?:指|意为|表示|是|为)?|这里指).*$/;
+
+/**
+ * 去掉释义里的语境说明：「大火，此处指野火」→「大火」，「遏制、限制（疾病传播）」→「遏制、限制」。
+ * 按「；」分义项逐个处理，整条都是说明的义项丢掉；全去光了就保留原文。
+ */
+export function stripContext(meaning: string) {
+  const senses = meaning
+    .split(/\s*[；;]\s*/)
+    .map((sense) => {
+      const cut = sense.replace(CONTEXT_NOTE, "").trim();
+      // 结尾括号里是这篇文章里的搭配对象，去掉；括号前没有词义时留着
+      const bare = cut.replace(/\s*[（(][^（）()]*[）)]$/, "").trim();
+      return bare || cut;
+    })
+    .filter(Boolean);
+  return senses.length ? senses.join("；") : meaning;
+}
+
 function line(w: ExportWord): string | null {
   const word = oneLine(w.word);
   if (!/^[A-Za-z]/.test(word) || CJK.test(word)) return null;
-  let meaning = oneLine(w.meaning ?? "");
+  let meaning = stripContext(oneLine(w.meaning ?? ""));
   if (!meaning) return word; // 助手会用自带词典补释义，补不到的标黄让人填
   if (!CJK.test(meaning)) return `${word} = ${meaning}`; // 纯英文释义要显式分隔符
   // 释义开头不是汉字时，开头那段会被切进单词里：先去掉开头的标点空白，还不是汉字就垫一个「释义：」
