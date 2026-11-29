@@ -34,8 +34,9 @@ import { SkyPage } from "./pages/sky.tsx";
 import { SpecialPage } from "./pages/special.tsx";
 import { TodayPage } from "./pages/today.tsx";
 import { cachedAppearance, onboardingQuery, queryClient, useAppearance } from "./queries.ts";
-import { isSettingsTab, openSettings } from "./settings-dialog.tsx";
+import { isSettingsTab, openSettings, useSettingsTab } from "./settings-dialog.tsx";
 import { Shell } from "./shell.tsx";
+import { StartupWhatsNew } from "./whats-new-dialog.tsx";
 
 // 先用上次的配色，避免启动时闪一下默认色
 applyAppearance(cachedAppearance());
@@ -45,6 +46,7 @@ if (isLanClient) document.documentElement.dataset.device = "ipad";
 
 function ThemedApp({ onboarding }: { onboarding: boolean }) {
   const { data: appearance } = useAppearance();
+  const settingsOpen = useSettingsTab() !== null;
   useEffect(() => (appearance ? applyAppearance(appearance) : undefined), [appearance]);
   if (onboarding) return <Outlet />;
   return isLanClient ? (
@@ -52,7 +54,10 @@ function ThemedApp({ onboarding }: { onboarding: boolean }) {
       <Shell />
     </IpadSessionPaper>
   ) : (
-    <Shell />
+    <>
+      <Shell />
+      <StartupWhatsNew settingsOpen={settingsOpen} />
+    </>
   );
 }
 

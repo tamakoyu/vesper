@@ -237,6 +237,19 @@ it("猜中选项、缺少作答或编造步骤均不能作为掌握证据", asyn
   expect((await mark("partial", "我只检查了定义域")).isError).toBeFalsy();
 });
 
+it("手写作答：步骤在图里，引用写出来就算，不再逐字比对打字内容", async () => {
+  await call("show_scope", { title: "单题", points: [{ id: id("奇偶性") }] });
+  database.sqlite.exec(
+    "UPDATE questions SET type='单选' WHERE id='exercise'; INSERT INTO answer_events(id,question_id,at,result,context,session_id,answer_text,photo_path) VALUES ('ink','exercise',20,'correct','session','lesson','','files/ink.png')",
+  );
+  const mark = (quote?: string) =>
+    call("scope_mark", {
+      marks: [{ id: id("奇偶性"), mark: "inferred", reason: "看图", quote, eventId: "ink" }],
+    });
+  expect((await mark()).isError).toBe(true);
+  expect((await mark("$f(-x)=-f(x)$，所以是奇函数")).isError).toBeFalsy();
+});
+
 it("模型讲评能读到本次变式题面、解析及学生实际交的答案", async () => {
   const result = await call("open_probe", {
     originalId: "verified",
@@ -536,4 +549,11 @@ it("题库里没有题的细点：自编练习不挂原题也能出，摸底诊�
   const opened = await call("open_probe", { drillId: drill?.id, stage: "probe" });
   expect(opened.isError).toBeFalsy();
   expect((opened.output as { 题干: string }).题干).toBe(drill?.probe.stem);
+});
+
+it("考点传成章名时列出这一章的考点，模型可以直接挑一个重查", async () => {
+  const result = await call("coverage", { point: "一元函数微分学" });
+  expect(result.isError).toBe(true);
+  expect(String(result.output)).toContain("一次只看一个考点");
+  expect(String(result.output)).toContain("导数与微分的概念");
 });

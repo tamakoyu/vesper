@@ -267,7 +267,8 @@ export function Quote({ text, max }: { text: string; max: number }) {
 
 /** 工具调用：默认收起成一行，点开看参数和结果（流式时还没有参数，只显示一行） */
 function ToolLine({ it }: { it: Extract<Item, { k: "tool" }> }) {
-  const state = it.status === "running" ? " …" : it.status === "error" ? " · 出错了" : "";
+  const state =
+    it.status === "running" ? " …" : it.status === "error" ? " · 没成功，夕星会调整" : "";
   if (it.input === undefined && it.output === undefined)
     return (
       <div

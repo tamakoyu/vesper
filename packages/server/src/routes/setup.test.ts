@@ -34,6 +34,7 @@ beforeEach(async () => {
     token: "test",
     secrets,
     dev: true,
+    release: { current: "0.1.6" },
     dataDir: dir,
     setupPaths: {
       documentsDir: join(dir, "Documents"),
@@ -51,10 +52,18 @@ afterEach(async () => {
 
 it.each(["completed", "skipped"])("新库进入向导，并持久保存 %s 状态", async (status) => {
   expect((await get("/api/onboarding")).json()).toEqual({ status: null });
+  expect((await get("/api/release/seen")).json()).toEqual({ seenVersion: null });
   expect(await settings.get(ONBOARDING_KEY)).toBeUndefined();
   expect((await put("/api/onboarding", { status })).statusCode).toBe(200);
   expect(await settings.get(ONBOARDING_KEY)).toBe(status);
   expect((await get("/api/onboarding")).json()).toEqual({ status });
+  expect((await get("/api/release/seen")).json()).toEqual({ seenVersion: "0.1.6" });
+});
+
+it.each(["completed", "skipped"])("已经 %s 的老用户重跑向导时保留未读状态", async (status) => {
+  await settings.set(ONBOARDING_KEY, status);
+  expect((await put("/api/onboarding", { status: "skipped" })).statusCode).toBe(200);
+  expect((await get("/api/release/seen")).json()).toEqual({ seenVersion: null });
 });
 
 it("有旧会话时直接写入已有数据标记", async () => {
@@ -63,6 +72,7 @@ it("有旧会话时直接写入已有数据标记", async () => {
   );
   expect((await get("/api/onboarding")).json()).toEqual({ status: "existing" });
   expect(await settings.get(ONBOARDING_KEY)).toBe("existing");
+  expect((await get("/api/release/seen")).json()).toEqual({ seenVersion: null });
 });
 
 it("有作答而没有会话时直接写入已有数据标记", async () => {

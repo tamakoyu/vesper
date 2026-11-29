@@ -33,6 +33,9 @@ class DevFileSecretStore implements SecretStore {
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const dataDir = process.env.VESPER_DATA_DIR ?? join(repo, "data/dev");
+const { version } = JSON.parse(readFileSync(join(repo, "apps/desktop/package.json"), "utf8")) as {
+  version: string;
+};
 mkdirSync(dataDir, { recursive: true });
 
 const server = await startServer({
@@ -41,6 +44,7 @@ const server = await startServer({
   token: process.env.VESPER_TOKEN ?? "dev",
   secrets: new DevFileSecretStore(join(dataDir, "dev-secrets.json")),
   dev: true,
+  release: { current: process.env.VESPER_DEV_VERSION ?? version },
   logger: false,
   openExternal: (url) => console.log(`\n请在浏览器里打开：${url}\n`),
 });

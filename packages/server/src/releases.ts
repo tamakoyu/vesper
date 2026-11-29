@@ -1,8 +1,10 @@
 import type { SettingsRepo } from "@vesper/db";
 import type { FastifyInstance } from "fastify";
+import { compareVersions, parseVersion } from "./release-version.ts";
 
 const DEFAULT_REPOSITORY = "tamakoyu/vesper";
 const DAY = 24 * 60 * 60 * 1000;
+const SEEN_VERSION_KEY = "release.seenVersion";
 
 /** 这台电脑能用的安装包：Mac 用对应架构的 DMG，Windows 用 x64 的 NSIS 安装程序。 */
 export interface ReleaseAsset {
@@ -33,30 +35,9 @@ interface ReleaseCache {
   latest: ReleaseNotice | null;
 }
 
-// Git 标签可带 v 前缀。比较正式版时，构建元数据不参与排序。
-function semver(tag: unknown) {
-  if (typeof tag !== "string") return null;
-  const parts =
-    /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(
-      tag,
-    );
-  if (!parts || parts[4]?.split(".").some((part) => /^0\d+$/.test(part))) return null;
-  return {
-    text: parts.slice(1, 4).join("."),
-    numbers: parts.slice(1, 4).map(BigInt),
-    prerelease: !!parts[4],
-  };
-}
-
 // 左侧始终是正式版，右侧也可以是当前安装的测试版。
-function newer(a: ReturnType<typeof semver>, b: ReturnType<typeof semver>) {
-  if (!a || a.prerelease) return false;
-  if (!b) return true;
-  for (const [index, part] of a.numbers.entries()) {
-    const other = b.numbers[index];
-    if (other !== undefined && part !== other) return part > other;
-  }
-  return b.prerelease;
+function newer(a: ReturnType<typeof parseVersion>, b: ReturnType<typeof parseVersion>) {
+  return !!a && !a.prerelease.length && (!b || compareVersions(a, b) > 0);
 }
 
 function assetSuffix(platform: NodeJS.Platform, arch: string) {
@@ -98,10 +79,19 @@ function failure(response: Response, nowMs: number) {
   return `GitHub 返回错误（HTTP ${response.status}），请稍后再试`;
 }
 
-export function releaseRoutes(app: FastifyInstance, settings: SettingsRepo, opts?: ReleaseOptions) {
+export function releaseRoutes(
+  app: FastifyInstance,
+  settings: SettingsRepo,
+  opts?: ReleaseOptions,
+  checkGitHub = true,
+) {
   const repo = (opts?.repo ?? DEFAULT_REPOSITORY).trim().toLowerCase();
-  const enabled = opts && /^[a-z\d][a-z\d-]*\/[a-z\d_.-]+$/i.test(repo) && !/\/\.\.?$/.test(repo);
-  const current = semver(opts?.current);
+  const current = parseVersion(opts?.current);
+  const enabled =
+    checkGitHub &&
+    current &&
+    /^[a-z\d][a-z\d-]*\/[a-z\d_.-]+$/i.test(repo) &&
+    !/\/\.\.?$/.test(repo);
   // v2：缓存里带上安装包信息，旧缓存（只有版本号）作废重查
   const cacheKey = `release.check.v2.${repo}`;
   const suffix = assetSuffix(opts?.platform ?? process.platform, opts?.arch ?? process.arch);
@@ -133,13 +123,13 @@ export function releaseRoutes(app: FastifyInstance, settings: SettingsRepo, opts
       }
       const releases: unknown = await response.json();
       if (!Array.isArray(releases)) return latest;
-      let highest: ReturnType<typeof semver> = null;
+      let highest: ReturnType<typeof parseVersion> = null;
       let notice: ReleaseNotice | null = null;
       for (const release of releases as unknown[]) {
         if (!release || typeof release !== "object") continue;
         const { draft, prerelease, tag_name: tag, assets } = release as Record<string, unknown>;
         if (draft || prerelease || typeof tag !== "string") continue;
-        const version = semver(tag);
+        const version = parseVersion(tag);
         if (!version || !newer(version, highest)) continue;
         highest = version;
         const asset = pickAsset(assets, repo, suffix);
@@ -177,8 +167,25 @@ export function releaseRoutes(app: FastifyInstance, settings: SettingsRepo, opts
   }
 
   app.get("/api/release/current", async () => ({
-    current: enabled ? (current?.text ?? null) : null,
+    current: current?.text ?? null,
   }));
+  const readSeen = async () => parseVersion(await settings.get(SEEN_VERSION_KEY));
+
+  async function markCurrentSeen() {
+    const seen = await readSeen();
+    if (!current || (seen && compareVersions(seen, current) >= 0)) return seen?.text ?? null;
+    await settings.set(SEEN_VERSION_KEY, current.text);
+    return current.text;
+  }
+
+  app.get("/api/release/seen", async () => ({ seenVersion: (await readSeen())?.text ?? null }));
+  app.put<{ Body: { version?: string } }>("/api/release/seen", async (req, reply) => {
+    const version = parseVersion(req.body?.version);
+    if (!current || !version || compareVersions(version, current) !== 0)
+      return reply.code(409).send({ error: "当前版本已变化，请重新打开夕星" });
+    return { seenVersion: await markCurrentSeen() };
+  });
+
   app.post("/api/release/check", async (_req, reply) => {
     if (!enabled || !current) return reply.code(400).send({ error: "开发版不检查更新" });
     await pending?.catch(() => {});
@@ -186,7 +193,7 @@ export function releaseRoutes(app: FastifyInstance, settings: SettingsRepo, opts
       const latest = await refresh(true);
       return {
         current: current.text,
-        latest: newer(semver(latest?.version), current) ? latest : null,
+        latest: newer(parseVersion(latest?.version), current) ? latest : null,
       };
     } catch (error) {
       return reply.code(502).send({ error: (error as Error).message });
@@ -196,9 +203,10 @@ export function releaseRoutes(app: FastifyInstance, settings: SettingsRepo, opts
   app.get<{ Querystring: { fresh?: string } }>("/api/release", async (req) => {
     try {
       const latest = await check(req.query.fresh === "1");
-      return newer(semver(latest?.version), current) ? latest : null;
+      return newer(parseVersion(latest?.version), current) ? latest : null;
     } catch {
       return null;
     }
   });
+  return markCurrentSeen;
 }
