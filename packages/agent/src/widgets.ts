@@ -273,6 +273,8 @@ export interface WidgetAnswer {
   images?: { path: string; mime: string }[];
   /** 手写笔迹的矢量数据（第一张图是它渲染出来的） */
   ink?: { strokes: number[][][]; width: number; height: number };
+  /** 题目卡片上点了「已经会了，下一个」：不判分、不记作答 */
+  skip?: boolean;
 }
 
 /** 手写的笔迹存进 ink 表，作答记录指向它；没手写返回 undefined */
@@ -321,6 +323,17 @@ export async function answerWidget(
       .where(eq(widgets.id, widgetId))
       .get()
   )?.s as string;
+
+  if (answer.skip === true) {
+    if (!["choice", "multi", "blank", "essay"].includes(w.kind))
+      throw new Error("这个控件不能跳过");
+    const widget = await saveState(database, w, { skipped: true }, { status: "answered", at: now });
+    const stem = w.payload.stem.replace(/\s+/g, " ").slice(0, 60);
+    return {
+      widget,
+      note: `【跳过】他在这道题（控件 ${w.id}：${stem}）上点了「已经会了，下一个」，说这个已经会了：不判分、不记作答。按当前阶段的说明直接进入下一个点或节点，不要追问，也不要再出这个点的题。`,
+    };
+  }
 
   if (answer.draw === true) {
     const s = await database.db.select().from(sessions).where(eq(sessions.id, session)).get();

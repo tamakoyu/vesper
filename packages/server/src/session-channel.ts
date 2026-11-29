@@ -320,6 +320,7 @@ export function sessionChannel(
                     msg.widgetId,
                     {
                       ...(msg.draw === true ? { draw: true } : {}),
+                      ...(msg.skip === true ? { skip: true } : {}),
                       ...(msg.choice ? { choice: msg.choice } : {}),
                       ...(msg.text ? { text: msg.text } : {}),
                       ...(msg.images ? { images: msg.images } : {}),

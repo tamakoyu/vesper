@@ -1382,6 +1382,32 @@ describe("学习会话引擎（假模型）", () => {
     }
   });
 
+  it("题目卡片点「已经会了，下一个」：不判分不记作答，模型收到【跳过】且不被要求先讲解", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      fauxAssistantMessage([fauxToolCall("open_question", { id: "q-polar" })], {
+        stopReason: "toolUse",
+      }),
+    ]);
+    const e1 = await drain(engine.send({ text: "测一下二重积分" }));
+    const q = (e1.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
+    models.scriptFaux([
+      (context) => {
+        const last = JSON.stringify(context.messages.at(-1));
+        expect(last).toContain("【跳过】");
+        return fauxAssistantMessage([fauxText("好，下一个。")]);
+      },
+    ]);
+    const e2 = await drain(engine.answer(q.id, { skip: true }));
+    expect(e2.at(-1)?.type).toBe("done");
+    const after = (e2.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
+    expect(after.status).toBe("answered");
+    expect(after.state).toEqual({ skipped: true });
+    expect(after.eventId ?? null).toBeNull();
+    expect(d.sqlite.prepare("SELECT count(*) AS n FROM answer_events").get()).toEqual({ n: 0 });
+    expect(d.sqlite.prepare("SELECT count(*) AS n FROM mistakes").get()).toEqual({ n: 0 });
+  });
+
   it("完整流程（M3 完成标准）：测底 → 计划 → 讲解 → 练习 → 结算", async () => {
     const { engine, models } = await setup();
     // 测底：搜题库、出原题

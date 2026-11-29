@@ -42,6 +42,8 @@ export interface WidgetActions {
     a: {
       choice?: string[];
       draw?: boolean;
+      /** 「已经会了，下一个」：不判分、不记作答 */
+      skip?: boolean;
       text?: string;
       images?: ImageRef[];
       ink?: InkData;
@@ -105,7 +107,16 @@ export function Widget({ w, act }: { w: WidgetView; act: WidgetActions }) {
         <b>{KIND_NAME[w.kind]}</b>
         <span>{w.status === "expired" ? "已过期" : side}</span>
       </div>
-      {w.kind === "choice" || w.kind === "multi" ? (
+      {w.state?.skipped ? (
+        <>
+          <div className="ctl-b">
+            <InlineRich className="q" text={w.payload.stem} />
+          </div>
+          <div className="ctl-f">
+            <span>已经会了，跳过</span>
+          </div>
+        </>
+      ) : w.kind === "choice" || w.kind === "multi" ? (
         <Choice w={w} open={open} act={act} />
       ) : w.kind === "blank" ? (
         <Blank w={w} open={open} act={act} />
@@ -273,7 +284,7 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
           ))
         )}
       </div>
-      {(answered || w.status === "expired" || multi || (ink && strokes.length > 0)) && (
+      {(answered || w.status === "expired" || multi || open) && (
         <div className="ctl-f">
           {answered ? (
             <>
@@ -288,12 +299,14 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
           ) : w.status === "expired" ? (
             <span>这道题没有作答</span>
           ) : (
-            ink &&
-            strokes.length > 0 && (
-              <button className="btn txt sm" type="button" onClick={() => open && setStrokes([])}>
-                清空草稿
-              </button>
-            )
+            <>
+              {ink && strokes.length > 0 && (
+                <button className="btn txt sm" type="button" onClick={() => open && setStrokes([])}>
+                  清空草稿
+                </button>
+              )}
+              <SkipButton w={w} open={open} act={act} />
+            </>
           )}
           {multi && w.status !== "expired" && (
             <>
@@ -470,6 +483,26 @@ function Judging() {
   );
 }
 
+/** 题目卡片上的「已经会了，下一个」：不作答，让夕星直接讲下一个 */
+function SkipButton({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActions }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      className="btn txt sm"
+      type="button"
+      aria-disabled={!open || busy || undefined}
+      onClick={async () => {
+        if (!open || busy) return;
+        setBusy(true);
+        await act.answer(w, { skip: true });
+        setBusy(false);
+      }}
+    >
+      已经会了，下一个
+    </button>
+  );
+}
+
 /* ───────── 填空 ───────── */
 
 function Blank({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActions }) {
@@ -584,6 +617,7 @@ function Blank({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
           >
             不会，讲一下
           </button>
+          <SkipButton w={w} open={open} act={act} />
           <SubmitButton
             className="btn pri sm"
             label="提交答案"
@@ -842,6 +876,7 @@ function IpadEssay({ w, open, act }: { w: WidgetView; open: boolean; act: Widget
               >
                 不会，讲一下
               </button>
+              <SkipButton w={w} open={open} act={act} />
               <span className="sp" />
               <button
                 className="btn sec sm"
@@ -1144,6 +1179,7 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
               >
                 不会，讲一下
               </button>
+              <SkipButton w={w} open={open} act={act} />
             </>
           )}
           {answered && <span className="sp" />}

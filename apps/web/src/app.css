@@ -1226,6 +1226,12 @@ fieldset.chips {
   position: relative;
   white-space: nowrap;
 }
+/* 对勾的容器不占位：不然按钮的 gap 会在文字右边多留 8px，文字看着偏左 */
+.mbtn .mk {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
 .mbtn .lbl {
   display: inline-block;
   transition:
