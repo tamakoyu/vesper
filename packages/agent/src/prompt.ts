@@ -14,6 +14,7 @@ export const RULES = [
   "rules/solution",
   "rules/questions",
   "rules/after-wrong",
+  "rules/figure",
 ] as const;
 
 export interface PromptContext {
