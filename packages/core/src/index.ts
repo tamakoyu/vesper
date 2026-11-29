@@ -1,4 +1,5 @@
 export * from "./appearance.ts";
+export * from "./figure.ts";
 export type { FsrsCard, FsrsState } from "./fsrs.ts";
 export * as fsrs from "./fsrs.ts";
 export { newId } from "./id.ts";

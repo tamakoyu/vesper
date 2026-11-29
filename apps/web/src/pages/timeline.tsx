@@ -1,17 +1,18 @@
 /**
  * 会话的消息流（主线和支线共用）：AI 回复、学生气泡、阶段切换、工具调用、控件、并入的支线结论。
  */
-import { Link } from "@tanstack/react-router";
 import {
   Component,
   type ReactNode,
   type RefObject,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { isLanClient } from "../api.ts";
 import type { Conversation } from "../conversation.ts";
+import { Figure } from "../figure.tsx";
 import { FileIcon, PlusIcon, ReturnIcon, StopIcon } from "../icons.tsx";
 import { ATTACH_ACCEPT, attachmentsFrom } from "../images.ts";
 import { Thumbs } from "../lightbox.tsx";
@@ -23,6 +24,9 @@ import {
   type FileRef,
   type Item,
   PHASE_NAMES,
+  type Reply,
+  type ThreadItem,
+  threadItems,
   type WidgetView,
 } from "../session-model.ts";
 import { openSettings } from "../settings-dialog.tsx";
@@ -60,20 +64,31 @@ export function useStickToBottom(conv: Conversation) {
 export function Thread({ conv, extras = {} }: { conv: Conversation; extras?: ThreadExtras }) {
   const { live, busy, phase } = conv;
   const waiting = busy && (live?.items.at(-1)?.k !== "ai" || live.thinking);
-  const body = (it: Item, streaming: boolean) => (
+  const drewFigure = live?.items.some((item) => item.k === "figure");
+  const history = useMemo(() => threadItems(conv.history), [conv.history]);
+  const streamed = threadItems(live?.items ?? []);
+  const body = (it: ThreadItem, active = false) => (
     <ItemGuard key={it.key}>
-      <ItemBody
-        it={it}
-        streaming={streaming}
-        widget={it.k === "widget" ? conv.widgets.get(it.widgetId) : undefined}
-        act={conv.act}
-        extras={extras}
-      />
+      {it.k === "reply" ? (
+        <ReplyBody
+          reply={it}
+          streaming={active && !waiting}
+          waiting={active && waiting}
+          extras={extras}
+        />
+      ) : (
+        <ItemBody
+          it={it}
+          widget={it.k === "widget" ? conv.widgets.get(it.widgetId) : undefined}
+          act={conv.act}
+          extras={extras}
+        />
+      )}
     </ItemGuard>
   );
   return (
     <>
-      {conv.history.map((it) => body(it, false))}
+      {history.map((it) => body(it))}
       {(live?.user || live?.images?.length || live?.files?.length) && (
         <div className="m me">
           <div className="bub">
@@ -83,10 +98,10 @@ export function Thread({ conv, extras = {} }: { conv: Conversation; extras?: Thr
           </div>
         </div>
       )}
-      {live?.items.map((it, i, all) => body(it, busy && i === all.length - 1))}
-      {waiting && (
+      {streamed.map((it, i) => body(it, busy && i === streamed.length - 1))}
+      {waiting && streamed.at(-1)?.k !== "reply" && (
         <div className="m ai">
-          <div className="who">夕星{phase ? ` · ${PHASE_NAMES[phase]}` : ""}</div>
+          {!drewFigure && <div className="who">夕星{phase ? ` · ${PHASE_NAMES[phase]}` : ""}</div>}
           <span className="caret" role="status" aria-label="正在回复" />
         </div>
       )}
@@ -137,15 +152,67 @@ class ItemGuard extends Component<{ children: ReactNode }, { error: Error | null
   }
 }
 
+function ReplyBody({
+  reply,
+  streaming,
+  waiting,
+  extras,
+}: {
+  reply: Reply;
+  streaming: boolean;
+  waiting: boolean;
+  extras: ThreadExtras;
+}) {
+  const phase = reply.phase;
+  const mids = new Set(
+    reply.parts.flatMap((part) => (part.k !== "tool" && part.mid ? [part.mid] : [])),
+  );
+  const branches =
+    extras.openBranch && extras.branchesFrom ? [...mids].flatMap(extras.branchesFrom) : [];
+  return (
+    <div className="m ai figure-reply">
+      <div className="who">夕星{phase ? ` · ${PHASE_NAMES[phase]}` : ""}</div>
+      {reply.parts.map((part, i) => (
+        <div className="assistant-part" key={part.key} data-mid={part.mid || undefined}>
+          {part.k === "ai" ? (
+            <RichText text={part.text} streaming={streaming && i === reply.parts.length - 1} />
+          ) : part.k === "figure" ? (
+            <ItemGuard>
+              <Figure figure={part.figure} caption={part.caption} />
+            </ItemGuard>
+          ) : (
+            <ToolLine it={part} />
+          )}
+        </div>
+      ))}
+      {waiting && <span className="caret" role="status" aria-label="正在回复" />}
+      {branches.length > 0 && (
+        <div className="branch-links">
+          {branches.map((b) => (
+            <button
+              key={b.id}
+              type="button"
+              className="branch-link"
+              onClick={() => extras.openBranch?.(b.id)}
+            >
+              <span className="lb">支线</span>
+              {b.title}
+              {b.mergedAt && <span className="lb"> · 已并入</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ItemBody({
   it,
-  streaming,
   widget,
   act,
   extras,
 }: {
-  it: Item;
-  streaming: boolean;
+  it: Exclude<ThreadItem, Reply>;
   widget: WidgetView | undefined;
   act: WidgetActions;
   extras: ThreadExtras;
@@ -161,31 +228,6 @@ function ItemBody({
           </div>
         </div>
       );
-    case "ai": {
-      const branches = it.mid ? (extras.branchesFrom?.(it.mid) ?? []) : [];
-      return (
-        <div className="m ai" data-mid={it.mid || undefined}>
-          <div className="who">夕星{it.phase ? ` · ${PHASE_NAMES[it.phase]}` : ""}</div>
-          <RichText text={it.text} streaming={streaming} />
-          {branches.length > 0 && extras.openBranch && (
-            <div className="branch-links">
-              {branches.map((b) => (
-                <button
-                  key={b.id}
-                  type="button"
-                  className="branch-link"
-                  onClick={() => extras.openBranch?.(b.id)}
-                >
-                  <span className="lb">支线</span>
-                  {b.title}
-                  {b.mergedAt && <span className="lb"> · 已并入</span>}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      );
-    }
     case "phase":
       return (
         <div className="phase-sw" data-mid={it.mid || undefined}>

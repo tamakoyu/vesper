@@ -9,7 +9,7 @@
  * - 迁移来的行带 origin（来源文件）和 origin_id（原 id），唯一索引保证迁移可以重复执行。
  * - 图片等大文件放在数据目录 files/ 下，库里只存相对路径。
  */
-import type { ReviewRecord, SettlementItem } from "@vesper/core";
+import type { FigureBlock, ReviewRecord, SettlementItem } from "@vesper/core";
 import { sql } from "drizzle-orm";
 import {
   index,
@@ -437,6 +437,7 @@ export const sessions = sqliteTable(
 export type MessagePart =
   | { type: "text"; text: string }
   | { type: "image"; path: string; mime: string }
+  | FigureBlock
   /** 文本附件（txt / md / csv）：交给模型时把内容放进消息 */
   | { type: "file"; path: string; mime: string; name: string }
   | { type: "tool_call"; id: string; name: string; input: unknown }

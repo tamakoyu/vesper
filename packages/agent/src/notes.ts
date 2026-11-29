@@ -16,7 +16,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Context } from "@earendil-works/pi-ai";
-import { localDay } from "@vesper/core";
+import { figureCaption, localDay } from "@vesper/core";
 import { expandHomePath } from "@vesper/core/platform-paths";
 import { type Database, messages, sessions } from "@vesper/db";
 import type { ModelRef, ModelService, ModelStreamOptions } from "@vesper/models";
@@ -197,8 +197,16 @@ export async function sessionTranscript(
         else if (p.type === "image") out.push("学习者：（发了一张图片）");
       }
     } else if (r.role === "assistant") {
-      const t = r.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
-      if (t.trim()) out.push(`老师：${t}`);
+      let text: string[] = [];
+      for (const p of r.parts) {
+        if (p.type === "text") text.push(p.text);
+        if (p.type === "figure") {
+          if (text.join("").trim()) out.push(`老师：${text.join("\n")}`);
+          out.push(figureCaption(p.caption));
+          text = [];
+        }
+      }
+      if (text.join("").trim()) out.push(`老师：${text.join("\n")}`);
     }
     for (const w of byMsg.get(r.id) ?? []) {
       const st = w.state;
@@ -412,6 +420,7 @@ ${SESSION_RULES}
 4. 例题只在比原来的更有代表性时替换，不增加数量；不要删掉原来的易错点。
 5. 修改课程总览时，只更新对应章的状态和「薄弱的点」。
 6. 公式速查：把会话里讲过、用到、学习者写错过的公式和结论补进对应小节的表格，已有的不重复。
+7. 整理涉及讲解图的内容时，在相应小节中原样保留一行「〔图：图注〕」。
 
 输出格式（不要 JSON、不要代码块包裹），每篇一段：
 === FILE: 路径（与下面给定的完全一致，不含 .md） ===

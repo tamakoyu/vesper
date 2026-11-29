@@ -1,3 +1,4 @@
+import type { FigureBlock } from "@vesper/core";
 import { describe, expect, it } from "vitest";
 import {
   applyEvent,
@@ -10,6 +11,7 @@ import {
   phaseTrack,
   type SessionView,
   startLive,
+  threadItems,
   type WidgetView,
 } from "./session-model.ts";
 
@@ -96,6 +98,90 @@ const view: SessionView = {
 const kinds = (items: Item[]) => items.map((x) => x.k);
 
 describe("buildTimeline", () => {
+  it("流式和重读保持图块在两段正文之间，也保留只读会话中的图", () => {
+    const block: FigureBlock = {
+      type: "figure",
+      figure: { type: "plot", x: [-1, 1], elements: [{ type: "func", expr: "x^2" }] },
+      caption: "看抛物线的顶点。",
+    };
+    let live = startLive("request", "s1", -1);
+    live = applyEvent(live, { type: "text", delta: "先看图。" }, null);
+    live = applyEvent(
+      live,
+      { type: "tool", id: "c1", name: "bank_search", summary: "查了题库", status: "done" },
+      null,
+    );
+    live = applyEvent(live, { ...block, messageId: "a1" }, null);
+    live = applyEvent(live, { type: "text", delta: "顶点在原点。" }, null);
+    const archived = buildTimeline({
+      ...view,
+      readOnly: true,
+      widgets: [],
+      messages: [
+        {
+          id: "a1",
+          seq: 0,
+          role: "assistant",
+          phase: null,
+          createdAt: 0,
+          parts: [
+            { type: "text", text: "先看图。" },
+            { type: "tool_call", id: "c1", name: "bank_search", summary: "查了题库", input: {} },
+            block,
+          ],
+        },
+        {
+          id: "a2",
+          seq: 1,
+          role: "assistant",
+          phase: null,
+          createdAt: 1,
+          parts: [{ type: "text", text: "顶点在原点。" }],
+        },
+        {
+          id: "u2",
+          seq: 2,
+          role: "user",
+          phase: null,
+          createdAt: 2,
+          parts: [{ type: "answer", widgetId: "w1", text: "【作答】继续" }],
+        },
+        {
+          id: "a3",
+          seq: 3,
+          role: "assistant",
+          phase: null,
+          createdAt: 3,
+          parts: [{ type: "text", text: "这是另一个回合。" }],
+        },
+      ],
+    });
+    expect(kinds(live.items)).toEqual(["ai", "tool", "figure", "ai"]);
+    const streamed = threadItems(live.items);
+    expect(streamed).toHaveLength(1);
+    expect(streamed[0]).toMatchObject({
+      k: "reply",
+      parts: [
+        { k: "ai", text: "先看图。" },
+        { k: "tool", name: "bank_search" },
+        { k: "figure", figure: block.figure, caption: block.caption },
+        { k: "ai", text: "顶点在原点。" },
+      ],
+    });
+    const history = threadItems(archived);
+    expect(history).toHaveLength(2);
+    expect(history[0]).toMatchObject({
+      k: "reply",
+      parts: [
+        { mid: "a1", text: "先看图。" },
+        { mid: "a1", k: "tool", name: "bank_search" },
+        { mid: "a1", caption: block.caption },
+        { mid: "a2", text: "顶点在原点。" },
+      ],
+    });
+    expect(history[1]).toMatchObject({ k: "reply", parts: [{ mid: "a3" }] });
+  });
+
   it("按顺序排：气泡、回复、阶段切换、工具、控件；作答不显示成气泡", () => {
     const items = buildTimeline(view);
     expect(kinds(items)).toEqual(["user", "ai", "phase", "tool", "widget"]);

@@ -300,6 +300,7 @@ export function sessionChannel(
                 : engine.answer(
                     msg.widgetId,
                     {
+                      ...(msg.draw === true ? { draw: true } : {}),
                       ...(msg.choice ? { choice: msg.choice } : {}),
                       ...(msg.text ? { text: msg.text } : {}),
                       ...(msg.images ? { images: msg.images } : {}),

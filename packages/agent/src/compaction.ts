@@ -1,9 +1,33 @@
-import type { Context, ImageContent, Message, Model, TextContent } from "@earendil-works/pi-ai";
+import type {
+  AssistantMessage,
+  Context,
+  ImageContent,
+  Message,
+  Model,
+  TextContent,
+} from "@earendil-works/pi-ai";
+import { DRAW_FIGURE } from "@vesper/core";
 import type { ModelRef, ModelService } from "@vesper/models";
 
 export interface HistoryEntry {
   seq: number;
   message: Message;
+  /** 当回合的原始工具调用正常回放，压摘要时只留图注。 */
+  captions?: ReadonlyMap<string, string>;
+}
+
+export function withFigureCaptions(
+  message: AssistantMessage,
+  captions: ReadonlyMap<string, string>,
+) {
+  const content = message.content.flatMap((part): AssistantMessage["content"] => {
+    if (part.type !== "toolCall" || part.name !== DRAW_FIGURE) return [part];
+    const caption = captions.get(part.id);
+    return caption ? [{ type: "text", text: `\n${caption}\n` }] : [];
+  });
+  return content.some((part) => part.type === "text" || part.type === "toolCall")
+    ? { ...message, content }
+    : undefined;
 }
 
 const SUMMARY_TASK =
@@ -75,7 +99,12 @@ export function contextMessages(previous: string | null, history: HistoryEntry[]
 
 /** 历史转为供摘要阅读的资料，保留工具关联；支持视觉时同批送图。 */
 function* transcript(prefix: HistoryEntry[], vision: boolean): Generator<string | ImageContent> {
-  for (const { message: m } of prefix) {
+  for (const entry of prefix) {
+    const raw = entry.message;
+    if (raw.role === "toolResult" && raw.toolName === DRAW_FIGURE) continue;
+    const m =
+      raw.role === "assistant" && entry.captions ? withFigureCaptions(raw, entry.captions) : raw;
+    if (!m) continue;
     const role =
       m.role === "toolResult"
         ? `工具 ${m.toolName} ${m.toolCallId}${m.isError ? "（失败）" : ""}`

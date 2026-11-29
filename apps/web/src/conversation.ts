@@ -6,7 +6,7 @@
  * 回合结束再读一次，换成库里的版本。纠正判分调 POST /api/widgets/:id/correct。
  */
 import { useQuery } from "@tanstack/react-query";
-import type { AnswerResult } from "@vesper/core";
+import { type AnswerResult, allowsFigureRequest, DRAW_REQUEST } from "@vesper/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, isLanClient, socket, watchSession } from "./api.ts";
 import { type Outcome, toast } from "./motion.tsx";
@@ -349,6 +349,13 @@ export function useConversation(
   const act: WidgetActions = {
     sessionId: id,
     canAnswer: !readOnly && !busy,
+    canExplainWithFigure: !!view && !readOnly && allowsFigureRequest(view.subject),
+    ...(!readOnly && (view?.subject === "数学" || view?.subject === "408")
+      ? {
+          drawQuestion: (w: WidgetView) =>
+            send(`${DRAW_REQUEST}请画图讲一下这道题（控件 ${w.id}）：${w.payload.stem}`),
+        }
+      : {}),
     answer,
     correct,
     askHelp: () => send("这道题我不会，讲一下吧。"),

@@ -1,0 +1,140 @@
+.explanation-figure {
+  width: 100%;
+  max-width: 560px;
+  min-width: 0;
+  margin: 0;
+  color: var(--ink);
+}
+
+.figure-reply > .assistant-part + .assistant-part {
+  margin-top: 12px;
+}
+
+.figure-canvas {
+  position: relative;
+}
+
+.figure-canvas > svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.explanation-figure figcaption {
+  margin-top: 4px;
+  color: var(--ink3);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.figure-axes path {
+  fill: none;
+  stroke: var(--ink3);
+  stroke-width: 1;
+}
+
+.figure-axis-labels {
+  fill: var(--ink3);
+  stroke: var(--bg);
+  stroke-width: 7px;
+  stroke-linejoin: round;
+  paint-order: stroke fill;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.figure-labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.figure-label {
+  position: absolute;
+  width: max-content;
+  max-width: calc(100% - 4px);
+  padding: 1px 2px;
+  background: var(--bg);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.figure-hi {
+  color: var(--signal);
+}
+
+.figure-dim {
+  color: var(--ink3);
+}
+
+.figure-line,
+.figure-open,
+.figure-node,
+.figure-region {
+  stroke: currentColor;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
+.figure-line {
+  fill: none;
+}
+
+.figure-line.figure-hi,
+.figure-hi :is(.figure-line, .figure-node) {
+  stroke-width: 2;
+}
+
+.figure-region {
+  fill: currentColor;
+  fill-opacity: 0.12;
+}
+
+.figure-dot {
+  fill: currentColor;
+}
+
+.figure-arrow {
+  fill: var(--ink);
+}
+
+.figure-arrow-hi {
+  fill: var(--signal);
+}
+
+.figure-open,
+.figure-node {
+  fill: var(--bg);
+}
+
+.figure-dim .figure-node {
+  stroke-dasharray: 3 3;
+}
+
+.figure-request {
+  min-height: 24px;
+}
+
+.figure-request.chip[aria-disabled="true"] {
+  cursor: default;
+}
+
+.figure-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 12px 0 10px;
+}
+
+.figure-choices > .ask-row {
+  margin: 0;
+}
+
+@media (pointer: coarse) {
+  .figure-request {
+    min-height: 44px;
+  }
+}

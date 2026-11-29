@@ -6,6 +6,8 @@ import {
   ANSWER_RESULTS,
   type AnswerResult,
   DIAGNOSTIC_DRILLS,
+  DRAW_FIGURE,
+  FIGURE_SCHEMA,
   GAP_PATTERN,
   neighborsOf,
   newId,
@@ -14,6 +16,7 @@ import {
   pointsFor,
   topicMethods,
   topicScope,
+  validateFigure,
 } from "@vesper/core";
 import {
   AnswersRepo,
@@ -852,6 +855,37 @@ export function buildTools(): ToolDef[] {
       },
     },
     {
+      name: DRAW_FIGURE,
+      description:
+        "画一张图帮学生看懂：函数图像、积分区域、几何意义、数列趋势、概率区域，或 408 的树、图、链表。只写图形描述，不写 SVG。画完在正文里告诉他看图上哪里。不是终止工具。",
+      parameters: {
+        type: "object",
+        properties: {
+          figure: {
+            ...FIGURE_SCHEMA,
+            description:
+              "用 + - * / ^ 和括号写表达式。支持 sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh exp ln log sqrt abs sgn floor。log 是常用对数，ln 是自然对数。",
+          },
+          caption: { type: "string", maxLength: 240, description: "一句话说图上看什么。" },
+        },
+        required: ["figure", "caption"],
+      },
+      summary: () => "画了图",
+      run: async (ctx, a: { figure: unknown; caption: string }) => {
+        if ((ctx.figureCount?.() ?? 0) >= 3)
+          return { output: "一条回复最多画 3 张图", isError: true };
+        const caption = str(a?.caption).replace(/\s+/g, " ").trim();
+        if (!caption || caption.length > 240)
+          return { output: "caption 必须用 1–240 个字符说明图上看什么", isError: true };
+        try {
+          const figure = validateFigure(a.figure);
+          return { output: `已画出：${caption}`, figure: { type: "figure", figure, caption } };
+        } catch (error) {
+          return { output: (error as Error).message, isError: true };
+        }
+      },
+    },
+    {
       name: "ask_confirm",
       description:
         "问学生一个问题，让他点选回答（「看懂了吗」、计划要不要调整、接下来做什么）。给 1–3 个具体选项，第一个是你推荐的，会显示成主按钮；界面下面还有一个输入框，他可以不选、直接打字问。调用后这一回合结束。",
@@ -860,11 +894,12 @@ export function buildTools(): ToolDef[] {
         properties: {
           question: { type: "string" },
           options: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 3 },
+          explain: { type: "boolean", description: "讲完一段内容后问学生看懂了没有时为 true。" },
         },
         required: ["question", "options"],
       },
       summary: () => "问了一个确认问题",
-      run: async (ctx, a: { question: string; options: string[] }) => {
+      run: async (ctx, a: { question: string; options: string[]; explain?: boolean }) => {
         const opts = (a.options ?? []).map(str).filter(Boolean).slice(0, 3);
         if (!opts.length) return { output: "至少给一个选项", isError: true };
         const widget = await createWidget(
@@ -876,6 +911,7 @@ export function buildTools(): ToolDef[] {
             questionId: null,
             payload: {
               stem: str(a.question),
+              ...(a.explain === true ? { explain: true } : {}),
               options: opts.map((text, i) => ({ key: String.fromCharCode(65 + i), text })),
             },
           },
