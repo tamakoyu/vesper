@@ -24,6 +24,7 @@ import { Tabs, toast } from "../motion.tsx";
 import { queryClient } from "../queries.ts";
 import { RichText } from "../rich-text.tsx";
 import { openSettings } from "../settings-dialog.tsx";
+import { reviewTxtName, saveTextFile, vocabToReviewTxt } from "../vocab-export.ts";
 import { closeQuestion } from "./question-sheet.tsx";
 import { Specialty } from "./specialty.tsx";
 
@@ -448,51 +449,75 @@ function VocabBox() {
           )}
         </span>
       </div>
-      {on && momo?.tokenSet && (
+      {(words.length > 0 || (on && momo?.tokenSet)) && (
         <div className="vb-acts">
-          <button
-            className="btn sec sm"
-            type="button"
-            disabled={!!busy}
-            onClick={async () => {
-              setBusy("sync");
-              try {
-                const r = await syncMomo();
-                toast(`已同步墨墨 ${r.words.toLocaleString()} 个词`);
-              } catch (e) {
-                toast((e as Error).message);
-              } finally {
-                setBusy("");
-              }
-            }}
-          >
-            {busy === "sync" ? "同步中…" : "同步墨墨"}
-          </button>
-          {unpushed > 0 && (
+          {words.length > 0 && (
             <button
               className="btn sec sm"
               type="button"
-              disabled={!!busy}
-              onClick={async () => {
-                setBusy("push");
-                try {
-                  const r = await pushVocab();
-                  const miss = Object.entries(r.result)
-                    .filter(([, v]) => v === "notfound")
-                    .map(([k]) => k);
-                  toast(
-                    `推到墨墨 ${r.added} 个${miss.length ? `，墨墨词库里没有：${miss.slice(0, 5).join("、")}` : ""}`,
-                  );
-                  refresh();
-                } catch (e) {
-                  toast((e as Error).message);
-                } finally {
-                  setBusy("");
+              title="存成 txt，在单词复习助手里点「导入」选这个文件"
+              onClick={() => {
+                const r = vocabToReviewTxt(words);
+                if (!r.count) {
+                  toast("没有能导出的词");
+                  return;
                 }
+                saveTextFile(reviewTxtName(), r.text);
+                toast(
+                  `导出 ${r.count} 个词${r.skipped.length ? `，跳过 ${r.skipped.length} 个不是英文开头的` : ""}`,
+                );
               }}
             >
-              {busy === "push" ? "推送中…" : `把 ${unpushed} 个没推的推到墨墨`}
+              导出给单词复习助手
             </button>
+          )}
+          {on && momo?.tokenSet && (
+            <>
+              <button
+                className="btn sec sm"
+                type="button"
+                disabled={!!busy}
+                onClick={async () => {
+                  setBusy("sync");
+                  try {
+                    const r = await syncMomo();
+                    toast(`已同步墨墨 ${r.words.toLocaleString()} 个词`);
+                  } catch (e) {
+                    toast((e as Error).message);
+                  } finally {
+                    setBusy("");
+                  }
+                }}
+              >
+                {busy === "sync" ? "同步中…" : "同步墨墨"}
+              </button>
+              {unpushed > 0 && (
+                <button
+                  className="btn sec sm"
+                  type="button"
+                  disabled={!!busy}
+                  onClick={async () => {
+                    setBusy("push");
+                    try {
+                      const r = await pushVocab();
+                      const miss = Object.entries(r.result)
+                        .filter(([, v]) => v === "notfound")
+                        .map(([k]) => k);
+                      toast(
+                        `推到墨墨 ${r.added} 个${miss.length ? `，墨墨词库里没有：${miss.slice(0, 5).join("、")}` : ""}`,
+                      );
+                      refresh();
+                    } catch (e) {
+                      toast((e as Error).message);
+                    } finally {
+                      setBusy("");
+                    }
+                  }}
+                >
+                  {busy === "push" ? "推送中…" : `把 ${unpushed} 个没推的推到墨墨`}
+                </button>
+              )}
+            </>
           )}
         </div>
       )}
