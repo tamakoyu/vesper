@@ -4,7 +4,7 @@
  * 划词追问在 branches.tsx。
  */
 import { useNavigate } from "@tanstack/react-router";
-import { STUDY_SETUP, type StudySetup } from "@vesper/core";
+import type { StudySetup } from "@vesper/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isLanClient } from "../api.ts";
 import { useConversation } from "../conversation.ts";
@@ -39,9 +39,8 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const { data: models } = useModels(!isLanClient);
   const recentSetup = useRecentStudySetup(!id);
   const [setupDraft, setSetupDraft] = useState<StudySetup | null>();
-  // 没选过也没有最近一次设置时，界面上显示的是默认档位，发送时也带上它（看到的就是发出去的）
-  const setup =
-    setupDraft === undefined ? (recentSetup.data?.setup ?? STUDY_SETUP.defaults) : setupDraft;
+  // 没选过也没有最近一次设置时，三行都是「智能判断」（空设置，交给夕星定）
+  const setup = setupDraft === undefined ? (recentSetup.data?.setup ?? null) : setupDraft;
   const [opening, setOpening] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [items, setItems] = useState<Attachment[]>([]);
@@ -138,8 +137,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     }
     const firstSetup =
       !id && setupDraft === undefined && recentSetup.isFetching
-        ? ((await recentSetup.refetch({ cancelRefetch: false })).data?.setup ??
-          STUDY_SETUP.defaults)
+        ? ((await recentSetup.refetch({ cancelRefetch: false })).data?.setup ?? null)
         : setup;
     if (conv.send(draft, undefined, images, files, id ? undefined : firstSetup)) {
       setDraft("");

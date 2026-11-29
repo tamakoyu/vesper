@@ -25,7 +25,8 @@ export const STUDY_SETUP = {
     { minutes: 240, label: "半天（约 4 小时）" },
     { minutes: null, label: "不限" },
   ],
-  defaults: { depth: "solid", minutes: 60 },
+  /** 每一行默认「智能判断」：不指定，交给夕星按学生的话和掌握情况自己定 */
+  smartLabel: "智能判断",
   overflowHint: "这次学不完，夕星会分几次排",
 } as const;
 

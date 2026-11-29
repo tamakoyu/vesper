@@ -49,16 +49,23 @@ export function StudySetupOptions({
   const estimates = kind ? STUDY_SETUP.kinds[kind].estimates : undefined;
   const estimate = depth ? estimates?.[depth] : undefined;
 
-  function toggle<K extends keyof StudySetup>(key: K, value: Required<StudySetup>[K]) {
+  // 点已选的那一项或「智能判断」，这一行回到智能判断（不指定）
+  function toggle<K extends keyof StudySetup>(key: K, value?: Required<StudySetup>[K]) {
     const next = { ...setup };
-    if (next[key] === value) delete next[key];
+    if (value === undefined || next[key] === value) delete next[key];
     else next[key] = value;
     onChange(Object.keys(next).length ? next : null);
   }
+  const smart = (key: keyof StudySetup) => (
+    <SetupOption selected={!setup || !(key in setup)} onClick={() => toggle(key)}>
+      {STUDY_SETUP.smartLabel}
+    </SetupOption>
+  );
 
   return (
     <div className="study-setup-optionset">
       <SetupRow label="学什么">
+        {smart("kind")}
         {kinds.map((k) => (
           <SetupOption key={k} selected={kind === k} onClick={() => toggle("kind", k)}>
             {STUDY_SETUP.kinds[k].label}
@@ -66,6 +73,7 @@ export function StudySetupOptions({
         ))}
       </SetupRow>
       <SetupRow label="学到什么程度">
+        {smart("depth")}
         {depths.map((d) => {
           const total = estimates?.[d];
           return (
@@ -79,6 +87,7 @@ export function StudySetupOptions({
         })}
       </SetupRow>
       <SetupRow label="这次多久">
+        {smart("minutes")}
         {STUDY_SETUP.times.map((time) => (
           <SetupOption
             key={time.label}
@@ -123,11 +132,11 @@ export function StudySetupBar({
         aria-disabled={busy}
         onClick={() => {
           if (busy) return;
-          setDraft(setup ?? STUDY_SETUP.defaults);
+          setDraft(setup);
           setOpen(true);
         }}
       >
-        {studySetupLabel(setup) || "学习设置"}
+        {studySetupLabel(setup) || STUDY_SETUP.smartLabel}
       </button>
       {open && (
         <Dialog className="study-setup-dialog" title="学习设置" onClose={() => setOpen(false)}>
