@@ -30,7 +30,7 @@ function answerEvidence(database: Database, sessionId?: string) {
   const filter = sessionId === undefined ? "" : " WHERE e.session_id = ?";
   const rows = database.sqlite
     .prepare(
-      `SELECT e.id, e.question_id, e.result, e.at, e.point_ids, e.answer_text, e.answer_choice, e.session_id, q.type,
+      `SELECT e.id, e.question_id, e.result, e.at, e.point_ids, e.answer_text, e.answer_choice, e.session_id, e.photo_path, e.ink_id, q.type,
               (SELECT w.state FROM widgets w WHERE w.event_id = e.id LIMIT 1) AS widget_state
          FROM answer_events e JOIN questions q ON q.id=e.question_id${filter} ORDER BY e.at, e.rowid`,
     )
@@ -43,6 +43,8 @@ function answerEvidence(database: Database, sessionId?: string) {
     answer_text: string | null;
     answer_choice: string | null;
     session_id: string | null;
+    photo_path: string | null;
+    ink_id: string | null;
     type: string;
     widget_state: string | null;
   }[];
@@ -681,9 +683,15 @@ export function buildScopeTools(): ToolDef[] {
                   "综合、可选方法或选择题的一个结果不足以单独定为会或不会。可凭实际步骤标 partial/inferred，或先标 uncertain，再出单点题。",
                 isError: true,
               };
-            if (indirect && (!m.quote?.trim() || !event.answer_text?.includes(m.quote.trim())))
+            // 手写 / 拍照的作答，步骤在图里，服务端核对不了原文：写出引用就行（模型看得到图）；
+            // 打字的作答照旧要逐字出现在作答里
+            const quote = m.quote?.trim() ?? "";
+            const pictured = !!(event.photo_path || event.ink_id);
+            if (indirect && (!quote || (!pictured && !event.answer_text?.includes(quote))))
               return {
-                output: "请引用该次作答确实写出的步骤。仅有选项或推测的错因先标 uncertain。",
+                output: pictured
+                  ? "请在 quote 里写出图上实际写的那一步。仅有选项或推测的错因先标 uncertain。"
+                  : "请引用该次作答确实写出的步骤（quote 要逐字出现在他打的字里）。仅有选项或推测的错因先标 uncertain。",
                 isError: true,
               };
           }

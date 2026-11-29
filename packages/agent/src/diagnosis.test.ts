@@ -237,6 +237,19 @@ it("猜中选项、缺少作答或编造步骤均不能作为掌握证据", asyn
   expect((await mark("partial", "我只检查了定义域")).isError).toBeFalsy();
 });
 
+it("手写作答：步骤在图里，引用写出来就算，不再逐字比对打字内容", async () => {
+  await call("show_scope", { title: "单题", points: [{ id: id("奇偶性") }] });
+  database.sqlite.exec(
+    "UPDATE questions SET type='单选' WHERE id='exercise'; INSERT INTO answer_events(id,question_id,at,result,context,session_id,answer_text,photo_path) VALUES ('ink','exercise',20,'correct','session','lesson','','files/ink.png')",
+  );
+  const mark = (quote?: string) =>
+    call("scope_mark", {
+      marks: [{ id: id("奇偶性"), mark: "inferred", reason: "看图", quote, eventId: "ink" }],
+    });
+  expect((await mark()).isError).toBe(true);
+  expect((await mark("$f(-x)=-f(x)$，所以是奇函数")).isError).toBeFalsy();
+});
+
 it("模型讲评能读到本次变式题面、解析及学生实际交的答案", async () => {
   const result = await call("open_probe", {
     originalId: "verified",
