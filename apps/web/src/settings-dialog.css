@@ -178,6 +178,38 @@
   margin-left: 12px;
 }
 
+/* 墨墨：和「数据」同一套行；说明里的出错用红字 */
+.momo-list .row .b.bad {
+  color: var(--bad);
+}
+/* 没填 token：右边一列放输入框和「保存」，LearnHarness 那个按钮在它下面 */
+/* 用 flex 不用 grid：.list .row .btn 的 grid-row 会把按钮挤到新的一列 */
+.momo-token-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  width: min(320px, 100%);
+}
+.momo-token-input {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+.momo-token-input .input {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 720px) {
+  .momo-token {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .momo-token-side {
+    align-items: flex-start;
+    width: 100%;
+  }
+}
+
 .list.data-list > .row {
   grid-template-columns: minmax(0, 1fr) auto;
   row-gap: 6px;
