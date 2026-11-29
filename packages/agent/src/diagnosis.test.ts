@@ -550,3 +550,10 @@ it("题库里没有题的细点：自编练习不挂原题也能出，摸底诊�
   expect(opened.isError).toBeFalsy();
   expect((opened.output as { 题干: string }).题干).toBe(drill?.probe.stem);
 });
+
+it("考点传成章名时列出这一章的考点，模型可以直接挑一个重查", async () => {
+  const result = await call("coverage", { point: "一元函数微分学" });
+  expect(result.isError).toBe(true);
+  expect(String(result.output)).toContain("一次只看一个考点");
+  expect(String(result.output)).toContain("导数与微分的概念");
+});

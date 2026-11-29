@@ -109,7 +109,7 @@ describe("buildTimeline", () => {
     expect(items[4]).toMatchObject({ widgetId: "w1", mid: "a1" });
   });
 
-  it("没写讲解就出、被引擎退回的出题调用不显示；别的出错照常显示「出错了」", () => {
+  it("没写讲解就出、被引擎退回的出题调用不显示；别的没成功照常显示", () => {
     const call = (id: string) => ({
       type: "tool_call" as const,
       id,

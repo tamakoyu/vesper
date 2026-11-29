@@ -134,6 +134,17 @@ function choiceKey(v: unknown): string {
 }
 
 /** 两个答案写法不同但其实一样（空格、$、\pi 和 π、\frac 的大括号这类差别） */
+/** 考点名对不上时告诉模型怎么改：传的是章或专题就列出下面的考点，让它挑一个重查 */
+function pointMissing(subject: string | null | undefined, point: string): string {
+  const scope = topicScope(subject || "数学", point);
+  if (scope.leaves.length > 1)
+    return `「${point}」是一章或一个专题，这个工具一次只看一个考点。从下面挑一个（写名称或 id）再查：${scope.leaves
+      .map((l) => `${l.name}（${l.id}）`)
+      .join("、")}`;
+  if (scope.choices.length) return `找不到考点「${point}」，可能是：${scope.choices.join("、")}`;
+  return `找不到考点「${point}」，换个说法或写考点 id`;
+}
+
 export function sameAnswer(a: string, b: string): boolean {
   const norm = (s: string) =>
     s
@@ -1182,8 +1193,7 @@ export function buildTools(): ToolDef[] {
             };
           }
           const leaf = resolveLeaf(cat, str(a.point));
-          if (!leaf)
-            return { output: `找不到考点「${a.point}」，换个说法或写考点 id`, isError: true };
+          if (!leaf) return { output: pointMissing(subject, str(a.point)), isError: true };
           const v = get(leaf.id);
           const freq = engine.pointFreq();
           // 学生在每个细知识点上的作答（按题目归到的细知识点算），用来看哪些还没测到
@@ -1249,10 +1259,10 @@ export function buildTools(): ToolDef[] {
       },
       summary: (a: { point: string }) => `看了掌握情况 · ${a.point}`,
       run: async (ctx, a: { point: string }) => {
-        const cat = leafCatalog(ctx.database, await sessionSubject(ctx));
+        const subject = await sessionSubject(ctx);
+        const cat = leafCatalog(ctx.database, subject);
         const leaf = resolveLeaf(cat, str(a.point));
-        if (!leaf)
-          return { output: `找不到考点「${a.point}」，换个说法或写考点 id`, isError: true };
+        if (!leaf) return { output: pointMissing(subject, str(a.point)), isError: true };
         const v = leafViews(ctx).get(leaf.id);
         const taught = ctx.database.sqlite
           .prepare(
@@ -1292,10 +1302,10 @@ export function buildTools(): ToolDef[] {
       summary: (a: { point: string; status: string }) =>
         `记下${{ taught: "讲过", practiced: "练过", skipped: "跳过" }[a.status] ?? "讲过"} · ${a.point}`,
       run: async (ctx, a: { point: string; status: string; note?: string }) => {
-        const cat = leafCatalog(ctx.database, await sessionSubject(ctx));
+        const subject = await sessionSubject(ctx);
+        const cat = leafCatalog(ctx.database, subject);
         const leaf = resolveLeaf(cat, str(a.point));
-        if (!leaf)
-          return { output: `找不到考点「${a.point}」，换个说法或写考点 id`, isError: true };
+        if (!leaf) return { output: pointMissing(subject, str(a.point)), isError: true };
         const status = ["taught", "practiced", "skipped"].includes(a.status) ? a.status : "taught";
         await ctx.database.db
           .insert(coverage)
