@@ -39,7 +39,9 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const { data: models } = useModels(!isLanClient);
   const recentSetup = useRecentStudySetup(!id);
   const [setupDraft, setSetupDraft] = useState<StudySetup | null>();
-  const setup = setupDraft === undefined ? recentSetup.data?.setup : setupDraft;
+  // 没选过也没有最近一次设置时，界面上显示的是默认档位，发送时也带上它（看到的就是发出去的）
+  const setup =
+    setupDraft === undefined ? (recentSetup.data?.setup ?? STUDY_SETUP.defaults) : setupDraft;
   const [opening, setOpening] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [items, setItems] = useState<Attachment[]>([]);
@@ -136,7 +138,8 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     }
     const firstSetup =
       !id && setupDraft === undefined && recentSetup.isFetching
-        ? (await recentSetup.refetch({ cancelRefetch: false })).data?.setup
+        ? ((await recentSetup.refetch({ cancelRefetch: false })).data?.setup ??
+          STUDY_SETUP.defaults)
         : setup;
     if (conv.send(draft, undefined, images, files, id ? undefined : firstSetup)) {
       setDraft("");
@@ -366,10 +369,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
             {empty && (
               <div className="conv-empty">
                 <h2>开始一个学习会话</h2>
-                <StudySetupOptions
-                  setup={setup === undefined ? STUDY_SETUP.defaults : setup}
-                  onChange={setSetupDraft}
-                />
+                <StudySetupOptions setup={setup} onChange={setSetupDraft} />
               </div>
             )}
             {notFound && <p className="err">{conv.loadError?.message}</p>}

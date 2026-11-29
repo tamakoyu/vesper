@@ -45,9 +45,9 @@
   position: relative;
   display: grid;
   align-content: center;
-  justify-items: start;
+  justify-items: center;
   gap: 2px;
-  padding: 5px 10px 5px 24px;
+  padding: 5px 22px;
   min-height: 32px;
   border: 1px solid var(--rule2);
   border-radius: var(--r-sm);
@@ -55,7 +55,7 @@
   color: var(--ink);
   font-size: 13px;
   line-height: 1.4;
-  text-align: left;
+  text-align: center;
   touch-action: manipulation;
 }
 
@@ -69,7 +69,7 @@
   position: absolute;
   top: 50%;
   left: 9px;
-  width: 5px;
+  width: 4px;
   height: 9px;
   border: solid var(--ink);
   border-width: 0 1.5px 1.5px 0;
