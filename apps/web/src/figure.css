@@ -6,7 +6,15 @@
   color: var(--ink);
 }
 
-.explanation-figure svg {
+.figure-reply > .assistant-part + .assistant-part {
+  margin-top: 12px;
+}
+
+.figure-canvas {
+  position: relative;
+}
+
+.figure-canvas > svg {
   display: block;
   width: 100%;
   height: auto;
@@ -26,23 +34,31 @@
   stroke-width: 1;
 }
 
-.figure-axes text {
+.figure-axis-labels {
   fill: var(--ink3);
+  stroke: var(--bg);
+  stroke-width: 7px;
+  stroke-linejoin: round;
+  paint-order: stroke fill;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
-.figure-label {
-  color: currentColor;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  line-height: 24px;
+.figure-labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
 }
 
-.figure-label > span {
+.figure-label {
+  position: absolute;
+  width: max-content;
+  max-width: calc(100% - 4px);
+  padding: 1px 2px;
   background: var(--bg);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .figure-hi {
@@ -66,6 +82,7 @@
   fill: none;
 }
 
+.figure-line.figure-hi,
 .figure-hi :is(.figure-line, .figure-node) {
   stroke-width: 2;
 }
@@ -100,9 +117,8 @@
   min-height: 24px;
 }
 
-.figure-request[aria-pressed="true"] {
-  color: var(--signal);
-  font-weight: 600;
+.figure-request.chip[aria-disabled="true"] {
+  cursor: default;
 }
 
 .figure-choices {

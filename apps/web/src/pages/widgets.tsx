@@ -1718,17 +1718,18 @@ function MoveNote({
 function Confirm({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActions }) {
   const answered = w.status === "answered";
   const chosen = w.state?.choice?.[0];
-  const [sending, setSending] = useState<string>();
+  const [sending, setSending] = useState<{ choice: string; draw: boolean }>();
   const [text, setText] = useState("");
   const opts = (w.payload.options ?? []).map((o) => o.text);
   const usedDrawing = w.state?.draw === true;
+  const selectedDraw = usedDrawing || (!answered && sending?.draw === true);
   const withDraw =
     usedDrawing || (w.status === "open" && w.payload.explain && act.canExplainWithFigure);
   const custom = answered && chosen && !usedDrawing && !opts.includes(chosen) ? chosen : undefined;
 
   async function pick(t: string, draw = false) {
     if (!open || sending || !t.trim()) return;
-    setSending(t);
+    setSending({ choice: t, draw });
     await act.answer(w, draw ? { draw: true } : { choice: [t] });
     setSending(undefined);
   }
@@ -1736,7 +1737,7 @@ function Confirm({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAc
   const options = (
     <AskRow
       opts={opts}
-      chosen={usedDrawing ? undefined : answered ? chosen : sending}
+      chosen={selectedDraw ? undefined : answered ? chosen : sending?.choice}
       answered={answered}
       open={open}
       onPick={pick}
@@ -1750,8 +1751,8 @@ function Confirm({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAc
           {options}
           <button
             type="button"
-            className="btn txt sm figure-request"
-            aria-pressed={usedDrawing}
+            className={selectedDraw ? "chip figure-request" : "btn txt sm figure-request"}
+            aria-pressed={selectedDraw}
             aria-disabled={!open || !!sending || undefined}
             onClick={() => void pick(DRAW_LABEL, true)}
           >

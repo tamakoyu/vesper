@@ -11,11 +11,21 @@ import {
   parseFigureExpression,
   sampleFigureCurve,
 } from "@vesper/core";
-import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  curveAnchors,
+  labelBox,
+  type PlotLabel,
+  placePlotLabels,
+  type Rect,
+  type Size,
+  visiblePaths,
+} from "./figure-layout.ts";
 import { InlineRich } from "./rich-text.tsx";
 import "./figure.css";
 
 type Bounds = { x: Point2; y: Point2 };
+type AxisLabel = { x: number; y: number; text: string; align: "start" | "middle" | "end" };
 type PlotDrawing = {
   element: PlotElement;
   lines: Point2[][];
@@ -248,28 +258,77 @@ function ticks(range: Point2, count: number) {
   return marks;
 }
 
-function FormulaLabel({
-  x,
-  y,
-  text,
-  width,
-  align = "start",
-  centered = false,
-}: {
-  x: number;
-  y: number;
+type FigureLabel = {
+  id: number;
   text: string;
-  width: number;
-  align?: "start" | "center" | "end";
-  centered?: boolean;
+  hi?: boolean | undefined;
+  dim?: boolean | undefined;
+};
+
+function FigureLabels({
+  labels,
+  area,
+  place,
+}: {
+  labels: FigureLabel[];
+  area: Size;
+  place: (sizes: ReadonlyMap<number, Size>) => Map<number, Rect>;
 }) {
-  const offset = align === "center" ? width / 2 : align === "end" ? width : 0;
+  const host = useRef<HTMLDivElement>(null);
+  const [sizes, setSizes] = useState(() => new Map<number, Size>());
+  useLayoutEffect(() => {
+    if (!labels.length) return;
+    const elements = Array.from(host.current?.children ?? []).filter(
+      (child): child is HTMLElement => child instanceof HTMLElement,
+    );
+    if (!elements.length) return;
+    const measure = () => {
+      const scale = area.width / (host.current?.clientWidth || area.width);
+      const measured = new Map<number, Size>();
+      for (const el of elements) {
+        const { width, height } = el.getBoundingClientRect();
+        measured.set(Number(el.dataset.figureLabel), {
+          width: Math.ceil(width * scale),
+          height: Math.ceil(height * scale),
+        });
+      }
+      setSizes((old) =>
+        old.size === measured.size &&
+        Array.from(measured).every(
+          ([key, size]) =>
+            size.width === old.get(key)?.width && size.height === old.get(key)?.height,
+        )
+          ? old
+          : measured,
+      );
+    };
+    const observer = new ResizeObserver(measure);
+    for (const el of elements) observer.observe(el);
+    measure();
+    return () => observer.disconnect();
+  }, [labels, area.width]);
+
+  const positions = place(sizes);
   return (
-    <foreignObject x={x - offset} y={y - (centered ? 12 : 23)} width={width} height={24}>
-      <div className="figure-label" style={{ textAlign: align }}>
-        <InlineRich text={text} />
-      </div>
-    </foreignObject>
+    <div className="figure-labels" ref={host}>
+      {labels.map(({ id, text, hi, dim }) => {
+        const box = positions.get(id);
+        return (
+          <div
+            key={id}
+            className={`figure-label${hi ? " figure-hi" : ""}${dim ? " figure-dim" : ""}`}
+            data-figure-label={id}
+            style={{
+              left: box ? `${(box.left / area.width) * 100}%` : 0,
+              top: box ? `${(box.top / area.height) * 100}%` : 0,
+              visibility: box ? undefined : "hidden",
+            }}
+          >
+            <InlineRich text={text} />
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -320,154 +379,183 @@ function Plot({ spec, width, id }: { spec: PlotSpec; width: number; id: string }
   const oy = bounded(py(0), y0, y1);
   const hasOrigin = x[0] <= 0 && x[1] >= 0 && y[0] <= 0 && y[1] >= 0;
   const verticalAtRight = ox > x1 - 24 && ox > x0 + 26;
-  const labels: {
-    key: number;
-    x: number;
-    y: number;
-    text: string;
-    hi?: boolean | undefined;
-    align: "start" | "end";
-  }[] = [];
-  const labelWidth = Math.min(142, width / 3);
-  for (const [i, drawing] of drawings.entries()) {
-    const { anchor, element } = drawing;
-    if (!anchor || !element.label) continue;
-    const x = px(anchor[0]);
-    const align = x + labelWidth + 7 < width ? "start" : "end";
-    const labelX = align === "start" ? x + 6 : Math.max(labelWidth + 3, x - 6);
-    let labelY = Math.max(26, py(anchor[1]));
-    const collides = (y: number) =>
-      labels.some((p) => Math.abs(p.x - labelX) < labelWidth && Math.abs(p.y - y) < 20);
-    const originalY = labelY;
-    while (collides(labelY) && labelY + 20 < height - 12) labelY += 20;
-    if (collides(labelY)) {
-      labelY = originalY;
-      while (collides(labelY) && labelY - 20 >= 24) labelY -= 20;
+  const xTicks = ticks(x, Math.max(2, Math.round(plotWidth / 67)));
+  const yTicks = ticks(y, Math.max(2, Math.round(plotHeight / 47)));
+  const yLabelX = ox + (verticalAtRight ? 7 : -7);
+  const yAlign = verticalAtRight ? "start" : "end";
+  const axisLabels: AxisLabel[] = [
+    { x: x1 + 8, y: oy + 4, text: "x", align: "start" },
+    { x: ox, y: y0 - 8, text: "y", align: "middle" },
+    ...(hasOrigin ? [{ x: yLabelX, y: oy + 16, text: "0", align: yAlign } as const] : []),
+    ...xTicks
+      .filter(({ value }) => !hasOrigin || Math.abs(px(value) - ox) > 24)
+      .map<AxisLabel>(({ value, label }) => ({
+        x: px(value),
+        y: oy + 18,
+        text: label,
+        align: "middle",
+      })),
+    ...yTicks
+      .filter(({ value }) => !hasOrigin || Math.abs(py(value) - oy) > 18)
+      .map<AxisLabel>(({ value, label }) => ({
+        x: yLabelX,
+        y: py(value) + 4,
+        text: label,
+        align: yAlign,
+      })),
+  ];
+  const axes: Point2[][] = [
+    [
+      [x0, oy],
+      [x1, oy],
+    ],
+    [
+      [ox, y0],
+      [ox, y1],
+    ],
+  ];
+  const frame = { left: x0, top: y0, right: x1, bottom: y1 };
+  const labels: (FigureLabel & PlotLabel)[] = [];
+  const obstacles = [...axes];
+  const occupied = axisLabels.map(({ x, y, text, align }) => {
+    const width = text.length * 7;
+    const left = x - (align === "middle" ? width / 2 : align === "end" ? width : 0);
+    return { left, right: left + width, top: y - 12, bottom: y + 3 };
+  });
+  if (drawings.some(({ element }) => element.label)) {
+    for (const [i, { element, anchor, lines, fills, dots }] of drawings.entries()) {
+      const visible = visiblePaths(
+        lines.map((line) => line.map(project)),
+        frame,
+      );
+      obstacles.push(...visible);
+      for (const fill of fills) {
+        const outline = fill.map(project);
+        if (outline[0]) outline.push(outline[0]);
+        obstacles.push(...visiblePaths([outline], frame));
+      }
+      for (const [x, y] of dots.map(project)) {
+        if (x >= x0 && x <= x1 && y >= y0 && y <= y1)
+          occupied.push({ left: x - 4, top: y - 4, right: x + 4, bottom: y + 4 });
+      }
+      if (!element.label) continue;
+      const curve =
+        element.type === "func" ||
+        element.type === "param" ||
+        element.type === "polar" ||
+        element.type === "segment";
+      const ends = curve ? curveAnchors(visible) : [];
+      const anchors = ends.length ? ends : anchor ? [{ at: project(anchor) }] : [];
+      if (anchors.length)
+        labels.push({
+          id: i,
+          text: element.label,
+          hi: element.hi,
+          anchors,
+          point: element.type === "point",
+        });
     }
-    labels.push({ key: i, x: labelX, y: labelY, text: element.label, hi: element.hi, align });
   }
   let curveIndex = 0;
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
-      <Markers id={id} />
-      <defs>
-        <clipPath id={`${id}-plot`}>
-          <rect x={x0 - 1} y={y0 - 1} width={plotWidth + 2} height={plotHeight + 2} />
-        </clipPath>
-      </defs>
-      <g className="figure-axes">
-        <path d={`M${x0},${oy}H${x1} M${ox},${y0}V${y1}`} />
-        <text x={x1 + 8} y={oy + 4}>
-          x
-        </text>
-        <text x={ox} y={y0 - 8} textAnchor="middle">
-          y
-        </text>
-        {hasOrigin && (
-          <text
-            x={ox + (verticalAtRight ? 7 : -7)}
-            y={oy + 16}
-            textAnchor={verticalAtRight ? "start" : "end"}
-          >
-            0
-          </text>
-        )}
-        {ticks(x, Math.max(2, Math.round(plotWidth / 67))).map(({ value, label }) => (
-          <g key={value}>
-            <path d={`M${px(value)},${oy - 3}v6`} />
-            {(!hasOrigin || Math.abs(px(value) - ox) > 24) && (
-              <text x={px(value)} y={oy + 18} textAnchor="middle">
-                {label}
-              </text>
-            )}
-          </g>
-        ))}
-        {ticks(y, Math.max(2, Math.round(plotHeight / 47))).map(({ value, label }) => (
-          <g key={value}>
-            <path d={`M${ox - 3},${py(value)}h6`} />
-            {(!hasOrigin || Math.abs(py(value) - oy) > 18) && (
-              <text
-                x={ox + (verticalAtRight ? 7 : -7)}
-                y={py(value) + 4}
-                textAnchor={verticalAtRight ? "start" : "end"}
-              >
-                {label}
-              </text>
-            )}
-          </g>
-        ))}
-      </g>
-      <g clipPath={`url(#${id}-plot)`}>
-        {drawings.map(({ fills, element }, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: 图形描述顺序固定，元素标签可以重复
-          <g key={i} className={element.hi ? "figure-hi" : undefined}>
-            {fills.map((points, j) => (
-              <path
-                // biome-ignore lint/suspicious/noArrayIndexKey: 同一元素采样后可能有多段
-                key={j}
-                className="figure-region"
-                strokeDasharray={element.line === "dashed" ? "6 4" : undefined}
-                d={`${pathOf(points.map(project))} Z`}
-              />
-            ))}
-          </g>
-        ))}
-        {drawings.map(({ lines, element }, i) => {
-          const variableCurve =
-            element.type === "func" || element.type === "param" || element.type === "polar";
-          const dash = element.line
-            ? element.line === "dashed"
-              ? "6 4"
-              : undefined
-            : variableCurve
-              ? [undefined, "7 4", "2 4", "9 3 2 3"][curveIndex++ % 4]
-              : element.type === "vline" || element.type === "hline"
-                ? "5 4"
-                : undefined;
-          return (
-            // biome-ignore lint/suspicious/noArrayIndexKey: 图形描述顺序固定
+    <div className="figure-canvas">
+      <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
+        <Markers id={id} />
+        <defs>
+          <clipPath id={`${id}-plot`}>
+            <rect x={x0 - 1} y={y0 - 1} width={plotWidth + 2} height={plotHeight + 2} />
+          </clipPath>
+        </defs>
+        <g className="figure-axes">
+          <path d={`M${x0},${oy}H${x1} M${ox},${y0}V${y1}`} />
+          {xTicks.map(({ value }) => (
+            <path key={value} d={`M${px(value)},${oy - 3}v6`} />
+          ))}
+          {yTicks.map(({ value }) => (
+            <path key={value} d={`M${ox - 3},${py(value)}h6`} />
+          ))}
+        </g>
+        <g clipPath={`url(#${id}-plot)`}>
+          {drawings.map(({ fills, element }, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: 图形描述顺序固定，元素标签可以重复
             <g key={i} className={element.hi ? "figure-hi" : undefined}>
-              {lines.map((points, j) => (
+              {fills.map((points, j) => (
                 <path
-                  // biome-ignore lint/suspicious/noArrayIndexKey: 同一曲线采样后可能有多段
+                  // biome-ignore lint/suspicious/noArrayIndexKey: 同一元素采样后可能有多段
                   key={j}
-                  className="figure-line"
-                  strokeDasharray={dash}
-                  d={pathOf(points.map(project))}
-                  markerEnd={
-                    element.type === "segment" && element.arrow ? arrow(id, element.hi) : undefined
-                  }
+                  className="figure-region"
+                  strokeDasharray={element.line === "dashed" ? "6 4" : undefined}
+                  d={`${pathOf(points.map(project))} Z`}
                 />
               ))}
             </g>
-          );
-        })}
-        {drawings.map(
-          ({ dots, element }, i) =>
-            dots.length > 0 && (
+          ))}
+          {drawings.map(({ lines, element }, i) => {
+            const variableCurve =
+              element.type === "func" || element.type === "param" || element.type === "polar";
+            const dash = element.line
+              ? element.line === "dashed"
+                ? "6 4"
+                : undefined
+              : variableCurve
+                ? [undefined, "7 4", "2 4", "9 3 2 3"][curveIndex++ % 4]
+                : element.type === "vline" || element.type === "hline"
+                  ? "5 4"
+                  : undefined;
+            return (
               // biome-ignore lint/suspicious/noArrayIndexKey: 图形描述顺序固定
               <g key={i} className={element.hi ? "figure-hi" : undefined}>
-                {dots.map(([u, v]) => (
-                  <circle
-                    key={u}
-                    className={
-                      element.type === "point" && element.open ? "figure-open" : "figure-dot"
+                {lines.map((points, j) => (
+                  <path
+                    // biome-ignore lint/suspicious/noArrayIndexKey: 同一曲线采样后可能有多段
+                    key={j}
+                    className="figure-line"
+                    strokeDasharray={dash}
+                    d={pathOf(points.map(project))}
+                    markerEnd={
+                      element.type === "segment" && element.arrow
+                        ? arrow(id, element.hi)
+                        : undefined
                     }
-                    cx={px(u)}
-                    cy={py(v)}
-                    r={element.type === "seq" ? 2.8 : 4.2}
                   />
                 ))}
               </g>
-            ),
-        )}
-      </g>
-      {labels.map(({ key, hi, ...label }) => (
-        <g key={key} className={hi ? "figure-hi" : undefined}>
-          <FormulaLabel {...label} width={labelWidth} />
+            );
+          })}
+          {drawings.map(
+            ({ dots, element }, i) =>
+              dots.length > 0 && (
+                // biome-ignore lint/suspicious/noArrayIndexKey: 图形描述顺序固定
+                <g key={i} className={element.hi ? "figure-hi" : undefined}>
+                  {dots.map(([u, v]) => (
+                    <circle
+                      key={u}
+                      className={
+                        element.type === "point" && element.open ? "figure-open" : "figure-dot"
+                      }
+                      cx={px(u)}
+                      cy={py(v)}
+                      r={element.type === "seq" ? 2.8 : 4.2}
+                    />
+                  ))}
+                </g>
+              ),
+          )}
         </g>
-      ))}
-    </svg>
+        <g className="figure-axis-labels">
+          {axisLabels.map(({ x, y, text, align }) => (
+            <text key={`${x}:${y}:${text}`} x={x} y={y} textAnchor={align}>
+              {text}
+            </text>
+          ))}
+        </g>
+      </svg>
+      <FigureLabels
+        area={{ width, height }}
+        labels={labels}
+        place={(sizes) => placePlotLabels(labels, sizes, { width, height }, obstacles, occupied)}
+      />
+    </div>
   );
 }
 
@@ -606,64 +694,92 @@ function Graph({ spec, width, id }: { spec: GraphSpec; width: number; id: string
     list.push(edge);
     pairs.set(key, list);
   }
+  const edges = spec.edges.flatMap((edge, i) => {
+    const a = points.get(edge.from);
+    const b = points.get(edge.to);
+    if (!a || !b) return [];
+    const same = pairs.get(JSON.stringify([edge.from, edge.to])) ?? [];
+    const reverse = edge.to !== edge.from && pairs.has(JSON.stringify([edge.to, edge.from]));
+    const bend = reverse
+      ? 18 + same.indexOf(edge) * 12
+      : (same.indexOf(edge) - (same.length - 1) / 2) * 22;
+    return [{ i, edge, route: edgePath(a, b, radius, bend) }];
+  });
+  const nodes = spec.nodes.flatMap((node, i) => {
+    const point = points.get(node.id);
+    return point ? [{ i, node, point }] : [];
+  });
+  const labels = [
+    ...edges.flatMap(({ i, edge, route }) =>
+      edge.label
+        ? [{ id: i, text: edge.label, hi: edge.hi, dim: false, point: route.label, above: true }]
+        : [],
+    ),
+    ...nodes.map(({ i, node, point: [x, y] }) => ({
+      id: spec.edges.length + i,
+      text: node.label,
+      hi: node.hi,
+      dim: node.dim,
+      point: [x, radius < 10 ? y + radius + 10 : y] as Point2,
+      above: false,
+    })),
+  ];
+  const area = { width, height };
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
-      <Markers id={id} />
-      {spec.edges.map((e, i) => {
-        const a = points.get(e.from);
-        const b = points.get(e.to);
-        if (!a || !b) return null;
-        const same = pairs.get(JSON.stringify([e.from, e.to])) ?? [];
-        const reverse = e.to !== e.from && pairs.has(JSON.stringify([e.to, e.from]));
-        const bend = reverse
-          ? 18 + same.indexOf(e) * 12
-          : (same.indexOf(e) - (same.length - 1) / 2) * 22;
-        const route = edgePath(a, b, radius, bend);
-        return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: 平行边允许 from/to 相同
-          <g key={i} className={e.hi ? "figure-hi" : undefined}>
-            <path
-              className="figure-line"
-              d={route.d}
-              markerEnd={spec.directed ? arrow(id, e.hi) : undefined}
-            />
-            {e.label && (
-              <FormulaLabel
-                x={bounded(route.label[0], 45, width - 45)}
-                y={bounded(route.label[1] - 2, 23, height - 4)}
-                text={e.label}
-                align="center"
-                width={90}
-              />
-            )}
-          </g>
-        );
-      })}
-      {spec.nodes.map((n) => {
-        const p = points.get(n.id);
-        if (!p) return null;
-        const [x, y] = p;
-        const labelWidth = Math.min(72, Math.max(16, radius * 2 + 10));
-        return (
-          <g key={n.id} className={`${n.hi ? "figure-hi " : ""}${n.dim ? "figure-dim" : ""}`}>
-            <title>{n.label}</title>
+    <div className="figure-canvas">
+      <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
+        <Markers id={id} />
+        {edges.map(({ i, edge, route }) => (
+          <path
+            key={i}
+            className={`figure-line${edge.hi ? " figure-hi" : ""}`}
+            d={route.d}
+            markerEnd={spec.directed ? arrow(id, edge.hi) : undefined}
+          />
+        ))}
+        {nodes.map(({ node, point: [x, y] }) => (
+          <g
+            key={node.id}
+            className={`${node.hi ? "figure-hi " : ""}${node.dim ? "figure-dim" : ""}`}
+          >
+            <title>{node.label}</title>
             <circle className="figure-node" cx={x} cy={y} r={radius} />
-            <FormulaLabel
-              x={x}
-              y={radius < 10 ? y + radius + 10 : y}
-              text={n.label}
-              align="center"
-              width={labelWidth}
-              centered
-            />
           </g>
-        );
-      })}
-    </svg>
+        ))}
+      </svg>
+      <FigureLabels
+        area={area}
+        labels={labels}
+        place={(sizes) => {
+          const boxes = new Map<number, Rect>();
+          for (const {
+            id,
+            point: [x, y],
+            above,
+          } of labels) {
+            const size = sizes.get(id);
+            if (size)
+              boxes.set(
+                id,
+                labelBox(
+                  x - size.width / 2,
+                  y - (above ? size.height + 2 : size.height / 2),
+                  size,
+                  area,
+                ),
+              );
+          }
+          return boxes;
+        }}
+      />
+    </div>
   );
 }
 
-export function Figure({ figure, caption }: Pick<FigureBlock, "figure" | "caption">) {
+export const Figure = memo(function Figure({
+  figure,
+  caption,
+}: Pick<FigureBlock, "figure" | "caption">) {
   const id = useId();
   const host = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(560);
@@ -688,4 +804,4 @@ export function Figure({ figure, caption }: Pick<FigureBlock, "figure" | "captio
       </figcaption>
     </figure>
   );
-}
+});

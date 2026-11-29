@@ -85,6 +85,13 @@ const LEGACY_SUMMARY: Record<string, string> = {
 };
 const legacySummary = (name: string) => LEGACY_SUMMARY[name.replace(/^kaoyan_/, "")];
 
+type AssistantPart = {
+  key: string;
+  mid: string;
+  phase: Phase | null;
+  turn: string;
+} & ({ k: "ai"; text: string } | ({ k: "figure" } & Pick<FigureBlock, "figure" | "caption">));
+
 export type Item =
   | {
       k: "user";
@@ -95,13 +102,13 @@ export type Item =
       /** 文本附件（txt / md / csv） */
       files: FileRef[];
     }
-  | { k: "ai"; key: string; mid: string; text: string; phase: Phase | null }
-  | ({ k: "figure"; key: string; mid: string } & Pick<FigureBlock, "figure" | "caption">)
+  | AssistantPart
   | {
       k: "tool";
       key: string;
       mid: string;
       id: string;
+      turn: string;
       name: string;
       summary: string;
       status: "running" | "done" | "error";
@@ -112,6 +119,47 @@ export type Item =
   /** 并入主线的支线结论 */
   | { k: "quote"; key: string; mid: string; branchId: string; quote: string; text: string }
   | { k: "widget"; key: string; mid: string; widgetId: string };
+
+type ReplyPart = AssistantPart | Extract<Item, { k: "tool" }>;
+export type Reply = { k: "reply"; key: string; phase: Phase | null; parts: ReplyPart[] };
+export type ThreadItem = Exclude<Item, AssistantPart> | Reply;
+
+function isAssistantPart(item: Item): item is AssistantPart {
+  return item.k === "ai" || item.k === "figure";
+}
+
+/** 有图的正文在同一回合内合为一块，保持各部分的消息 ID，供支线和跳转使用。 */
+export function threadItems(items: Item[]): ThreadItem[] {
+  const out: ThreadItem[] = [];
+  let parts: ReplyPart[] = [];
+  function push(part: ReplyPart) {
+    out.push(
+      part.k === "tool" ? part : { k: "reply", key: part.key, phase: part.phase, parts: [part] },
+    );
+  }
+  function flush() {
+    const first = parts.find(isAssistantPart);
+    if (first && parts.some((part) => part.k === "figure")) {
+      const start = parts.indexOf(first);
+      const end = parts.findLastIndex(isAssistantPart) + 1;
+      parts.slice(0, start).forEach(push);
+      out.push({ k: "reply", key: first.key, phase: first.phase, parts: parts.slice(start, end) });
+      parts.slice(end).forEach(push);
+    } else parts.forEach(push);
+    parts = [];
+  }
+  for (const item of items) {
+    if (isAssistantPart(item) || item.k === "tool") {
+      if (parts[0] && parts[0].turn !== item.turn) flush();
+      parts.push(item);
+    } else {
+      flush();
+      out.push(item);
+    }
+  }
+  flush();
+  return out;
+}
 
 const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v));
 
@@ -148,9 +196,11 @@ export function buildTimeline(view: SessionView, maxSeq = Number.POSITIVE_INFINI
     byMsg.set(w.messageId, [...(byMsg.get(w.messageId) ?? []), w]);
 
   const out: Item[] = [];
+  let turn = "";
   for (const m of view.messages) {
     if (m.seq > maxSeq) continue;
     if (m.role === "user") {
+      turn = m.id;
       const text = m.parts
         .flatMap((p) => (p.type === "text" ? [p.text] : []))
         .join("\n\n")
@@ -181,7 +231,7 @@ export function buildTimeline(view: SessionView, maxSeq = Number.POSITIVE_INFINI
             quote: p.quote,
             text: p.text,
           });
-    } else if (m.role === "assistant") out.push(...assistantItems(m, results));
+    } else if (m.role === "assistant") out.push(...assistantItems(m, results, turn));
     for (const w of byMsg.get(m.id) ?? [])
       out.push({ k: "widget", key: `w:${w.id}`, mid: m.id, widgetId: w.id });
   }
@@ -191,19 +241,14 @@ export function buildTimeline(view: SessionView, maxSeq = Number.POSITIVE_INFINI
 function assistantItems(
   m: SessionMessageView,
   results: Map<string, { output: string; isError: boolean }>,
+  turn: string,
 ): Item[] {
   const out: Item[] = [];
   m.parts.forEach((p, i) => {
-    if (p.type === "text" && p.text.trim())
-      out.push({ k: "ai", key: `${m.id}:${i}`, mid: m.id, text: p.text, phase: m.phase });
+    const source = { key: `${m.id}:${i}`, mid: m.id, phase: m.phase, turn };
+    if (p.type === "text" && p.text.trim()) out.push({ ...source, k: "ai", text: p.text });
     else if (p.type === "figure")
-      out.push({
-        k: "figure",
-        key: `${m.id}:${i}`,
-        mid: m.id,
-        figure: p.figure,
-        caption: p.caption,
-      });
+      out.push({ ...source, k: "figure", figure: p.figure, caption: p.caption });
     else if (p.type === "tool_call") {
       const input = (p.input ?? {}) as Record<string, unknown>;
       if (p.name === "set_phase") {
@@ -227,6 +272,7 @@ function assistantItems(
         key: `${m.id}:${i}`,
         mid: m.id,
         id: p.id,
+        turn,
         name: p.name,
         summary: p.summary || legacySummary(p.name) || p.name,
         status: r ? (r.isError ? "error" : "done") : "done",
@@ -295,7 +341,15 @@ export function applyEvent(live: Live, ev: SessionEvent, phase: Phase | null): L
       const items = [...live.items];
       const last = items[items.length - 1];
       if (last?.k === "ai") items[items.length - 1] = { ...last, text: last.text + ev.delta };
-      else items.push({ k: "ai", key: key("ai"), mid: "", text: ev.delta, phase: cur });
+      else
+        items.push({
+          k: "ai",
+          key: key("ai"),
+          mid: "",
+          text: ev.delta,
+          phase: cur,
+          turn: live.requestId,
+        });
       return { ...live, items, thinking: false };
     }
     case "figure":
@@ -308,6 +362,8 @@ export function applyEvent(live: Live, ev: SessionEvent, phase: Phase | null): L
             k: "figure",
             key: key("figure"),
             mid: ev.messageId,
+            phase: cur,
+            turn: live.requestId,
             figure: ev.figure,
             caption: ev.caption,
           },
@@ -337,6 +393,7 @@ export function applyEvent(live: Live, ev: SessionEvent, phase: Phase | null): L
             key: key("tool"),
             mid: "",
             id: ev.id,
+            turn: live.requestId,
             name: ev.name,
             summary: ev.summary,
             status: ev.status,
