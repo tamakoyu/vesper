@@ -4,7 +4,7 @@
  * 还能命中缓存（A6 真模型实测：GPT-6.2 Sol 的命中率从 79.7% 提到 86.7%，教学质量试课不变）。
  * 每一段都是 prompts/ 下的 Markdown，设置里可以按段覆盖（键 prompts.<段名>，比如 prompts.phases/teach）。
  */
-import { RUBRIC_SHORT } from "@vesper/core";
+import { RUBRIC_SHORT, type StudySetup, studySetupLabel } from "@vesper/core";
 import { PROMPTS } from "./prompts.gen.ts";
 import { PHASE_NAMES, type Phase, type PlanView } from "./types.ts";
 
@@ -21,6 +21,7 @@ export const RULES = [
 export interface PromptContext {
   phase: Phase | null;
   subject: string | null;
+  setup?: StudySetup | null;
   plan: PlanView | null;
   /** 今天（本地日期） */
   today: string;
@@ -59,6 +60,7 @@ export function buildSystemPrompt(
     info.push(`- 考试日期：${ctx.examDate}（还有 ${days} 天）`);
   }
   if (ctx.subject) info.push(`- 这次会话的科目：${ctx.subject}`);
+  if (ctx.setup) info.push(`- 这次的学习设置：${studySetupLabel(ctx.setup, true)}`);
   if (!ctx.branch) info.push(`- 当前阶段：${ctx.phase ? PHASE_NAMES[ctx.phase] : "还没开始"}`);
   if (ctx.openWidgets) info.push(`- 还有 ${ctx.openWidgets} 个控件学生没作答，先等他答完再出新题`);
   if (ctx.branch) {

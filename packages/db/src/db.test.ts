@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { type Database, migrate, openDatabase } from "./client.ts";
 import { MIGRATIONS } from "./migrations.gen.ts";
+import { sessions } from "./schema.ts";
 import { SettingsRepo } from "./settings.ts";
 
 let d: Database;
@@ -50,6 +51,7 @@ describe("迁移", () => {
       "0008_model_reasoning_tokens",
       "0009_ipad_devices",
       "0010_notes_vault",
+      "0011_study_setup",
     ]);
     expect(migrate(d.sqlite)).toEqual([]);
     expect(d.sqlite.prepare("SELECT * FROM model_usage WHERE id = 'legacy'").get()).toMatchObject({
@@ -67,6 +69,39 @@ describe("迁移", () => {
       stop_reason: null,
       ok: null,
     });
+  });
+
+  it("学习设置迁移保留旧会话，也能继续导入未带设置的会话", async () => {
+    d = openDatabase(":memory:");
+    d.sqlite.exec("CREATE TABLE _migrations (tag TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)");
+    const previous = d.sqlite.prepare("INSERT INTO _migrations VALUES (?, 1)");
+    for (const migration of MIGRATIONS.slice(0, 11)) {
+      for (const sql of migration.statements) d.sqlite.exec(sql);
+      previous.run(migration.tag);
+    }
+    d.sqlite.exec(`INSERT INTO sessions (id, title, updated_at, archived_from)
+      VALUES ('legacy', '已导入的会话', 123, 'learnharness'), ('local', '原来的会话', 123, NULL)`);
+    expect(migrate(d.sqlite)).toEqual(["0011_study_setup"]);
+    expect(migrate(d.sqlite)).toEqual([]);
+    await d.db
+      .insert(sessions)
+      .values({
+        id: "imported",
+        title: "新导入的会话",
+        updatedAt: new Date(123),
+        archivedFrom: "learnharness",
+      })
+      .run();
+    expect(
+      await d.db
+        .select({ id: sessions.id, setup: sessions.setup })
+        .from(sessions)
+        .orderBy(sessions.id),
+    ).toEqual([
+      { id: "imported", setup: null },
+      { id: "legacy", setup: null },
+      { id: "local", setup: null },
+    ]);
   });
 
   it("中文全文检索能搜到子串", () => {

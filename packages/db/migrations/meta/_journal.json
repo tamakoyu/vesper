@@ -78,6 +78,13 @@
       "when": 1795855845037,
       "tag": "0010_notes_vault",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1795937815564,
+      "tag": "0011_study_setup",
+      "breakpoints": true
     }
   ]
 }

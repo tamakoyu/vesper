@@ -9,7 +9,7 @@
  * - 迁移来的行带 origin（来源文件）和 origin_id（原 id），唯一索引保证迁移可以重复执行。
  * - 图片等大文件放在数据目录 files/ 下，库里只存相对路径。
  */
-import type { FigureBlock, ReviewRecord, SettlementItem } from "@vesper/core";
+import type { FigureBlock, ReviewRecord, SettlementItem, StudySetup } from "@vesper/core";
 import { sql } from "drizzle-orm";
 import {
   index,
@@ -424,6 +424,7 @@ export const sessions = sqliteTable(
     createdAt: createdAt(),
     updatedAt: ms("updated_at").notNull(),
     lastSettledAt: ms("last_settled_at"),
+    setup: text("setup", { mode: "json" }).$type<StudySetup>(),
     ...origin(),
   },
   (t) => [

@@ -12,8 +12,13 @@ import {
   saveTextFile,
   TEXT_TYPES,
 } from "@vesper/agent";
-import { ANSWER_RESULTS, type AnswerResult, normalizeAppearance } from "@vesper/core";
-import { type Database, SettingsRepo } from "@vesper/db";
+import {
+  ANSWER_RESULTS,
+  type AnswerResult,
+  normalizeAppearance,
+  type StudySetup,
+} from "@vesper/core";
+import { type Database, SettingsRepo, STUDY_SETUP_KEY } from "@vesper/db";
 import {
   COMPATIBLE_PRESETS,
   type CompatibleProviderConfig,
@@ -447,6 +452,9 @@ export async function createApp(opts: AppOptions): Promise<App> {
     if (typeof sessionId === "string") sessionChanged(sessionId);
   }
   app.get("/api/sessions", async () => chat.listSessions());
+  app.get("/api/study-setup", async () =>
+    settings.get<{ setup?: StudySetup | null }>(STUDY_SETUP_KEY, {}),
+  );
   app.patch<{ Params: { id: string }; Body: { title?: string } }>(
     "/api/sessions/:id",
     async (req, reply) => {

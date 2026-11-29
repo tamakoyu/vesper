@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ImageRef } from "@vesper/agent";
+import type { StudySetup } from "@vesper/core";
 import type { WebSocket } from "ws";
 import type { InkData } from "./ink.ts";
 import { isNoteTool } from "./session-models.ts";
@@ -51,6 +52,7 @@ export type ServerMessage =
     }
   | { type: "session.changed"; sessionId: string }
   | { type: "sessions.changed" }
+  | { type: "study-setup.changed" }
   | { type: "appearance.changed" }
   | { type: "models.changed" }
   /** 题库、错题、拾星等数据变了：页面按 what 重新拉 */
@@ -86,6 +88,7 @@ export type ClientMessage =
       requestId: string;
       sessionId?: string;
       text: string;
+      setup?: StudySetup | null;
       /** 划词追问：开一条支线（新会话），主线 id、选中的那段、出自哪条回复 */
       branch?: { parentId: string; quote: string; fromMessageId?: string };
       /** 卷子照片等图片：先 POST /api/files 上传，这里放返回的路径 */
@@ -132,6 +135,7 @@ const IPAD_MESSAGES = new Set<ServerMessage["type"]>([
   "session.changed",
   "session.event",
   "sessions.changed",
+  "study-setup.changed",
   "practice.draft",
   "practice.state",
   "practice.progress",

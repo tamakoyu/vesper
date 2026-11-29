@@ -3,7 +3,7 @@
  * Drizzle 没有 node:sqlite 的官方适配，这里用 sqlite-proxy 接上。
  */
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { drizzle } from "drizzle-orm/sqlite-proxy";
+import { type AsyncRemoteCallback, drizzle } from "drizzle-orm/sqlite-proxy";
 import { MIGRATIONS } from "./migrations.gen.ts";
 import * as schema from "./schema.ts";
 
@@ -17,21 +17,36 @@ export interface Database {
 }
 
 function createDrizzle(sqlite: DatabaseSync) {
+  const execute = (sql: string, params: unknown[], method: Parameters<AsyncRemoteCallback>[2]) => {
+    const stmt = sqlite.prepare(sql);
+    const args = params as SQLInputValue[];
+    if (method === "run") {
+      stmt.run(...args);
+      return { rows: [] };
+    }
+    stmt.setReturnArrays(true);
+    if (method === "get") {
+      const row = stmt.get(...args) as unknown[] | undefined;
+      // sqlite-proxy 约定：get 返回单行；没有结果时返回空，Drizzle 会给出 undefined
+      return { rows: (row ?? undefined) as unknown as unknown[] };
+    }
+    return { rows: stmt.all(...args) as unknown as unknown[] };
+  };
   return drizzle(
-    async (sql, params, method) => {
-      const stmt = sqlite.prepare(sql);
-      const args = params as SQLInputValue[];
-      if (method === "run") {
-        stmt.run(...args);
-        return { rows: [] };
+    async (sql, params, method) => execute(sql, params, method),
+    async (batch) => {
+      sqlite.exec("BEGIN");
+      try {
+        const results = batch.map(({ sql, params, method }) => {
+          const { rows } = execute(sql, params, method);
+          return { rows: method === "get" ? (rows === undefined ? [] : [rows]) : rows };
+        });
+        sqlite.exec("COMMIT");
+        return results;
+      } catch (err) {
+        sqlite.exec("ROLLBACK");
+        throw err;
       }
-      stmt.setReturnArrays(true);
-      if (method === "get") {
-        const row = stmt.get(...args) as unknown[] | undefined;
-        // sqlite-proxy 约定：get 返回单行；没有结果时返回空，Drizzle 会给出 undefined
-        return { rows: (row ?? undefined) as unknown as unknown[] };
-      }
-      return { rows: stmt.all(...args) as unknown as unknown[] };
     },
     { schema },
   );

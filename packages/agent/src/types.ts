@@ -223,6 +223,7 @@ export interface PlanView {
 /** 一回合里推给界面的事件 */
 export type SessionEvent =
   | { type: "session"; sessionId: string }
+  | { type: "study_setup"; sessionId: string }
   | { type: "text"; delta: string }
   | { type: "thinking"; delta: string }
   | (FigureBlock & { messageId: string })

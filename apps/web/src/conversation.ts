@@ -6,7 +6,13 @@
  * 回合结束再读一次，换成库里的版本。纠正判分调 POST /api/widgets/:id/correct。
  */
 import { useQuery } from "@tanstack/react-query";
-import { type AnswerResult, allowsFigureRequest, DRAW_REQUEST } from "@vesper/core";
+import {
+  type AnswerResult,
+  allowsFigureRequest,
+  DRAW_REQUEST,
+  type StudySetup,
+  studySetupMessage,
+} from "@vesper/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, isLanClient, socket, watchSession } from "./api.ts";
 import { type Outcome, toast } from "./motion.tsx";
@@ -218,8 +224,9 @@ export function useConversation(
     branch?: BranchStart,
     images: ImageRef[] = [],
     files: FileRef[] = [],
+    setup?: StudySetup | null,
   ): boolean {
-    const t = text.trim();
+    const t = id && setup !== undefined ? studySetupMessage(setup) : text.trim();
     if ((!t && !images.length && !files.length) || isBusy() || readOnly) return false;
     const requestId = newRequestId();
     localRequest.current = requestId;
@@ -233,10 +240,15 @@ export function useConversation(
       ...(id ? { sessionId: id } : {}),
       text: t,
       ...(!id && branch ? { branch } : {}),
+      ...(setup === undefined ? {} : { setup }),
       ...(images.length ? { images } : {}),
       ...(files.length ? { files } : {}),
     });
     return true;
+  }
+
+  function changeStudySetup(setup: StudySetup | null): boolean {
+    return !!id && send("", undefined, [], [], setup);
   }
 
   /**
@@ -423,6 +435,7 @@ export function useConversation(
     items,
     widgets,
     send,
+    changeStudySetup,
     command,
     retry,
     isBusy,
