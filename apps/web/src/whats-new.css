@@ -1,0 +1,53 @@
+.lightbox.whats-new-dialog {
+  z-index: 41;
+}
+.whats-new-dialog .lb-scrim {
+  cursor: default;
+}
+.whats-new-dialog .dlg-panel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+}
+.whats-new-releases {
+  margin: 0 -6px;
+  padding: 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.whats-new-releases:focus-visible {
+  outline-offset: -3px;
+}
+.whats-new-releases section + section {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+}
+.whats-new-releases h3 {
+  margin: 0 0 10px;
+  color: var(--ink2);
+  font-size: 13px;
+}
+.whats-new-releases ul {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.whats-new-releases p {
+  margin: 2px 0 0;
+  color: var(--ink2);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.whats-new-dialog .dlg-acts {
+  margin-top: 12px;
+}
+@media (pointer: coarse) {
+  .whats-new-dialog .btn,
+  .btn.whats-new-link {
+    min-height: 44px;
+  }
+}

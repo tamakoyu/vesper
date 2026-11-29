@@ -169,6 +169,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
       - uses: actions/download-artifact@v4
         with:
           pattern: vesper-*
@@ -179,5 +183,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          notes_file="$(mktemp)"
+          node --experimental-strip-types apps/web/scripts/release-notes.mts "$GITHUB_REF_NAME" > "$notes_file"
+          notes=(--generate-notes)
+          if [[ -s "$notes_file" ]]; then
+            notes=(--notes-file "$notes_file")
+          fi
           gh release create "$GITHUB_REF_NAME" installers/*.dmg installers/*.exe \
-            --title "夕星 $GITHUB_REF_NAME" --verify-tag --generate-notes --latest
+            --title "夕星 $GITHUB_REF_NAME" --verify-tag "${notes[@]}" --latest

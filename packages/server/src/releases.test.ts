@@ -211,3 +211,37 @@ describe("新版本提示", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 });
+
+describe("更新介绍已读版本", () => {
+  it("开发模式提供当前版本、持久保存已读版本，且不查询 GitHub", async () => {
+    const fetcher = vi.fn();
+    const settings = new SettingsRepo(db.db);
+    app = Fastify();
+    releaseRoutes(app, settings, { current: "0.1.6", fetcher }, false);
+    expect((await app.inject("/api/release/current")).json()).toEqual({ current: "0.1.6" });
+    expect((await app.inject("/api/release/seen")).json()).toEqual({ seenVersion: null });
+    expect(
+      (
+        await app.inject({
+          method: "PUT",
+          url: "/api/release/seen",
+          payload: { version: "0.1.6" },
+        })
+      ).json(),
+    ).toEqual({ seenVersion: "0.1.6" });
+    expect(await settings.get("release.seenVersion")).toBe("0.1.6");
+    expect(await get()).toBeNull();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("拒绝写入与当前版本不符的记录，回退时保留更高的已读版本", async () => {
+    const settings = new SettingsRepo(db.db);
+    await settings.set("release.seenVersion", "0.1.10");
+    const server = start(vi.fn(), "0.1.6");
+    const mark = (version: string) =>
+      server.inject({ method: "PUT", url: "/api/release/seen", payload: { version } });
+    expect((await mark("0.1.7")).statusCode).toBe(409);
+    expect((await mark("0.1.6")).json()).toEqual({ seenVersion: "0.1.10" });
+    expect((await server.inject("/api/release/seen")).json()).toEqual({ seenVersion: "0.1.10" });
+  });
+});

@@ -7,10 +7,12 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { prefersReduced } from "./motion.tsx";
 
 export function Dialog({
+  className,
   title,
   onClose,
   children,
 }: {
+  className?: string;
   title: string;
   /** 关掉（动画放完之后才调用） */
   onClose: () => void;
@@ -39,7 +41,10 @@ export function Dialog({
   };
 
   return (
-    <div className="lb dlg" data-closing={closing || undefined}>
+    <div
+      className={className ? `lb dlg ${className}` : "lb dlg"}
+      data-closing={closing || undefined}
+    >
       <button className="lb-scrim" type="button" aria-label="关闭" tabIndex={-1} onClick={close} />
       <div
         className="lb-panel dlg-panel"
@@ -54,7 +59,7 @@ export function Dialog({
           } else if (e.key === "Tab") {
             const f = [
               ...(panel.current?.querySelectorAll<HTMLElement>(
-                "input, textarea, select, button:not([tabindex='-1'])",
+                "input, textarea, select, button:not([tabindex='-1']), [tabindex='0']",
               ) ?? []),
             ];
             const first = f[0];

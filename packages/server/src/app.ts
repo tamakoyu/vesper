@@ -73,7 +73,7 @@ export interface AppOptions {
   dataDir?: string;
   logger?: boolean;
   setupPaths?: SetupPaths;
-  /** 仅正式桌面包传入，浏览器开发和测试不查询 GitHub。 */
+  /** 已安装的版本。开发模式可以传入版本号，仍不查询 GitHub。 */
   release?: { current: string; repo?: string };
 }
 
@@ -665,8 +665,13 @@ export async function createApp(opts: AppOptions): Promise<App> {
       backedUp.add(tag);
     },
   };
-  setupRoutes(ctx, opts.setupPaths ?? {}, () => hub.broadcast({ type: "sessions.changed" }));
-  releaseRoutes(app, settings, opts.dev ? undefined : opts.release);
+  const markCurrentReleaseSeen = releaseRoutes(app, settings, opts.release, !opts.dev);
+  setupRoutes(
+    ctx,
+    opts.setupPaths ?? {},
+    () => hub.broadcast({ type: "sessions.changed" }),
+    markCurrentReleaseSeen,
+  );
   bankRoutes(ctx);
   practiceRoutes(ctx, hub);
   specialtyRoutes(ctx);

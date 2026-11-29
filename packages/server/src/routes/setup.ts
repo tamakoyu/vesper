@@ -49,11 +49,10 @@ export function setupRoutes(
   { app, database, settings, filesDir, changed, backup, secrets }: Ctx,
   paths: SetupPaths,
   sessionsChanged: () => void,
+  markCurrentReleaseSeen: () => Promise<string | null>,
 ) {
   const sqlite = database.sqlite;
-  app.get("/api/onboarding", async () => {
-    const status = await settings.get<OnboardingStatus>(ONBOARDING_KEY);
-    if (status) return { status };
+  function hasExistingStudyData() {
     const existing = sqlite
       .prepare(
         `SELECT EXISTS(SELECT 1 FROM answer_events)
@@ -63,7 +62,13 @@ export function setupRoutes(
              OR EXISTS(SELECT 1 FROM import_runs WHERE source = 'learnharness') AS present`,
       )
       .get() as { present: number };
-    if (!existing.present) return { status: null };
+    return existing.present !== 0;
+  }
+
+  app.get("/api/onboarding", async () => {
+    const status = await settings.get<OnboardingStatus>(ONBOARDING_KEY);
+    if (status) return { status };
+    if (!hasExistingStudyData()) return { status: null };
     await settings.set(ONBOARDING_KEY, "existing");
     return { status: "existing" };
   });
@@ -71,6 +76,9 @@ export function setupRoutes(
     const status = req.body?.status;
     if (status !== "completed" && status !== "skipped")
       return reply.code(400).send({ error: "未知的向导状态" });
+    // 首次完成向导前先记当前版本，刷新页面也不会弹出这次更新介绍。
+    if (!(await settings.get(ONBOARDING_KEY)) && !hasExistingStudyData())
+      await markCurrentReleaseSeen();
     await settings.set(ONBOARDING_KEY, status);
     return { status };
   });
