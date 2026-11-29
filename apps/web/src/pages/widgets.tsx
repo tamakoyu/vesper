@@ -134,22 +134,38 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
   const multi = w.kind === "multi";
   const [picked, setPicked] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
-  // 思路：写不写都行，写了跟着答案一起交给老师
+  // 思路：写不写都行，写了跟着答案一起交给老师。可以打字，也可以切到白板手写（打草稿）；
+  // 有笔的设备（iPad）默认就是白板
   const [thinking, setThinking] = useState("");
+  const [ink, setInk] = useState(inkInput);
+  const [strokes, setStrokes] = useState<Pt[][]>([]);
   const st = w.state;
   const answered = w.status === "answered" && !!st;
   const mine = answered ? (st.choice ?? []) : picked;
   const right = st?.correct ?? [];
-  const withThinking = (choice: string[]) => ({
-    choice,
-    ...(thinking.trim() ? { text: thinking.trim() } : {}),
-  });
+
+  async function submit(choice: string[]): Promise<Outcome> {
+    let extra: { images?: ImageRef[]; ink?: InkData } = {};
+    if (strokes.length) {
+      try {
+        extra = { images: [await uploadImage(await inkToBlob(strokes))], ink: inkData(strokes) };
+      } catch (e) {
+        toast(`草稿没传上去：${(e as Error).message}`);
+        return "bad";
+      }
+    }
+    return act.answer(w, {
+      choice,
+      ...(thinking.trim() ? { text: thinking.trim() } : {}),
+      ...extra,
+    });
+  }
 
   async function pickOne(k: string) {
     if (!open || sending) return;
     setPicked([k]);
     setSending(true);
-    const res = await act.answer(w, withThinking([k]));
+    const res = await submit([k]);
     setSending(false);
     if (res !== "ok") setPicked([]);
   }
@@ -202,27 +218,60 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
             );
           })}
         </fieldset>
-        {answered
-          ? st.text && (
+        {answered ? (
+          <>
+            {st.text && (
               <div className="cfield done">
                 <span className="lb">思路</span>
                 <span className="txt">{st.text}</span>
               </div>
-            )
-          : w.status !== "expired" && (
-              <label className="cfield">
-                <span className="lb">思路</span>
-                <textarea
-                  rows={1}
-                  aria-label="思路"
-                  value={thinking}
-                  readOnly={!open}
-                  onChange={(e) => setThinking(e.target.value)}
-                />
-              </label>
             )}
+            <Thumbs images={st.images ?? []} className="shot ans-shot" />
+          </>
+        ) : (
+          w.status !== "expired" &&
+          (ink ? (
+            <div className="fill-ink think-ink">
+              <InkPad
+                strokes={strokes}
+                setStrokes={setStrokes}
+                disabled={!open}
+                hint="草稿 / 思路，写不写都行，交答案时一起交上去"
+              />
+              <button
+                type="button"
+                className="ret"
+                aria-label="打字写思路"
+                title="打字写思路"
+                onClick={() => setInk(false)}
+              >
+                <KeyboardIcon />
+              </button>
+            </div>
+          ) : (
+            <label className="cfield">
+              <span className="lb">思路</span>
+              <textarea
+                rows={1}
+                aria-label="思路"
+                value={thinking}
+                readOnly={!open}
+                onChange={(e) => setThinking(e.target.value)}
+              />
+              <button
+                type="button"
+                className="ret"
+                aria-label="白板手写"
+                title="白板手写（打草稿）"
+                onClick={() => open && setInk(true)}
+              >
+                <PenIcon />
+              </button>
+            </label>
+          ))
+        )}
       </div>
-      {(answered || w.status === "expired" || multi) && (
+      {(answered || w.status === "expired" || multi || (ink && strokes.length > 0)) && (
         <div className="ctl-f">
           {answered ? (
             <>
@@ -236,7 +285,14 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
             </>
           ) : w.status === "expired" ? (
             <span>这道题没有作答</span>
-          ) : null}
+          ) : (
+            ink &&
+            strokes.length > 0 && (
+              <button className="btn txt sm" type="button" onClick={() => open && setStrokes([])}>
+                清空草稿
+              </button>
+            )
+          )}
           {multi && w.status !== "expired" && (
             <>
               <span className="sp" />
@@ -245,7 +301,7 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
                 doneLabel="已提交"
                 done={answered}
                 ready={open && picked.length > 0}
-                run={() => act.answer(w, withThinking(picked))}
+                run={() => submit(picked)}
               />
             </>
           )}
@@ -541,10 +597,13 @@ function InkPad({
   strokes,
   setStrokes,
   disabled,
+  hint,
 }: {
   strokes: Pt[][];
   setStrokes: (f: (s: Pt[][]) => Pt[][]) => void;
   disabled: boolean;
+  /** 还没写的时候左上角的浅色提示 */
+  hint?: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const cv = useRef<HTMLCanvasElement>(null);
@@ -603,6 +662,7 @@ function InkPad({
       }}
     >
       <canvas ref={cv} aria-label="手写板" role="img" />
+      {hint && !strokes.length && <span className="hint">{hint}</span>}
     </div>
   );
 }

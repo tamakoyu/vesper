@@ -260,10 +260,34 @@ export interface WidgetAnswer {
   /** 选择 / 多选选的选项，确认问题选的那一项；批改表「讲这道」是题号 */
   choice?: string[];
   text?: string;
-  /** 解答题手写 / 拍照的图片（已经上传、检查过） */
+  /** 解答题手写 / 拍照的图片，选择题白板上写的草稿（已经上传、检查过） */
   images?: { path: string; mime: string }[];
   /** 手写笔迹的矢量数据（第一张图是它渲染出来的） */
   ink?: { strokes: number[][][]; width: number; height: number };
+}
+
+/** 手写的笔迹存进 ink 表，作答记录指向它；没手写返回 undefined */
+async function saveInk(
+  database: Database,
+  answer: WidgetAnswer,
+  images: { path: string; mime: string }[],
+  now: number,
+): Promise<string | undefined> {
+  if (!answer.ink || !images.length) return undefined;
+  const inkId = newId(now);
+  await database.db
+    .insert(ink)
+    .values({
+      id: inkId,
+      strokes: answer.ink.strokes,
+      width: Math.round(answer.ink.width),
+      height: Math.round(answer.ink.height),
+      imagePath: images[0]?.path ?? null,
+      device: "desktop",
+      createdAt: new Date(now),
+    })
+    .run();
+  return inkId;
 }
 
 /**
@@ -275,6 +299,8 @@ export async function answerWidget(
   widgetId: string,
   answer: WidgetAnswer,
   now = Date.now(),
+  /** 图片会不会发给模型（选择题草稿在主模型不能看图时只存不发） */
+  seesImages = true,
 ): Promise<{ widget: WidgetView; note: string }> {
   const w = await getWidget(database, widgetId);
   if (!w) throw new Error("找不到这个控件");
@@ -328,6 +354,9 @@ export async function answerWidget(
     if (!pick.length) throw new Error("还没选");
     const key = letters(q.answer);
     const thinking = (answer.text ?? "").trim().slice(0, 4000);
+    // 思路也可以在白板上手写（草稿），交上来的是图
+    const images = answer.images ?? [];
+    const inkId = await saveInk(database, answer, images, now);
     const result: AnswerResult = pick.join("") === key.join("") ? "correct" : "wrong";
     const eventId = await record(database, w, session, {
       result,
@@ -337,12 +366,21 @@ export async function answerWidget(
       difficulty,
       score: result === "correct" ? q.score : q.score ? 0 : null,
       maxScore: q.score,
+      photoPath: images[0]?.path ?? null,
+      inkId: inkId ?? null,
     });
     // 选择题可以附一段思路（题目下面的「写思路」框），讲评时看得出是蒙的还是哪一步想岔了
     const widget = await saveState(
       database,
       w,
-      { choice: pick, result, correct: key, ...(thinking ? { text: thinking } : {}) },
+      {
+        choice: pick,
+        result,
+        correct: key,
+        ...(thinking ? { text: thinking } : {}),
+        ...(images.length ? { images } : {}),
+        ...(inkId ? { inkId } : {}),
+      },
       { status: "answered", eventId, at: now },
     );
     // 选项原文也带上：只给字母时模型讲评容易对错选项（真模型试讲时出现过）
@@ -356,7 +394,7 @@ export async function answerWidget(
         .join("、");
     return {
       widget,
-      note: `【作答】${w.kind === "multi" ? "多选题" : "选择题"}：选了 ${spell(pick)}，正确答案 ${spell(key)}，${result === "correct" ? "答对" : "答错"}（服务端已判分并记录${result === "correct" ? "" : "，已进错题本"}）。${thinking ? `\n他写的思路：\n${thinking}` : "他没写思路。"}`,
+      note: `【作答】${w.kind === "multi" ? "多选题" : "选择题"}：选了 ${spell(pick)}，正确答案 ${spell(key)}，${result === "correct" ? "答对" : "答错"}（服务端已判分并记录${result === "correct" ? "" : "，已进错题本"}）。${thinking ? `\n他写的思路：\n${thinking}` : images.length ? "" : "他没写思路。"}${!images.length ? "" : seesImages ? "\n他在白板上手写了草稿 / 思路，在这条消息的图片里，讲评时先看图认出他是怎么想的。" : "\n他在白板上手写了草稿 / 思路，但你现在看不了图，讲评时别猜草稿内容，需要就请他口头说一下怎么想的。"}`,
     };
   }
 
@@ -385,23 +423,7 @@ export async function answerWidget(
         : `【作答】填空题：写了「${text}」，和标准答案一致，已判对并记录。${review}`,
     };
   }
-  // 手写的笔迹存进 ink 表，判分时作答记录指向它
-  let inkId: string | undefined;
-  if (answer.ink && images.length) {
-    inkId = newId(now);
-    await database.db
-      .insert(ink)
-      .values({
-        id: inkId,
-        strokes: answer.ink.strokes,
-        width: Math.round(answer.ink.width),
-        height: Math.round(answer.ink.height),
-        imagePath: images[0]?.path ?? null,
-        device: "desktop",
-        createdAt: new Date(now),
-      })
-      .run();
-  }
+  const inkId = await saveInk(database, answer, images, now);
   const widget = await saveState(
     database,
     w,

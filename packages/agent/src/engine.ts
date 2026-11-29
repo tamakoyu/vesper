@@ -65,6 +65,7 @@ import {
   answerWidget,
   correctWidget,
   createWidget,
+  getWidget,
   listWidgets,
   toView,
   type WidgetAnswer,
@@ -340,8 +341,15 @@ export class SessionEngine {
     } catch (err) {
       return yield { type: "error", message: (err as Error).message };
     }
+    // 选择题的白板草稿可写可不写：主模型不能看图时照样能交，草稿只存进作答记录、不发给模型
+    let seesImages = true;
     const ready = await this.checkModel(images.length > 0);
-    if (ready) return yield ready;
+    if (ready) {
+      const kind = (await getWidget(this.deps.database, widgetId))?.kind;
+      const optional = kind === "choice" || kind === "multi";
+      if (!optional || !images.length || (await this.checkModel(false))) return yield ready;
+      seesImages = false;
+    }
     let res: Awaited<ReturnType<typeof answerWidget>>;
     try {
       res = await answerWidget(
@@ -349,6 +357,7 @@ export class SessionEngine {
         widgetId,
         { ...answer, ...(images.length ? { images } : { images: [] }) },
         this.now(),
+        seesImages,
       );
     } catch (err) {
       return yield { type: "error", message: (err as Error).message };
@@ -357,7 +366,11 @@ export class SessionEngine {
     const sessionId = await this.sessionOfWidget(widgetId);
     await this.append(sessionId, "user", [
       { type: "answer", widgetId, text: res.note },
-      ...images.map((i) => ({ type: "image" as const, path: i.path, mime: i.mime })),
+      ...(seesImages ? images : []).map((i) => ({
+        type: "image" as const,
+        path: i.path,
+        mime: i.mime,
+      })),
     ]);
     if (
       res.widget.payload.drill?.stage === "transfer" &&

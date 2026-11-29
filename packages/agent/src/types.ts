@@ -152,7 +152,7 @@ export interface WidgetState {
   corrected?: boolean;
   /** 按教学标注，学生实际采用的解法；未采用解法独有的方法不算作有证据 */
   route?: { part: string; index: number; signal: string; methods: string[]; skipped: string[] };
-  /** 解答题手写 / 拍照作答的图片 */
+  /** 解答题手写 / 拍照作答的图片；选择题白板上写的草稿 */
   images?: { path: string; mime: string }[];
   /** 手写作答的笔迹（ink 表 id） */
   inkId?: string;

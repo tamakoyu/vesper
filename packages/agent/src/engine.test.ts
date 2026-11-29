@@ -810,6 +810,41 @@ describe("学习会话引擎（假模型）", () => {
         strokes: JSON.stringify(strokes),
         image_path: photo.path,
       });
+
+      // ⑤ 选择题在白板上打草稿：草稿图跟着选项一起交给模型，作答记录带上图和笔迹
+      models.scriptFaux([
+        fauxAssistantMessage([fauxToolCall("open_question", { id: "q-polar" })], {
+          stopReason: "toolUse",
+        }),
+      ]);
+      const ev5 = await drain(engine.send({ sessionId: sid, text: "来道选择" }));
+      const choice = (ev5.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
+      expect(choice.kind).toBe("choice");
+      models.scriptFaux([
+        (context) => {
+          const last = JSON.stringify(context.messages.at(-1));
+          expect(last).toContain("在白板上手写了草稿");
+          expect(last).not.toContain("他没写思路");
+          expect(last).toContain('"type":"image"');
+          return fauxAssistantMessage([fauxText("对，看你草稿也是这么算的。")]);
+        },
+      ]);
+      const ev6 = await drain(
+        engine.answer(choice.id, {
+          choice: ["B"],
+          images: [photo],
+          ink: { strokes, width: 10, height: 12 },
+        }),
+      );
+      expect(ev6.at(-1)?.type).toBe("done");
+      const picked = (ev6.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
+      expect(picked.state).toMatchObject({ result: "correct", choice: ["B"], images: [photo] });
+      const row = one(
+        "SELECT photo_path, ink_id FROM answer_events WHERE id = ?",
+        picked.eventId as string,
+      );
+      expect(row.photo_path).toBe(photo.path);
+      expect(row.ink_id).toBeTruthy();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
