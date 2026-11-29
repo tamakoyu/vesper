@@ -1,3 +1,4 @@
+import { zstdDecompressSync } from "node:zlib";
 import { type Context, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { describe, expect, it, vi } from "vitest";
 import { SecretCredentialStore } from "./credentials.ts";
@@ -468,6 +469,64 @@ describe("ChatGPT 订阅能用的模型", () => {
         ok: true,
       });
       expect(await credentials.read("openai")).toMatchObject({ refresh: "fixture-rotated" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("模拟 ChatGPT 订阅（Codex 通道）：主线和支线也带会话缓存键", async () => {
+    const secrets = new MemorySecretStore();
+    const payload = Buffer.from(
+      JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acc-1" } }),
+    ).toString("base64url");
+    await new SecretCredentialStore(secrets).modify("openai-codex", async () => ({
+      type: "oauth",
+      access: `h.${payload}.s`,
+      refresh: "fixture-refresh",
+      expires: Date.now() + 3_600_000,
+      accountId: "acc-1",
+    }));
+    const svc = new ModelService({ secrets });
+    const ref = { provider: "openai-codex", model: "gpt-5.6-luna" } as const;
+    const requests: { body: Record<string, unknown>; session: string | null }[] = [];
+    const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
+      expect(String(url)).toMatch(/^https:\/\/chatgpt\.com\/backend-api\//);
+      // Codex 通道的请求正文是 zstd 压缩过的字节
+      const raw = init?.body;
+      if (!(raw instanceof Uint8Array)) throw new Error("缺少测试请求正文");
+      requests.push({
+        body: JSON.parse(zstdDecompressSync(raw).toString("utf8")) as Record<string, unknown>,
+        session: new Headers(init?.headers).get("session-id"),
+      });
+      const done = {
+        type: "response.completed",
+        response: {
+          id: "resp-fixture",
+          status: "completed",
+          output: [],
+          usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 },
+        },
+      };
+      return new Response(`event: response.completed\ndata: ${JSON.stringify(done)}\n\n`, {
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    });
+    vi.stubGlobal("fetch", fetch);
+    try {
+      expect(svc.getModel(ref)).toMatchObject({ api: "openai-codex-responses" });
+      const request = { ...ctx("本轮"), systemPrompt: "系统指令" };
+      const opts = { slot: "main", purpose: "session", sessionId: "main-id" } as const;
+      await collect(svc.stream(ref, request, opts));
+      await collect(
+        svc.stream(ref, request, { ...opts, purpose: "branch", sessionId: "branch-id" }),
+      );
+      await collect(svc.stream(ref, request, { ...opts, purpose: "notes" }));
+      expect(requests.map((r) => r.body.prompt_cache_key)).toEqual([
+        "main-id",
+        "branch-id",
+        undefined,
+      ]);
+      expect(requests.map((r) => r.session)).toEqual(["main-id", "branch-id", null]);
     } finally {
       vi.unstubAllGlobals();
     }

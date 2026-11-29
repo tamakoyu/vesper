@@ -405,8 +405,10 @@ export class ModelService {
           api === "openai-completions" ||
           api === "openai-responses" ||
           api === "openai-codex-responses";
+        // 主线和支线传会话 ID 当缓存键；两条 ChatGPT 通道都要（订阅登录走 Codex 通道）
         const sessionId =
-          api === "openai-responses" && (purpose === "session" || purpose === "branch")
+          (api === "openai-responses" || api === "openai-codex-responses") &&
+          (purpose === "session" || purpose === "branch")
             ? opts.sessionId
             : undefined;
         // 思考等级按槽位设置就近换档，未设置则用模型自己的默认。
