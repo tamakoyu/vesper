@@ -1,5 +1,5 @@
 /** 学习会话引擎对外的类型：推给界面的事件、控件、计划图，以及工具的定义方式。 */
-import type { AnswerResult } from "@vesper/core";
+import type { AnswerResult, FigureBlock } from "@vesper/core";
 import type { Database, PHASES } from "@vesper/db";
 import type { TokenUsage } from "@vesper/models";
 
@@ -104,6 +104,8 @@ export interface WidgetPayload {
   /** 题干（选择 / 填空 / 解答）或问题（确认） */
   stem: string;
   options?: { key: string; text: string }[];
+  /** 讲解后的确认问题可请求画图 */
+  explain?: boolean;
   /** 「真题 · 2024 数学一 第 3 题」「AI 出题」这类来源说明 */
   source?: string;
   drill?: { id: string; stage: "probe" | "transfer" };
@@ -136,6 +138,7 @@ export interface ScopeGroup {
 export type ScopeMark = "known" | "weak" | "inferred" | "skip" | "hinted" | "partial" | "uncertain";
 
 export interface WidgetState {
+  draw?: boolean;
   /** 学生选的选项（选择 / 多选）或确认问题选的那一项 */
   choice?: string[];
   /** 学生写的答案（填空 / 解答） */
@@ -222,6 +225,7 @@ export type SessionEvent =
   | { type: "session"; sessionId: string }
   | { type: "text"; delta: string }
   | { type: "thinking"; delta: string }
+  | (FigureBlock & { messageId: string })
   | {
       type: "tool";
       id: string;
@@ -243,6 +247,8 @@ export interface ToolContext {
   messageId: string;
   now: () => number;
   emit: (ev: SessionEvent) => void;
+  /** 当前助手回合已经成功画了几张图。 */
+  figureCount?: () => number;
 }
 
 export interface ToolResult {
@@ -251,6 +257,7 @@ export interface ToolResult {
   isError?: boolean;
   /** 出了控件、要等学生作答：这一回合到此结束，不再调用模型 */
   terminal?: boolean;
+  figure?: FigureBlock;
 }
 
 export interface ToolDef<A = Record<string, unknown>> {

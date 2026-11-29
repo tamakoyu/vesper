@@ -5,8 +5,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import type { AnswerResult } from "@vesper/core";
-import { LEVELS } from "@vesper/core";
+import { type AnswerResult, DRAW_LABEL, LEVELS } from "@vesper/core";
 import type { PaperJob } from "@vesper/server";
 import { useEffect, useRef, useState } from "react";
 import { inkInput, loadDraft, usePasteImages, useSaveDraft } from "../answer-input.ts";
@@ -36,10 +35,13 @@ export interface WidgetActions {
   sessionId: string | undefined;
   /** 能不能作答：只读存档、这一回合还没结束时不能 */
   canAnswer: boolean;
+  canExplainWithFigure: boolean;
+  drawQuestion?: (w: WidgetView) => void;
   answer: (
     w: Pick<WidgetView, "id">,
     a: {
       choice?: string[];
+      draw?: boolean;
       text?: string;
       images?: ImageRef[];
       ink?: InkData;
@@ -410,6 +412,18 @@ function GradedFoot({
         <Verdict result={st.result} score={st.score} max={st.maxScore} corrected={st.corrected} />
         {note}
         <span className="sp" />
+        {act.drawQuestion && w.status === "answered" && (
+          <button
+            type="button"
+            className="btn txt sm figure-request"
+            aria-disabled={!act.canAnswer || undefined}
+            onClick={() => {
+              if (act.canAnswer) act.drawQuestion?.(w);
+            }}
+          >
+            {DRAW_LABEL}
+          </button>
+        )}
         {w.eventId && (
           <button
             ref={btn}
@@ -1707,25 +1721,46 @@ function Confirm({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAc
   const [sending, setSending] = useState<string>();
   const [text, setText] = useState("");
   const opts = (w.payload.options ?? []).map((o) => o.text);
-  const custom = answered && chosen && !opts.includes(chosen) ? chosen : undefined;
+  const usedDrawing = w.state?.draw === true;
+  const withDraw =
+    usedDrawing || (w.status === "open" && w.payload.explain && act.canExplainWithFigure);
+  const custom = answered && chosen && !usedDrawing && !opts.includes(chosen) ? chosen : undefined;
 
-  async function pick(t: string) {
+  async function pick(t: string, draw = false) {
     if (!open || sending || !t.trim()) return;
     setSending(t);
-    await act.answer(w, { choice: [t] });
+    await act.answer(w, draw ? { draw: true } : { choice: [t] });
     setSending(undefined);
   }
 
+  const options = (
+    <AskRow
+      opts={opts}
+      chosen={usedDrawing ? undefined : answered ? chosen : sending}
+      answered={answered}
+      open={open}
+      onPick={pick}
+    />
+  );
   return (
     <div className="ctl-b">
       <InlineRich className="q" text={w.payload.stem} />
-      <AskRow
-        opts={opts}
-        chosen={answered ? chosen : sending}
-        answered={answered}
-        open={open}
-        onPick={pick}
-      />
+      {withDraw ? (
+        <div className="figure-choices">
+          {options}
+          <button
+            type="button"
+            className="btn txt sm figure-request"
+            aria-pressed={usedDrawing}
+            aria-disabled={!open || !!sending || undefined}
+            onClick={() => void pick(DRAW_LABEL, true)}
+          >
+            {DRAW_LABEL}
+          </button>
+        </div>
+      ) : (
+        options
+      )}
       {custom ? (
         <div className="cfield done">
           <span className="txt">{custom}</span>

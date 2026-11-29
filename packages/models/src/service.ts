@@ -111,6 +111,8 @@ export interface ModelStreamOptions {
   signal?: AbortSignal;
   maxTokens?: number;
   onMessage?: (m: AssistantMessage) => void;
+  /** 通知调用方工具在正文中的位置，用于按顺序显示带内容的工具结果。 */
+  onToolCallStart?: (name: string | undefined) => void;
   slot?: SlotId;
   purpose?: ModelPurpose;
   sessionId?: string;
@@ -446,7 +448,12 @@ export class ModelService {
           if ("partial" in ev) response = ev.partial;
           if (ev.type === "text_delta") yield { type: "text", delta: ev.delta };
           else if (ev.type === "thinking_delta") yield { type: "thinking", delta: ev.delta };
-          else if (ev.type === "error") {
+          else if (ev.type === "toolcall_start") {
+            const block = ev.partial.content[ev.contentIndex];
+            opts.onToolCallStart?.(
+              block?.type === "toolCall" ? block.name || undefined : undefined,
+            );
+          } else if (ev.type === "error") {
             response = ev.error;
             stopReason = ev.reason;
             terminal = {

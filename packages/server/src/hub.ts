@@ -104,6 +104,7 @@ export type ClientMessage =
       type: "widget.answer";
       requestId: string;
       widgetId: string;
+      draw?: boolean;
       choice?: string[];
       text?: string;
       /** 解答题手写 / 拍照的图片（先上传） */

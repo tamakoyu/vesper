@@ -7,7 +7,15 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { AssistantMessage, Context, Message, Tool, ToolCall } from "@earendil-works/pi-ai";
-import { type AnswerResult, classifySubject, localDay, newId } from "@vesper/core";
+import {
+  type AnswerResult,
+  classifySubject,
+  DRAW_FIGURE,
+  DRAW_REQUEST,
+  figureCaption,
+  localDay,
+  newId,
+} from "@vesper/core";
 import {
   type Database,
   DELETED_SESSION,
@@ -29,7 +37,13 @@ import {
   type TokenUsage,
 } from "@vesper/models";
 import { and, asc, desc, eq, gt, max } from "drizzle-orm";
-import { contextMessages, contextPlan, type HistoryEntry, summarize } from "./compaction.ts";
+import {
+  contextMessages,
+  contextPlan,
+  type HistoryEntry,
+  summarize,
+  withFigureCaptions,
+} from "./compaction.ts";
 import {
   checkFiles,
   checkImages,
@@ -195,6 +209,9 @@ const MIN_EXPLAIN = 40;
 const MAX_HOLDS = 2;
 /** 退回的控件调用的结果以这个开头，界面据此不显示那一行 */
 export const HOLD_MARK = "【先讲解】";
+const DRAW_RETRY = "draw-retry";
+const DRAW_REMINDER = `${DRAW_REQUEST}这次还没画出图。请先调用 draw_figure，再在正文里指着图讲解。`;
+const HOLD_DRAW = `${HOLD_MARK}这个控件还没出给学生。${DRAW_REMINDER}讲完后再重新调用控件。`;
 /** grade_answer 判成这几种，后面要讲 */
 const NOT_RIGHT = new Set(["wrong", "partial", "careless"]);
 
@@ -217,6 +234,9 @@ export function needsExplanation(w: WidgetView, answer: WidgetAnswer): string | 
 const holdNote = (why: string, tool: string) =>
   `${HOLD_MARK}这个控件没有出给学生：${why}，可你这一轮还没在正文里给他写讲解（思考过程他看不到）。先在正文里把讲解写出来——答错的按「答错之后」讲（正确答案、为什么会错、正确过程、一句话规律）；他点了某一步就只把那一步讲透；他打字提问就先回答他的问题——再在同一条回复里重新调用 ${tool}。`;
 
+const explanationText = (p: MessagePart) =>
+  p.type === "text" ? [p.text] : p.type === "figure" ? [figureCaption(p.caption)] : [];
+
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 /** 一条消息里给人看的文字（回复、学生的话、作答说明、并入的支线结论） */
 const plainText = (parts: MessagePart[]) =>
@@ -228,7 +248,7 @@ const plainText = (parts: MessagePart[]) =>
           ? [quoteNote(p)]
           : p.type === "file"
             ? [`（附件：${p.name}）`]
-            : [],
+            : explanationText(p),
     )
     .join("\n\n")
     .trim();
@@ -513,16 +533,15 @@ export class SessionEngine {
       .where(eq(messages.sessionId, branchId))
       .orderBy(asc(messages.seq))
       .all();
-    const last = rows
-      .filter((r) => r.role === "assistant")
-      .map((r) =>
-        r.parts
-          .flatMap((p) => (p.type === "text" ? [p.text] : []))
-          .join("\n\n")
-          .trim(),
-      )
-      .filter(Boolean)
-      .at(-1);
+    const replies = rows.filter((r) => r.role === "assistant");
+    const lastInput = rows.findLast((r) => r.role === "user")?.seq ?? -1;
+    const latestTurn = replies.filter((r) => r.seq > lastInput).flatMap((r) => r.parts);
+    const last = latestTurn.some((p) => p.type === "figure")
+      ? latestTurn.flatMap(explanationText).join("\n\n").trim()
+      : replies
+          .map((r) => r.parts.flatMap(explanationText).join("\n\n").trim())
+          .filter(Boolean)
+          .at(-1);
     if (!last) throw new Error("支线里还没有回复，没有结论可以并入");
     const messageId = await this.append(b.parentId, "user", [
       { type: "quote", branchId, quote: b.branchQuote ?? "", text: last },
@@ -983,6 +1002,29 @@ export class SessionEngine {
       .filter((t) => !(isBranch && MAIN_ONLY.has(t.name)))
       .map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }));
 
+    const latestInput = await this.db
+      .select({ seq: messages.seq, parts: messages.parts })
+      .from(messages)
+      .where(and(eq(messages.sessionId, sessionId), eq(messages.role, "user")))
+      .orderBy(desc(messages.seq))
+      .get();
+    const turnStart = latestInput?.seq ?? -1;
+    const drawRequested = latestInput
+      ? plainText(latestInput.parts).startsWith(DRAW_REQUEST)
+      : false;
+    const current = await this.db
+      .select({ parts: messages.parts })
+      .from(messages)
+      .where(and(eq(messages.sessionId, sessionId), gt(messages.seq, turnStart)))
+      .all();
+    const currentParts = current.flatMap((row) => row.parts);
+    let figureCount = currentParts.filter((part) => part.type === "figure").length;
+    let drawRetried =
+      !!latestInput?.parts.some((part) => part.type === "command" && part.name === DRAW_RETRY) ||
+      currentParts.some(
+        (part) => part.type === "tool_result" && part.isError && part.output === HOLD_DRAW,
+      );
+    const needsFigure = () => drawRequested && !figureCount && !drawRetried;
     let retryOverflow = false;
     // 连接断开后已经静默重发了几次（每次模型请求单独计）
     let drops = 0;
@@ -993,7 +1035,15 @@ export class SessionEngine {
     for (let step = 0; step < maxSteps; step++) {
       let context: Context;
       try {
-        context = yield* this.modelContext(sessionId, ref, tools, usage, opts, retryOverflow);
+        context = yield* this.modelContext(
+          sessionId,
+          ref,
+          tools,
+          usage,
+          opts,
+          retryOverflow,
+          turnStart,
+        );
       } catch (err) {
         return yield {
           type: "error",
@@ -1005,6 +1055,10 @@ export class SessionEngine {
       let streamed = false;
       let overflow = false;
       let dropped = false;
+      // 同一条模型消息也可能是「文字 → 图 → 文字」，等图落库后再推出后半段。
+      let afterDraw = false;
+      let streamedText = 0;
+      const deferred: Extract<SessionEvent, { type: "text" }>[] = [];
       for await (const ev of this.deps.models.stream(ref, context, {
         slot: "main",
         purpose: isBranch ? "branch" : "session",
@@ -1013,9 +1067,19 @@ export class SessionEngine {
         onMessage: (m) => {
           final = m;
         },
+        onToolCallStart: (name) => {
+          afterDraw ||= !name || name === DRAW_FIGURE;
+        },
       })) {
         if (ev.type === "text" || ev.type === "thinking") {
           streamed ||= ev.delta.length > 0;
+          if (ev.type === "text") {
+            if (afterDraw) {
+              deferred.push(ev);
+              continue;
+            }
+            streamedText += ev.delta.length;
+          }
           yield ev;
         } else if (ev.type === "error") {
           if (
@@ -1036,6 +1100,7 @@ export class SessionEngine {
           ) {
             dropped = true;
           } else {
+            yield* deferred.splice(0);
             yield ev;
             failed = true;
           }
@@ -1056,6 +1121,7 @@ export class SessionEngine {
       drops = 0;
       retryOverflow = false;
       if (!final || final.stopReason === "error" || final.stopReason === "aborted") {
+        yield* deferred;
         // 出错或中断：已经生成的文字照样存下来，但不放回上下文（没有原始消息），免得半句话干扰模型
         const text =
           final?.content.flatMap((c) => (c.type === "text" ? [c.text] : [])).join("") ?? "";
@@ -1085,7 +1151,16 @@ export class SessionEngine {
         inputTokens: final.usage.input,
         outputTokens: final.usage.output,
       });
-      if (!calls.length) break;
+      if (!calls.length) {
+        yield* deferred;
+        if (!needsFigure()) break;
+        drawRetried = true;
+        await this.append(sessionId, "user", [
+          { type: "command", name: DRAW_RETRY, text: DRAW_REMINDER },
+        ]);
+        if (step === maxSteps - 1) step--;
+        continue;
+      }
 
       // 范围标记、计划与阶段有读写依赖。同批涉及这些工具时按调用顺序执行。
       const ctx: ToolContext = {
@@ -1094,6 +1169,7 @@ export class SessionEngine {
         messageId,
         now: this.now,
         emit: (e) => pending.push(e),
+        figureCount: () => figureCount,
       };
       // 答错后模型常把讲解只写进思考（学生看不到）就直接出「看懂了吗」。正文没讲解时把控件退回去，
       // 让它先写讲解再出；同批的其他工具（记错因等）照常执行。
@@ -1107,13 +1183,33 @@ export class SessionEngine {
           : [],
       );
       if (hold.size) holds++;
-      const shown = calls.filter((c) => !hold.has(c.id));
+      // 先验完这批图，再决定同批的终止工具是否需要退回。图块仍按原始消息中的工具位置落库。
+      const drawings = new Map<string, ToolResult>();
+      for (const c of calls) {
+        if (c.name !== DRAW_FIGURE) continue;
+        const result = await this.exec(ctx, c, isBranch);
+        if (result.figure) figureCount++;
+        drawings.set(c.id, result);
+      }
+      const holdForFigure = new Set(
+        needsFigure()
+          ? calls.filter((c) => ASK_TOOLS.has(c.name) || c.name === "settle").map((c) => c.id)
+          : [],
+      );
+      if (holdForFigure.size) drawRetried = true;
+      const shown = calls.filter(
+        (c) => !hold.has(c.id) && !holdForFigure.has(c.id) && !drawings.has(c.id),
+      );
       for (const c of shown)
         yield { type: "tool", id: c.id, name: c.name, summary: this.summary(c), status: "running" };
-      const runOne = (c: ToolCall): Promise<ToolResult> =>
-        hold.has(c.id)
-          ? Promise.resolve({ output: holdNote(why as string, c.name), isError: true })
-          : this.exec(ctx, c, isBranch);
+      const runOne = (c: ToolCall): Promise<ToolResult> => {
+        const drawing = drawings.get(c.id);
+        if (drawing) return Promise.resolve(drawing);
+        if (holdForFigure.has(c.id)) return Promise.resolve({ output: HOLD_DRAW, isError: true });
+        if (hold.has(c.id))
+          return Promise.resolve({ output: holdNote(why as string, c.name), isError: true });
+        return this.exec(ctx, c, isBranch);
+      };
       const ordered = calls.some((c) =>
         ["show_scope", "scope_mark", "set_phase", "plan_init", "grade_answer"].includes(c.name),
       );
@@ -1123,8 +1219,20 @@ export class SessionEngine {
       } else {
         results.push(...(await Promise.all(calls.map(runOne))));
       }
+      const withDrawings = drawings.size
+        ? parts.flatMap((part): MessagePart[] => {
+            const figure = part.type === "tool_call" ? drawings.get(part.id)?.figure : undefined;
+            return figure ? [part, figure] : [part];
+          })
+        : parts;
+      if (withDrawings.length !== parts.length)
+        await this.db
+          .update(messages)
+          .set({ parts: withDrawings })
+          .where(eq(messages.id, messageId))
+          .run();
       for (const [i, c] of calls.entries())
-        if (!hold.has(c.id))
+        if (shown.includes(c))
           yield {
             type: "tool",
             id: c.id,
@@ -1132,6 +1240,16 @@ export class SessionEngine {
             summary: this.summary(c),
             status: results[i]?.isError ? "error" : "done",
           };
+      if (withDrawings.length === parts.length) yield* deferred;
+      else
+        for (const part of withDrawings) {
+          if (part.type === "figure") yield { ...part, messageId };
+          if (part.type === "text") {
+            const rest = part.text.slice(streamedText);
+            streamedText = Math.max(0, streamedText - part.text.length);
+            if (rest) yield { type: "text", delta: rest };
+          }
+        }
       while (pending.length) yield pending.shift() as SessionEvent;
       await this.append(
         sessionId,
@@ -1145,6 +1263,7 @@ export class SessionEngine {
         })),
       );
       if (results.some((r) => r.terminal)) break;
+      if (step === maxSteps - 1 && holdForFigure.size) step--;
       if (step === maxSteps - 1)
         yield { type: "error", message: "这一回合调用工具太多次，先停下了。再发一句话可以继续。" };
     }
@@ -1256,6 +1375,7 @@ export class SessionEngine {
     usage: TokenUsage,
     opts: RunOptions,
     force: boolean,
+    turnStart: number,
   ): AsyncGenerator<SessionEvent, Context> {
     const model = this.deps.models.getModel(ref);
     if (!model) throw new Error("找不到主模型");
@@ -1263,7 +1383,7 @@ export class SessionEngine {
     if (!session || session.archivedFrom) throw new Error("会话不可用");
     const systemPrompt = await this.systemPrompt(sessionId);
     let summary = session.summary;
-    let history = await this.history(sessionId, summary ? session.summaryUpTo : null);
+    let history = await this.history(sessionId, summary ? session.summaryUpTo : null, turnStart);
     const cut = contextPlan(model, systemPrompt, tools, history, summary, force);
     const upTo = history[cut - 1]?.seq;
     if (upTo !== undefined) {
@@ -1309,7 +1429,11 @@ export class SessionEngine {
   }
 
   /** 已有消息还原成模型上下文。助手消息用存下来的原始消息；出错没存原始消息的跳过。 */
-  private async history(sessionId: string, after: number | null): Promise<HistoryEntry[]> {
+  private async history(
+    sessionId: string,
+    after: number | null,
+    turnStart: number,
+  ): Promise<HistoryEntry[]> {
     const rows = await this.db
       .select()
       .from(messages)
@@ -1319,7 +1443,8 @@ export class SessionEngine {
     const out: HistoryEntry[] = [];
     let lastAssistantHadRaw = false;
     for (const r of rows) {
-      const push = (message: Message) => out.push({ seq: r.seq, message });
+      const push = (message: Message, captions?: ReadonlyMap<string, string>) =>
+        out.push({ seq: r.seq, message, ...(captions ? { captions } : {}) });
       const t = r.createdAt.getTime();
       if (r.role === "user") {
         // 文本附件：内容直接放进这条消息
@@ -1328,9 +1453,12 @@ export class SessionEngine {
           const body = readTextFile(this.deps.filesDir, p.path);
           return [`【附件：${p.name}】\n${body ?? "（文件已经找不到了）"}`];
         });
-        const text = [plainText(r.parts.filter((p) => p.type !== "file")), ...attached]
-          .filter(Boolean)
-          .join("\n\n");
+        const visible = r.parts.filter(
+          (p) =>
+            p.type !== "file" &&
+            !(r.seq < turnStart && p.type === "command" && p.name === DRAW_RETRY),
+        );
+        const text = [plainText(visible), ...attached].filter(Boolean).join("\n\n");
         const pics = r.parts.flatMap((p) => (p.type === "image" ? [p] : []));
         if (!pics.length) {
           if (text) push({ role: "user", content: text, timestamp: t });
@@ -1347,10 +1475,29 @@ export class SessionEngine {
       } else if (r.role === "assistant") {
         const raw = r.parts.find((p) => p.type === "provider_message");
         lastAssistantHadRaw = !!raw;
-        if (raw && raw.type === "provider_message") push(raw.message as AssistantMessage);
+        if (raw?.type !== "provider_message") continue;
+        const message = raw.message as AssistantMessage;
+        if (
+          !Array.isArray(message.content) ||
+          !message.content.some((c) => c.type === "toolCall" && c.name === DRAW_FIGURE)
+        ) {
+          push(message);
+          continue;
+        }
+        const captions = new Map<string, string>();
+        for (const [i, part] of r.parts.entries()) {
+          const next = r.parts[i + 1];
+          if (part.type === "tool_call" && part.name === DRAW_FIGURE && next?.type === "figure")
+            captions.set(part.id, figureCaption(next.caption));
+        }
+        if (r.seq > turnStart) push(message, captions);
+        else {
+          const compact = withFigureCaptions(message, captions);
+          if (compact) push(compact);
+        }
       } else if (r.role === "tool" && lastAssistantHadRaw) {
         for (const p of r.parts)
-          if (p.type === "tool_result")
+          if (p.type === "tool_result" && (r.seq > turnStart || p.name !== DRAW_FIGURE))
             push({
               role: "toolResult",
               toolCallId: p.id,

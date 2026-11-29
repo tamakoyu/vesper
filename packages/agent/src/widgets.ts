@@ -4,7 +4,13 @@
  * 作答自动记录（plan.md 5.2）：学生在控件里作答，这里直接写作答事件、进错题本，不靠模型记得去调工具。
  * 选择题服务端直接判；填空和解答等模型用 grade_answer 判（填空和标准答案一字不差的直接判对）。
  */
-import { type AnswerResult, newId } from "@vesper/core";
+import {
+  type AnswerResult,
+  allowsFigureRequest,
+  DRAW_LABEL,
+  DRAW_REQUEST,
+  newId,
+} from "@vesper/core";
 import {
   AnswersRepo,
   answerEvents,
@@ -14,6 +20,7 @@ import {
   mistakes,
   questionDifficulty,
   questions,
+  sessions,
   widgets,
 } from "@vesper/db";
 import { eq } from "drizzle-orm";
@@ -257,6 +264,8 @@ export async function record(
 }
 
 export interface WidgetAnswer {
+  /** 确认控件上的次要操作，与预设选项及输入框里的文字区分开。 */
+  draw?: boolean;
   /** 选择 / 多选选的选项，确认问题选的那一项；批改表「讲这道」是题号 */
   choice?: string[];
   text?: string;
@@ -312,6 +321,28 @@ export async function answerWidget(
       .where(eq(widgets.id, widgetId))
       .get()
   )?.s as string;
+
+  if (answer.draw === true) {
+    const s = await database.db.select().from(sessions).where(eq(sessions.id, session)).get();
+    if (
+      w.kind !== "confirm" ||
+      w.payload.explain !== true ||
+      !s ||
+      s.archivedFrom ||
+      !allowsFigureRequest(s.subject)
+    )
+      throw new Error("这个控件不能请求画图");
+    const widget = await saveState(
+      database,
+      w,
+      { choice: [DRAW_LABEL], draw: true },
+      { status: "answered", at: now },
+    );
+    return {
+      widget,
+      note: `${DRAW_REQUEST}他在「${w.payload.stem}」这里点了「${DRAW_LABEL}」：用 draw_figure 把刚才讲的内容画出来（需要的话先构造一个具体的函数或数据当模型再画），对着图重讲一遍，讲完再用 ask_confirm（explain: true）问一次看懂没有。`,
+    };
+  }
 
   if (w.kind === "grading") {
     const no = answer.choice?.[0] ?? "";

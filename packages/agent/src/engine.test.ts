@@ -21,6 +21,7 @@ import {
   getCurrentSystemPrompt,
   getCurrentTools,
 } from "@earendil-works/pi-ai";
+import type { PlotSpec } from "@vesper/core";
 import {
   type Database,
   migrate,
@@ -33,6 +34,7 @@ import { MemorySecretStore, ModelService } from "@vesper/models";
 import { afterEach, describe, expect, it } from "vitest";
 import { SessionEngine } from "./engine.ts";
 import { saveImage, saveTextFile } from "./files.ts";
+import { sessionTranscript } from "./notes.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import { PROMPTS } from "./prompts.gen.ts";
 import { loadPlan } from "./tools.ts";
@@ -95,6 +97,210 @@ const drain = async (it: AsyncGenerator<SessionEvent>) => {
 };
 const one = (sql: string, ...a: string[]) =>
   d.sqlite.prepare(sql).get(...a) as Record<string, unknown>;
+
+describe("画图讲解", () => {
+  const figure: PlotSpec = {
+    type: "plot",
+    x: ["-pi", "pi"],
+    elements: [{ type: "func", expr: "tan(x)", hi: true }],
+  };
+  const draw = (caption = "注意渐近线两侧", spec: PlotSpec = figure) =>
+    fauxToolCall("draw_figure", { figure: spec, caption });
+  const call = (...blocks: (ReturnType<typeof fauxText> | ReturnType<typeof fauxToolCall>)[]) =>
+    fauxAssistantMessage(blocks, { stopReason: "toolUse" });
+  const sessionOf = (events: SessionEvent[]) =>
+    events.find((e) => e.type === "session")?.sessionId as string;
+
+  it("非终止画图按顺序推送和存储，下回合压成图注，笔记逐行保留", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      call(fauxText("先看坐标轴。"), draw(), fauxText("再看每段的走向。")),
+      (ctx) => {
+        const input = JSON.stringify(ctx.messages);
+        expect(input).toContain("已画出：注意渐近线两侧");
+        expect(input).toContain("tan(x)");
+        return fauxAssistantMessage("两边都没有连起来。");
+      },
+    ]);
+    const events = await drain(engine.send({ text: "讲正切函数", subject: "数学" }));
+    const sid = sessionOf(events);
+    expect(events.filter((event) => event.type === "figure")).toMatchObject([
+      { type: "figure", caption: "注意渐近线两侧", figure },
+    ]);
+    const index = events.findIndex((e) => e.type === "figure");
+    const text = (events: SessionEvent[]) =>
+      events.flatMap((e) => (e.type === "text" ? [e.delta] : [])).join("");
+    expect(text(events.slice(0, index))).toBe("先看坐标轴。");
+    expect(text(events.slice(index + 1))).toBe("再看每段的走向。两边都没有连起来。");
+
+    const stored = await engine.getSession(sid);
+    expect(stored?.messages.find((m) => m.role === "assistant")?.parts.map((p) => p.type)).toEqual([
+      "text",
+      "tool_call",
+      "figure",
+      "text",
+    ]);
+    expect(await sessionTranscript(d, sid, async () => [])).toContain(
+      "老师：先看坐标轴。\n\n〔图：注意渐近线两侧〕\n\n老师：再看每段的走向。",
+    );
+
+    models.scriptFaux([
+      (ctx) => {
+        const input = JSON.stringify(ctx.messages.filter((m) => m.role !== "system"));
+        expect(input.match(/〔图：注意渐近线两侧〕/g)).toHaveLength(1);
+        expect(input).not.toContain("tan(x)");
+        expect(input).not.toContain("已画出：");
+        return fauxAssistantMessage("渐近线不属于图像。");
+      },
+    ]);
+    expect((await drain(engine.send({ sessionId: sid, text: "那渐近线呢？" }))).at(-1)?.type).toBe(
+      "done",
+    );
+  });
+
+  it("早期会话压成摘要时也只交给模型图注", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      call(fauxText("先看函数。"), draw()),
+      fauxAssistantMessage("连续的分支。".repeat(19_000)),
+    ]);
+    const opened = await drain(engine.send({ text: "讲正切" }));
+    const sid = sessionOf(opened);
+    let summaryInput = "";
+    const script: FauxResponseFactory = (ctx) => {
+      if (getCurrentTools(ctx.messages).length) return fauxAssistantMessage("接着讲。");
+      summaryInput += String(ctx.messages.at(-1)?.content);
+      return fauxAssistantMessage("已讲正切的间断点。");
+    };
+    models.scriptFaux(Array(10).fill(script));
+    const events = await drain(engine.send({ sessionId: sid, text: "接着讲" }));
+    expect(events.at(-1)?.type).toBe("done");
+    expect(summaryInput.match(/〔图：注意渐近线两侧〕/g)).toHaveLength(1);
+    expect(summaryInput).not.toContain("tan(x)");
+    expect(summaryInput).not.toContain("draw_figure");
+  });
+
+  it("把校验错误交回模型修正，并按整条回复限制三张图", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      call(draw("错图", { ...figure, elements: [{ type: "func", expr: "sin(t)" }] }), draw("图一")),
+      (ctx) => {
+        expect(JSON.stringify(ctx.messages)).toContain(
+          "figure.elements[0].expr「sin(t)」：不支持的记号「t」",
+        );
+        return call(draw("图二"), draw("图三"), draw("图四"));
+      },
+      (ctx) => {
+        expect(JSON.stringify(ctx.messages)).toContain("一条回复最多画 3 张图");
+        return fauxAssistantMessage("看前三张图。");
+      },
+    ]);
+    const events = await drain(engine.send({ text: "对比几个函数" }));
+    expect(events.flatMap((e) => (e.type === "figure" ? [e.caption] : []))).toEqual([
+      "图一",
+      "图二",
+      "图三",
+    ]);
+    expect(events.at(-1)?.type).toBe("done");
+  });
+
+  it("确认控件的次要操作保存成已回答，模型漏画一次后可以补画", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      call(
+        fauxToolCall("ask_confirm", {
+          question: "看懂渐近线了吗？",
+          options: ["看懂了"],
+          explain: true,
+        }),
+      ),
+    ]);
+    const opened = await drain(engine.send({ text: "讲一下正切函数", subject: "数学" }));
+    const widget = opened.find((e) => e.type === "widget")?.widget as WidgetView;
+    expect(widget.payload).toMatchObject({
+      explain: true,
+      options: [{ key: "A", text: "看懂了" }],
+    });
+    let attempts = 0;
+    models.scriptFaux([
+      (ctx) => {
+        attempts++;
+        expect(ctx.messages.at(-1)?.content).toBe(
+          "【画图】他在「看懂渐近线了吗？」这里点了「画图讲一下」：用 draw_figure 把刚才讲的内容画出来（需要的话先构造一个具体的函数或数据当模型再画），对着图重讲一遍，讲完再用 ask_confirm（explain: true）问一次看懂没有。",
+        );
+        return fauxAssistantMessage("正切函数有渐近线。");
+      },
+      (ctx) => {
+        attempts++;
+        expect(ctx.messages.at(-1)?.content).toContain("这次还没画出图");
+        return call(draw());
+      },
+      (ctx) => {
+        attempts++;
+        expect(JSON.stringify(ctx.messages)).toContain("已画出：注意渐近线两侧");
+        return call(
+          fauxText("看线两侧，曲线没有连起来。"),
+          fauxToolCall("ask_confirm", {
+            question: "这次看懂了吗？",
+            options: ["看懂了"],
+            explain: true,
+          }),
+        );
+      },
+    ]);
+    const events = await drain(engine.answer(widget.id, { draw: true }));
+    expect(attempts).toBe(3);
+    expect(events.filter((e) => e.type === "widget").map((e) => e.widget)).toMatchObject([
+      { id: widget.id, status: "answered", state: { choice: ["画图讲一下"], draw: true } },
+      { status: "open", payload: { explain: true } },
+    ]);
+    expect(events.filter((e) => e.type === "figure")).toHaveLength(1);
+    expect(events.at(-1)?.type).toBe("done");
+  });
+
+  it("先出确认控件也会退回，第二次仍漏画时正常结束", async () => {
+    const { engine, models } = await setup();
+    let attempts = 0;
+    models.scriptFaux([
+      () => {
+        attempts++;
+        return call(fauxToolCall("ask_confirm", { question: "过早的确认", options: ["好"] }));
+      },
+      (ctx) => {
+        attempts++;
+        expect(JSON.stringify(ctx.messages)).toContain("这次还没画出图");
+        return fauxAssistantMessage("只能用文字讲。");
+      },
+    ]);
+    const events = await drain(
+      engine.send({ text: "【画图】请画图讲这道题（控件 test）：tan(x)", subject: "数学" }),
+    );
+    expect(attempts).toBe(2);
+    expect(
+      events.filter((e) => e.type === "widget" || e.type === "figure" || e.type === "error"),
+    ).toEqual([]);
+    expect(events.at(-1)?.type).toBe("done");
+  });
+
+  it.each(["英语", "政治"] as const)("服务端拒绝 %s 确认控件上的手动画图", async (subject) => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      call(
+        fauxToolCall("ask_confirm", {
+          question: "看懂了吗？",
+          options: ["看懂了"],
+          explain: true,
+        }),
+      ),
+    ]);
+    const opened = await drain(engine.send({ text: "讲一点内容", subject }));
+    const widget = opened.find((e) => e.type === "widget")?.widget as WidgetView;
+    expect(await drain(engine.answer(widget.id, { draw: true }))).toEqual([
+      { type: "error", message: "这个控件不能请求画图" },
+    ]);
+    expect((await engine.getSession(sessionOf(opened)))?.widgets[0]?.status).toBe("open");
+  });
+});
 
 describe("学习会话引擎（假模型）", () => {
   it("已验算的复验答对后显示实际题解，并由学生选择是否继续", async () => {

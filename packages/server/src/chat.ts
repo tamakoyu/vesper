@@ -1,3 +1,4 @@
+import { figureCaption } from "@vesper/core";
 import { type Database, DELETED_SESSION, type MessagePart, messages, sessions } from "@vesper/db";
 import { and, asc, desc, eq, isNull, ne, or } from "drizzle-orm";
 
@@ -30,7 +31,13 @@ export interface SessionFootprint {
 export { sessionTitle } from "@vesper/agent";
 
 const textOf = (parts: MessagePart[]) =>
-  parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("");
+  parts
+    .flatMap((p) => {
+      if (p.type === "text") return [p.text];
+      if (p.type === "figure") return [`\n${figureCaption(p.caption)}\n`];
+      return [];
+    })
+    .join("");
 
 /**
  * 会话列表和消息的读取、删除。发消息、作答、纠正在 @vesper/agent 的会话引擎（SessionEngine）里。

@@ -16,7 +16,7 @@ import type {
   SettlePreview,
   WidgetView,
 } from "@vesper/agent";
-import type { AnswerResult } from "@vesper/core";
+import { type AnswerResult, DRAW_FIGURE, type FigureBlock } from "@vesper/core";
 
 export type {
   BranchSummary,
@@ -56,6 +56,7 @@ const QUIET_TOOLS = new Set([
   "set_phase",
   "ask_question",
   "ask_confirm",
+  DRAW_FIGURE,
   "grade_answer",
   // LearnHarness 导入的旧会话：这几类已经转成控件显示
   "quiz",
@@ -95,6 +96,7 @@ export type Item =
       files: FileRef[];
     }
   | { k: "ai"; key: string; mid: string; text: string; phase: Phase | null }
+  | ({ k: "figure"; key: string; mid: string } & Pick<FigureBlock, "figure" | "caption">)
   | {
       k: "tool";
       key: string;
@@ -194,6 +196,14 @@ function assistantItems(
   m.parts.forEach((p, i) => {
     if (p.type === "text" && p.text.trim())
       out.push({ k: "ai", key: `${m.id}:${i}`, mid: m.id, text: p.text, phase: m.phase });
+    else if (p.type === "figure")
+      out.push({
+        k: "figure",
+        key: `${m.id}:${i}`,
+        mid: m.id,
+        figure: p.figure,
+        caption: p.caption,
+      });
     else if (p.type === "tool_call") {
       const input = (p.input ?? {}) as Record<string, unknown>;
       if (p.name === "set_phase") {
@@ -288,6 +298,21 @@ export function applyEvent(live: Live, ev: SessionEvent, phase: Phase | null): L
       else items.push({ k: "ai", key: key("ai"), mid: "", text: ev.delta, phase: cur });
       return { ...live, items, thinking: false };
     }
+    case "figure":
+      return {
+        ...live,
+        thinking: false,
+        items: [
+          ...live.items,
+          {
+            k: "figure",
+            key: key("figure"),
+            mid: ev.messageId,
+            figure: ev.figure,
+            caption: ev.caption,
+          },
+        ],
+      };
     case "thinking":
       return live.thinking ? live : { ...live, thinking: true };
     case "tool": {

@@ -1,7 +1,6 @@
 /**
  * 会话的消息流（主线和支线共用）：AI 回复、学生气泡、阶段切换、工具调用、控件、并入的支线结论。
  */
-import { Link } from "@tanstack/react-router";
 import {
   Component,
   type ReactNode,
@@ -12,6 +11,7 @@ import {
 } from "react";
 import { isLanClient } from "../api.ts";
 import type { Conversation } from "../conversation.ts";
+import { Figure } from "../figure.tsx";
 import { FileIcon, PlusIcon, ReturnIcon, StopIcon } from "../icons.tsx";
 import { ATTACH_ACCEPT, attachmentsFrom } from "../images.ts";
 import { Thumbs } from "../lightbox.tsx";
@@ -186,6 +186,12 @@ function ItemBody({
         </div>
       );
     }
+    case "figure":
+      return (
+        <div className="m ai" data-mid={it.mid || undefined}>
+          <Figure figure={it.figure} caption={it.caption} />
+        </div>
+      );
     case "phase":
       return (
         <div className="phase-sw" data-mid={it.mid || undefined}>

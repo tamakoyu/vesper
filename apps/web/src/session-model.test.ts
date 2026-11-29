@@ -1,3 +1,4 @@
+import type { FigureBlock } from "@vesper/core";
 import { describe, expect, it } from "vitest";
 import {
   applyEvent,
@@ -96,6 +97,40 @@ const view: SessionView = {
 const kinds = (items: Item[]) => items.map((x) => x.k);
 
 describe("buildTimeline", () => {
+  it("流式和重读保持图块在两段正文之间，也保留只读会话中的图", () => {
+    const block: FigureBlock = {
+      type: "figure",
+      figure: { type: "plot", x: [-1, 1], elements: [{ type: "func", expr: "x^2" }] },
+      caption: "看抛物线的顶点。",
+    };
+    let live = startLive("request", "s1", -1);
+    live = applyEvent(live, { type: "text", delta: "先看图。" }, null);
+    live = applyEvent(live, { ...block, messageId: "a1" }, null);
+    live = applyEvent(live, { type: "text", delta: "顶点在原点。" }, null);
+    const archived = buildTimeline({
+      ...view,
+      readOnly: true,
+      widgets: [],
+      messages: [
+        {
+          id: "a1",
+          seq: 0,
+          role: "assistant",
+          phase: null,
+          createdAt: 0,
+          parts: [
+            { type: "text", text: "先看图。" },
+            block,
+            { type: "text", text: "顶点在原点。" },
+          ],
+        },
+      ],
+    });
+    expect(kinds(live.items)).toEqual(["ai", "figure", "ai"]);
+    expect(kinds(archived)).toEqual(kinds(live.items));
+    expect(archived[1]).toMatchObject({ mid: "a1", caption: block.caption, figure: block.figure });
+  });
+
   it("按顺序排：气泡、回复、阶段切换、工具、控件；作答不显示成气泡", () => {
     const items = buildTimeline(view);
     expect(kinds(items)).toEqual(["user", "ai", "phase", "tool", "widget"]);
