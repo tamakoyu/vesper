@@ -17,8 +17,13 @@ it("升级后只列出已读版本之后、当前版本及以前的非空条目�
   ).toEqual(["0.1.10", "0.1.6"]);
 });
 
-it("0.1.5 升到 0.1.6 时展示 0.1.6 的实际条目", () => {
-  expect(unseenReleases(whatsNew, "0.1.6", "0.1.5")).toEqual(whatsNew);
+it("用实际条目：0.1.5 升到 0.1.6 只看 0.1.6，直接升到 0.1.7 两版都看", () => {
+  const versions = (current: string, seen: string | null) =>
+    unseenReleases(whatsNew, current, seen).map(({ version }) => version);
+  expect(versions("0.1.6", "0.1.5")).toEqual(["0.1.6"]);
+  expect(versions("0.1.7", "0.1.5")).toEqual(["0.1.7", "0.1.6"]);
+  expect(versions("0.1.7", null)).toEqual(["0.1.7", "0.1.6"]);
+  expect(versions("0.1.7", "0.1.6")).toEqual(["0.1.7"]);
 });
 
 it("新装在首次向导结束时已记为当前版本，不弹", () => {

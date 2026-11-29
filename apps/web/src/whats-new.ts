@@ -7,6 +7,30 @@ export interface WhatsNewRelease {
 /** 版本按从新到旧排列，应用内更新介绍和 GitHub 发布说明共用。 */
 export const whatsNew: readonly WhatsNewRelease[] = [
   {
+    version: "0.1.7",
+    date: "2026-11-29",
+    items: [
+      {
+        title: "复盘和生词本单独成页",
+        detail:
+          "英语专项里，复盘和生词本挪到题型按钮旁边，点开就是单独一页，不用再往下翻；成绩单点「去复盘」会直接打开复盘页。",
+      },
+      {
+        title: "生词本导出给单词复习助手",
+        detail:
+          "生词本里多了「导出给单词复习助手」，存成 txt 后在助手里点「导入」就行；导出时去掉「此处指……」这类语境说明，只留词义。只导出，不同步。",
+      },
+      {
+        title: "ChatGPT 订阅更省额度",
+        detail: "用 ChatGPT 订阅登录时，同一个会话的前文能用上缓存，回复更快，也更省额度。",
+      },
+      {
+        title: "跨版本更新不漏介绍",
+        detail: "隔了几个版本才更新时，中间每个版本改了什么都会一起列出来。",
+      },
+    ],
+  },
+  {
     version: "0.1.6",
     date: "2026-11-29",
     items: [
