@@ -3,7 +3,8 @@
  * 样子照 docs/m3-sample.html，交互照 docs/motion.md。数据和动作在 conversation.ts，消息流在 timeline.tsx，
  * 划词追问在 branches.tsx。
  */
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
+import { STUDY_SETUP, type StudySetup } from "@vesper/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isLanClient } from "../api.ts";
 import { useConversation } from "../conversation.ts";
@@ -11,13 +12,14 @@ import { NoteIcon, PanelIcon, SayIcon, StarIcon, StopIcon } from "../icons.tsx";
 import { type FileRef, type ImageRef, uploadImage, uploadTextFile } from "../images.ts";
 import { prefersReduced, Tabs, toast } from "../motion.tsx";
 import { useStoredFlag } from "../prefs.ts";
-import { useModels, useSessions } from "../queries.ts";
+import { useModels, useRecentStudySetup, useSessions } from "../queries.ts";
 import { lastContentAt, PHASE_NAMES, phaseTrack, visitedPhases } from "../session-model.ts";
 import { openSettings } from "../settings-dialog.tsx";
 import { takeStart } from "../start-session.ts";
 import { AskPopup, BranchPane, type BranchTarget } from "./branches.tsx";
 import { CtxRing } from "./ctx-ring.tsx";
 import { PlanGraph } from "./plan-graph.tsx";
+import { StudySetupBar, StudySetupOptions } from "./study-setup.tsx";
 import {
   type Attachment,
   type Attachments,
@@ -35,6 +37,10 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const navigate = useNavigate();
   const { data: sessions = [] } = useSessions();
   const { data: models } = useModels(!isLanClient);
+  const recentSetup = useRecentStudySetup(!id);
+  const [setupDraft, setSetupDraft] = useState<StudySetup | null>();
+  const setup = setupDraft === undefined ? recentSetup.data?.setup : setupDraft;
+  const [opening, setOpening] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [items, setItems] = useState<Attachment[]>([]);
   const [sayOpen, setSayOpen] = useState(false);
@@ -97,13 +103,17 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     });
   }, [id]);
 
-  // 从别的页面带着开场白来的新会话：挂上就发
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在进入新会话时看一次
+  // 从别的页面带着开场白来的新会话：等最近一次设置读出来再发。
   useEffect(() => {
-    if (id) return;
-    const t = takeStart();
-    if (t) conv.send(t);
+    setSetupDraft(undefined);
+    setOpening(id ? null : takeStart());
   }, [id]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 自动发送跟随开场白、设置读取和会话状态
+  useEffect(() => {
+    if (!id && opening && !recentSetup.isFetching && conv.send(opening, undefined, [], [], setup))
+      setOpening(null);
+  }, [id, opening, recentSetup.isFetching, setup, conv.busy]);
 
   async function send() {
     if (uploading || conv.isBusy()) return;
@@ -124,7 +134,11 @@ export function SessionPage({ id }: { id?: string | undefined }) {
         setUploading(false);
       }
     }
-    if (conv.send(draft, undefined, images, files)) {
+    const firstSetup =
+      !id && setupDraft === undefined && recentSetup.isFetching
+        ? (await recentSetup.refetch({ cancelRefetch: false })).data?.setup
+        : setup;
+    if (conv.send(draft, undefined, images, files, id ? undefined : firstSetup)) {
       setDraft("");
       setSayOpen(false);
       for (const x of items) if (x.url) URL.revokeObjectURL(x.url);
@@ -210,8 +224,9 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const pendingSettle = !!view?.widgets.some((w) => w.kind === "settle" && w.status === "open");
   const canSettle = !!id && !!view && !readOnly && !view.parentId && view.messages.length > 0;
 
-  const empty = !id && !live;
+  const empty = !id && (!live || !!live.error);
   const notFound = !!id && !!conv.loadError;
+  const editableSetup = !!id && !!view && !view.parentId && !readOnly;
   const showPhases = !!id || !!live;
   const track = useMemo(() => phaseTrack(conv.items, phase), [conv.items, phase]);
   const curStep = phase && track ? track.steps.indexOf(phase) : -1;
@@ -285,14 +300,26 @@ export function SessionPage({ id }: { id?: string | undefined }) {
               )}
             </div>
           </div>
-          {(!isLanClient || view?.subject || readOnly) && (
-            <div className="meta">
-              {[view?.subject, readOnly ? "LearnHarness 存档 · 只读" : null]
-                .filter(Boolean)
-                .join(" · ")}
+          {(!isLanClient || view?.subject || readOnly || editableSetup) && (
+            <div className="meta study-setup-meta">
+              {(view?.subject || readOnly) && (
+                <span>
+                  {[view?.subject, readOnly ? "LearnHarness 存档 · 只读" : null]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              )}
+              {editableSetup && (
+                <StudySetupBar
+                  key={view.id}
+                  setup={view.setup}
+                  busy={conv.busy}
+                  onSave={conv.changeStudySetup}
+                />
+              )}
               {!isLanClient && (
-                <>
-                  {(view?.subject || readOnly) && " · "}
+                <span>
+                  {(view?.subject || readOnly) && !editableSetup && "· "}
                   {mainName ? (
                     <>主模型 {mainName}</>
                   ) : (
@@ -303,7 +330,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
                       </button>
                     </>
                   )}
-                </>
+                </span>
               )}
             </div>
           )}
@@ -339,11 +366,10 @@ export function SessionPage({ id }: { id?: string | undefined }) {
             {empty && (
               <div className="conv-empty">
                 <h2>开始一个学习会话</h2>
-                {!isLanClient && (
-                  <p>
-                    说说想学什么，比如「二重积分的极坐标换元」。夕星会先摸一下底，再排计划、讲解、出题，做的题自动记进拾星和错题本。
-                  </p>
-                )}
+                <StudySetupOptions
+                  setup={setup === undefined ? STUDY_SETUP.defaults : setup}
+                  onChange={setSetupDraft}
+                />
               </div>
             )}
             {notFound && <p className="err">{conv.loadError?.message}</p>}

@@ -148,5 +148,11 @@ export const MIGRATIONS: readonly { tag: string; statements: readonly string[] }
       "-- 旧索引可以重建，为新索引建立 notes.rowid 与 notes_fts.rowid 的对应。\nDELETE FROM notes_fts;",
       "DELETE FROM notes;"
     ]
+  },
+  {
+    "tag": "0011_study_setup",
+    "statements": [
+      "ALTER TABLE `sessions` ADD `setup` text;"
+    ]
   }
 ];

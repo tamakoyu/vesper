@@ -16,4 +16,5 @@ export * from "./score/engine.ts";
 export * from "./score/frame.ts";
 export * from "./score/types.ts";
 export * from "./score/vocab.ts";
+export * from "./study-setup.ts";
 export { SUBJECT_IDS, type SubjectId } from "./subjects.ts";

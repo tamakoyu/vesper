@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { SessionEngine, SessionEvent, WidgetAnswer } from "@vesper/agent";
+import { isStudySetup, studySetupMessage } from "@vesper/core";
 import type { WebSocket } from "ws";
 import type { ClientMessage, Hub, PaperJob, ServerMessage } from "./hub.ts";
 import { validInk } from "./ink.ts";
@@ -48,32 +49,36 @@ export function sessionChannel(
     requestId: string,
     abort: AbortController,
     sender: WebSocket | undefined,
-    input?: Pick<Start, "text" | "images" | "files">,
-    localOnly = false,
-    essayId?: string,
+    options: {
+      input?: Pick<Start, "text" | "images" | "files">;
+      localOnly?: boolean;
+      essayId?: string | undefined;
+      newSession?: boolean;
+    } = {},
   ) {
     const turn: Turn = {
       start: {
         type: "session.started",
         sessionId,
         requestId,
-        baseSeq: Number(lastSeq.get(sessionId)?.seq ?? -1),
-        ...input,
+        // 新会话的第一条消息已和会话一起写入，流式视图仍从这条消息开始。
+        baseSeq: options.newSession ? -1 : Number(lastSeq.get(sessionId)?.seq ?? -1),
+        ...options.input,
       },
       stream: [],
       sender,
       abort,
-      localOnly,
-      essayId,
+      localOnly: options.localOnly ?? false,
+      essayId: options.essayId,
     };
     turns.set(sessionId, turn);
-    hub.broadcastSession(sessionId, turn.start, sender, localOnly);
+    hub.broadcastSession(sessionId, turn.start, sender, turn.localOnly);
     return turn;
   }
 
   function streamEvent(
     requestId: string,
-    event: Exclude<SessionEvent, { type: "session" }>,
+    event: Exclude<SessionEvent, { type: "session" | "study_setup" }>,
   ): Stream {
     if (
       event.type === "text" ||
@@ -110,13 +115,23 @@ export function sessionChannel(
         if (event.type === "session") {
           if (sender)
             hub.send(sender, { type: "chat.session", requestId, sessionId: event.sessionId });
-          turn = begin(event.sessionId, requestId, abort, sender, options.input);
+          turn = begin(event.sessionId, requestId, abort, sender, {
+            ...(options.input ? { input: options.input } : {}),
+            newSession: true,
+          });
           hub.broadcast({ type: "sessions.changed" });
           if (options.parentId)
             hub.broadcastSession(options.parentId, {
               type: "session.changed",
               sessionId: options.parentId,
             });
+          continue;
+        }
+        if (event.type === "study_setup") {
+          const changed = { type: "session.changed", sessionId: event.sessionId } as const;
+          if (sender) hub.send(sender, changed);
+          hub.broadcastSession(event.sessionId, changed, sender);
+          hub.broadcast({ type: "study-setup.changed" });
           continue;
         }
         if (event.type === "error") failure = event.message;
@@ -156,15 +171,7 @@ export function sessionChannel(
       const requestId = randomUUID();
       const abort = new AbortController();
       pending.set(abort, undefined);
-      const turn = begin(
-        job.sessionId,
-        requestId,
-        abort,
-        undefined,
-        undefined,
-        false,
-        job.widgetId,
-      );
+      const turn = begin(job.sessionId, requestId, abort, undefined, { essayId: job.widgetId });
       return models.withoutNotes(() =>
         run(
           engine.answer(job.widgetId, answer, { signal: abort.signal }),
@@ -242,6 +249,8 @@ export function sessionChannel(
         try {
           if (typeof sessionId === "string" && turns.has(sessionId))
             throw new Error("会话正在处理消息");
+          if (msg.type === "chat.send" && msg.setup !== undefined && !isStudySetup(msg.setup))
+            throw new Error("学习设置无效");
           if (msg.type === "widget.answer") {
             if (deviceId && widget?.kind === "note") throw new Error("不能从 iPad 操作笔记");
             paper.checkAnswer(msg.widgetId, msg.paperJobId, msg.paperRevision);
@@ -269,14 +278,23 @@ export function sessionChannel(
         const input =
           msg.type === "chat.send"
             ? {
-                text: typeof msg.text === "string" ? msg.text.trim() : "",
+                text:
+                  msg.sessionId && msg.setup !== undefined
+                    ? studySetupMessage(msg.setup)
+                    : typeof msg.text === "string"
+                      ? msg.text.trim()
+                      : "",
                 ...(msg.images ? { images: msg.images } : {}),
                 ...(msg.files ? { files: msg.files } : {}),
               }
             : undefined;
         const turn =
           typeof sessionId === "string"
-            ? begin(sessionId, requestId, abort, socket, input, localOnly, essayId)
+            ? begin(sessionId, requestId, abort, socket, {
+                ...(input ? { input } : {}),
+                localOnly,
+                essayId,
+              })
             : undefined;
         // 重试删掉了出错留下的半截回复：发起的窗口也按服务端的起点重新接（别的窗口 begin 时已经收到）
         if (msg.type === "session.resume" && turn) hub.send(socket, turn.start);
@@ -291,6 +309,7 @@ export function sessionChannel(
                     {
                       sessionId: msg.sessionId,
                       text: input?.text ?? "",
+                      ...(msg.setup !== undefined ? { setup: msg.setup } : {}),
                       ...(msg.branch && !msg.sessionId ? { branch: msg.branch } : {}),
                       ...(input?.images ? { images: input.images } : {}),
                       ...(input?.files ? { files: input.files } : {}),

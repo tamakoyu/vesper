@@ -13,8 +13,11 @@ import {
   DRAW_FIGURE,
   DRAW_REQUEST,
   figureCaption,
+  isStudySetup,
   localDay,
   newId,
+  type StudySetup,
+  studySetupMessage,
 } from "@vesper/core";
 import {
   type Database,
@@ -24,6 +27,7 @@ import {
   questions,
   SCORE_SETTING_KEYS,
   type SettingsRepo,
+  STUDY_SETUP_KEY,
   sessionPhases,
   sessions,
   settlements,
@@ -158,6 +162,7 @@ export interface SessionView {
   id: string;
   title: string;
   subject: string | null;
+  setup: StudySetup | null;
   phase: Phase | null;
   readOnly: boolean;
   /** 支线（划词追问开的子会话）才有：主线 id 和选中的那段 */
@@ -277,6 +282,8 @@ export class SessionEngine {
       sessionId?: string | undefined;
       text: string;
       subject?: string;
+      /** 新会话的选择，或会话中由「学习设置」发送的变更。null 表示全部取消。 */
+      setup?: StudySetup | null;
       /** 开一条支线追问（新会话时）：主线 id、选中的那段、出自哪条回复 */
       branch?: { parentId: string; quote: string; fromMessageId?: string | undefined };
       /** 卷子照片等图片（已经用 POST /api/files 上传） */
@@ -286,7 +293,11 @@ export class SessionEngine {
     },
     opts: RunOptions = {},
   ): AsyncGenerator<SessionEvent> {
-    const text = input.text.trim();
+    const { setup } = input;
+    if (setup !== undefined && (!isStudySetup(setup) || input.branch))
+      return yield { type: "error", message: "学习设置无效" };
+    const text =
+      input.sessionId && setup !== undefined ? studySetupMessage(setup) : input.text.trim();
     let images: ImageRef[];
     let files: FileRef[];
     try {
@@ -299,12 +310,20 @@ export class SessionEngine {
       return yield { type: "error", message: "消息是空的" };
     const ready = await this.checkModel(images.length > 0);
     if (ready) return yield ready;
+    const parts: MessagePart[] = [
+      ...(text ? [{ type: "text" as const, text }] : []),
+      ...images.map((i) => ({ type: "image" as const, path: i.path, mime: i.mime })),
+      ...files.map((f) => ({ type: "file" as const, path: f.path, mime: f.mime, name: f.name })),
+    ];
     let sessionId = input.sessionId;
     if (sessionId) {
       const s = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
       if (!s || s.archivedFrom === DELETED_SESSION)
         return yield { type: "error", message: "会话不存在" };
       if (s.archivedFrom) return yield { type: "error", message: "这是只读的存档会话，不能接着聊" };
+      if (setup !== undefined && s.parentId)
+        return yield { type: "error", message: "在主线会话里修改学习设置" };
+      await this.append(sessionId, "user", parts, { setup });
     } else {
       const b = input.branch;
       const parent = b
@@ -319,33 +338,32 @@ export class SessionEngine {
       sessionId = newId(this.now());
       const at = new Date(this.now());
       const subject = parent ? parent.subject : (input.subject ?? classifySubject(text));
-      await this.db
-        .insert(sessions)
-        .values({
-          id: sessionId,
-          title: sessionTitle(
-            text ||
-              (images.length ? `讲题 · ${images.length} 张照片` : `附件 · ${files[0]?.name ?? ""}`),
-          ),
-          subject: subject === "其他" ? null : subject,
-          createdAt: at,
-          updatedAt: at,
-          ...(b
-            ? {
-                parentId: b.parentId,
-                branchQuote: b.quote.trim().slice(0, 4000),
-                branchFromMessageId: b.fromMessageId ?? null,
-              }
-            : {}),
-        })
-        .run();
+      const insert = this.db.insert(sessions).values({
+        id: sessionId,
+        title: sessionTitle(
+          text ||
+            (images.length ? `讲题 · ${images.length} 张照片` : `附件 · ${files[0]?.name ?? ""}`),
+        ),
+        subject: subject === "其他" ? null : subject,
+        setup: setup ?? null,
+        createdAt: at,
+        updatedAt: at,
+        ...(b
+          ? {
+              parentId: b.parentId,
+              branchQuote: b.quote.trim().slice(0, 4000),
+              branchFromMessageId: b.fromMessageId ?? null,
+            }
+          : {}),
+      });
+      await this.db.batch([
+        insert,
+        this.messageInsert(sessionId, 0, null, "user", parts),
+        ...(setup === undefined ? [] : [this.deps.settings.upsert(STUDY_SETUP_KEY, { setup })]),
+      ]);
       yield { type: "session", sessionId };
     }
-    await this.append(sessionId, "user", [
-      ...(text ? [{ type: "text" as const, text }] : []),
-      ...images.map((i) => ({ type: "image" as const, path: i.path, mime: i.mime })),
-      ...files.map((f) => ({ type: "file" as const, path: f.path, mime: f.mime, name: f.name })),
-    ]);
+    if (setup !== undefined) yield { type: "study_setup", sessionId };
     yield* this.run(sessionId, opts);
   }
 
@@ -894,6 +912,7 @@ export class SessionEngine {
       id: s.id,
       title: s.title,
       subject: s.subject,
+      setup: s.setup,
       phase: s.phase,
       readOnly: !!s.archivedFrom,
       parentId: s.parentId,
@@ -1319,6 +1338,7 @@ export class SessionEngine {
       {
         phase: s?.phase ?? null,
         subject: s?.subject ?? null,
+        setup: s?.setup ?? null,
         plan: await loadPlan(this.deps.database, sessionId),
         today: localDay(new Date(this.now())),
         examDate: (await this.deps.settings.get<string>(SCORE_SETTING_KEYS.examDate)) ?? null,
@@ -1515,7 +1535,12 @@ export class SessionEngine {
     sessionId: string,
     role: "user" | "assistant" | "tool",
     parts: MessagePart[],
-    extra: { model?: string; inputTokens?: number; outputTokens?: number } = {},
+    extra: {
+      model?: string;
+      inputTokens?: number;
+      outputTokens?: number;
+      setup?: StudySetup | null | undefined;
+    } = {},
   ): Promise<string> {
     const row = await this.db
       .select({ seq: max(messages.seq) })
@@ -1528,21 +1553,43 @@ export class SessionEngine {
       .where(eq(sessions.id, sessionId))
       .get();
     const id = newId(this.now());
-    await this.db
-      .insert(messages)
-      .values({
-        id,
-        sessionId,
-        seq: (row?.seq ?? -1) + 1,
-        role,
-        parts,
-        phase: s?.phase ?? null,
-        createdAt: new Date(this.now()),
-        model: extra.model ?? null,
-        inputTokens: extra.inputTokens ?? null,
-        outputTokens: extra.outputTokens ?? null,
-      })
-      .run();
+    const insert = this.messageInsert(
+      sessionId,
+      (row?.seq ?? -1) + 1,
+      s?.phase ?? null,
+      role,
+      parts,
+      { ...extra, id },
+    );
+    if (extra.setup === undefined) await insert.run();
+    else
+      await this.db.batch([
+        insert,
+        this.db.update(sessions).set({ setup: extra.setup }).where(eq(sessions.id, sessionId)),
+        this.deps.settings.upsert(STUDY_SETUP_KEY, { setup: extra.setup }),
+      ]);
     return id;
+  }
+
+  private messageInsert(
+    sessionId: string,
+    seq: number,
+    phase: Phase | null,
+    role: "user" | "assistant" | "tool",
+    parts: MessagePart[],
+    extra: { id?: string; model?: string; inputTokens?: number; outputTokens?: number } = {},
+  ) {
+    return this.db.insert(messages).values({
+      id: extra.id ?? newId(this.now()),
+      sessionId,
+      seq,
+      role,
+      parts,
+      phase,
+      createdAt: new Date(this.now()),
+      model: extra.model ?? null,
+      inputTokens: extra.inputTokens ?? null,
+      outputTokens: extra.outputTokens ?? null,
+    });
   }
 }

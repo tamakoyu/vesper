@@ -603,7 +603,9 @@ describe("学习会话实时同步", () => {
           }),
         ),
       );
-    ipad.send({ type: "chat.send", requestId: "new", text: "新会话" });
+    const setup = { kind: "topic", depth: "intro", minutes: 30 } as const;
+    expect((await f.inject({ url: "/api/study-setup", headers })).json()).toEqual({});
+    ipad.send({ type: "chat.send", requestId: "new", text: "新会话", setup });
     const sessionId =
       (
         await vi.waitFor(() => {
@@ -613,6 +615,12 @@ describe("学习会话实时同步", () => {
         })
       )?.sessionId ?? "";
     await waitDone(ipad, "new");
+    for (const client of [ipad, mac])
+      expect(client.messages).toContainEqual({ type: "study-setup.changed" });
+    expect((await f.inject({ url: `/api/sessions/${sessionId}`, headers })).json()).toMatchObject({
+      setup,
+    });
+    expect((await f.inject({ url: "/api/study-setup", headers })).json()).toEqual({ setup });
     for (const client of [ipad, mac])
       client.send({ type: "session.watch", sessionId, watching: true });
     const others = await inbox(LOCAL);

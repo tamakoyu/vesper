@@ -1,0 +1,139 @@
+.conv-empty:has(.study-setup-optionset) {
+  margin-top: clamp(12px, 5vh, 56px);
+}
+
+.study-setup-optionset {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.conv-empty .study-setup-optionset {
+  margin-top: 18px;
+}
+
+.study-setup-row {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.study-setup-label {
+  margin-bottom: 6px;
+  padding: 0;
+}
+
+.study-setup-label,
+.study-setup-hint,
+.study-setup-option small {
+  color: var(--ink2);
+  font-size: 12px;
+}
+
+.study-setup-hint:empty {
+  display: none;
+}
+
+.study-setup-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.study-setup-option {
+  position: relative;
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 2px;
+  padding: 5px 10px 5px 24px;
+  min-height: 32px;
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+  touch-action: manipulation;
+}
+
+.study-setup-option[aria-pressed="true"] {
+  background: var(--option-selected-bg, var(--sel));
+  border-color: var(--option-selected-edge, var(--signal));
+}
+
+.study-setup-option[aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 9px;
+  width: 5px;
+  height: 9px;
+  border: solid var(--ink);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-65%) rotate(45deg);
+}
+
+.study-setup-option:hover {
+  background: var(--hover);
+}
+
+.study-setup-trigger {
+  background: none;
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-sm);
+  color: var(--ink2);
+  font-size: inherit;
+  min-height: 24px;
+  max-width: 100%;
+  padding: 2px 8px;
+  touch-action: manipulation;
+}
+
+.study-setup-trigger:hover:not([aria-disabled="true"]) {
+  background: var(--hover);
+}
+
+.study-setup-trigger[aria-disabled="true"],
+.study-setup-dialog .btn[aria-disabled="true"] {
+  cursor: default;
+}
+
+.study-setup-dialog .btn[aria-disabled="true"] {
+  opacity: 0.65;
+}
+
+.study-setup-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.study-setup-dialog .dlg-panel {
+  width: min(540px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+}
+
+[data-platform="darwin"] .study-setup-dialog {
+  -webkit-app-region: no-drag;
+}
+
+.study-setup-dialog .dlg-acts {
+  margin-top: 14px;
+}
+
+@media (any-pointer: coarse) {
+  :is(.study-setup-trigger, .study-setup-option, .study-setup-dialog .btn) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+[data-device="ipad"] :is(.study-setup-trigger, .study-setup-option, .study-setup-dialog .btn) {
+  min-height: 44px;
+  min-width: 44px;
+}

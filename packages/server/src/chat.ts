@@ -165,7 +165,7 @@ export class ChatService {
       }
       sqlite
         .prepare(`UPDATE sessions SET title = '', phase = NULL, pinned = 0, summary = NULL,
-        summary_up_to = NULL, branch_quote = NULL, branch_from_message_id = NULL, merged_at = NULL,
+        summary_up_to = NULL, branch_quote = NULL, branch_from_message_id = NULL, merged_at = NULL, setup = NULL,
         archived_from = ? WHERE id IN (SELECT value FROM json_each(?))`)
         .run(DELETED_SESSION, jsonIds);
       if (opts.rollback) this.rollback(jsonIds);

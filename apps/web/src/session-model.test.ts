@@ -31,6 +31,7 @@ const view: SessionView = {
   id: "s1",
   title: "二重积分",
   subject: "数学",
+  setup: null,
   phase: "practice",
   readOnly: false,
   settled: null,

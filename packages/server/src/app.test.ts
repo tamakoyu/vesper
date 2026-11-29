@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxToolCall, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import { migrate, openDatabase, SCORE_SETTING_KEYS, SettingsRepo } from "@vesper/db";
 import { FAUX_PROVIDER, MemorySecretStore } from "@vesper/models";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -515,6 +515,88 @@ describe("模型设置", () => {
 });
 
 describe("会话（WebSocket）", () => {
+  it("带设置开会话，改设置时模型收到通知和新上下文，取消后恢复原提示词", async () => {
+    const database = openDatabase(":memory:");
+    const f = await make(undefined, database);
+    await new SettingsRepo(database.db).set("models.slots", {
+      main: { provider: FAUX_PROVIDER, model: "faux-echo" },
+    });
+    const requests: { prompt: string; messages: string }[] = [];
+    const models = (app as App).models;
+    models.scriptFaux(
+      Array.from({ length: 4 }, () => (ctx) => {
+        requests.push({
+          prompt: getCurrentSystemPrompt(ctx.messages),
+          messages: JSON.stringify(ctx.messages),
+        });
+        return fauxAssistantMessage("明白了。");
+      }),
+    );
+    await f.ready();
+    const ws = await f.injectWS("/api/ws", { headers: h });
+    try {
+      async function send(payload: object) {
+        const done = collect(
+          ws,
+          (m) => m.type === "chat.event" && (m.event.type === "error" || m.event.type === "done"),
+        );
+        ws.send(
+          JSON.stringify({ type: "chat.send", requestId: `r${requests.length}`, ...payload }),
+        );
+        return done;
+      }
+      const get = async (url: string) => (await f.inject({ url, headers: h })).json();
+      expect(await get("/api/study-setup")).toEqual({});
+      const text = "讲讲极限";
+      expect((await send({ text })).at(-1)).toMatchObject({ event: { type: "done" } });
+
+      const setup = { kind: "chapter-review", depth: "deep", minutes: 60 };
+      const start = await send({ text, setup });
+      const sessionId = start.find((m) => m.type === "chat.session")?.sessionId;
+      expect(sessionId).toBeTruthy();
+      const url = `/api/sessions/${sessionId}`;
+      expect(start).toContainEqual({ type: "study-setup.changed" });
+      expect(await get(url)).toMatchObject({ setup });
+      expect(await get("/api/study-setup")).toEqual({ setup });
+      const line = "- 这次的学习设置：整章复习 · 深入（难度 3–4）· 大概 1 小时";
+      expect(requests[1]?.prompt).toContain(line);
+      expect(requests[1]?.prompt.replace(`${line}\n`, "")).toBe(requests[0]?.prompt);
+
+      const changed = { kind: "question", depth: "solid", minutes: null };
+      expect((await send({ sessionId, setup: changed })).at(-1)).toMatchObject({
+        event: { type: "done" },
+      });
+      expect(await get(url)).toMatchObject({ setup: changed });
+      expect(await get("/api/study-setup")).toEqual({ setup: changed });
+      expect(requests[2]?.prompt).toContain("讲题 · 讲透同类（难度 2–3）· 不限");
+      expect(requests[2]?.messages).toContain("【设置】这次改成：讲题 · 讲透同类 · 不限");
+
+      expect((await send({ sessionId, setup: { minutes: 0 } })).at(-1)).toMatchObject({
+        event: { type: "error", message: "学习设置无效" },
+      });
+      expect(await get(url)).toMatchObject({ setup: changed });
+
+      expect((await send({ sessionId, setup: null })).at(-1)).toMatchObject({
+        event: { type: "done" },
+      });
+      expect(await get(url)).toMatchObject({ setup: null });
+      expect(await get("/api/study-setup")).toEqual({ setup: null });
+      expect(requests[3]?.prompt).toBe(requests[0]?.prompt);
+      expect(requests[3]?.messages).toContain("【设置】这次改成：未设置");
+
+      const history = await get(`${url}/messages`);
+      database.sqlite.exec(`CREATE TRIGGER fail_study_setup BEFORE UPDATE ON settings
+        WHEN NEW.key = 'study.setup' BEGIN SELECT RAISE(ABORT, '测试拒绝写设置'); END`);
+      expect((await send({ sessionId, setup })).at(-1)).toMatchObject({ event: { type: "error" } });
+      expect(await get(url)).toMatchObject({ setup: null });
+      expect(await get("/api/study-setup")).toEqual({ setup: null });
+      expect(await get(`${url}/messages`)).toEqual(history);
+      expect(requests).toHaveLength(4);
+    } finally {
+      ws.terminate();
+    }
+  });
+
   it("没选主模型时给出提示", async () => {
     const f = await make();
     await f.ready();

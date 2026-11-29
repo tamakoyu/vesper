@@ -1,5 +1,10 @@
 import { QueryClient, useQuery } from "@tanstack/react-query";
-import { type Appearance, DEFAULT_APPEARANCE, normalizeAppearance } from "@vesper/core";
+import {
+  type Appearance,
+  DEFAULT_APPEARANCE,
+  normalizeAppearance,
+  type StudySetup,
+} from "@vesper/core";
 import type {
   CompatibleProviderConfig,
   ModelRef,
@@ -34,6 +39,8 @@ socket.on((m) => {
     queryClient.invalidateQueries({ queryKey: ["usage", "session", m.sessionId] });
   }
   if (m.type === "appearance.changed") queryClient.invalidateQueries({ queryKey: ["appearance"] });
+  if (m.type === "study-setup.changed" || m.type === "hello")
+    queryClient.invalidateQueries({ queryKey: ["study-setup"] });
 });
 
 export interface ModelsInfo {
@@ -76,6 +83,13 @@ export const useSessions = (enabled = true) =>
   useQuery({
     queryKey: ["sessions"],
     queryFn: () => api<SessionSummary[]>("/api/sessions"),
+    enabled,
+  });
+
+export const useRecentStudySetup = (enabled: boolean) =>
+  useQuery({
+    queryKey: ["study-setup"],
+    queryFn: () => api<{ setup?: StudySetup | null }>("/api/study-setup"),
     enabled,
   });
 
