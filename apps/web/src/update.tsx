@@ -7,6 +7,12 @@ import { toast } from "./motion.tsx";
 // 这个窗口打开后第一次取：让服务端不管 24 小时间隔查一次（打开应用就查）；之后的轮询照常
 let opened = false;
 
+export const useCurrentVersion = () =>
+  useQuery({
+    queryKey: ["release-current"],
+    queryFn: () => api<{ current: string | null }>("/api/release/current"),
+  });
+
 /** 服务端查到的新版本（没有就是 null）；左栏按钮和设置里的「版本」一行共用 */
 export const useRelease = () =>
   useQuery({

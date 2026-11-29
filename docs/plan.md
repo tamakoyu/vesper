@@ -595,6 +595,14 @@ tools/            迁移脚本、校验脚本（check-knowledge 等）
 - **不画**：纯代数变形、记公式、英语和政治；画不出新信息的（图和文字说的一样）。一条回复一般一张图，最多三张。画了就在正文里指出看图上哪里，不要只甩一张图。
 - **手动**：收到【画图】一定画；问「看懂了吗」时用 `ask_confirm` 的 `explain: true`。
 
+**H2 实施结果**
+
+- `apps/web/src/whats-new.ts` 收录 0.1.6 的三条原文，界面和发布说明共用。启动时按已读版本与当前版本筛选；已有向导记录的老用户首次只看当前版本。设置 → 数据 → 版本里可打开全部历史。桌面应用和本地浏览器开发版复用 `Dialog` 与 `whats-new.css`，iPad 局域网页面不挂载弹窗。
+- `packages/server/src/releases.ts` 沿用 `/api/release/current`，通过 `SettingsRepo` 保存 `release.seenVersion`。首次完成或跳过向导时，`routes/setup.ts` 先记下当前版本。正式版仍为 0.1.5，开发服务默认读取桌面版本，可用 `VESPER_DEV_VERSION=0.1.6 pnpm dev` 在合成测试库验证 0.1.6。条目日期沿用 H 段的 2026-11-29。
+- `apps/web/scripts/release-notes.mts` 按标签输出 Markdown。`.github/workflows/package.yml` 有条目时用脚本输出作 Release 正文，无条目时沿用 GitHub 自动生成。
+- `pnpm lint`、`pnpm typecheck`、桌面构建和主题检查通过。前端 73 项、桌面 3 项测试通过，服务端 H2 相关测试通过。全仓 `pnpm test` 有 5 项因沙箱禁止监听而失败，分别是墨墨启动同步 3 项和发布启动检查 2 项。模型包 25 项通过。已逐字核对脚本输出与任务卡原文，并模拟验证工作流的两种发布正文参数。
+- 沙箱拒绝启动开发服务，未在浏览器点击验收、未另出交互样板或截图。待 Claude 在 720px 下复核三套主题、关闭后重开、设置回看及局域网页面。改动留在 `codex/h2` worktree，待 Claude 审查代提交。
+
 #### A 切换期收尾
 
 | 编号 | 任务 | 交给 GPT | 做法和要点 | 完成标准 |
