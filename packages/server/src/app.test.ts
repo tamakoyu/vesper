@@ -286,6 +286,93 @@ describe("删除会话时回退学习记录", () => {
   });
 });
 
+it("路线接口支持配对 iPad，校验范围和存档，续学列表合并专题", async () => {
+  const db = openDatabase(":memory:");
+  try {
+    const f = await make(undefined, db);
+    const writeSession =
+      db.sqlite.prepare(`INSERT INTO sessions(id,title,subject,phase,archived_from,setup,updated_at)
+      VALUES (?,?,'数学','diagnose',?, ?, ?)`);
+    const writeScope =
+      db.sqlite.prepare(`INSERT INTO widgets(id,session_id,message_id,kind,payload,state,status,created_at)
+      VALUES (?,?,'m','scope',?,?,'answered',?)`);
+    const points = ["a", "b", "c"];
+    const setup = { kind: "chapter-study", depth: "solid", minutes: 30 };
+    const route = { ...setup, pins: {}, now: ["a", "b"], later: ["c"] };
+    const at = Date.now() - 10_000;
+    for (const [i, session] of ["old", "new", "archive"].entries()) {
+      writeSession.run(
+        session,
+        "同名专题",
+        session === "archive" ? "learnharness" : null,
+        JSON.stringify(setup),
+        at + i,
+      );
+      writeScope.run(
+        session,
+        session,
+        JSON.stringify({
+          stem: "",
+          title: "同名专题",
+          topic: "合成",
+          scope: [
+            {
+              role: "core",
+              name: "组",
+              leaf: "组",
+              points: points.map((id) => ({ id, name: id })),
+            },
+          ],
+        }),
+        JSON.stringify({ scope: { marks: {}, route } }),
+        at + i,
+      );
+    }
+    expect(allowedIpadRoute("GET", "/api/routes")).toBe(true);
+    expect(allowedIpadRoute("POST", "/api/widgets/:id/route")).toBe(true);
+    const visit = await f.inject({ url: "/api/routes", headers: h });
+    expect(visit.statusCode).toBe(200);
+    expect(visit.json()).toMatchObject([
+      {
+        sessionId: "new",
+        topic: "合成",
+        known: 0,
+        total: 3,
+        kind: "chapter-study",
+        depth: "solid",
+      },
+    ]);
+    expect(visit.json()).toHaveLength(1);
+    const pin = (id: string, pointId: string, to: string | null) =>
+      f.inject({
+        method: "POST",
+        url: `/api/widgets/${id}/route`,
+        headers: h,
+        payload: { pointId, to },
+      });
+    expect((await pin("archive", "a", "later")).statusCode).toBe(400);
+    expect((await pin("new", "unknown", "later")).statusCode).toBe(400);
+    expect((await pin("new", "c", "tomorrow")).statusCode).toBe(400);
+    const moved = await pin("new", "c", "now");
+    expect(moved.statusCode).toBe(200);
+    expect(moved.json().state.scope.route).toMatchObject({
+      now: ["a", "c"],
+      later: ["b"],
+      pins: { c: "now" },
+    });
+    const undo = await pin("new", "c", null);
+    expect(undo.json().state.scope.route).toMatchObject({
+      now: ["a", "b"],
+      later: ["c"],
+      pins: {},
+    });
+  } finally {
+    await app?.fastify.close();
+    app = undefined;
+    db.close();
+  }
+});
+
 it("测底重测接口校验范围与只读权限，撤销后恢复带入结论", async () => {
   const db = openDatabase(":memory:");
   try {

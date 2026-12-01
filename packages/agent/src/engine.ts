@@ -372,7 +372,11 @@ export class SessionEngine {
       ]);
       yield { type: "session", sessionId };
     }
-    if (setup !== undefined) yield { type: "study_setup", sessionId };
+    if (setup !== undefined) {
+      yield { type: "study_setup", sessionId };
+      const scope = await currentScope({ database: this.deps.database, sessionId });
+      if (scope?.state?.scope?.route) yield { type: "widget", widget: scope, update: true };
+    }
     yield* this.run(sessionId, opts);
   }
 
@@ -412,13 +416,7 @@ export class SessionEngine {
     yield { type: "widget", widget: res.widget };
     const sessionId = await this.sessionOfWidget(widgetId);
     if (res.widget.kind === "scope" || res.widget.payload.phase === "diagnose") {
-      const scope = await currentScope({
-        database: this.deps.database,
-        sessionId,
-        messageId: res.widget.messageId,
-        now: () => this.now(),
-        emit: () => {},
-      });
+      const scope = await currentScope({ database: this.deps.database, sessionId });
       if (scope) yield { type: "widget", widget: scope, update: true };
     }
     await this.append(sessionId, "user", [

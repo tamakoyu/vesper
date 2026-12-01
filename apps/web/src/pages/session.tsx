@@ -1,10 +1,11 @@
 /**
- * 学习会话页（plan.md 5、6.2）：阶段条、消息流、右栏（计划图 / 测底 / 支线追问）。
+ * 学习会话页（plan.md 5、6.2）：阶段条、消息流、右栏（计划图 / 路线 / 支线追问）。
  * 样子照 docs/m3-sample.html，交互照 docs/motion.md。数据和动作在 conversation.ts，消息流在 timeline.tsx，
  * 划词追问在 branches.tsx。
  */
 import { useNavigate } from "@tanstack/react-router";
-import type { StudySetup } from "@vesper/core";
+import type { UnfinishedRoute } from "@vesper/agent";
+import { routeMinutesText, type StudySetup } from "@vesper/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isLanClient } from "../api.ts";
 import { useConversation } from "../conversation.ts";
@@ -12,14 +13,20 @@ import { NoteIcon, PanelIcon, SayIcon, StarIcon, StopIcon } from "../icons.tsx";
 import { type FileRef, type ImageRef, uploadImage, uploadTextFile } from "../images.ts";
 import { prefersReduced, Tabs, toast } from "../motion.tsx";
 import { useStoredFlag } from "../prefs.ts";
-import { useModels, useRecentStudySetup, useSessions } from "../queries.ts";
+import { useModels, useRecentStudySetup, useSessions, useUnfinishedRoutes } from "../queries.ts";
 import { lastContentAt, PHASE_NAMES, phaseTrack, visitedPhases } from "../session-model.ts";
 import { openSettings } from "../settings-dialog.tsx";
 import { takeStart } from "../start-session.ts";
 import { AskPopup, BranchPane, type BranchTarget } from "./branches.tsx";
 import { CtxRing } from "./ctx-ring.tsx";
 import { PlanGraph } from "./plan-graph.tsx";
-import { ScopeLegend, ScopeMap, ScopeRetestContext, ScopeSummary } from "./scope-map.tsx";
+import {
+  ScopeActionsContext,
+  ScopeLegend,
+  ScopeMap,
+  ScopeRouteList,
+  ScopeSummary,
+} from "./scope-map.tsx";
 import "./session-diagnosis.css";
 import { StudySetupBar, StudySetupOptions } from "./study-setup.tsx";
 import {
@@ -30,7 +37,7 @@ import {
   useStickToBottom,
 } from "./timeline.tsx";
 
-type SideTab = "plan" | "diagnose" | "branch";
+type SideTab = "plan" | "route" | "branch";
 
 /** 等学生作答的控件 */
 const ASK_KINDS = new Set(["choice", "multi", "blank", "essay", "confirm", "scope"]);
@@ -40,6 +47,9 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const { data: sessions = [] } = useSessions();
   const { data: models } = useModels(!isLanClient);
   const recentSetup = useRecentStudySetup(!id);
+  const { data: unfinished = [] } = useUnfinishedRoutes(!id);
+  const draftField = useRef<HTMLTextAreaElement>(null);
+  const [selectedRoute, setSelectedRoute] = useState<UnfinishedRoute>();
   const [setupDraft, setSetupDraft] = useState<StudySetup | null>();
   // 没选过也没有最近一次设置时，三行都是「智能判断」（空设置，交给夕星定）
   const setup = setupDraft === undefined ? (recentSetup.data?.setup ?? null) : setupDraft;
@@ -64,16 +74,22 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     onActivity: () => stickRef.current(),
   });
   const scroll = useStickToBottom(conv);
-  const retestScope = conv.readOnly ? undefined : conv.retestScope;
+  const scopeActions = conv.readOnly
+    ? undefined
+    : { retest: conv.retestScope, move: conv.pinRoute };
   stickRef.current = () => {
     scroll.stick.current = true;
   };
   const { view, live, readOnly, phase, plan } = conv;
   const scope = [...conv.widgets.values()].findLast((w) => w.kind === "scope");
   const progress = scope?.state?.scope?.progress;
+  const route = scope?.state?.scope?.route;
+  const completed = route?.details?.completed.length ?? 0;
+  const routeTotal =
+    route?.details?.budget === null ? (progress?.total ?? 0) : (route?.now.length ?? 0);
   const showDiagnosis = phase === "diagnose" && !!scope;
   const selectedTab =
-    sideTab && (sideTab !== "diagnose" || scope) ? sideTab : showDiagnosis ? "diagnose" : "plan";
+    sideTab && (sideTab !== "route" || scope) ? sideTab : showDiagnosis ? "route" : "plan";
   // 有题在等作答：问题在题目卡片里问，不出「补充一句」
   const waiting = [...conv.widgets.values()].some(
     (w) => w.status === "open" && ASK_KINDS.has(w.kind),
@@ -116,6 +132,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   // 从别的页面带着开场白来的新会话：等最近一次设置读出来再发。
   useEffect(() => {
     setSetupDraft(undefined);
+    setSelectedRoute(undefined);
     setOpening(id ? null : takeStart());
   }, [id]);
 
@@ -148,7 +165,11 @@ export function SessionPage({ id }: { id?: string | undefined }) {
       !id && setupDraft === undefined && recentSetup.isFetching
         ? ((await recentSetup.refetch({ cancelRefetch: false })).data?.setup ?? null)
         : setup;
-    if (conv.send(draft, undefined, images, files, id ? undefined : firstSetup)) {
+    const subject =
+      !id && selectedRoute && draft.trim().startsWith(`接着学${selectedRoute.topic}`)
+        ? selectedRoute.subject
+        : undefined;
+    if (conv.send(draft, undefined, images, files, id ? undefined : firstSetup, subject)) {
       setDraft("");
       setSayOpen(false);
       for (const x of items) if (x.url) URL.revokeObjectURL(x.url);
@@ -191,7 +212,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const narrow = () => matchMedia("(max-width: 1180px)").matches;
   // 右栏：窄窗口是抽屉，宽窗口可以收起。打开时（抽屉）焦点移进去，关上时回到打开它的按钮
   function openSide(tab?: SideTab) {
-    setSideTab(tab ?? (showDiagnosis ? "diagnose" : undefined));
+    setSideTab(tab ?? (showDiagnosis ? "route" : undefined));
     sideTrigger.current =
       document.activeElement instanceof HTMLElement && !document.activeElement.closest("#rside")
         ? document.activeElement
@@ -313,7 +334,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
                     onClick={() => openSide()}
                   >
                     <PanelIcon side="right" />
-                    {showDiagnosis ? "测底" : branches.length ? "计划图 · 支线" : "计划图"}
+                    {showDiagnosis ? "路线" : branches.length ? "计划图 · 支线" : "计划图"}
                   </button>
                 </>
               )}
@@ -378,29 +399,42 @@ export function SessionPage({ id }: { id?: string | undefined }) {
               )}
             </ol>
           )}
-          {id && showDiagnosis && progress && (
+          {id && progress && (showDiagnosis || route) && (
             <button
               className="diagnosis-progress"
               type="button"
               aria-controls="rside"
-              title="查看测底进度"
-              onClick={() => openSide("diagnose")}
+              title="查看学习路线"
+              onClick={() => openSide("route")}
             >
               <span className="diagnosis-progress-label">
-                {progress.asked > 0 && (
+                {showDiagnosis ? (
                   <span>
-                    第 {progress.asked} 题 · 约{" "}
-                    {Math.min(progress.cap, progress.asked + progress.left)} 题
+                    {progress.asked > 0 && `第 ${progress.asked} 题 · `}约{" "}
+                    {Math.max(
+                      progress.asked,
+                      Math.min(progress.cap, progress.asked + progress.left),
+                    )}{" "}
+                    题
+                  </span>
+                ) : (
+                  <span>
+                    这次 {completed} / {routeTotal} 个点
                   </span>
                 )}
-                <span>
-                  已定 {progress.decided} / {progress.total} 点
-                </span>
               </span>
               <span className="diagnosis-progress-track" aria-hidden="true">
                 <span
                   style={{
-                    width: `${progress.total ? (100 * progress.decided) / progress.total : 0}%`,
+                    width: `${
+                      showDiagnosis
+                        ? progress.total
+                          ? (100 * progress.decided) / progress.total
+                          : 0
+                        : routeTotal
+                          ? (100 * completed) / routeTotal
+                          : 0
+                    }%`,
                   }}
                 />
               </span>
@@ -413,12 +447,37 @@ export function SessionPage({ id }: { id?: string | undefined }) {
             {empty && (
               <div className="conv-empty">
                 <h2>开始一个学习会话</h2>
+                {unfinished.length > 0 && (
+                  <ul className="unfinished-routes" aria-label="没学完的专题">
+                    {unfinished.map((entry) => (
+                      <li key={entry.sessionId}>
+                        <button
+                          className="route-item scope-retest"
+                          type="button"
+                          onClick={() => {
+                            setOpening(null);
+                            setSelectedRoute(entry);
+                            setDraft(`接着学${entry.topic}`);
+                            setSetupDraft({ kind: entry.kind, depth: entry.depth });
+                            draftField.current?.focus();
+                          }}
+                        >
+                          <span>{entry.title}</span>
+                          <small>
+                            已会 {entry.known} / {entry.total} · 还要约{" "}
+                            {routeMinutesText(entry.remainingMinutes)}
+                          </small>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 <StudySetupOptions setup={setup} onChange={setSetupDraft} />
               </div>
             )}
             {notFound && <p className="err">{conv.loadError?.message}</p>}
             {conv.isLoading && id && !live && <div className="faint">加载中…</div>}
-            <ScopeRetestContext.Provider value={retestScope}>
+            <ScopeActionsContext.Provider value={scopeActions}>
               <Thread
                 conv={conv}
                 extras={{
@@ -427,7 +486,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
                   onViewAnswer: scroll.pause,
                 }}
               />
-            </ScopeRetestContext.Provider>
+            </ScopeActionsContext.Provider>
           </div>
         </div>
 
@@ -446,6 +505,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
               onSend={send}
               label="消息"
               attach={attach}
+              textareaRef={draftField}
             />
           </div>
         ) : (
@@ -503,9 +563,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
               onChange={setSideTab}
               tabs={[
                 { id: "plan", label: "计划图", controls: "pane-plan" },
-                ...(scope
-                  ? [{ id: "diagnose" as const, label: "测底", controls: "pane-diagnose" }]
-                  : []),
+                ...(scope ? [{ id: "route" as const, label: "路线", controls: "pane-route" }] : []),
                 {
                   id: "branch",
                   label: (
@@ -540,16 +598,13 @@ export function SessionPage({ id }: { id?: string | undefined }) {
                 </p>
               )}
             </div>
-          ) : selectedTab === "diagnose" && scope ? (
-            <div
-              className="body diagnosis-pane"
-              id="pane-diagnose"
-              role="tabpanel"
-              aria-label="测底"
-            >
-              <ScopeSummary w={scope} />
-              <ScopeMap key={scope.id} w={scope} retest={retestScope} />
-              <ScopeLegend />
+          ) : selectedTab === "route" && scope ? (
+            <div className="body diagnosis-pane" id="pane-route" role="tabpanel" aria-label="路线">
+              <ScopeActionsContext.Provider value={scopeActions}>
+                {route ? <ScopeRouteList w={scope} /> : <ScopeSummary w={scope} />}
+                <ScopeMap key={scope.id} w={scope} />
+                <ScopeLegend />
+              </ScopeActionsContext.Provider>
             </div>
           ) : (
             <div className="body branch-body" id="pane-branch" role="tabpanel">

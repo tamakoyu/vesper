@@ -1,7 +1,8 @@
 import { type AnswerResult, exactPoints, type StudySetup } from "@vesper/core";
 import { migrate, openDatabase } from "@vesper/db";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { diagnosisProgress, diagnosticCap, retestScopePoint } from "./scope.ts";
+import { listUnfinishedRoutes } from "./route-data.ts";
+import { diagnosisProgress, diagnosticCap, retestScopePoint, setScopeRoutePin } from "./scope.ts";
 import { DAY_MS, pointPriors } from "./scope-evidence.ts";
 import { buildTools } from "./tools.ts";
 import type { SessionEvent, ToolContext, WidgetView } from "./types.ts";
@@ -274,7 +275,7 @@ it("选题按待测点优先级，排除近期做过、已出、缺图和已会�
 });
 
 it("答对把难度升一档、答错降一档，拔高过程题例外只给解答", async () => {
-  phase("diagnose", { depth: "intro" });
+  phase("diagnose", { kind: "topic", depth: "intro" });
   question("a", [odd]);
   question("b", [periodic]);
   question("low", [monotone], { level: 1 });
@@ -288,7 +289,7 @@ it("答对把难度升一档、答错降一档，拔高过程题例外只给解�
   await submit(await open("b"), "B");
   expect((await probe(monotone)).output).toMatchObject({ 候选题: [{ id: "low" }, { id: "high" }] });
   expect((await probe(proof)).output).toMatchObject({ 候选题: [], 自编建议: expect.any(String) });
-  phase("diagnose", { depth: "advanced" });
+  phase("diagnose", { kind: "topic", depth: "advanced" });
   expect((await probe(proof)).output).toMatchObject({ 候选题: [{ id: "essay" }] });
 });
 
@@ -345,15 +346,15 @@ it("题数上限只算确认后测底出的题，到上限自动记未测并放�
     [undefined, 12],
   ] as const)
     expect(diagnosticCap(minutes)).toBe(cap);
-  phase("diagnose", { minutes: 30 });
+  phase("diagnose", { kind: "topic", minutes: 30 });
   const keys = Array.from({ length: 8 }, (_, i) => `q${i}`);
   for (const key of keys) question(key, [odd]);
   await submit(await open("q0"), "A");
   const widget = await show([odd, periodic, monotone], [odd]);
   await confirm(widget);
-  phase("practice", { minutes: 30 });
+  phase("practice", { kind: "topic", minutes: 30 });
   await submit(await open("q1"), "A");
-  phase("diagnose", { minutes: 30 });
+  phase("diagnose", { kind: "topic", minutes: 30 });
   for (const key of keys.slice(2)) await submit(await open(key), "A");
   expect((await call("next_probe")).output).toMatchObject({
     收尾: "已到 6 题上限",
@@ -384,6 +385,7 @@ it("连续三题没做出来可停止，但中间答对会打断", async () => {
 });
 
 it("无错题时先看近年真题考频，再看通用度，最后按考纲顺序", async () => {
+  phase("diagnose", { kind: "topic" });
   const otherLeaf = id("变限积分求导");
   question("recent", [periodic], { source: "真题" });
   question("old", [odd], { source: "真题", year: 2000 });
@@ -424,4 +426,190 @@ it("两道不同题共同带入的结论，非最近一道改判也会撤回", a
   expect((await state())?.marks).toEqual({ [odd]: "known" });
   ctx.database.sqlite.prepare("UPDATE answer_events SET result='wrong' WHERE id=?").run(older);
   expect((await state())?.marks).toEqual({});
+});
+
+it("路线只测这次，测会自动补，设置改变重切且保留已测点", async () => {
+  phase("diagnose", { kind: "chapter-study", minutes: 60 });
+  const points = [odd, periodic, monotone, proof, id("变限积分求导")].filter(Boolean);
+  expect(points).toHaveLength(5);
+  for (const [i, point] of points.entries()) question(`route${i}`, [point]);
+  const key = (point: string) => `route${points.indexOf(point)}`;
+  const widget = await show(points);
+  await confirm(widget);
+  const initial = (await state())?.route;
+  expect(initial?.now).toHaveLength(4);
+  const deferred = initial?.later[0] ?? "";
+  expect(deferred).not.toBe("");
+  expect((await call("next_probe", { pointId: deferred })).isError).toBe(true);
+  expect((await call("open_question", { id: key(deferred) })).output).toMatchObject({
+    以后: [deferred],
+  });
+  expect((await state())?.progress?.cap).toBe(8);
+  for (const point of initial?.now.slice(0, 2) ?? []) await submit(await open(key(point)), "A");
+  expect((await state())?.route?.now).toContain(deferred);
+  expect((await state())?.route?.details?.completed).toHaveLength(2);
+  phase("diagnose", { kind: "chapter-study", depth: "advanced", minutes: 30 });
+  const updated = (await state())?.route;
+  expect(updated).toMatchObject({ kind: "chapter-study", depth: "advanced", minutes: 30 });
+  expect(updated?.now).toEqual(initial?.now.slice(0, 2));
+  expect((await state())?.progress?.cap).toBe(4);
+  const raw = ctx.database.sqlite.prepare("SELECT state FROM widgets WHERE id=?").get(widget.id);
+  expect(JSON.parse(String(raw?.state)).scope.route).not.toHaveProperty("details");
+  phase("diagnose", { kind: "chapter-study", minutes: null });
+  expect((await state())?.route?.later).toEqual([]);
+  expect((await state())?.progress?.cap).toBe(40);
+});
+
+it("换点可撤销，讲练排满可收尾，计划退回以后节点并允许学生点名", async () => {
+  phase("diagnose", { kind: "chapter-study", minutes: 30 });
+  const points = [odd, periodic, monotone, proof];
+  const widget = await show(points);
+  await confirm(widget);
+  const initial = (await state())?.route;
+  expect(initial?.now).toHaveLength(2);
+  const deferred = initial?.later[0] ?? "";
+  const pin = (to: "now" | "later" | null) =>
+    setScopeRoutePin(ctx.database, widget.id, deferred, to);
+  expect((await pin("now")).state?.scope?.route?.now).toContain(deferred);
+  expect((await pin(null)).state?.scope?.route?.now).toEqual(initial?.now);
+  for (const point of initial?.now ?? [])
+    await setScopeRoutePin(ctx.database, widget.id, point, "now");
+  await pin("now");
+  expect((await call("next_probe")).output).toMatchObject({ 收尾: "这次的讲练时间已排满" });
+  await pin(null);
+  phase("plan", { kind: "chapter-study", minutes: 30 });
+  const makePlan = () =>
+    call("plan_init", {
+      title: "补课",
+      nodes: [{ id: "n", label: "补课", pointIds: [deferred] }],
+    });
+  expect((await makePlan()).output).toMatchObject({ 以后: [deferred] });
+  ctx.database.sqlite
+    .prepare("INSERT INTO messages(id,session_id,seq,role,parts) VALUES ('u','s',2,'user',?)")
+    .run(JSON.stringify([{ type: "text", text: `这次想学${deferred}` }]));
+  expect((await makePlan()).isError).toBeFalsy();
+});
+
+it("续接重合范围，用讲练节点区分已学和未学，旧依据或程度变化降档", async () => {
+  const at = TODAY - 18 * DAY_MS;
+  const { sqlite } = ctx.database;
+  sqlite
+    .prepare(`INSERT INTO sessions(id,title,subject,phase,updated_at)
+    VALUES ('old','另一专题','数学','settle',?)`)
+    .run(at);
+  sqlite
+    .prepare(`INSERT INTO widgets(id,session_id,message_id,kind,payload,state,status,created_at)
+    VALUES ('old-map','old','old-m','scope',?,?,'answered',?)`)
+    .run(
+      JSON.stringify({
+        stem: "",
+        title: "另一专题",
+        scope: [
+          {
+            role: "core",
+            leaf: "",
+            name: "",
+            points: [odd, periodic, monotone].map((id) => ({ id, name: id })),
+          },
+        ],
+      }),
+      JSON.stringify({
+        scope: {
+          marks: {},
+          route: {
+            kind: "chapter-study",
+            depth: "solid",
+            minutes: 60,
+            now: [odd, periodic, monotone],
+            later: [],
+            pins: {},
+          },
+        },
+      }),
+      at,
+    );
+  sqlite
+    .prepare("INSERT INTO session_phases(id,session_id,phase,at) VALUES ('ph','old','teach',?)")
+    .run(at + 1);
+  sqlite
+    .prepare(
+      "INSERT INTO plans(id,session_id,title,created_at,updated_at) VALUES ('old-plan','old','合成',?,?)",
+    )
+    .run(at, at);
+  for (const [i, [point, status]] of (
+    [
+      [odd, "done"],
+      [periodic, "weak"],
+      [monotone, "todo"],
+    ] as const
+  ).entries())
+    sqlite
+      .prepare(
+        "INSERT INTO plan_nodes(id,plan_id,label,point_ids,status,ord) VALUES (?,'old-plan','合成',?,?,?)",
+      )
+      .run(`old-node${i}`, JSON.stringify([point]), status, i);
+  question("learned", [odd], { level: 2 });
+  question("still-weak", [periodic], { level: 2 });
+  attempt("learned", "correct", 16);
+  attempt("still-weak", "wrong", 5);
+  phase("diagnose", { kind: "chapter-study", minutes: 60 });
+  await confirm(await show([odd, periodic, monotone]));
+  expect((await state())?.route?.details?.resume).toEqual({
+    sessionId: "old",
+    learned: 2,
+    mastered: 1,
+    confirm: [periodic],
+  });
+  expect((await state())?.route?.details?.done).toEqual([odd]);
+  expect((await state())?.marks[periodic]).toBeUndefined();
+  expect((await call("next_probe")).output).toMatchObject({ 下一个点: { id: periodic } });
+  phase("diagnose", { kind: "chapter-study", depth: "deep", minutes: 60 });
+  expect((await state())?.prior?.[odd]?.tier).toBe("likely");
+  expect((await state())?.route?.details?.resume?.confirm).toEqual([periodic]);
+  expect(listUnfinishedRoutes(ctx.database, clock)).toHaveLength(1);
+  sqlite.exec("UPDATE sessions SET archived_from='learnharness' WHERE id='s'");
+  const old = listUnfinishedRoutes(ctx.database, TODAY + 16 * DAY_MS).find(
+    (x) => x.sessionId === "old",
+  );
+  expect(old).toMatchObject({ known: 0, total: 3 });
+});
+
+it("测底选不会记作答，并保留自动不会结论", async () => {
+  question("unknown", [odd]);
+  const widget = await show([odd, periodic]);
+  await confirm(widget);
+  const q = await open("unknown");
+  const result = await answerWidget(ctx.database, q.id, { unknown: true }, clock++);
+  expect(result.widget.state?.diagnosticUnknown).toBe(true);
+  expect(result.note).not.toContain("已进错题本");
+  expect(ctx.database.sqlite.prepare("SELECT result FROM answer_events").all()).toEqual([
+    { result: "wrong" },
+  ]);
+  expect(ctx.database.sqlite.prepare("SELECT count(*) AS n FROM mistakes").get()).toEqual({ n: 0 });
+  expect((await state())?.marks[odd]).toBe("weak");
+});
+
+it("未设置学习档位时，有一半点做过就按扎实复习排一小时", async () => {
+  question("seen", [odd]);
+  attempt("seen", "partial", 2);
+  const w = await show([odd, periodic]);
+  expect(w.state?.scope?.route).toMatchObject({
+    kind: "chapter-review",
+    depth: "solid",
+    minutes: 60,
+    details: { assumedTime: true },
+  });
+});
+
+it("小项不分次，已会也计入整范围进度", async () => {
+  question("known", [odd]);
+  attempt("known", "correct", 1);
+  phase("diagnose", { kind: "topic", minutes: 30 });
+  await confirm(await show([odd, periodic]));
+  expect((await state())?.route).toMatchObject({
+    now: [periodic],
+    later: [],
+    details: { budget: null, done: [odd], completed: [odd] },
+  });
+  expect((await state())?.progress).toMatchObject({ total: 2, left: 1, decided: 1, cap: 6 });
 });

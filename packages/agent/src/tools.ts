@@ -48,6 +48,7 @@ import {
   pointDiagnostics,
   pointStats,
   prepareScopePlan,
+  scopePointIds,
   scopeSession,
   statText,
   toolDegree,
@@ -1519,6 +1520,15 @@ export function buildTools(): ToolDef[] {
           if (pending) return pending;
         }
         if (s.phase !== "settle") await enterPhase(ctx, "settle", "这次的内容走完了，结算一下");
+        const route = (await currentScope(ctx))?.state?.scope?.route;
+        const nextPoint =
+          route?.now.find((id) => !route.details?.completed.includes(id)) ?? route?.later[0];
+        const nextName = nextPoint ? POINT_BY_ID.get(nextPoint)?.name : undefined;
+        const summary = str(a.summary).trim();
+        const stem =
+          nextName && !summary.includes(`下次从「${nextName}」`)
+            ? [summary, `下次从「${nextName}」接着学。`].filter(Boolean).join("\n\n")
+            : summary;
         const coversUpTo = await lastMessageAt(ctx.database, ctx.sessionId, ctx.now());
         const preview = previewSettlement(
           ctx.database,
@@ -1535,7 +1545,7 @@ export function buildTools(): ToolDef[] {
             messageId: ctx.messageId,
             kind: "settle",
             questionId: null,
-            payload: { stem: str(a.summary), settle: { items, coversUpTo } },
+            payload: { stem, settle: { items, coversUpTo } },
             state: { settle: { ai, results: ai, preview } },
           },
           ctx.now(),
@@ -1758,7 +1768,7 @@ export function buildTools(): ToolDef[] {
     {
       name: "plan_init",
       description:
-        "画出这次的学习路线（计划图）。重新规划时也用它，旧的计划保留但不再显示。节点数按需要定。",
+        "画出这次的学习路线（计划图）。有路线时，按 scope_report 的「计划优先」安排这次尚未掌握的点；学生明确要求的点可以加入。重新规划时也用它，旧的计划保留但不再显示。",
       parameters: {
         type: "object",
         properties: {
@@ -1811,6 +1821,41 @@ export function buildTools(): ToolDef[] {
               "每个节点（第一个除外）都要用 after 写前置节点 id。并列的节点挂在同一个前置下面，画成有分叉的图，最后几支汇到「真题综合」。重新调用 plan_init。",
             isError: true,
           };
+        const route = (await currentScope(ctx))?.state?.scope?.route;
+        if (route?.later.length) {
+          const later = new Set(route.later);
+          const requests = ctx.database.sqlite
+            .prepare(`SELECT j.value ->> '$.text' AS text
+            FROM messages m, json_each(m.parts) j
+            WHERE m.session_id=? AND m.role='user' AND j.value ->> '$.type'='text'`)
+            .all(ctx.sessionId)
+            .map((r) => String(r.text ?? ""));
+          const requested = requests.flatMap((request) => request.split(/[，。！？；\n]/));
+          const asked = (id: string) =>
+            route.pins[id] === "now" ||
+            requested.some(
+              (request) =>
+                /想学|想练|先学|先讲|加上|也学|(?:这次|本次|今天)(?:要|请)?(?:学|讲|练|补)/.test(
+                  request,
+                ) &&
+                !/不要|不想|不必|别学|先不/.test(request) &&
+                (request.includes(id) || request.includes(POINT_BY_ID.get(id)?.name ?? id)),
+            );
+          const outside = nodes.flatMap((n) => {
+            const points = n.pointIds ?? [];
+            return points.length && points.every((id) => later.has(id))
+              ? points.filter((id) => !asked(id))
+              : [];
+          });
+          if (outside.length)
+            return {
+              output: {
+                说明: "这次不排这些点，请按路线的「这次」重画计划。",
+                以后: [...new Set(outside)],
+              },
+              isError: true,
+            };
+        }
         const at = new Date(ctx.now());
         const active = ctx.database.sqlite
           .prepare("SELECT phase FROM sessions WHERE id=?")
@@ -1864,7 +1909,7 @@ export function buildTools(): ToolDef[] {
         const plan = await loadPlan(ctx.database, ctx.sessionId);
         if (plan) ctx.emit({ type: "plan", plan });
         return {
-          output: `计划图已画好（${nodes.length} 个节点）。之后用 plan_update 改节点状态，节点 id 用你给的短 id。`,
+          output: `计划图已画好（${nodes.length} 个节点）。之后用 plan_update 改节点状态，节点 id 用你给的短 id。${route?.later[0] ? `收尾时可提醒学生下次从「${POINT_BY_ID.get(route.later[0])?.name ?? route.later[0]}」接上。` : ""}`,
         };
       },
     },
@@ -1936,6 +1981,34 @@ export function buildTools(): ToolDef[] {
             if (stop) return { output: { 收尾: stop }, isError: true };
             if (status.attempts.some((q) => q.status === "open" || q.pending))
               return { output: "请先完成上一道测底题。", isError: true };
+            const { widget } = status;
+            const route = widget.state?.scope?.route;
+            if (route?.details && (route.later.length || route.depth === "intro")) {
+              const excluded = new Set(route.later);
+              if (route.depth === "intro")
+                for (const id of scopePointIds(widget))
+                  if (!route.now.includes(id) && !route.details.done.includes(id)) excluded.add(id);
+              const targets =
+                tool.name === "open_question"
+                  ? readQuestionKnowledge(ctx.database.sqlite, { questionId: str(args.id) })[0]
+                      ?.tested
+                  : tool.name === "open_probe"
+                    ? DIAGNOSTIC_DRILLS.filter((drill) => drill.id === args.drillId).map(
+                        (drill) => drill.pointId,
+                      )
+                    : Array.isArray(args.pointIds)
+                      ? (args.pointIds as string[])
+                      : [];
+              const deferred = targets?.filter((id) => excluded.has(id));
+              if (deferred?.length)
+                return {
+                  output: {
+                    说明: "这些点在「以后」，请用 next_probe 选本次要测的点。",
+                    以后: deferred,
+                  },
+                  isError: true,
+                };
+            }
           }
         }
         const result = await tool.run(ctx, args);

@@ -4,9 +4,12 @@ import {
   guessPoints,
   POINT_BY_ID,
   POINTS_BY_LEAF,
+  PROBE_MINUTES,
   type QuestionKnowledge,
   requestedTopic,
+  routeMinutesText,
   type StudySetup,
+  type StudyTier,
   teachingUse,
   topicMethods,
   topicScope,
@@ -20,6 +23,15 @@ import {
   widgets,
 } from "@vesper/db";
 import { and, desc, eq, sql } from "drizzle-orm";
+import { buildRoute, isSplitRoute, type RouteDestination } from "./route.ts";
+import {
+  continuation,
+  learningTimes,
+  routeBank,
+  routeHistory,
+  routeProbeCap,
+  routeSetup,
+} from "./route-data.ts";
 import {
   answerEvidence,
   automaticPoints,
@@ -36,6 +48,7 @@ import type {
   ScopeMark,
   ScopePrior,
   ScopeReason,
+  ScopeRoute,
   ToolContext,
   ToolDef,
   WidgetState,
@@ -155,6 +168,8 @@ export function scopePointIds(widget: WidgetView) {
 
 export function diagnosticCap(minutes: StudySetup["minutes"]) {
   switch (minutes) {
+    case null:
+      return 40;
     case 30:
       return 6;
     case 120:
@@ -231,14 +246,121 @@ function isCarried(scope: WidgetState["scope"], id: string) {
   return !!(reason?.carried || reason?.session || (!reason && scope?.carried?.points.includes(id)));
 }
 
+function persistRoute(database: Database, id: string, route: ScopeRoute, expected?: ScopeRoute) {
+  const { details, ...stored } = route;
+  const condition = expected ? " AND json_extract(state,'$.scope.route')=json(?)" : "";
+  database.sqlite
+    .prepare(
+      `UPDATE widgets SET state=json_set(state,'$.scope.route',json(?)) WHERE id=?${condition}`,
+    )
+    .run(JSON.stringify(stored), id, ...(expected ? [JSON.stringify(expected)] : []));
+}
+
+function routeView(
+  database: Database,
+  row: ScopeRow,
+  groups: ScopeGroup[],
+  stored: ScopeRoute,
+  session: ReturnType<typeof scopeSession>,
+  setup: Pick<ScopeRoute, "kind" | "depth" | "minutes">,
+  tiers: Record<string, StudyTier>,
+  resume: ReturnType<typeof continuation>,
+  retest: Set<string>,
+  marks: Record<string, ScopeMark>,
+  reasons: Record<string, ScopeReason>,
+  measured: Evidence[],
+  attempts: ReturnType<typeof diagnosisAttempts>,
+  local: Evidence[],
+  resplit: boolean,
+) {
+  const bank = routeBank(database, session.subject, groups, row.created_at);
+  const assessed = new Set(measured.flatMap((e) => e.ids));
+  const ungraded = [...new Set(attempts.filter((q) => !q.evidence).map((q) => q.question_id))];
+  if (ungraded.length)
+    for (const q of readQuestionKnowledge(database.sqlite, { questionIds: ungraded }))
+      for (const id of q.tested) assessed.add(id);
+  const taught = learningTimes(
+    database,
+    { ...row, phase: session.phase },
+    bank.points,
+    local,
+    stored.now,
+  );
+  const changed =
+    stored.kind !== setup.kind || stored.depth !== setup.depth || stored.minutes !== setup.minutes;
+  const frozen =
+    !!session.phase &&
+    session.phase !== "diagnose" &&
+    (stored.now.length > 0 || stored.later.length > 0) &&
+    !changed &&
+    !resplit;
+  const locked = new Set([...assessed, ...Object.keys(taught), ...(frozen ? stored.now : [])]);
+  const completed = new Set<string>();
+  const effective = { ...tiers };
+  for (const id of bank.points) {
+    const mark = marks[id];
+    const reason = reasons[id];
+    if (retest.has(id) && !mark) effective[id] = "none";
+    if (reason?.carried) continue;
+    if (mark === "known" || mark === "inferred") {
+      effective[id] = "known";
+      if (reason?.result === "correct") completed.add(id);
+    } else if (mark === "weak" || mark === "partial" || mark === "hinted") {
+      effective[id] = "weak";
+    }
+    const taughtAt = taught[id];
+    if (
+      taughtAt !== undefined &&
+      local.some(
+        (e) =>
+          e.at >= taughtAt &&
+          e.result === "correct" &&
+          !isWrong(e) &&
+          e.ids.includes(id) &&
+          (e.phase === "teach" || e.phase === "practice" || e.phase === undefined),
+      )
+    )
+      completed.add(id);
+  }
+  const { now, later, ...details } = buildRoute({
+    ...bank,
+    ...setup,
+    tiers: effective,
+    lastBatch: resume?.confirm ?? [],
+    pins: { ...Object.fromEntries([...retest].map((id) => [id, "now"] as const)), ...stored.pins },
+    locked: [...locked],
+    assessed: [...assessed],
+    spent: attempts.length * PROBE_MINUTES,
+    frozen,
+  });
+  return {
+    ...setup,
+    now,
+    later,
+    pins: stored.pins,
+    details: {
+      ...details,
+      completed: (details.budget === null ? [...now, ...details.done] : now).filter(
+        (id) => completed.has(id) || (reasons[id]?.carried && tiers[id] === "known"),
+      ),
+      ...(session.setup?.minutes === undefined && details.budget !== null
+        ? { assumedTime: true }
+        : {}),
+      ...(resume ? { resume } : {}),
+    },
+  } satisfies ScopeRoute;
+}
+
 function deriveScope(
   database: Database,
   w: WidgetView,
   row: ScopeRow,
   next: ScopeRow | undefined,
   local: Evidence[],
-  events: Map<string, Evidence>,
-  cap: number,
+  all: Evidence[],
+  session: ReturnType<typeof scopeSession>,
+  writeRoute: boolean,
+  resplit = false,
 ) {
   const scope = w.state?.scope;
   const ids = scopePointIds(w);
@@ -249,12 +371,39 @@ function deriveScope(
   const retest = new Set(scope?.retest);
   const evidence = evidenceForScope(local, row, next);
   const automatic = automaticPoints(evidence);
+  const events = new Map(all.map((e) => [e.id, e]));
+  const activeRoute = scope?.route && !session.archived ? scope.route : undefined;
+  const past = activeRoute
+    ? all.filter((e) => e.session_id !== row.session_id || e.at < row.created_at)
+    : all;
+  const setup = activeRoute ? routeSetup(session.setup, ids, past, row.created_at) : undefined;
+  const history = setup ? routeHistory(database, row, w.payload, session.subject, all) : undefined;
+  const priors = setup
+    ? pointPriors(database, ids, row.created_at, setup.depth, {
+        evidence: past,
+        ...(history ? { learned: history.learned } : {}),
+      })
+    : undefined;
+  const tiers: Record<string, StudyTier> = Object.fromEntries(
+    ids.map((id) => {
+      const p = priors?.[id];
+      const initial = scope?.prior?.[id];
+      // 原作答改判时撤回带入结论，留给这次重新确认。
+      const corrected =
+        initial?.eventId && p?.eventId === initial.eventId && p.result !== initial.result;
+      return [id, corrected ? "none" : (p?.tier ?? "none")];
+    }),
+  );
+  const resume = continuation(history?.last, tiers);
+  const confirming = new Set(resume?.confirm);
   const valid = (eventId: string, result: Evidence["result"] | undefined) =>
     events.get(eventId)?.result === result && events.has(eventId);
   for (const id of ids) {
-    const historical = scope?.prior?.[id];
+    const historical = priors?.[id] ?? scope?.prior?.[id];
     if (
       historical &&
+      historical.tier !== "none" &&
+      (!activeRoute || tiers[id] !== "none") &&
       (!historical.eventId || valid(historical.eventId, historical.result)) &&
       historical.supporting?.every((e) => valid(e.eventId, e.result)) !== false
     )
@@ -285,6 +434,22 @@ function deriveScope(
         result: e.result,
       };
     } else if (
+      activeRoute &&
+      (prior[id]?.tier === "known" || prior[id]?.tier === "weak") &&
+      !retest.has(id) &&
+      !confirming.has(id)
+    ) {
+      const p = prior[id];
+      marks[id] = p.tier === "known" ? "known" : "weak";
+      reasons[id] = {
+        text: p.why ?? "",
+        carried: true,
+        ...(p.sessionId ? { session: p.sessionId } : {}),
+        ...(p.eventId ? { eventId: p.eventId } : {}),
+        ...(p.result ? { result: p.result } : {}),
+      };
+    } else if (
+      !activeRoute &&
       stored &&
       carried &&
       !retest.has(id) &&
@@ -307,44 +472,101 @@ function deriveScope(
     marks[id] = "skip";
     reasons[id] = { text: "多点题未能确定此处，已另测一道单点题。" };
   }
+  const route =
+    activeRoute && setup
+      ? routeView(
+          database,
+          row,
+          w.payload.scope ?? [],
+          activeRoute,
+          session,
+          setup,
+          tiers,
+          resume,
+          retest,
+          marks,
+          reasons,
+          evidence,
+          attempts,
+          local,
+          resplit,
+        )
+      : undefined;
+  if (route && activeRoute && writeRoute) {
+    const { details: _view, ...computed } = route;
+    const { details: _storedView, ...stored } = activeRoute;
+    if (JSON.stringify(computed) !== JSON.stringify(stored))
+      persistRoute(database, w.id, computed, stored);
+  }
+  const split = !!route && isSplitRoute(route.kind, route.minutes);
+  const selected = split
+    ? route.now
+    : route?.details
+      ? [...route.details.queue, ...route.details.done]
+      : ids;
+  const decided = selected.filter((id) => marks[id]).length;
+  const cap = diagnosticCap(
+    route ? (route.minutes as StudySetup["minutes"]) : session.setup?.minutes,
+  );
   const progress = {
     asked: attempts.length,
     answered: attempts.filter((q) => q.status === "answered").length,
-    cap,
-    left: ids.length - Object.keys(marks).length,
-    decided: Object.keys(marks).length,
-    total: ids.length,
+    cap: routeProbeCap(cap, route?.details?.budget ?? null),
+    left: selected.length - decided,
+    decided,
+    total: selected.length,
   };
   const widget: WidgetView = {
     ...w,
-    state: { ...w.state, scope: { ...scope, marks, reasons, auto, prior, progress } },
+    state: {
+      ...w.state,
+      scope: { ...scope, marks, reasons, auto, prior, progress, ...(route ? { route } : {}) },
+    },
   };
-  return { widget, attempts, followUp };
+  return { widget, attempts, followUp: followUp.filter((id) => selected.includes(id)) };
 }
 
 function scopeEvidence(database: Database, sessionId: string, list: WidgetView[]) {
   const local = answerEvidence(database, sessionId);
-  const carried = list.some(
+  const shared = list.some(
     (w) =>
+      w.state?.scope?.route ||
       Object.values(w.state?.scope?.reasons ?? {}).some((r) => r.carried || r.session) ||
       Object.values(w.state?.scope?.prior ?? {}).some((p) => p.eventId),
   );
   return {
     local,
-    events: new Map((carried ? answerEvidence(database) : local).map((e) => [e.id, e])),
-    cap: diagnosticCap(scopeSession(database, sessionId).setup?.minutes),
+    all: shared ? answerEvidence(database) : local,
+    session: scopeSession(database, sessionId),
   };
 }
 
-export function withScopeAuto(database: Database, sessionId: string, list: WidgetView[]) {
+export function withScopeAuto(
+  database: Database,
+  sessionId: string,
+  list: WidgetView[],
+  resplit = false,
+) {
   if (!list.some((w) => w.kind === "scope")) return list;
   const rows = scopeRows(database, sessionId);
-  const { local, events, cap } = scopeEvidence(database, sessionId, list);
+  const { local, all, session } = scopeEvidence(database, sessionId, list);
   return list.map((w) => {
     if (w.kind !== "scope") return w;
     const index = rows.findIndex((row) => row.id === w.id);
     const row = rows[index];
-    return row ? deriveScope(database, w, row, rows[index + 1], local, events, cap).widget : w;
+    return row
+      ? deriveScope(
+          database,
+          w,
+          row,
+          rows[index + 1],
+          local,
+          all,
+          session,
+          index === rows.length - 1 || resplit,
+          resplit,
+        ).widget
+      : w;
   });
 }
 
@@ -353,18 +575,34 @@ export async function diagnosisProgress(database: Database, sessionId: string) {
   if (!row) return;
   const w = await getWidget(database, row.id);
   if (!w) return;
-  const { local, events, cap } = scopeEvidence(database, sessionId, [w]);
-  return deriveScope(database, w, row, undefined, local, events, cap);
+  const { local, all, session } = scopeEvidence(database, sessionId, [w]);
+  return deriveScope(database, w, row, undefined, local, all, session, true);
 }
 
-export async function currentScope(ctx: ToolContext) {
+export function probePointIds(widget: WidgetView) {
+  const route = widget.state?.scope?.route;
+  return route && isSplitRoute(route.kind, route.minutes)
+    ? route.now
+    : route?.details
+      ? [...route.details.queue, ...route.details.done]
+      : scopePointIds(widget);
+}
+
+export async function currentScope(ctx: Pick<ToolContext, "database" | "sessionId">) {
   return (await diagnosisProgress(ctx.database, ctx.sessionId))?.widget;
 }
 
 export function diagnosisStop(status: Awaited<ReturnType<typeof diagnosisProgress>>) {
   const progress = status?.widget.state?.scope?.progress;
   if (!status || !progress) return;
-  if (!progress.left) return "要测的点都有结论了";
+  if (!progress.left) return "这次要测的点都有结论了";
+  const route = status.widget.state?.scope?.route?.details;
+  if (
+    route?.budget !== null &&
+    route?.budget !== undefined &&
+    route.teachingMinutes >= route.budget
+  )
+    return "这次的讲练时间已排满";
   if (progress.asked >= progress.cap) return `已到 ${progress.cap} 题上限`;
   if (status.attempts.slice(-3).filter((q) => q.evidence && isWrong(q.evidence)).length === 3)
     return "已连续 3 题做不出来";
@@ -395,7 +633,7 @@ export async function prepareScopePlan(ctx: ToolContext, studentEnded = false) {
   const status = await diagnosisProgress(ctx.database, ctx.sessionId);
   if (!status) return;
   const { widget } = status;
-  const remaining = scopePointIds(widget).filter((id) => !widget.state?.scope?.marks[id]);
+  const remaining = probePointIds(widget).filter((id) => !widget.state?.scope?.marks[id]);
   if (!remaining.length) return;
   const stopped = diagnosisStop(status);
   const student =
@@ -417,7 +655,7 @@ export async function prepareScopePlan(ctx: ToolContext, studentEnded = false) {
   const text = student ? "学生提前结束。" : `${stopped}。`;
   for (const id of remaining) {
     // 重测未完成时保留历史依据，撤销后仍可恢复。
-    if (isCarried(scope, id)) unmeasured[id] = text;
+    if (isCarried(scope, id) || scope?.retest?.includes(id)) unmeasured[id] = text;
     else {
       marks[id] = "skip";
       reasons[id] = { text, unmeasured: true };
@@ -465,6 +703,77 @@ export async function retestScopePoint(
   const updated = await getWidget(database, widgetId);
   const [view] = updated ? withScopeAuto(database, sessionId, [updated]) : [];
   if (!view) throw new Error("找不到测底导图");
+  return view;
+}
+
+function routeReport(widget: WidgetView) {
+  const route = widget.state?.scope?.route;
+  const details = route?.details;
+  if (!route || !details) return {};
+  const label = (id: string) => ({
+    id,
+    名称: POINT_BY_ID.get(id)?.name ?? id,
+    结论: widget.state?.scope?.marks[id] ?? "待测",
+  });
+  const resume = details.resume;
+  return {
+    路线: {
+      整体: routeMinutesText(details.totalMinutes),
+      这次: route.now.map(label),
+      这次预计: routeMinutesText(details.thisMinutes),
+      以后: route.later.map(label),
+      以后预计: routeMinutesText(details.laterMinutes),
+      以后还有: route.later.length,
+      已会: details.done.map(label),
+      计划优先: route.now.filter((id) => !details.completed.includes(id)).map(label),
+      占近年真题分: `${Math.round(details.share * 100)}%`,
+      大概还要几次: details.sessionsLeft,
+      ...(resume
+        ? {
+            上次: {
+              学过: resume.learned,
+              已会: resume.mastered,
+              没确认: resume.confirm.map(label),
+            },
+          }
+        : {}),
+      ...(route.later[0] ? { 下次从这里接上: label(route.later[0]) } : {}),
+    },
+  };
+}
+
+export async function setScopeRoutePin(
+  database: Database,
+  widgetId: string,
+  pointId: string,
+  to: RouteDestination | null,
+) {
+  const row = database.sqlite
+    .prepare("SELECT session_id FROM widgets WHERE id=? AND kind='scope'")
+    .get(widgetId);
+  if (!row) throw new Error("找不到路线");
+  const sessionId = String(row.session_id);
+  if (scopeSession(database, sessionId).archived) throw new Error("存档会话只读");
+  const original = await getWidget(database, widgetId);
+  const [effective] = original ? withScopeAuto(database, sessionId, [original]) : [];
+  const route = effective?.state?.scope?.route;
+  if (
+    !effective ||
+    !route ||
+    !isSplitRoute(route.kind, route.minutes) ||
+    !route.details?.queue.includes(pointId)
+  )
+    throw new Error("只能调整路线中的待学细点");
+  const raw = database.sqlite.prepare("SELECT state FROM widgets WHERE id=?").get(widgetId);
+  const stored = (JSON.parse(String(raw?.state ?? "null")) as WidgetState | null)?.scope?.route;
+  if (!stored) throw new Error("找不到路线");
+  const pins = { ...stored.pins };
+  if (to === null) delete pins[pointId];
+  else pins[pointId] = to;
+  persistRoute(database, widgetId, { ...stored, pins });
+  const updated = await getWidget(database, widgetId);
+  const [view] = updated ? withScopeAuto(database, sessionId, [updated], true) : [];
+  if (!view) throw new Error("找不到路线");
   return view;
 }
 
@@ -666,12 +975,33 @@ export function buildScopeTools(): ToolDef[] {
           .sort((x, y) => (x.role === y.role ? 0 : x.role === "core" ? -1 : 1));
         const topic = catalog.points.length ? named || str(a.topic) || str(a.title) : undefined;
         const ids = [...new Set(scope.flatMap((g) => g.points.map((p) => p.id)))];
-        const priors = pointPriors(
+        const session = scopeSession(ctx.database, ctx.sessionId);
+        const now = ctx.now();
+        const all = answerEvidence(ctx.database);
+        const setup = routeSetup(session.setup, ids, all, now);
+        const route: ScopeRoute = { ...setup, now: [], later: [], pins: {} };
+        const payload = {
+          stem: str(a.question) || "就测这些吗？",
+          title: named || str(a.title),
+          ...(topic ? { topic } : {}),
+          scope,
+        };
+        const { learned } = routeHistory(
           ctx.database,
-          ids,
-          ctx.now(),
-          scopeSession(ctx.database, ctx.sessionId).setup?.depth,
+          {
+            id: "",
+            seq: Number.MAX_SAFE_INTEGER,
+            session_id: ctx.sessionId,
+            created_at: now,
+            answered_at: null,
+            payload: "",
+            state: null,
+          },
+          payload,
+          session.subject,
+          all,
         );
+        const priors = pointPriors(ctx.database, ids, now, setup.depth, { evidence: all, learned });
         const prior: Record<string, ScopePrior> = {};
         const marks: Record<string, ScopeMark> = {};
         const reasons: Record<string, ScopeReason> = {};
@@ -697,21 +1027,17 @@ export function buildScopeTools(): ToolDef[] {
             messageId: ctx.messageId,
             kind: "scope",
             questionId: null,
-            payload: {
-              stem: str(a.question) || "就测这些吗？",
-              title: named || str(a.title),
-              ...(topic ? { topic } : {}),
-              scope,
-            },
-            state: { scope: { marks, reasons, prior, retest } },
+            payload,
+            state: { scope: { marks, reasons, prior, retest, route } },
           },
-          ctx.now(),
+          now,
         );
         const [view] = withScopeAuto(ctx.database, ctx.sessionId, [widget]);
         ctx.emit({ type: "widget", widget: view ?? widget });
+        const effective = view?.state?.scope;
         const count = (tier: ScopePrior["tier"]) =>
-          ids.filter((id) => priors[id]?.tier === tier).length;
-        const pending = ids.filter((id) => !view?.state?.scope?.marks[id]);
+          ids.filter((id) => (effective?.prior?.[id]?.tier ?? "none") === tier).length;
+        const pending = probePointIds(view ?? widget).filter((id) => !effective?.marks[id]);
         return {
           output: {
             说明: "测底范围已给学生，等他确认；确认后用 next_probe。",
@@ -724,6 +1050,10 @@ export function buildScopeTools(): ToolDef[] {
             },
             这次测: retest,
             待测: pending,
+            ...routeReport(view ?? widget),
+            ...(session.setup?.minutes === undefined
+              ? { 时间安排: "暂按 1 小时排，可以改学习设置。" }
+              : {}),
           },
           terminal: true,
         };
@@ -742,6 +1072,7 @@ export function buildScopeTools(): ToolDef[] {
         return {
           output: {
             专题: w?.payload.title,
+            ...routeReport(w),
             ...(w.state?.scope?.carried
               ? {
                   接着上次: `带入会话 ${w.state.scope.carried.sessionId} 的 ${w.state.scope.carried.points.length} 项结论`,

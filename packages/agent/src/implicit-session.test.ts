@@ -15,6 +15,7 @@ import { type Database, migrate, openDatabase, questions, SettingsRepo } from "@
 import { MemorySecretStore, ModelService } from "@vesper/models";
 import { afterEach, expect, it } from "vitest";
 import { SessionEngine } from "./engine.ts";
+import { setScopeRoutePin } from "./scope.ts";
 import type { SessionEvent, WidgetView } from "./types.ts";
 
 let d: Database;
@@ -117,6 +118,9 @@ it("函数基础摸底：缺题细点单步诊断、提示后做对、提前结�
   const scope = widgetOf(start);
   const why = scope.payload.scope?.flatMap((g) => g.points).find((p) => p.id === point)?.why;
   expect(why).toContain("可用单步诊断 implicit-value");
+  // 学生指定优先确认这一点，把它移进本批后再出单步题。
+  const pinned = await setScopeRoutePin(d, scope.id, point, "now");
+  expect(pinned.state?.scope?.route?.now).toContain(point);
 
   // 2. 确认范围后出单步题，学生把 f(0) 当成 0
   models.scriptFaux([
@@ -160,11 +164,14 @@ it("函数基础摸底：缺题细点单步诊断、提示后做对、提前结�
   expect(a?.marks[point]).toBe("known");
   const total = scopeState(sessionA).payload.scope?.flatMap((g) => g.points).length ?? 0;
   expect(total).toBeGreaterThan(topicScope("数学", "函数基础").points.length);
-  expect(Object.values(a?.marks ?? {}).filter((m) => m === "skip")).toHaveLength(total - 1);
+  const thisTime = a?.route?.now ?? [];
+  expect(thisTime).toContain(point);
+  expect(thisTime.length).toBeLessThan(total);
+  const skipped = thisTime.filter((id) => id !== point);
+  expect(Object.keys(a?.marks ?? {}).filter((id) => a?.marks[id] === "skip")).toEqual(skipped);
   const closed = (await engine.getSession(sessionA))?.widgets.find((w) => w.kind === "scope");
-  expect(Object.values(closed?.state?.scope?.marks ?? {}).filter((m) => m === "skip")).toHaveLength(
-    total - 1,
-  );
+  const closedMarks = closed?.state?.scope?.marks ?? {};
+  expect(Object.keys(closedMarks).filter((id) => closedMarks[id] === "skip")).toEqual(skipped);
 
   // 5. 新会话接着测：上次有作答依据的结论带入，其余待测
   models.scriptFaux([call("show_scope", { title: "函数基础（续）", topic: "函数基础" })]);
@@ -177,7 +184,7 @@ it("函数基础摸底：缺题细点单步诊断、提示后做对、提前结�
   const output = JSON.parse(toolOutput(sessionB, "show_scope"))[0];
   const summary = JSON.parse(output.output);
   expect(summary.四档).toEqual({ 已会: 1, 已知不会: 0, 大概会: 0, 没测过: total - 1 });
-  expect(summary.待测).toHaveLength(total - 1);
+  expect(summary.待测).toEqual(b.state?.scope?.route?.now);
   expect(summary.待测).not.toContain(point);
 
   // 6. 学生把上次那次复验改判为错，带入的结论随之撤回

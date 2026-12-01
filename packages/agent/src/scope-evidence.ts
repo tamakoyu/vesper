@@ -194,8 +194,9 @@ export function pointPriors(
   ids: string[],
   now: number,
   depth?: StudyDepth,
+  options?: { evidence?: Evidence[]; learned?: Readonly<Record<string, number>> },
 ): Record<string, ScopePrior> {
-  const evidence = answerEvidence(database);
+  const evidence = options?.evidence ?? answerEvidence(database);
   const conclusions = priorConclusions(database, evidence);
   const wanted = new Set(ids);
   const byPoint = new Map<string, Evidence[]>();
@@ -226,6 +227,10 @@ export function pointPriors(
       const single = qualified.findLast(
         (e) =>
           (scoped(e) === "known" && within(e, 30)) ||
+          (independent(e) &&
+            options?.learned?.[id] !== undefined &&
+            e.at >= options.learned[id] &&
+            within(e, 30)) ||
           (independent(e) &&
             isSingle(e) &&
             ((["填空", "解答"].includes(e.type) && within(e, 30)) ||

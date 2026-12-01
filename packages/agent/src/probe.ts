@@ -1,10 +1,11 @@
 import { POINT_BY_ID, POINTS, STUDY_SETUP, type StudyDepth } from "@vesper/core";
 import { type Database, readQuestionKnowledge, ScoreRepo } from "@vesper/db";
+import { isSplitRoute } from "./route.ts";
 import {
   diagnosisProgress,
   diagnosisStop,
   pointDiagnostics,
-  scopePointIds,
+  probePointIds,
   scopeSession,
   toolDegree,
 } from "./scope.ts";
@@ -85,29 +86,35 @@ export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
     if (attempts.at(-1)?.pending)
       return { output: "先用 grade_answer 批改上一道测底题。", isError: true };
 
-    const pending = scopePointIds(widget).filter((id) => !scope?.marks[id]);
+    const route = scope?.route;
+    const split = route && isSplitRoute(route.kind, route.minutes);
+    const pending = probePointIds(widget).filter((id) => !scope?.marks[id]);
     const waiting = new Set(pending);
     const skips = new Set(Array.isArray(a.skip) ? a.skip : []);
     const eligible = new Set((followUp.length ? followUp : pending).filter((id) => !skips.has(id)));
     const bank = readQuestionKnowledge(ctx.database.sqlite, { subject: session.subject });
-    const degree = toolDegree(ctx.database, session.subject, bank);
-    const freq = new ScoreRepo(ctx.database).engine(ctx.now).pointFreq();
-    const wrong = new Set(
-      answerEvidence(ctx.database)
-        .filter(isWrong)
-        .flatMap((e) => e.ids.filter((id) => waiting.has(id))),
-    );
-    const likely = (id: string) => Number(scope?.prior?.[id]?.tier === "likely");
-    const pointId =
-      a.pointId ||
-      [...eligible].sort(
+    let pointId = a.pointId;
+    if (!pointId && split) pointId = route.now.find((id) => eligible.has(id));
+    if (!pointId && !split) {
+      const degree = toolDegree(ctx.database, session.subject, bank);
+      const freq = new ScoreRepo(ctx.database).engine(ctx.now).pointFreq();
+      const wrong = new Set(
+        answerEvidence(ctx.database)
+          .filter(isWrong)
+          .flatMap((e) => e.ids),
+      );
+      const confirming = new Set(route?.details?.resume?.confirm);
+      const likely = (id: string) => Number(scope?.prior?.[id]?.tier === "likely");
+      pointId = [...eligible].sort(
         (x, y) =>
+          Number(confirming.has(y)) - Number(confirming.has(x)) ||
           likely(x) - likely(y) ||
           Number(wrong.has(y)) - Number(wrong.has(x)) ||
           (freq.get(y) ?? 0) - (freq.get(x) ?? 0) ||
           (degree.get(y) ?? 0) - (degree.get(x) ?? 0) ||
           (POINT_ORDER.get(x) ?? 0) - (POINT_ORDER.get(y) ?? 0),
       )[0];
+    }
     if (!pointId || !eligible.has(pointId))
       return {
         output: {
@@ -127,10 +134,10 @@ export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
       return info && q.tested.includes(pointId) ? [{ ...q, ...info }] : [];
     });
     const processOnly =
-      session.setup?.depth === "advanced" &&
+      (route?.depth ?? session.setup?.depth) === "advanced" &&
       /证明|算法设计/.test(point?.name ?? "") &&
       !targeted.some((q) => SHORT_TYPES.has(q.type));
-    const { low, high } = difficultyRange(session.setup?.depth, attempts);
+    const { low, high } = difficultyRange(route?.depth ?? session.setup?.depth, attempts);
     const distance = (level: number | null) =>
       level === null ? 5 : Math.max(low - level, level - high, 0);
     const cutoff = ctx.now() - 30 * DAY_MS;

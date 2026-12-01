@@ -241,6 +241,7 @@ export function useConversation(
     images: ImageRef[] = [],
     files: FileRef[] = [],
     setup?: StudySetup | null,
+    subject?: string,
   ): boolean {
     const t = id && setup !== undefined ? studySetupMessage(setup) : text.trim();
     if ((!t && !images.length && !files.length) || isBusy() || readOnly) return false;
@@ -256,6 +257,7 @@ export function useConversation(
       ...(id ? { sessionId: id } : {}),
       text: t,
       ...(!id && branch ? { branch } : {}),
+      ...(!id && subject ? { subject } : {}),
       ...(setup === undefined ? {} : { setup }),
       ...(images.length ? { images } : {}),
       ...(files.length ? { files } : {}),
@@ -438,13 +440,17 @@ export function useConversation(
     },
   };
 
-  async function retestScope(w: WidgetView, pointId: string, on: boolean) {
+  async function updateScope(
+    w: WidgetView,
+    path: "retest" | "route",
+    body: { pointId: string; on: boolean } | { pointId: string; to: "now" | "later" | null },
+  ) {
     if (!id || readOnly) return false;
     const key = ["session", id];
     try {
-      const updated = await api<WidgetView>(`/api/widgets/${encodeURIComponent(w.id)}/retest`, {
+      const updated = await api<WidgetView>(`/api/widgets/${encodeURIComponent(w.id)}/${path}`, {
         method: "POST",
-        body: { pointId, on },
+        body,
       });
       patchWidget(id, updated);
       const turn = liveRef.current;
@@ -460,10 +466,16 @@ export function useConversation(
       void queryClient.invalidateQueries({ queryKey: key });
       return true;
     } catch (err) {
-      toast(`设置重测失败，${(err as Error).message}`);
+      toast(`${path === "retest" ? "设置重测失败" : "调整路线失败"}，${(err as Error).message}`);
       return false;
     }
   }
+
+  const retestScope = (w: WidgetView, pointId: string, on: boolean) =>
+    updateScope(w, "retest", { pointId, on });
+
+  const pinRoute = (w: WidgetView, pointId: string, to: "now" | "later" | null) =>
+    updateScope(w, "route", { pointId, to });
 
   return {
     view,
@@ -480,6 +492,7 @@ export function useConversation(
     send,
     changeStudySetup,
     retestScope,
+    pinRoute,
     command,
     retry,
     isBusy,

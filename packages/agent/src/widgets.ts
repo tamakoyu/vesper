@@ -235,6 +235,7 @@ export async function record(
     difficulty: number | null;
     photoPath?: string | null;
     inkId?: string | null;
+    skipMistake?: boolean;
     /** 进错题本时一起写上的错因（批改表） */
     mistake?: { errorType?: string | null; diagnosis?: string | null; topic?: string | null };
   },
@@ -257,7 +258,7 @@ export async function record(
     inkId: r.inkId ?? null,
     sourceLabel: "学习会话",
   });
-  if (r.result === "wrong" || r.result === "careless")
+  if (!r.skipMistake && (r.result === "wrong" || r.result === "careless"))
     await new MistakesRepo(database.db).log({
       questionId,
       eventId,
@@ -422,8 +423,12 @@ export async function answerWidget(
     const images = answer.images ?? [];
     const inkId = await saveInk(database, answer, images, now);
     const score = q.score ? 0 : null;
+    const diagnosing =
+      database.sqlite.prepare("SELECT phase FROM sessions WHERE id=?").get(session)?.phase ===
+      "diagnose";
     const eventId = await record(database, w, session, {
       result: "wrong",
+      skipMistake: diagnosing,
       at: now,
       text: text ? `不会。${text}` : "不会",
       difficulty,
@@ -438,6 +443,7 @@ export async function answerWidget(
       w,
       {
         unknown: true,
+        ...(diagnosing ? { diagnosticUnknown: true } : {}),
         result: "wrong",
         ...(correct ? { correct } : { score, maxScore: q.score }),
         ...(text ? { text } : {}),
@@ -449,7 +455,7 @@ export async function answerWidget(
     const key = correct?.join("") ?? q.answer;
     return {
       widget,
-      note: `【作答】他在这道题（控件 ${w.id}）上选了「不会」，没有作答。服务端已按没做出来记录，已进错题本，不要再调用 grade_answer。${key ? `\n标准答案：${key}` : ""}${text ? `\n他写到的地方：\n${text}` : ""}${!images.length ? "" : seesImages ? "\n他卡住前写的草稿在这条消息的图片里，先看图认出写到了哪一步。" : "\n他写了草稿，但你现在看不了图，别猜草稿内容。"}\n\n他没有答错，不要编他的错因、不要说他把什么当成了什么。按当前阶段处理「说不会」：测底只简短讲、把这个点标 weak、换下一个点；其他阶段按「答错之后」从头完整讲。`,
+      note: `【作答】他在这道题（控件 ${w.id}）上选了「不会」，没有作答。服务端已按没做出来记录${diagnosing ? "，这次只记作答" : "，已进错题本"}，不要再调用 grade_answer。${key ? `\n标准答案：${key}` : ""}${text ? `\n他写到的地方：\n${text}` : ""}${!images.length ? "" : seesImages ? "\n他卡住前写的草稿在这条消息的图片里，先看图认出写到了哪一步。" : "\n他写了草稿，但你现在看不了图，别猜草稿内容。"}\n\n他没有答错，不要编他的错因、不要说他把什么当成了什么。按当前阶段处理「说不会」：测底只简短讲、把这个点标 weak、换下一个点；其他阶段按「答错之后」从头完整讲。`,
     };
   }
 

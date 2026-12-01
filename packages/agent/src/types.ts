@@ -1,5 +1,5 @@
 /** 学习会话引擎对外的类型：推给界面的事件、控件、计划图，以及工具的定义方式。 */
-import type { AnswerResult, FigureBlock } from "@vesper/core";
+import type { AnswerResult, FigureBlock, StudyDepth, StudyKind } from "@vesper/core";
 import type { Database, PHASES } from "@vesper/db";
 import type { TokenUsage } from "@vesper/models";
 
@@ -148,6 +148,37 @@ export interface ScopeProgress {
   total: number;
 }
 
+export interface RouteContinuation {
+  sessionId: string;
+  learned: number;
+  mastered: number;
+  confirm: string[];
+}
+
+export interface ScopeRoute {
+  kind: StudyKind;
+  depth: StudyDepth;
+  minutes: number | null;
+  now: string[];
+  later: string[];
+  pins: Record<string, "now" | "later">;
+  /** 读导图时推导。 */
+  details?: {
+    totalMinutes: number;
+    budget: number | null;
+    queue: string[];
+    done: string[];
+    share: number;
+    sessionsLeft: number;
+    thisMinutes: number;
+    laterMinutes: number;
+    teachingMinutes: number;
+    completed: string[];
+    assumedTime?: true;
+    resume?: RouteContinuation;
+  };
+}
+
 export interface ScopePrior {
   tier: "known" | "weak" | "likely" | "none";
   at?: number;
@@ -175,6 +206,8 @@ export interface WidgetState {
   skipped?: boolean;
   /** 学生点了「不会」：没作答，直接记成没做出来 */
   unknown?: boolean;
+  /** 测底选不会只记录作答。 */
+  diagnosticUnknown?: true;
   /** 学生选的选项（选择 / 多选）或确认问题选的那一项 */
   choice?: string[];
   /** 学生写的答案（填空 / 解答） */
@@ -211,6 +244,7 @@ export interface WidgetState {
     auto?: Record<string, AnswerResult>;
     prior?: Record<string, ScopePrior>;
     retest?: string[];
+    route?: ScopeRoute;
     progress?: ScopeProgress;
     unmeasured?: Record<string, string>;
     /** H7 前保存的同专题带入记录。 */
