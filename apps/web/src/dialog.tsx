@@ -6,6 +6,20 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { prefersReduced } from "./motion.tsx";
 
+function tabStops(root: HTMLElement) {
+  return Array.from(
+    root.querySelectorAll<HTMLElement>(
+      "input, textarea, select, button, a[href], summary, [tabindex]",
+    ),
+  ).filter(
+    (el) =>
+      el.tabIndex >= 0 &&
+      !el.matches(":disabled") &&
+      !el.closest("[hidden], [inert]") &&
+      el.getClientRects().length > 0,
+  );
+}
+
 export function Dialog({
   className,
   title,
@@ -24,16 +38,21 @@ export function Dialog({
 
   useEffect(() => {
     from.current = document.activeElement as HTMLElement | null;
-    requestAnimationFrame(() =>
-      panel.current?.querySelector<HTMLElement>("input, textarea, select, button")?.focus(),
-    );
+    const frame = requestAnimationFrame(() => {
+      const el = panel.current;
+      if (!el) return;
+      const stops = tabStops(el);
+      const first = stops.find((stop) => stop.matches("input, textarea, select, button"));
+      (first ?? stops[0] ?? el).focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   const close = () => {
     if (closing) return;
     const done = () => {
       onClose();
-      from.current?.focus();
+      from.current?.focus({ preventScroll: true });
     };
     if (prefersReduced()) return done();
     setClosing(true);
@@ -52,24 +71,21 @@ export function Dialog({
         aria-modal="true"
         aria-label={title}
         ref={panel}
+        tabIndex={-1}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             e.stopPropagation();
             close();
           } else if (e.key === "Tab") {
-            const f = [
-              ...(panel.current?.querySelectorAll<HTMLElement>(
-                "input, textarea, select, button:not([tabindex='-1']), [tabindex='0']",
-              ) ?? []),
-            ];
-            const first = f[0];
-            const last = f.at(-1);
-            if (e.shiftKey && document.activeElement === first) {
+            const f = tabStops(e.currentTarget);
+            const active = document.activeElement;
+            if (
+              !f.length ||
+              active === e.currentTarget ||
+              (e.shiftKey ? active === f[0] : active === f.at(-1))
+            ) {
               e.preventDefault();
-              last?.focus();
-            } else if (!e.shiftKey && document.activeElement === last) {
-              e.preventDefault();
-              first?.focus();
+              (e.shiftKey ? f.at(-1) : f[0])?.focus();
             }
           }
         }}

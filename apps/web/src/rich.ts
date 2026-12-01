@@ -34,6 +34,8 @@ export function unescapeTex(tex: string): string {
  */
 export function extractMath(src: string, streaming = false): { text: string; math: MathSeg[] } {
   const math: MathSeg[] = [];
+  const fences = src.matchAll(/^[ \t]*```[^\n]*(?:\n|$)/gm);
+  let fence = fences.next().value;
   let out = "";
   let i = 0;
   const push = (tex: string, display: boolean) => {
@@ -41,6 +43,15 @@ export function extractMath(src: string, streaming = false): { text: string; mat
     math.push({ tex: unescapeTex(tex.trim()), display });
   };
   while (i < src.length) {
+    if (fence?.index === i) {
+      // 代码里的美元符号、反斜杠以及缩进按原样留给 Markdown。
+      const close = fences.next().value;
+      const end = close ? close.index + close[0].length : src.length;
+      out += src.slice(i, end);
+      i = end;
+      fence = fences.next().value;
+      continue;
+    }
     const ch = src[i] as string;
     if (ch === "\\" && src[i + 1] === "$") {
       out += "$";
@@ -63,7 +74,7 @@ export function extractMath(src: string, streaming = false): { text: string; mat
     let end = src.indexOf(open.close, i + open.len);
     // 行内 $…$ 不跨段落；遇到空行说明是普通的美元符号
     if (open.close === "$" && end >= 0 && src.slice(i + 1, end).includes("\n\n")) end = -1;
-    if (end < 0) {
+    if (end < 0 || (fence && end >= fence.index)) {
       if (streaming) break; // 公式还没写完：先不显示后面的内容
       out += src.slice(i, i + open.len);
       i += open.len;

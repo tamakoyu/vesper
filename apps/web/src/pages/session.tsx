@@ -424,6 +424,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
                 extras={{
                   branchesFrom,
                   openBranch: (bid) => openBranch({ kind: "open", id: bid }),
+                  onViewAnswer: scroll.pause,
                 }}
               />
             </ScopeRetestContext.Provider>

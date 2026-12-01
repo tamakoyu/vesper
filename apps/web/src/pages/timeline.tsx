@@ -35,6 +35,8 @@ import { Widget, type WidgetActions } from "./widgets.tsx";
 export interface ThreadExtras {
   /** 主线：每条 AI 回复下面列出从它开出去的支线 */
   branchesFrom?: (messageId: string) => BranchSummary[];
+  /** 翻题卡时暂停跟随会话末尾。 */
+  onViewAnswer: () => void;
   /** 打开一条支线（侧栏） */
   openBranch?: (branchId: string) => void;
 }
@@ -53,6 +55,9 @@ export function useStickToBottom(conv: Conversation) {
   return {
     ref: ref as RefObject<HTMLDivElement>,
     stick,
+    pause: () => {
+      stick.current = false;
+    },
     onScroll: (e: React.UIEvent<HTMLElement>) => {
       const el = e.currentTarget;
       stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
@@ -61,7 +66,7 @@ export function useStickToBottom(conv: Conversation) {
 }
 
 /** 读出来的内容 + 这一回合的流式内容 + 等待光标 + 错误 */
-export function Thread({ conv, extras = {} }: { conv: Conversation; extras?: ThreadExtras }) {
+export function Thread({ conv, extras }: { conv: Conversation; extras: ThreadExtras }) {
   const { live, busy, phase } = conv;
   const waiting = busy && (live?.items.at(-1)?.k !== "ai" || live.thinking);
   const drewFigure = live?.items.some((item) => item.k === "figure");
@@ -261,7 +266,7 @@ function ItemBody({
     case "widget":
       return widget ? (
         <div data-mid={it.mid || undefined}>
-          <Widget w={widget} act={act} />
+          <Widget w={widget} act={act} onViewAnswer={extras.onViewAnswer} />
         </div>
       ) : null;
   }
