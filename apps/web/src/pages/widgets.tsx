@@ -14,7 +14,7 @@ import { KeyboardIcon, PenIcon, ReturnIcon } from "../icons.tsx";
 import { fileUrl, type ImageRef, imagesFrom, uploadImage } from "../images.ts";
 import { Thumbs } from "../lightbox.tsx";
 import { type Outcome, Roller, SubmitButton, Tabs, toast } from "../motion.tsx";
-import { refreshPaper, usePaperPresence, useWidgetPaper } from "../paper-channel.ts";
+import { useWidgetPaper } from "../paper-channel.ts";
 import { InlineRich, RichText } from "../rich-text.tsx";
 import {
   CORRECT_TO,
@@ -305,7 +305,7 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
             </label>
           ))
         )}
-        {w.status === "open" && <PaperPanel paper={paper} open={open} onSend={toPaper} />}
+        {w.status === "open" && <PaperPanel paper={paper} />}
       </div>
       {(answered || w.status === "expired" || multi || open) && (
         <div className="ctl-f">
@@ -567,10 +567,9 @@ function UnknownButton({ open, run }: { open: boolean; run: () => Promise<Outcom
 
 type PaperState = ReturnType<typeof usePaper>;
 
-/** 一道题的全屏纸面：iPad 上点开自己写，电脑上发到 iPad；交的时候带上纸面的笔迹 */
+/** 一道题的全屏纸面：只在 iPad 上打开，电脑上看实时笔迹；交的时候带上纸面的笔迹 */
 function usePaper(w: WidgetView, open: boolean, act: WidgetActions) {
   const paper = useWidgetPaper(w.id);
-  const connected = usePaperPresence();
   const [pending, setPending] = useState(false);
   const viewing = useRef(true);
   useEffect(() => {
@@ -580,13 +579,12 @@ function usePaper(w: WidgetView, open: boolean, act: WidgetActions) {
     };
   }, []);
   const { sessionId } = act;
-  const can = open && !!sessionId && (isLanClient || connected);
 
-  async function dispatch(run: (sessionId: string) => Promise<unknown>) {
-    if (!can || pending || !sessionId) return;
+  async function send(choice?: string[]) {
+    if (!open || pending || !sessionId) return;
     setPending(true);
     try {
-      await run(sessionId);
+      await openPaper(sessionId, w.id, choice);
     } catch (error) {
       toast((error as Error).message);
     } finally {
@@ -597,16 +595,8 @@ function usePaper(w: WidgetView, open: boolean, act: WidgetActions) {
   return {
     job: paper?.job,
     active: !!paper?.active,
-    connected,
     pending,
-    can,
-    send: (choice?: string[]) => void dispatch((id) => openPaper(id, w.id, choice)),
-    recall: () =>
-      void dispatch(async (id) => {
-        if (!paper?.active) return;
-        await api(`/api/paper/${paper.job.id}`, { method: "DELETE", body: { reason: "recalled" } });
-        await refreshPaper(id);
-      }),
+    send: (choice?: string[]) => void send(choice),
     submit: (extra: Parameters<typeof submitPaper>[4] = {}): Promise<Outcome> =>
       sessionId && paper
         ? submitPaper(w.id, sessionId, act.answer, () => viewing.current, extra)
@@ -614,7 +604,7 @@ function usePaper(w: WidgetView, open: boolean, act: WidgetActions) {
   };
 }
 
-/** iPad 上「作答」进全屏纸面；电脑上 iPad 连着时「纸上作答」发过去 */
+/** iPad 上点「纸上作答」进全屏纸面；电脑上没有这个按钮 */
 function PaperButton({
   paper,
   open,
@@ -626,42 +616,23 @@ function PaperButton({
   primary: boolean;
   onSend: () => void;
 }) {
-  if (!isLanClient && (!paper.connected || paper.active)) return null;
+  if (!isLanClient) return null;
   return (
     <button
-      className={`btn ${isLanClient ? (primary ? "pri" : "sec") : "txt"} sm`}
+      className={`btn ${primary ? "pri" : "sec"} sm`}
       type="button"
-      disabled={!open || !paper.can || paper.pending}
+      disabled={!open || paper.pending}
       onClick={onSend}
     >
-      {isLanClient ? (paper.pending ? "正在打开…" : "作答") : "纸上作答"}
+      {paper.pending ? "正在打开…" : "纸上作答"}
     </button>
   );
 }
 
 /** 电脑上看 iPad 的实时笔迹；iPad 上退出纸面后留着草稿的样子 */
-function PaperPanel({
-  paper,
-  open,
-  onSend,
-}: {
-  paper: PaperState;
-  open: boolean;
-  onSend: () => void;
-}) {
-  const { job, active } = paper;
+function PaperPanel({ paper: { job, active } }: { paper: PaperState }) {
   if (!job || (!job.ink.strokes.length && (isLanClient || !active))) return null;
-  return isLanClient ? (
-    <PaperDraft job={job} />
-  ) : (
-    <SessionPaperStatus
-      job={job}
-      active={active}
-      disabled={!open || paper.pending}
-      onSend={onSend}
-      onRecall={paper.recall}
-    />
-  );
+  return isLanClient ? <PaperDraft job={job} /> : <SessionPaperStatus job={job} active={active} />;
 }
 
 /* ───────── 填空 ───────── */
@@ -756,9 +727,7 @@ function Blank({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
             </label>
           ))
         )}
-        {w.status === "open" && (
-          <PaperPanel paper={paper} open={open} onSend={() => paper.send()} />
-        )}
+        {w.status === "open" && <PaperPanel paper={paper} />}
       </div>
       {st?.pending ? (
         <Judging />
@@ -1105,14 +1074,14 @@ function IpadEssay({ w, open, act }: { w: WidgetView; open: boolean; act: Widget
   );
 }
 
-type EssayTab = "type" | "ink" | "photo" | "paper";
+type EssayTab = "type" | "ink" | "photo";
 
 function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActions }) {
   const st = w.state;
   const answered = w.status === "answered";
   const paper = usePaper(w, open, act);
-  const showPaper = !!act.sessionId && !inkInput;
-  const paperId = showPaper ? paper.job?.id : undefined;
+  // iPad 的纸面上写了也能在这里交，和打的字、照片一起
+  const onPaper = !!paper.job?.ink.strokes.length;
   // 刷新后接着写：文字和已经传上去的照片记在本机，交了就删
   const draftKey = `vesper-essay-${w.id}`;
   const [saved] = useState(() =>
@@ -1128,21 +1097,12 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const pick = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (paperId) setTab("paper");
-  }, [paperId]);
-
   const has = {
     type: !!text.trim(),
     ink: strokes.length > 0,
     photo: photos.length > 0,
-    paper: !!paper.job?.ink.strokes.length,
   };
-  const ready =
-    open &&
-    (tab === "paper"
-      ? has.paper && !paper.pending
-      : !uploading && (has.type || has.ink || has.photo));
+  const ready = open && !uploading && (has.type || has.ink || has.photo || onPaper);
   useSaveDraft(draftKey, w.status === "open" && (has.type || has.photo) ? { text, photos } : null);
   usePasteImages(
     open && !answered,
@@ -1155,7 +1115,6 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
 
   async function submit(unknown = false): Promise<Outcome> {
     const flag = unknown ? { unknown } : {};
-    if (tab === "paper") return paper.submit(flag);
     let images: ImageRef[] = [];
     try {
       images = [...(has.ink ? [await uploadImage(await inkToBlob(strokes))] : []), ...photos];
@@ -1163,7 +1122,7 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
       toast(`图片没传上去：${(e as Error).message}`);
       return "bad";
     }
-    return act.answer(w, {
+    return paper.submit({
       ...flag,
       ...(text.trim() ? { text: text.trim() } : {}),
       ...(images.length ? { images } : {}),
@@ -1172,7 +1131,7 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
   }
 
   function clear() {
-    if (!open || tab === "paper") return;
+    if (!open) return;
     if (tab === "type") setText("");
     else if (tab === "ink") setStrokes([]);
     else setPhotos([]);
@@ -1199,10 +1158,7 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
             <Tabs<EssayTab>
               label="作答方式"
               value={tab}
-              onChange={(next) => {
-                setTab(next);
-                if (next === "paper" && !paper.job) paper.send();
-              }}
+              onChange={setTab}
               tabs={
                 inkInput
                   ? [
@@ -1213,15 +1169,6 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
                   : [
                       { id: "type", label: <>打字{mark("type")}</>, controls: `${w.id}-type` },
                       { id: "photo", label: <>照片{mark("photo")}</>, controls: `${w.id}-photo` },
-                      ...(showPaper
-                        ? [
-                            {
-                              id: "paper" as const,
-                              label: <>纸上作答{mark("paper")}</>,
-                              controls: `${w.id}-paper`,
-                            },
-                          ]
-                        : []),
                     ]
               }
             />
@@ -1237,14 +1184,6 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
                 />
               ) : tab === "ink" ? (
                 <InkPad strokes={strokes} setStrokes={setStrokes} disabled={!open} />
-              ) : tab === "paper" ? (
-                <SessionPaperStatus
-                  job={paper.job}
-                  active={paper.active}
-                  disabled={!open || paper.pending}
-                  onSend={() => paper.send()}
-                  onRecall={paper.recall}
-                />
               ) : (
                 // biome-ignore lint/a11y/noStaticElementInteractions: 拖图片进来；里面的按钮各自可以用键盘
                 <div
@@ -1279,6 +1218,7 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
                 </div>
               )}
             </div>
+            {w.status === "open" && <PaperPanel paper={paper} />}
           </>
         )}
       </div>
@@ -1304,7 +1244,7 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
                 className="btn txt sm"
                 type="button"
                 onClick={clear}
-                aria-disabled={!open || tab === "paper" || undefined}
+                aria-disabled={!open || undefined}
               >
                 清空
               </button>
@@ -1328,7 +1268,6 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
             doneLabel="已提交"
             done={answered}
             ready={ready}
-            disableWhenNotReady={tab === "paper"}
             onNotReady={() => {
               if (tab === "type") areaRef.current?.focus();
             }}

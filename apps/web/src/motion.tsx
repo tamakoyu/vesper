@@ -43,7 +43,6 @@ export function SubmitButton({
   run,
   done = false,
   ready = true,
-  disableWhenNotReady = false,
   onNotReady,
   className = "btn sec sm",
 }: {
@@ -54,7 +53,6 @@ export function SubmitButton({
   done?: boolean;
   /** 还不能交（没填、没选）：点了不播动画，交给 onNotReady（比如把焦点放回输入框） */
   ready?: boolean;
-  disableWhenNotReady?: boolean;
   onNotReady?: () => void;
   className?: string;
 }) {
@@ -112,9 +110,7 @@ export function SubmitButton({
       data-phase={phase}
       style={width ? { width } : undefined}
       aria-busy={busy || undefined}
-      aria-disabled={
-        phase === "done" || (disableWhenNotReady && phase === "idle" && !ready) || undefined
-      }
+      aria-disabled={phase === "done" || undefined}
       onClick={click}
     >
       <span className="lbl">{phase === "done" ? doneLabel : label}</span>

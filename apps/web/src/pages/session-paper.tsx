@@ -12,47 +12,19 @@ import {
   usePaperPresence,
 } from "../paper-channel.ts";
 import { fromPaperInk, toPaperInk } from "../paper-ink.ts";
-import { openSettings } from "../settings-dialog.tsx";
 import { Paper, SuspendPaper } from "./paper.tsx";
 import type { WidgetActions } from "./widgets.tsx";
 
-export function SessionPaperStatus({
-  job,
-  active,
-  onSend,
-  onRecall,
-  disabled,
-}: {
-  job: PaperJob | undefined;
-  active: boolean;
-  onSend: () => void;
-  onRecall: () => void;
-  disabled: boolean;
-}) {
-  const connected = usePaperPresence();
-  const strokes = useMemo(() => (job ? fromPaperInk(job.ink) : []), [job]);
+/** 电脑上看 iPad 纸面的实时笔迹（打开、退出都在 iPad 上） */
+export function SessionPaperStatus({ job, active }: { job: PaperJob; active: boolean }) {
+  const live = usePaperPresence() && active;
+  const strokes = useMemo(() => fromPaperInk(job.ink), [job]);
   return (
     <div className="paper-live">
-      <div className="paper-live-row" data-active={active && connected}>
-        <span role="status">
-          {!connected ? "iPad 没连上" : active ? "iPad 上作答中" : "iPad 上退出了"}
-        </span>
-        {!connected ? (
-          <button type="button" className="link" onClick={() => openSettings("ipad")}>
-            设置
-          </button>
-        ) : (
-          <button
-            className="btn txt sm"
-            type="button"
-            onClick={active ? onRecall : onSend}
-            disabled={disabled}
-          >
-            {active ? "收回" : "再发到 iPad"}
-          </button>
-        )}
+      <div className="paper-live-row" data-active={live}>
+        <span role="status">{live ? "iPad 上作答中" : "iPad 上写的"}</span>
       </div>
-      {(connected || !!strokes.length) && <PaperMirror strokes={strokes} label="iPad 上的笔迹" />}
+      <PaperMirror strokes={strokes} label="iPad 上的笔迹" />
     </div>
   );
 }
@@ -141,7 +113,7 @@ export async function submitPaper(
   }
 }
 
-/** 把一道题放到全屏纸面：iPad 上点是自己打开，电脑上点是发到 iPad */
+/** 在 iPad 上把一道题打开到全屏纸面 */
 export async function openPaper(sessionId: string, widgetId: string, choice?: string[]) {
   await api<PaperJob>("/api/paper", {
     method: "POST",
