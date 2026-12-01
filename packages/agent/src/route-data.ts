@@ -11,6 +11,7 @@ import {
 import { type Database, readQuestionKnowledge } from "@vesper/db";
 import { buildRoute, type RouteImportance } from "./route.ts";
 import { answerEvidence, type Evidence, pointPriors, type ScopeRow } from "./scope-evidence.ts";
+import { paceFactor } from "./study-time.ts";
 import type { RouteContinuation, ScopeGroup, WidgetPayload, WidgetState } from "./types.ts";
 
 const ORDER = new Map(POINTS.map((p, i) => [p.id, i]));
@@ -30,15 +31,18 @@ export function routeSetup(
   points: string[],
   evidence: Evidence[],
   at: number,
+  extra = 0,
 ) {
   const seen = new Set(evidence.filter((e) => e.at <= at).flatMap((e) => e.ids));
   const reviewed = points.filter((id) => seen.has(id)).length;
+  const base = defaultBudget(setup);
+  const minutes: number | null = base === null ? null : base + extra;
   return {
     kind:
       setup?.kind ??
       (points.length && reviewed * 2 >= points.length ? "chapter-review" : "chapter-study"),
     depth: setup?.depth ?? "solid",
-    minutes: defaultBudget(setup),
+    minutes,
   } as const;
 }
 
@@ -290,7 +294,14 @@ export function listUnfinishedRoutes(database: Database, now = Date.now()) {
         pointPriors(database, bank.points, now, setup.depth, { evidence, learned }),
       ).map(([id, p]) => [id, p.tier]),
     );
-    const route = buildRoute({ ...bank, ...setup, tiers, lastBatch: [], pins: {} });
+    const route = buildRoute({
+      ...bank,
+      ...setup,
+      tiers,
+      lastBatch: [],
+      pins: {},
+      factor: paceFactor(database, subject, setup.kind),
+    });
     if (!route.now.length && !route.later.length) continue;
     const title = payload.title || row.title;
     items.push({

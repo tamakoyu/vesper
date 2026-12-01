@@ -25,7 +25,7 @@ export { checkVault, listNotes, loadSpec, notePath } from "./notes.ts";
 export { buildSystemPrompt, RULES } from "./prompt.ts";
 export { PROMPTS } from "./prompts.gen.ts";
 export { listUnfinishedRoutes, type UnfinishedRoute } from "./route-data.ts";
-export { retestScopePoint, setScopeRoutePin } from "./scope.ts";
+export { currentScope, retestScopePoint, setScopeRoutePin } from "./scope.ts";
 export * from "./study/bank.ts";
 export * from "./study/english.ts";
 export * from "./study/llm.ts";
@@ -37,6 +37,14 @@ export * from "./study/sky.ts";
 export * from "./study/solution.ts";
 export * from "./study/specialty.ts";
 export * from "./study/today.ts";
+export {
+  paceFactor,
+  StudyTimer,
+  studyTimeSummary,
+  type TimerDue,
+  type TimerKind,
+  type TimerState,
+} from "./study-time.ts";
 export { buildTools, loadPlan } from "./tools.ts";
 export * from "./types.ts";
 export type { WidgetAnswer } from "./widgets.ts";

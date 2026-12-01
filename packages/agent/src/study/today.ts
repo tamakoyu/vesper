@@ -395,6 +395,8 @@ export interface TodaySummary {
     reviewCount: number;
   } | null;
   last: { id: string; title: string; phase: string | null; updatedAt: number } | null;
+  /** 今天在会话里学了多少秒（计时器） */
+  studySeconds: number;
   suggest: {
     id: string;
     name: string;
@@ -543,6 +545,11 @@ export function todaySummary(
           updatedAt: Number(ls.updated_at),
         }
       : null,
+    studySeconds: Number(
+      sqlite
+        .prepare("SELECT coalesce(sum(seconds), 0) AS s FROM study_time WHERE started_at >= ?")
+        .get(new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime())?.s,
+    ),
     suggest,
   };
 }

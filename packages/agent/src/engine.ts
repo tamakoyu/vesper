@@ -68,6 +68,7 @@ import {
 import { buildSystemPrompt } from "./prompt.ts";
 import { currentScope, prepareScopePlan, scopeSession, withScopeAuto } from "./scope.ts";
 import { checkResults, leafCatalog, previewSettlement, saveSettlement } from "./settle.ts";
+import type { StudyTimer } from "./study-time.ts";
 import { buildTools, loadPlan } from "./tools.ts";
 import type {
   NoteDraft,
@@ -80,6 +81,7 @@ import type {
   WidgetState,
   WidgetView,
 } from "./types.ts";
+import { WIDGET_ASKS } from "./types.ts";
 import {
   answerWidget,
   correctWidget,
@@ -110,6 +112,8 @@ export interface EngineDeps {
   retryDelayMs?: number;
   /** 数据目录下的 files/：学生发来的图片存在这里（没有就不能发图片） */
   filesDir?: string;
+  /** 计时器（H8）：学生发消息、作答时开始走，并在那条消息末尾附一行给模型看 */
+  timer?: StudyTimer;
 }
 
 export interface RunOptions {
@@ -134,7 +138,7 @@ const LEGACY_TOOL_SUMMARY: Record<string, string> = {
   kaoyan_coverage: "看了掌握情况",
 };
 
-type ViewPart = Exclude<MessagePart, { type: "provider_message" | "tool_call" }>;
+type ViewPart = Exclude<MessagePart, { type: "provider_message" | "tool_call" | "time" }>;
 
 export interface SessionMessageView {
   id: string;
@@ -332,7 +336,10 @@ export class SessionEngine {
       if (s.archivedFrom) return yield { type: "error", message: "这是只读的存档会话，不能接着聊" };
       if (setup !== undefined && s.parentId)
         return yield { type: "error", message: "在主线会话里修改学习设置" };
-      await this.append(sessionId, "user", parts, { setup });
+      this.deps.timer?.start(sessionId);
+      await this.append(sessionId, "user", [...parts, ...(await this.timeParts(sessionId))], {
+        setup,
+      });
     } else {
       const b = input.branch;
       const parent = b
@@ -370,6 +377,7 @@ export class SessionEngine {
         this.messageInsert(sessionId, 0, null, "user", parts),
         ...(setup === undefined ? [] : [this.deps.settings.upsert(STUDY_SETUP_KEY, { setup })]),
       ]);
+      this.deps.timer?.start(sessionId);
       yield { type: "session", sessionId };
     }
     if (setup !== undefined) {
@@ -401,12 +409,17 @@ export class SessionEngine {
       if (!optional || !images.length || (await this.checkModel(false))) return yield ready;
       seesImages = false;
     }
+    const durationMs = this.deps.timer?.questionTime(widgetId);
     let res: Awaited<ReturnType<typeof answerWidget>>;
     try {
       res = await answerWidget(
         this.deps.database,
         widgetId,
-        { ...answer, ...(images.length ? { images } : { images: [] }) },
+        {
+          ...answer,
+          images,
+          ...(durationMs === undefined ? {} : { durationMs }),
+        },
         this.now(),
         seesImages,
       );
@@ -419,6 +432,9 @@ export class SessionEngine {
       const scope = await currentScope({ database: this.deps.database, sessionId });
       if (scope) yield { type: "widget", widget: scope, update: true };
     }
+    this.deps.timer?.start(sessionId);
+    const isQuestion = (WIDGET_ASKS as readonly string[]).includes(res.widget.kind);
+    const time = await this.timeParts(sessionId, isQuestion ? widgetId : undefined);
     await this.append(sessionId, "user", [
       { type: "answer", widgetId, text: res.note },
       ...(seesImages ? images : []).map((i) => ({
@@ -426,6 +442,7 @@ export class SessionEngine {
         path: i.path,
         mime: i.mime,
       })),
+      ...time,
     ]);
     if (
       res.widget.payload.drill?.stage === "transfer" &&
@@ -660,6 +677,7 @@ export class SessionEngine {
         name: "settle",
         text: "【结算】学生点了「结算」，已经进入结算阶段。回看整段会话，先用一两句话总结，再调用 settle 给出结算表。",
       },
+      ...(await this.timeParts(s.id)),
     ]);
     if (s.phase === "diagnose") {
       const events: SessionEvent[] = [];
@@ -974,7 +992,7 @@ export class SessionEngine {
         seq: r.seq,
         role: r.role,
         parts: r.parts.flatMap((p): SessionMessageView["parts"] =>
-          p.type === "provider_message"
+          p.type === "provider_message" || p.type === "time"
             ? []
             : p.type === "tool_call"
               ? [
@@ -1531,7 +1549,8 @@ export class SessionEngine {
             p.type !== "file" &&
             !(r.seq < turnStart && p.type === "command" && p.name === DRAW_RETRY),
         );
-        const text = [plainText(visible), ...attached].filter(Boolean).join("\n\n");
+        const time = r.parts.flatMap((p) => (p.type === "time" ? [p.text] : []));
+        const text = [plainText(visible), ...attached, ...time].filter(Boolean).join("\n\n");
         const pics = r.parts.flatMap((p) => (p.type === "image" ? [p] : []));
         if (!pics.length) {
           if (text) push({ role: "user", content: text, timestamp: t });
@@ -1622,6 +1641,12 @@ export class SessionEngine {
         this.deps.settings.upsert(STUDY_SETUP_KEY, { setup: extra.setup }),
       ]);
     return id;
+  }
+
+  /** 计时器附的那一行。随消息存库，历史不变，不影响缓存 */
+  private async timeParts(sessionId: string, widgetId?: string): Promise<MessagePart[]> {
+    const text = await this.deps.timer?.note(sessionId, widgetId);
+    return text ? [{ type: "time", text }] : [];
   }
 
   private messageInsert(

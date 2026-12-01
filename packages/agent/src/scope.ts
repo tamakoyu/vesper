@@ -20,6 +20,7 @@ import {
   messages,
   questionCounts,
   readQuestionKnowledge,
+  type SessionTimer,
   widgets,
 } from "@vesper/db";
 import { and, desc, eq, sql } from "drizzle-orm";
@@ -35,6 +36,7 @@ import {
 import {
   answerEvidence,
   automaticPoints,
+  DAY_MS,
   type Evidence,
   evidenceForScope,
   isSingle,
@@ -43,6 +45,7 @@ import {
   type ScopeRow,
   scopeRows,
 } from "./scope-evidence.ts";
+import { paceFactor } from "./study-time.ts";
 import type {
   ScopeGroup,
   ScopeMark,
@@ -152,11 +155,15 @@ export function toolsOfLeaf(database: Database, leafId: string) {
 
 export function scopeSession(database: Database, sessionId: string) {
   const row = database.sqlite
-    .prepare("SELECT subject, setup, phase, archived_from FROM sessions WHERE id=?")
+    .prepare("SELECT subject, setup, timer, phase, archived_from FROM sessions WHERE id=?")
     .get(sessionId);
+  const setup = JSON.parse(String(row?.setup ?? "null")) as StudySetup | null;
+  const timer = JSON.parse(String(row?.timer ?? "null")) as SessionTimer | null;
   return {
     subject: (row?.subject as string | null) ?? "数学",
-    setup: JSON.parse(String(row?.setup ?? "null")) as StudySetup | null,
+    setup,
+    /** 到时间后选的「再学多久」，路线按加过的时间算 */
+    extra: timer?.extra ?? 0,
     phase: row?.phase,
     archived: !!row?.archived_from,
   };
@@ -166,19 +173,12 @@ export function scopePointIds(widget: WidgetView) {
   return [...new Set(widget.payload.scope?.flatMap((g) => g.points.map((p) => p.id)))];
 }
 
-export function diagnosticCap(minutes: StudySetup["minutes"]) {
-  switch (minutes) {
-    case null:
-      return 40;
-    case 30:
-      return 6;
-    case 120:
-      return 20;
-    case 240:
-      return 30;
-    default:
-      return 12;
-  }
+export function diagnosticCap(minutes: number | null | undefined) {
+  if (minutes === null) return 40;
+  if (minutes === undefined) return 12;
+  if (minutes < 60) return 6;
+  if (minutes < 120) return 12;
+  return minutes < 240 ? 20 : 30;
 }
 
 function diagnosticQuestions(database: Database, scope: ScopeRow, next?: ScopeRow) {
@@ -332,12 +332,14 @@ function routeView(
     assessed: [...assessed],
     spent: attempts.length * PROBE_MINUTES,
     frozen,
+    factor: paceFactor(database, session.subject, setup.kind),
   });
   return {
     ...setup,
     now,
     later,
     pins: stored.pins,
+    ...(stored.warmup?.length ? { warmup: stored.warmup } : {}),
     details: {
       ...details,
       completed: (details.budget === null ? [...now, ...details.done] : now).filter(
@@ -376,7 +378,9 @@ function deriveScope(
   const past = activeRoute
     ? all.filter((e) => e.session_id !== row.session_id || e.at < row.created_at)
     : all;
-  const setup = activeRoute ? routeSetup(session.setup, ids, past, row.created_at) : undefined;
+  const setup = activeRoute
+    ? routeSetup(session.setup, ids, past, row.created_at, session.extra)
+    : undefined;
   const history = setup ? routeHistory(database, row, w.payload, session.subject, all) : undefined;
   const priors = setup
     ? pointPriors(database, ids, row.created_at, setup.depth, {
@@ -505,9 +509,7 @@ function deriveScope(
       ? [...route.details.queue, ...route.details.done]
       : ids;
   const decided = selected.filter((id) => marks[id]).length;
-  const cap = diagnosticCap(
-    route ? (route.minutes as StudySetup["minutes"]) : session.setup?.minutes,
-  );
+  const cap = diagnosticCap(route ? route.minutes : session.setup?.minutes);
   const progress = {
     asked: attempts.length,
     answered: attempts.filter((q) => q.status === "answered").length,
@@ -523,7 +525,16 @@ function deriveScope(
       scope: { ...scope, marks, reasons, auto, prior, progress, ...(route ? { route } : {}) },
     },
   };
-  return { widget, attempts, followUp: followUp.filter((id) => selected.includes(id)) };
+  // 热身：上次学会、隔了一天以上的点，这次还没出过题的
+  const asked = new Set(
+    route?.warmup?.length && attempts.length
+      ? readQuestionKnowledge(database.sqlite, {
+          questionIds: [...new Set(attempts.map((q) => q.question_id))],
+        }).flatMap((q) => q.tested)
+      : [],
+  );
+  const warm = (route?.warmup ?? []).filter((id) => !asked.has(id) && !auto[id]);
+  return { widget, attempts, followUp: followUp.filter((id) => selected.includes(id)), warm };
 }
 
 function scopeEvidence(database: Database, sessionId: string, list: WidgetView[]) {
@@ -595,6 +606,7 @@ export async function currentScope(ctx: Pick<ToolContext, "database" | "sessionI
 export function diagnosisStop(status: Awaited<ReturnType<typeof diagnosisProgress>>) {
   const progress = status?.widget.state?.scope?.progress;
   if (!status || !progress) return;
+  if (status.warm.length && progress.asked < progress.cap) return;
   if (!progress.left) return "这次要测的点都有结论了";
   const route = status.widget.state?.scope?.route?.details;
   if (
@@ -776,6 +788,9 @@ export async function setScopeRoutePin(
   if (!view) throw new Error("找不到路线");
   return view;
 }
+
+/** 开头热身最多几道，5 分钟内 */
+const WARMUP_MAX = 3;
 
 const MARKS: ScopeMark[] = ["known", "weak", "inferred", "skip", "hinted", "partial", "uncertain"];
 
@@ -978,7 +993,7 @@ export function buildScopeTools(): ToolDef[] {
         const session = scopeSession(ctx.database, ctx.sessionId);
         const now = ctx.now();
         const all = answerEvidence(ctx.database);
-        const setup = routeSetup(session.setup, ids, all, now);
+        const setup = routeSetup(session.setup, ids, all, now, session.extra);
         const route: ScopeRoute = { ...setup, now: [], later: [], pins: {} };
         const payload = {
           stem: str(a.question) || "就测这些吗？",
@@ -1020,6 +1035,20 @@ export function buildScopeTools(): ToolDef[] {
           };
           if (Array.isArray(a.retest) && a.retest.includes(id)) retest.push(id);
         }
+        if (isSplitRoute(setup.kind, setup.minutes) && (setup.minutes ?? 0) >= 30) {
+          const { importance } = routeBank(ctx.database, session.subject, scope, now);
+          const warmup = ids
+            .filter(
+              (id) =>
+                priors[id]?.tier === "known" &&
+                learned[id] !== undefined &&
+                now - (priors[id]?.at ?? now) >= DAY_MS &&
+                !retest.includes(id),
+            )
+            .sort((x, y) => (importance[y]?.score ?? 0) - (importance[x]?.score ?? 0))
+            .slice(0, WARMUP_MAX);
+          if (warmup.length) route.warmup = warmup;
+        }
         const widget = await createWidget(
           ctx.database,
           {
@@ -1050,6 +1079,9 @@ export function buildScopeTools(): ToolDef[] {
             },
             这次测: retest,
             待测: pending,
+            ...(route.warmup
+              ? { 热身: route.warmup.map((id) => POINT_BY_ID.get(id)?.name ?? id) }
+              : {}),
             ...routeReport(view ?? widget),
             ...(session.setup?.minutes === undefined
               ? { 时间安排: "暂按 1 小时排，可以改学习设置。" }

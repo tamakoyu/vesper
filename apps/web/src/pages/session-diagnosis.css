@@ -162,29 +162,12 @@
   }
 }
 
-.route-batches {
-  display: grid;
-  gap: 12px;
-  margin-block-end: 18px;
-}
-
-.route-batch h3 {
-  margin: 0 0 4px;
-  font-size: 13px;
-}
-
-.route-batch ul,
 .unfinished-routes {
   display: grid;
   gap: 2px;
-  margin: 0;
+  margin: 0 0 16px;
   padding: 0;
   list-style: none;
-}
-
-.route-batch + .route-batch {
-  border-block-start: 1px solid var(--rule2);
-  padding-block-start: 10px;
 }
 
 .route-item {
@@ -203,17 +186,51 @@
   font-size: 12px;
 }
 
-.route-later {
+/* 会话顶上一行：左边进度，右边计时 */
+.study-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0 16px;
+}
+
+.study-line .diagnosis-progress {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.study-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  margin: 0;
+  padding: 3px 0 5px;
+  border: 0;
+  background: transparent;
   color: var(--ink2);
+  font: 400 12px var(--num);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
-.route-map-heading {
-  grid-column: 1 / -1;
-  font-size: 12px;
-  font-weight: 600;
-  margin-block: 2px 6px;
+.study-timer:hover {
+  color: var(--ink);
 }
 
-.unfinished-routes {
-  margin-block-end: 16px;
+.study-timer:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 3px;
+}
+
+.timer-due .ctl-f {
+  border-top: 0;
+}
+
+@media (pointer: coarse) {
+  .study-timer {
+    min-height: 44px;
+  }
 }

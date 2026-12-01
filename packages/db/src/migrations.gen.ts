@@ -167,5 +167,15 @@ export const MIGRATIONS: readonly { tag: string; statements: readonly string[] }
     "statements": [
       "CREATE TABLE `question_solutions` (\n\t`question_id` text PRIMARY KEY NOT NULL,\n\t`content` text NOT NULL,\n\t`basis` text NOT NULL,\n\t`prompt_version` integer NOT NULL,\n\t`model` text NOT NULL,\n\t`created_at` integer DEFAULT (unixepoch('subsec') * 1000) NOT NULL,\n\tFOREIGN KEY (`question_id`) REFERENCES `questions`(`id`) ON UPDATE no action ON DELETE cascade\n);"
     ]
+  },
+  {
+    "tag": "0014_study_time",
+    "statements": [
+      "CREATE TABLE `study_time` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`session_id` text NOT NULL,\n\t`started_at` integer NOT NULL,\n\t`ended_at` integer NOT NULL,\n\t`seconds` integer NOT NULL,\n\t`phase` text,\n\t`node_id` text,\n\tFOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+      "CREATE INDEX `study_time_started` ON `study_time` (`started_at`);",
+      "CREATE INDEX `study_time_session` ON `study_time` (`session_id`);",
+      "ALTER TABLE `session_marks` ADD `point_ids` text;",
+      "ALTER TABLE `sessions` ADD `timer` text;"
+    ]
   }
 ];

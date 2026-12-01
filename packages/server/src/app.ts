@@ -63,6 +63,7 @@ import { quotaKey, usageRoutes } from "./routes/usage.ts";
 import { sessionChannel } from "./session-channel.ts";
 import { sessionMarkRoutes } from "./session-marks.ts";
 import { isNoteTool, SessionModels } from "./session-models.ts";
+import { createStudyTimer, studyTimerRoutes } from "./study-timer.ts";
 
 export interface AppOptions {
   database: Database;
@@ -137,10 +138,12 @@ export async function createApp(opts: AppOptions): Promise<App> {
       : {}),
   });
   const chat = new ChatService(opts.database);
+  const studyTimer = await createStudyTimer(opts.database, settings, hub);
   const engine = new SessionEngine({
     database: opts.database,
     models,
     settings,
+    timer: studyTimer.timer,
     ...(opts.filesDir ? { filesDir: opts.filesDir } : {}),
   });
 
@@ -445,11 +448,13 @@ export async function createApp(opts: AppOptions): Promise<App> {
     engine,
     models,
     paper,
+    studyTimer.timer,
   );
   app.addHook("preClose", () => channel.close());
   const sessionChanged = (sessionId: string) =>
     hub.broadcastSession(sessionId, { type: "session.changed", sessionId });
   sessionMarkRoutes(app, opts.database.sqlite, sessionChanged);
+  studyTimerRoutes(app, opts.database, studyTimer, sessionChanged);
   const findWidgetSession = opts.database.sqlite.prepare(
     "SELECT session_id FROM widgets WHERE id = ?",
   );
@@ -671,6 +676,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
       const rollback = req.query.rollback === "1";
       try {
         chat.deleteSession(req.params.id, channel.busySessions(), { rollback });
+        studyTimer.timer.forget([req.params.id]);
       } catch (err) {
         return reply.code(409).send({ error: (err as Error).message });
       }

@@ -11,6 +11,7 @@ import { useStoredFlag } from "./prefs.ts";
 import { queryClient, useSessions } from "./queries.ts";
 import { SessionActions, type SessionMenu } from "./session-actions.tsx";
 import { openSettings, SettingsDialog, useSettingsTab } from "./settings-dialog.tsx";
+import { durationText } from "./study-timer.ts";
 import { UpdateButton } from "./update.tsx";
 
 const MENU = [
@@ -268,7 +269,10 @@ export function Shell() {
                     }}
                   >
                     <span className="a">{s.title}</span>
-                    <span className="b">{when(s.updatedAt)}</span>
+                    <span className="b">
+                      {when(s.updatedAt)}
+                      {s.studySeconds >= 60 && ` · ${durationText(s.studySeconds)}`}
+                    </span>
                   </Link>
                 ))}
               </div>

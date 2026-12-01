@@ -235,6 +235,7 @@ export async function record(
     difficulty: number | null;
     photoPath?: string | null;
     inkId?: string | null;
+    durationMs?: number | undefined;
     skipMistake?: boolean;
     /** 进错题本时一起写上的错因（批改表） */
     mistake?: { errorType?: string | null; diagnosis?: string | null; topic?: string | null };
@@ -256,6 +257,7 @@ export async function record(
     difficulty: r.difficulty,
     photoPath: r.photoPath ?? null,
     inkId: r.inkId ?? null,
+    durationMs: r.durationMs ?? null,
     sourceLabel: "学习会话",
   });
   if (!r.skipMistake && (r.result === "wrong" || r.result === "careless"))
@@ -286,6 +288,8 @@ export interface WidgetAnswer {
   skip?: boolean;
   /** 题目上点了「不会」：没作答，记成没做出来、进错题本（卡住前写的思路和草稿可以附上） */
   unknown?: boolean;
+  /** 这题实际用时（毫秒），服务端的计时器给，客户端不能填 */
+  durationMs?: number;
 }
 
 /** 手写的笔迹存进 ink 表，作答记录指向它；没手写返回 undefined */
@@ -436,6 +440,7 @@ export async function answerWidget(
       maxScore: q.score,
       photoPath: images[0]?.path ?? null,
       inkId: inkId ?? null,
+      durationMs: answer.durationMs,
     });
     const correct = w.kind === "choice" || w.kind === "multi" ? letters(q.answer) : undefined;
     const widget = await saveState(
@@ -478,6 +483,7 @@ export async function answerWidget(
       maxScore: q.score,
       photoPath: images[0]?.path ?? null,
       inkId: inkId ?? null,
+      durationMs: answer.durationMs,
     });
     // 选择题可以附一段思路（题目下面的「写思路」框），讲评时看得出是蒙的还是哪一步想岔了
     const widget = await saveState(
@@ -516,7 +522,13 @@ export async function answerWidget(
   const retried = missedDrillBefore(database, w, session);
   if (w.kind === "blank" && q.answer && normBlank(text) === normBlank(q.answer)) {
     const result: AnswerResult = retried ? "hinted" : "correct";
-    const eventId = await record(database, w, session, { result, at: now, text, difficulty });
+    const eventId = await record(database, w, session, {
+      result,
+      at: now,
+      text,
+      difficulty,
+      durationMs: answer.durationMs,
+    });
     const widget = await saveState(
       database,
       w,
@@ -537,7 +549,13 @@ export async function answerWidget(
   const widget = await saveState(
     database,
     w,
-    { text, ...(images.length ? { images } : {}), ...(inkId ? { inkId } : {}), pending: true },
+    {
+      text,
+      ...(images.length ? { images } : {}),
+      ...(inkId ? { inkId } : {}),
+      ...(answer.durationMs === undefined ? {} : { durationMs: answer.durationMs }),
+      pending: true,
+    },
     { status: "answered", at: now },
   );
   const pics = images.length
@@ -595,6 +613,7 @@ export async function gradeWidget(
     text: w.state.text ?? "",
     photoPath: w.state.images?.[0]?.path ?? null,
     inkId: w.state.inkId ?? null,
+    durationMs: w.state.durationMs,
     score: g.score ?? null,
     maxScore: g.maxScore ?? null,
     feedback: g.feedback,

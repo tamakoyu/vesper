@@ -1274,3 +1274,73 @@ describe("iPad 局域网配对", () => {
     expect(await app.ipad.status()).toMatchObject({ enabled: true, error: null });
   });
 });
+
+it("计时：作答开始走，两端同步，时间行随消息存但不给界面；到时间能再学；iPad 能暂停", async () => {
+  const { sqlite } = database;
+  sqlite
+    .prepare("INSERT INTO sessions (id, title, setup, updated_at) VALUES ('st', '计时会话', ?, 1)")
+    .run(JSON.stringify({ kind: "chapter-study", minutes: 30 }));
+  question("q-time");
+  sqlite.exec(`INSERT INTO messages (id, session_id, seq, role, parts, created_at) VALUES ('tm', 'st', 0, 'assistant', '[{"type":"text","text":"做题"}]', 1);
+    INSERT INTO widgets (id, session_id, message_id, kind, question_id, payload, status) VALUES ('tw', 'st', 'tm', 'choice', 'q-time', '{"stem":"选","options":[{"key":"A","text":"甲"},{"key":"B","text":"乙"}]}', 'open')`);
+  const f = app.fastify;
+  await f.inject({
+    method: "PUT",
+    url: "/api/models/slots",
+    headers: LOCAL,
+    payload: { main: { provider: FAUX_PROVIDER, model: "faux-echo" } },
+  });
+  const headers = { ...LAN, "x-vesper-token": await pair() };
+  const mac = await inbox(LOCAL);
+  const ipad = await inbox(headers);
+  for (const client of [mac, ipad])
+    client.send({ type: "session.watch", sessionId: "st", watching: true });
+  const states = (client: typeof mac) =>
+    client.messages.flatMap((m) => (m.type === "timer.state" ? [m.state] : []));
+  await vi.waitFor(() =>
+    expect(states(mac).at(-1)).toMatchObject({ paused: "off", targetMinutes: 30 }),
+  );
+  mac.send({ type: "widget.answer", requestId: "r", widgetId: "tw", choice: ["A"] });
+  await vi.waitFor(() => {
+    expect(states(mac).at(-1)?.running).toBe(true);
+    expect(states(ipad).at(-1)?.running).toBe(true);
+  });
+  await vi.waitFor(() =>
+    expect(sqlite.prepare("SELECT status FROM widgets WHERE id = 'tw'").get()?.status).toBe(
+      "answered",
+    ),
+  );
+  const saved = sqlite
+    .prepare("SELECT parts FROM messages WHERE session_id = 'st' AND role = 'user'")
+    .get();
+  expect(String(saved?.parts)).toContain("已学 0 / 30 分钟");
+  const view = (await f.inject({ url: "/api/sessions/st", headers })).body;
+  expect(view).not.toContain("已学 0 / 30 分钟");
+
+  const act = (payload: object, h: Record<string, string> = headers) =>
+    f.inject({ method: "POST", url: "/api/sessions/st/timer", headers: h, payload });
+  expect((await act({ action: "pause" })).json()).toMatchObject({ paused: "manual" });
+  await vi.waitFor(() => expect(states(mac).at(-1)?.paused).toBe("manual"));
+  expect((await act({ action: "extend", minutes: 7 })).statusCode).toBe(400);
+  expect((await act({ action: "extend", minutes: 30 })).json()).toMatchObject({
+    targetMinutes: 60,
+  });
+  expect((await f.inject({ url: "/api/sessions/none/timer", headers })).json()).toBeNull();
+  expect(
+    (
+      await f.inject({
+        method: "PUT",
+        url: "/api/study-timer",
+        headers,
+        payload: { enabled: false },
+      })
+    ).statusCode,
+  ).toBe(403);
+  await f.inject({
+    method: "PUT",
+    url: "/api/study-timer",
+    headers: LOCAL,
+    payload: { enabled: false },
+  });
+  expect((await act({ action: "resume" })).statusCode).toBe(404);
+});

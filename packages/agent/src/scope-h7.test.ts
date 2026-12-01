@@ -562,7 +562,15 @@ it("续接重合范围，用讲练节点区分已学和未学，旧依据或程�
   });
   expect((await state())?.route?.details?.done).toEqual([odd]);
   expect((await state())?.marks[periodic]).toBeUndefined();
-  expect((await call("next_probe")).output).toMatchObject({ 下一个点: { id: periodic } });
+  // 上次学会、隔了一天以上的先热身，再确认上次没学会的
+  expect((await state())?.route?.warmup).toEqual([odd]);
+  expect((await call("next_probe")).output).toMatchObject({
+    热身: expect.any(String),
+    下一个点: { id: odd },
+  });
+  expect((await call("next_probe", { skip: [odd] })).output).toMatchObject({
+    下一个点: { id: periodic },
+  });
   phase("diagnose", { kind: "chapter-study", depth: "deep", minutes: 60 });
   expect((await state())?.prior?.[odd]?.tier).toBe("likely");
   expect((await state())?.route?.details?.resume?.confirm).toEqual([periodic]);

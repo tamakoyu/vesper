@@ -23,12 +23,17 @@ export function sessionMarkRoutes(
      WHERE m.id = ? AND s.id = ? AND m.role = 'assistant' AND ${editable}`,
   );
   const list = sqlite.prepare(
-    `SELECT id, message_id AS messageId, kind, quote, occurrence, created_at AS createdAt
+    `SELECT id, message_id AS messageId, kind, quote, occurrence, point_ids AS pointIds, created_at AS createdAt
      FROM session_marks WHERE session_id = ?`,
   );
+  // 标「薄弱」时正在学的节点：它的知识点下次先确认（H8）
+  const studying = sqlite.prepare(
+    `SELECT n.point_ids FROM plan_nodes n JOIN plans p ON p.id = n.plan_id
+     WHERE p.session_id = ? AND p.active = 1 AND n.status = 'doing' ORDER BY n.ord LIMIT 1`,
+  );
   const insert = sqlite.prepare(
-    `INSERT INTO session_marks (id, session_id, message_id, kind, quote, occurrence, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO session_marks (id, session_id, message_id, kind, quote, occurrence, point_ids, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const visible = `WHERE id = ? AND session_id IN (SELECT id FROM sessions WHERE ${editable})`;
   const update = sqlite.prepare(
@@ -43,7 +48,11 @@ export function sessionMarkRoutes(
   ) {
     const { sessionId, messageId, kind, quote, occurrence } = input;
     if (!message.get(messageId, sessionId)) return "只能标注主线会话里的夕星回复";
-    const rows = list.all(sessionId) as Omit<SessionMark, "sessionId">[];
+    const rows = (
+      list.all(sessionId) as (Omit<SessionMark, "sessionId" | "pointIds"> & {
+        pointIds: string | null;
+      })[]
+    ).map((row) => ({ ...row, pointIds: JSON.parse(row.pointIds ?? "null") as string[] | null }));
     const compact = quote.replace(/\s/g, "");
     const same = rows.find(
       (row) =>
@@ -58,8 +67,19 @@ export function sessionMarkRoutes(
     if (rows.length >= 200) return "一条会话最多保存 200 条标注";
     const id = newId();
     const createdAt = Date.now();
-    insert.run(id, sessionId, messageId, kind, quote, occurrence, createdAt);
-    return { ...input, id, createdAt };
+    const points = studying.get(sessionId)?.point_ids;
+    const pointIds = JSON.parse(String(points ?? "null")) as string[] | null;
+    insert.run(
+      id,
+      sessionId,
+      messageId,
+      kind,
+      quote,
+      occurrence,
+      pointIds?.length ? JSON.stringify(pointIds) : null,
+      createdAt,
+    );
+    return { ...input, id, pointIds, createdAt };
   }
 
   app.post<{ Params: { id: string }; Body: MarkBody }>("/api/sessions/:id/marks", (req, reply) => {

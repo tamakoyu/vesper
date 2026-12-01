@@ -1545,7 +1545,20 @@ export function buildTools(): ToolDef[] {
             messageId: ctx.messageId,
             kind: "settle",
             questionId: null,
-            payload: { stem, settle: { items, coversUpTo } },
+            payload: {
+              stem,
+              settle: {
+                items,
+                coversUpTo,
+                studySeconds: Number(
+                  ctx.database.sqlite
+                    .prepare(
+                      "SELECT coalesce(sum(seconds), 0) AS s FROM study_time WHERE session_id = ?",
+                    )
+                    .get(ctx.sessionId)?.s,
+                ),
+              },
+            },
             state: { settle: { ai, results: ai, preview } },
           },
           ctx.now(),

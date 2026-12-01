@@ -17,17 +17,14 @@ import { useModels, useRecentStudySetup, useSessions, useUnfinishedRoutes } from
 import { lastContentAt, PHASE_NAMES, phaseTrack, visitedPhases } from "../session-model.ts";
 import { openSettings } from "../settings-dialog.tsx";
 import { takeStart } from "../start-session.ts";
+import { useStudyTimer } from "../study-timer.ts";
 import { AskPopup, BranchPane, type BranchTarget } from "./branches.tsx";
 import { CtxRing } from "./ctx-ring.tsx";
 import { PlanGraph } from "./plan-graph.tsx";
-import {
-  ScopeActionsContext,
-  ScopeLegend,
-  ScopeMap,
-  ScopeRouteList,
-  ScopeSummary,
-} from "./scope-map.tsx";
+import { RouteTree } from "./route-tree.tsx";
+import { ScopeActionsContext, ScopeLegend, ScopeMap, ScopeSummary } from "./scope-map.tsx";
 import "./session-diagnosis.css";
+import { TimerButton, TimerDueCard } from "./session-timer.tsx";
 import { StudySetupBar, StudySetupOptions } from "./study-setup.tsx";
 import {
   type Attachment,
@@ -81,6 +78,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     scroll.stick.current = true;
   };
   const { view, live, readOnly, phase, plan } = conv;
+  const timer = useStudyTimer(id && !readOnly && !view?.parentId ? id : undefined);
   const scope = [...conv.widgets.values()].findLast((w) => w.kind === "scope");
   const progress = scope?.state?.scope?.progress;
   const route = scope?.state?.scope?.route;
@@ -399,46 +397,51 @@ export function SessionPage({ id }: { id?: string | undefined }) {
               )}
             </ol>
           )}
-          {id && progress && (showDiagnosis || route) && (
-            <button
-              className="diagnosis-progress"
-              type="button"
-              aria-controls="rside"
-              title="查看学习路线"
-              onClick={() => openSide("route")}
-            >
-              <span className="diagnosis-progress-label">
-                {showDiagnosis ? (
-                  <span>
-                    {progress.asked > 0 && `第 ${progress.asked} 题 · `}约{" "}
-                    {Math.max(
-                      progress.asked,
-                      Math.min(progress.cap, progress.asked + progress.left),
-                    )}{" "}
-                    题
+          {id && ((progress && (showDiagnosis || route)) || timer) && (
+            <div className="study-line">
+              {progress && (showDiagnosis || route) && (
+                <button
+                  className="diagnosis-progress"
+                  type="button"
+                  aria-controls="rside"
+                  title="查看学习路线"
+                  onClick={() => openSide("route")}
+                >
+                  <span className="diagnosis-progress-label">
+                    {showDiagnosis ? (
+                      <span>
+                        {progress.asked > 0 && `第 ${progress.asked} 题 · `}约{" "}
+                        {Math.max(
+                          progress.asked,
+                          Math.min(progress.cap, progress.asked + progress.left),
+                        )}{" "}
+                        题
+                      </span>
+                    ) : (
+                      <span>
+                        这次 {completed} / {routeTotal} 个点
+                      </span>
+                    )}
                   </span>
-                ) : (
-                  <span>
-                    这次 {completed} / {routeTotal} 个点
+                  <span className="diagnosis-progress-track" aria-hidden="true">
+                    <span
+                      style={{
+                        width: `${
+                          showDiagnosis
+                            ? progress.total
+                              ? (100 * progress.decided) / progress.total
+                              : 0
+                            : routeTotal
+                              ? (100 * completed) / routeTotal
+                              : 0
+                        }%`,
+                      }}
+                    />
                   </span>
-                )}
-              </span>
-              <span className="diagnosis-progress-track" aria-hidden="true">
-                <span
-                  style={{
-                    width: `${
-                      showDiagnosis
-                        ? progress.total
-                          ? (100 * progress.decided) / progress.total
-                          : 0
-                        : routeTotal
-                          ? (100 * completed) / routeTotal
-                          : 0
-                    }%`,
-                  }}
-                />
-              </span>
-            </button>
+                </button>
+              )}
+              {timer && !readOnly && <TimerButton timer={timer.state} seconds={timer.seconds} />}
+            </div>
           )}
         </header>
 
@@ -487,6 +490,14 @@ export function SessionPage({ id }: { id?: string | undefined }) {
                 }}
               />
             </ScopeActionsContext.Provider>
+            {timer?.state.due && (
+              <TimerDueCard
+                timer={timer.state}
+                disabled={conv.busy}
+                onSend={(text) => conv.send(text)}
+                onSettle={() => conv.command("settle")}
+              />
+            )}
           </div>
         </div>
 
@@ -601,9 +612,15 @@ export function SessionPage({ id }: { id?: string | undefined }) {
           ) : selectedTab === "route" && scope ? (
             <div className="body diagnosis-pane" id="pane-route" role="tabpanel" aria-label="路线">
               <ScopeActionsContext.Provider value={scopeActions}>
-                {route ? <ScopeRouteList w={scope} /> : <ScopeSummary w={scope} />}
-                <ScopeMap key={scope.id} w={scope} />
-                <ScopeLegend />
+                {route?.details ? (
+                  <RouteTree w={scope} plan={plan} />
+                ) : (
+                  <>
+                    <ScopeSummary w={scope} />
+                    <ScopeMap key={scope.id} w={scope} />
+                    <ScopeLegend />
+                  </>
+                )}
               </ScopeActionsContext.Provider>
             </div>
           ) : (

@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { SessionEngine, SessionEvent, WidgetAnswer } from "@vesper/agent";
+import type {
+  SessionEngine,
+  SessionEvent,
+  StudyTimer,
+  TimerKind,
+  WidgetAnswer,
+} from "@vesper/agent";
 import { isStudySetup, studySetupMessage } from "@vesper/core";
 import type { WebSocket } from "ws";
 import type { ClientMessage, Hub, PaperJob, PaperKind, ServerMessage } from "./hub.ts";
@@ -10,6 +16,7 @@ import type { SessionModels } from "./session-models.ts";
 
 const IPAD_MESSAGES = new Set<ClientMessage["type"]>([
   "session.watch",
+  "timer.activity",
   "chat.send",
   "chat.stop",
   "widget.answer",
@@ -19,6 +26,8 @@ const IPAD_MESSAGES = new Set<ClientMessage["type"]>([
 
 /** 能发到 iPad 纸面上的控件：答完要收掉纸面 */
 const PAPER_KINDS = new Set<string>(["choice", "multi", "blank", "essay"] satisfies PaperKind[]);
+
+const TIMER_KINDS = new Set<TimerKind>(["input", "view", "hidden", "leave"]);
 
 type Start = Extract<ServerMessage, { type: "session.started" }>;
 type Stream = Extract<ServerMessage, { type: "chat.event" | "session.event" }>;
@@ -37,6 +46,7 @@ export function sessionChannel(
   engine: SessionEngine,
   models: SessionModels,
   paper: ReturnType<typeof paperRoutes>,
+  timer: StudyTimer,
 ) {
   const turns = new Map<string, Turn>();
   const pending = new Map<AbortController, string | undefined>();
@@ -75,6 +85,7 @@ export function sessionChannel(
       paperWidgetId: options.paperWidgetId,
     };
     turns.set(sessionId, turn);
+    timer.busy(sessionId, true);
     hub.broadcastSession(sessionId, turn.start, sender, turn.localOnly);
     return turn;
   }
@@ -141,6 +152,13 @@ export function sessionChannel(
         publish(streamEvent(requestId, event));
         if (
           event.type === "widget" &&
+          turn &&
+          event.widget.status === "open" &&
+          PAPER_KINDS.has(event.widget.kind)
+        )
+          timer.questionShown(turn.start.sessionId, event.widget.id);
+        if (
+          event.type === "widget" &&
           event.widget.id === options.paperWidgetId &&
           event.widget.status === "answered"
         )
@@ -153,6 +171,8 @@ export function sessionChannel(
       if (turn) {
         const { sessionId } = turn.start;
         turns.delete(sessionId);
+        timer.busy(sessionId, false);
+        void timer.checkDue(sessionId);
         const changed = { type: "session.changed", sessionId } as const;
         if (sender) hub.send(sender, changed);
         hub.broadcastSession(sessionId, changed, sender);
@@ -190,8 +210,10 @@ export function sessionChannel(
     },
     attach(socket: WebSocket, deviceId: string | null) {
       hub.add(socket, deviceId);
+      const viewer = randomUUID();
       const running = new Map<string, AbortController>();
       socket.on("close", () => {
+        timer.disconnect(viewer);
         for (const abort of running.values()) abort.abort();
       });
       socket.on("message", async (raw: Buffer) => {
@@ -211,14 +233,26 @@ export function sessionChannel(
           socket.close(1003, "device message not allowed");
           return;
         }
+        if (msg.type === "timer.activity") {
+          if (
+            typeof msg.sessionId === "string" &&
+            hub.watchesSession(socket, msg.sessionId) &&
+            TIMER_KINDS.has(msg.kind)
+          )
+            timer.activity(msg.sessionId, viewer, msg.kind);
+          return;
+        }
         if (msg.type === "session.watch") {
           if (
             typeof msg.sessionId !== "string" ||
             msg.sessionId.length > 128 ||
-            !hub.watchSession(socket, msg.sessionId, msg.watching === true) ||
-            !msg.watching
+            !hub.watchSession(socket, msg.sessionId, msg.watching === true)
           )
             return;
+          timer.activity(msg.sessionId, viewer, msg.watching ? "view" : "leave");
+          if (!msg.watching) return;
+          const state = timer.state(msg.sessionId);
+          if (state) hub.send(socket, { type: "timer.state", state });
           const turn = turns.get(msg.sessionId);
           if (turn && turn.sender !== socket && (!turn.localOnly || !deviceId)) {
             hub.send(socket, turn.start);

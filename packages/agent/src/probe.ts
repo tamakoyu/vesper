@@ -76,7 +76,7 @@ export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
       return { output: "next_probe 只在测底阶段可用。", isError: true };
     const status = await diagnosisProgress(ctx.database, ctx.sessionId);
     if (!status) return { output: "请先用 show_scope 给出范围。", isError: true };
-    const { widget, attempts, followUp } = status;
+    const { widget, attempts, followUp, warm } = status;
     const scope = widget.state?.scope;
     const stop = diagnosisStop(status);
     if (stop) return { output: { 收尾: stop, 进度: scope?.progress } };
@@ -91,9 +91,12 @@ export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
     const pending = probePointIds(widget).filter((id) => !scope?.marks[id]);
     const waiting = new Set(pending);
     const skips = new Set(Array.isArray(a.skip) ? a.skip : []);
-    const eligible = new Set((followUp.length ? followUp : pending).filter((id) => !skips.has(id)));
+    // 热身最先出；上一道多点题要补的还是先补完
+    const choices = followUp.length ? followUp : [...warm, ...pending];
+    const eligible = new Set(choices.filter((id) => !skips.has(id)));
     const bank = readQuestionKnowledge(ctx.database.sqlite, { subject: session.subject });
     let pointId = a.pointId;
+    if (!pointId && !followUp.length) pointId = warm.find((id) => eligible.has(id));
     if (!pointId && split) pointId = route.now.find((id) => eligible.has(id));
     if (!pointId && !split) {
       const degree = toolDegree(ctx.database, session.subject, bank);
@@ -173,6 +176,7 @@ export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
     return {
       output: {
         进度: scope?.progress,
+        ...(warm.includes(pointId) ? { 热身: "上次学会的点，隔了一天以上，先看还记不记得。" } : {}),
         下一个点: { id: pointId, 名称: point?.name ?? pointId },
         候选题: candidates.map((q) => ({
           id: q.id,

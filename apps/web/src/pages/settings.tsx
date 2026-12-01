@@ -30,6 +30,7 @@ import {
   setModelCaps,
   useAppearance,
   useModels,
+  useTimerSetting,
   useUsage,
 } from "../queries.ts";
 import {
@@ -58,7 +59,12 @@ export function AppearancePanel() {
   return <AppearanceSection />;
 }
 export function StudyPanel() {
-  return <StudySection />;
+  return (
+    <>
+      <StudySection />
+      <TimerSection />
+    </>
+  );
 }
 export function NotesPanel() {
   return <NotesSection />;
@@ -336,6 +342,36 @@ function StudySection() {
           {error}
         </p>
       )}
+    </section>
+  );
+}
+
+function TimerSection() {
+  const { data } = useTimerSetting();
+  if (!data) return null;
+  return (
+    <section className="sec-block">
+      <div className="sec-h">
+        <h2>计时</h2>
+      </div>
+      <label className="opt-row">
+        <input
+          type="checkbox"
+          className="chk"
+          checked={data.enabled}
+          onChange={(e) => {
+            const enabled = e.target.checked;
+            queryClient.setQueryData(["study-timer"], { enabled });
+            void api("/api/study-timer", { method: "PUT", body: { enabled } }).catch(
+              (err: Error) => {
+                toast(err.message);
+                void queryClient.invalidateQueries({ queryKey: ["study-timer"] });
+              },
+            );
+          }}
+        />
+        学习会话里计时
+      </label>
     </section>
   );
 }

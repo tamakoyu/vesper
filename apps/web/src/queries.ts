@@ -89,6 +89,13 @@ export const useSessions = (enabled = true) =>
     enabled,
   });
 
+/** 会话计时开没开 */
+export const useTimerSetting = () =>
+  useQuery({
+    queryKey: ["study-timer"],
+    queryFn: () => api<{ enabled: boolean }>("/api/study-timer"),
+  });
+
 export const useUnfinishedRoutes = (enabled: boolean) =>
   useQuery({
     queryKey: ["routes"],

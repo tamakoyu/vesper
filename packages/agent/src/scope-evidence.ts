@@ -189,6 +189,20 @@ function priorFrom(e: Evidence, tier: ScopePrior["tier"], now: number, text: str
   };
 }
 
+/** 划词标的「薄弱」落在哪些点上、最近什么时候标的 */
+function weakMarks(database: Database, now: number) {
+  const out = new Map<string, number>();
+  for (const row of database.sqlite
+    .prepare(
+      `SELECT point_ids, created_at FROM session_marks
+        WHERE kind = 'weak' AND point_ids IS NOT NULL AND created_at <= ?`,
+    )
+    .all(now))
+    for (const id of JSON.parse(String(row.point_ids)) as string[])
+      out.set(id, Math.max(out.get(id) ?? 0, Number(row.created_at)));
+  return out;
+}
+
 export function pointPriors(
   database: Database,
   ids: string[],
@@ -210,6 +224,7 @@ export function pointPriors(
     }
   }
 
+  const flagged = weakMarks(database, now);
   const minimum = depth === "advanced" ? 4 : depth === "deep" ? 3 : 0;
   const within = (e: Evidence, days: number) => now - e.at <= days * DAY_MS;
   return Object.fromEntries(
@@ -219,6 +234,19 @@ export function pointPriors(
       const missed = (e: Evidence) => scoped(e) === "weak" || (isSingle(e) && isWrong(e));
       const independent = (e: Evidence) =>
         e.result === "correct" && !isWrong(e) && scoped(e) !== "unverified";
+      // 标过「薄弱」、之后没独立做对过：不算会，下次先确认
+      const flaggedAt = flagged.get(id);
+      if (
+        flaggedAt !== undefined &&
+        !history.some((e) => e.at >= flaggedAt && independent(e)) &&
+        !history.some((e) => e.at >= flaggedAt && missed(e))
+      ) {
+        const days = Math.floor((now - flaggedAt) / DAY_MS);
+        return [
+          id,
+          { tier: "none", at: flaggedAt, why: `${days ? `${days} 天前` : "今天"}标了薄弱` },
+        ];
+      }
       const lastMiss = history.findLastIndex(missed);
       const successes = history
         .slice(lastMiss + 1)

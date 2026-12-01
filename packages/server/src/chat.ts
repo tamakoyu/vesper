@@ -6,6 +6,8 @@ export interface SessionSummary {
   id: string;
   title: string;
   updatedAt: number;
+  /** 这个会话一共学了多久（计时器） */
+  studySeconds: number;
 }
 
 export interface ChatMessage {
@@ -50,6 +52,12 @@ export class ChatService {
   }
 
   async listSessions(): Promise<SessionSummary[]> {
+    const spent = new Map(
+      this.database.sqlite
+        .prepare("SELECT session_id, sum(seconds) AS s FROM study_time GROUP BY session_id")
+        .all()
+        .map((r) => [String(r.session_id), Number(r.s)]),
+    );
     const rows = await this.db
       .select({ id: sessions.id, title: sessions.title, updatedAt: sessions.updatedAt })
       .from(sessions)
@@ -62,7 +70,11 @@ export class ChatService {
       .orderBy(desc(sessions.updatedAt))
       .limit(200)
       .all();
-    return rows.map((r) => ({ ...r, updatedAt: r.updatedAt.getTime() }));
+    return rows.map((r) => ({
+      ...r,
+      updatedAt: r.updatedAt.getTime(),
+      studySeconds: spent.get(r.id) ?? 0,
+    }));
   }
 
   async getMessages(sessionId: string): Promise<ChatMessage[]> {
@@ -165,7 +177,7 @@ export class ChatService {
       }
       sqlite
         .prepare(`UPDATE sessions SET title = '', phase = NULL, pinned = 0, summary = NULL,
-        summary_up_to = NULL, branch_quote = NULL, branch_from_message_id = NULL, merged_at = NULL, setup = NULL,
+        summary_up_to = NULL, branch_quote = NULL, branch_from_message_id = NULL, merged_at = NULL, setup = NULL, timer = NULL,
         archived_from = ? WHERE id IN (SELECT value FROM json_each(?))`)
         .run(DELETED_SESSION, jsonIds);
       if (opts.rollback) this.rollback(jsonIds);
@@ -195,7 +207,13 @@ export class ChatService {
        WHERE event_id IN (SELECT id FROM answer_events WHERE ${inSession})`,
       jsonIds,
     );
-    for (const table of ["answer_events", "settlements", "coverage", "imported_grading_reports"])
+    for (const table of [
+      "answer_events",
+      "settlements",
+      "coverage",
+      "imported_grading_reports",
+      "study_time",
+    ])
       run(`DELETE FROM ${table} WHERE ${inSession}`, jsonIds);
   }
 }

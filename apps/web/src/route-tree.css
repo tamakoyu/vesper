@@ -1,0 +1,225 @@
+/* 学习路线树状图：竖着一棵树，枝干是细线，点是圆；这次的实线带序号，以后的虚线收着 */
+.route-tree {
+  --rt-line: var(--rule3);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.route-tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.rt-root {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--ink3);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+.rt-root b {
+  font-size: 14px;
+  font-weight: 600;
+}
+.rt-root > span {
+  font-size: 12px;
+  color: var(--ink2);
+}
+.rt-root .rt-bar {
+  display: flex;
+  gap: 2px;
+  height: 4px;
+  margin-top: 4px;
+}
+.rt-bar i {
+  flex: 0 1 0;
+  min-width: 4px;
+  border-radius: 2px;
+}
+.rt-bar .done {
+  background: var(--signal-fill);
+}
+.rt-bar .now {
+  background: var(--ink2);
+}
+.rt-bar .later {
+  background: var(--rule2);
+}
+.rt-root .rt-counts {
+  display: flex;
+  gap: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 枝：左边一条主干，每枝一个折线接出去 */
+.rt-branches {
+  padding-inline-start: 16px !important;
+}
+.rt-branch {
+  position: relative;
+  padding: 14px 0 0 18px;
+}
+.rt-branch::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-inline-start: 1px solid var(--rt-line);
+}
+.rt-branch:last-child::before {
+  bottom: auto;
+  height: 28px;
+}
+.rt-branch::after {
+  content: "";
+  position: absolute;
+  top: 28px;
+  left: 0;
+  width: 18px;
+  border-top: 1px solid var(--rt-line);
+}
+.rt-branch.later::after {
+  border-top-style: dashed;
+}
+.rt-leaf {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.rt-leaf.tool,
+.rt-branch.later .rt-leaf {
+  border-style: dashed;
+  color: var(--ink2);
+}
+.rt-leaf small,
+.rt-point small {
+  font-size: 12px;
+  color: var(--ink3);
+  font-variant-numeric: tabular-nums;
+}
+.rt-points {
+  padding-inline-start: 14px !important;
+}
+.rt-point {
+  position: relative;
+  padding: 6px 0 0 16px;
+}
+.rt-point::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-inline-start: 1px solid var(--rt-line);
+}
+.rt-point:last-child::before {
+  bottom: auto;
+  height: 20px;
+}
+.rt-point::after {
+  content: "";
+  position: absolute;
+  top: 20px;
+  left: 0;
+  width: 16px;
+  border-top: 1px solid var(--rt-line);
+}
+.rt-point:is(.later, .more)::after {
+  border-top-style: dashed;
+}
+.rt-point > :is(button, span) {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 0 8px;
+  align-items: start;
+  width: 100%;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.rt-point > button {
+  cursor: pointer;
+}
+.rt-point > button:hover .rt-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.rt-point > button:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 3px;
+  border-radius: var(--r-sm);
+}
+.rt-point small {
+  grid-column: 2;
+  margin-top: -4px;
+}
+.rt-name {
+  padding-block: 4px;
+}
+.rt-dot {
+  margin-top: 4px;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--ink2);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--ink);
+  font: 500 12px / 1 var(--num);
+  font-variant-numeric: tabular-nums;
+}
+.rt-point.known .rt-dot {
+  border-color: var(--signal-fill);
+  background: var(--signal-fill);
+  color: var(--signal-ink);
+}
+.rt-point.known .rt-name {
+  color: var(--ink2);
+}
+.rt-point.cur .rt-dot {
+  outline: 1.5px solid var(--signal);
+  outline-offset: 2px;
+}
+.rt-point.cur .rt-name {
+  font-weight: 600;
+}
+.rt-point.later .rt-dot {
+  border: 1px dashed var(--ink3);
+  background: none;
+  color: var(--ink3);
+}
+.rt-point.later,
+.rt-point.more {
+  color: var(--ink3);
+}
+.rt-point.more .rt-dot {
+  width: 8px;
+  height: 8px;
+  margin: 10px 6px 0;
+  border-style: dashed;
+  border-color: var(--ink3);
+  background: none;
+}
+@media (pointer: coarse) {
+  .rt-point {
+    padding-top: 0;
+  }
+  .rt-point > button {
+    min-height: 44px;
+    padding-top: 8px;
+  }
+  .rt-point:last-child::before {
+    height: 22px;
+  }
+  .rt-point::after {
+    top: 22px;
+  }
+}

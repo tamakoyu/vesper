@@ -25,8 +25,10 @@ import {
   solutionQuestionId,
   type WidgetView,
 } from "../session-model.ts";
+import { durationText } from "../study-timer.ts";
 import { QuestionCard, ViewAnswerButton } from "./question-card.tsx";
-import { ScopeMap, ScopeSummary, scopeCount } from "./scope-map.tsx";
+import { RouteTree } from "./route-tree.tsx";
+import { ScopeLegend, ScopeMap, ScopeSummary, scopeCount } from "./scope-map.tsx";
 import { openPaper, PaperDraft, SessionPaperStatus, submitPaper } from "./session-paper.tsx";
 
 /** 手写笔迹的矢量数据，随手写图片一起交，存进 ink 表 */
@@ -1516,9 +1518,11 @@ const hhmm = (ms: number) =>
 function settleSide(w: WidgetView) {
   const st = w.state?.settle;
   const n = w.payload.settle?.items.length ?? 0;
-  if (st?.settledAt) return `已结算 · ${hhmm(st.settledAt)}`;
+  const spent = w.payload.settle?.studySeconds ?? 0;
+  const time = spent >= 60 ? `用时 ${durationText(spent)} · ` : "";
+  if (st?.settledAt) return `${time}已结算 · ${hhmm(st.settledAt)}`;
   const at = w.payload.settle?.coversUpTo;
-  return `${at ? `覆盖到 ${hhmm(at)} · ` : ""}${n} 个考点`;
+  return `${time}${at ? `覆盖到 ${hhmm(at)} · ` : ""}${n} 个考点`;
 }
 
 /** 拾星变化：一位小数；不到 0.1 的写两位，免得看着像没变 */
@@ -2022,19 +2026,15 @@ function Scope({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
 
   return (
     <div className="ctl-b">
-      <ScopeSummary w={w} />
-      <ScopeMap w={w} />
-      <div className="m-legend" aria-hidden="true">
-        <span>○ 待测</span>
-        <span className="k">✓ 会</span>
-        <span>✓ 推断会（有步骤证据）</span>
-        <span className="k">✗ 不会</span>
-        <span>◐ 部分掌握</span>
-        <span>◒ 大概会</span>
-        <span>△ 提示后会</span>
-        <span>? 待验证</span>
-        <span>— 这次不测</span>
-      </div>
+      {w.state?.scope?.route?.details ? (
+        <RouteTree w={w} />
+      ) : (
+        <>
+          <ScopeSummary w={w} />
+          <ScopeMap w={w} />
+          <ScopeLegend />
+        </>
+      )}
       {!answered && <InlineRich className="q scope-q" text={w.payload.stem} />}
       <AskRow
         opts={[OK]}

@@ -418,6 +418,16 @@ export const DELETED_SESSION = "deleted";
  * 从 LearnHarness 迁来的旧会话 archived_from = 'learnharness'，只读。
  * 已删除的会话清空对话内容并保留 ID，供作答和结算记录引用。
  */
+/** 计时器在会话上记的事：加了多少分钟，哪些提醒已经出过 */
+export interface SessionTimer {
+  /** 到时间后选的「再学多久」，加在学习设置的时间上 */
+  extra?: number;
+  /** 到过哪个目标（分钟）、已经出过提醒；同一个目标只提醒一次 */
+  asked?: number;
+  /** 「比预计早学完」出过了 */
+  askedEarly?: boolean;
+}
+
 export const sessions = sqliteTable(
   "sessions",
   {
@@ -437,6 +447,7 @@ export const sessions = sqliteTable(
     updatedAt: ms("updated_at").notNull(),
     lastSettledAt: ms("last_settled_at"),
     setup: text("setup", { mode: "json" }).$type<StudySetup>(),
+    timer: json<SessionTimer>("timer"),
     ...origin(),
   },
   (t) => [
@@ -462,6 +473,8 @@ export type MessagePart =
   | { type: "quote"; branchId: string; quote: string; text: string }
   /** 学生点了界面上的按钮（比如「结算」）：交给模型的一句话，界面上不显示成气泡 */
   | { type: "command"; name: string; text: string }
+  /** 计时器附的一行（已学多久、当前点用时），只给模型看（H8） */
+  | { type: "time"; text: string }
   | { type: "reasoning"; text: string }
   /** 模型返回的原始消息（含思考签名等），下一轮原样交回同一个提供商；界面不显示 */
   | { type: "provider_message"; message: unknown };
@@ -499,6 +512,8 @@ export const sessionMarks = sqliteTable(
     kind: text("kind", { enum: ["weak", "key"] }).notNull(),
     quote: text("quote").notNull(),
     occurrence: integer("occurrence").notNull(),
+    /** 标「薄弱」时正在学的知识点（计划节点的 pointIds），下次先确认这些点 */
+    pointIds: json<string[]>("point_ids"),
     createdAt: createdAt(),
   },
   (t) => [index("session_marks_session").on(t.sessionId)],
@@ -540,6 +555,24 @@ export const widgets = sqliteTable(
 );
 
 /** 阶段切换记录（AI 调 set_phase）。 */
+/** 会话里真正在学的时间：一段连续计时一行，暂停、换阶段、换计划节点、跨天切段（H8） */
+export const studyTime = sqliteTable(
+  "study_time",
+  {
+    id: id(),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    startedAt: ms("started_at").notNull(),
+    endedAt: ms("ended_at").notNull(),
+    seconds: integer("seconds").notNull(),
+    phase: text("phase"),
+    /** 这段时间在学的计划节点，用来算每个点实际花多久 */
+    nodeId: text("node_id"),
+  },
+  (t) => [index("study_time_started").on(t.startedAt), index("study_time_session").on(t.sessionId)],
+);
+
 export const sessionPhases = sqliteTable(
   "session_phases",
   {

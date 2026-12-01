@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ImageRef } from "@vesper/agent";
+import type { ImageRef, TimerKind, TimerState } from "@vesper/agent";
 import type { StudySetup } from "@vesper/core";
 import type { WebSocket } from "ws";
 import type { InkData } from "./ink.ts";
@@ -59,6 +59,8 @@ export type ServerMessage =
       files?: { path: string; mime: string; name: string }[];
     }
   | { type: "session.changed"; sessionId: string }
+  /** 计时器：走着没有、走了多久、到时间了没有（H8） */
+  | { type: "timer.state"; state: TimerState }
   | { type: "sessions.changed" }
   | { type: "study-setup.changed" }
   | { type: "appearance.changed" }
@@ -108,6 +110,8 @@ export type ClientMessage =
     }
   | { type: "chat.stop"; requestId: string; sessionId?: string }
   | { type: "session.watch"; sessionId: string; watching: boolean }
+  /** 会话页上的动静，计时器据此暂停和继续 */
+  | { type: "timer.activity"; sessionId: string; kind: TimerKind }
   /** 上一回合中途出错（接口或连接断了）：点「重试」让模型从断开的地方接着回，不重发学生的话 */
   | { type: "session.resume"; requestId: string; sessionId: string }
   /** 点了会话页上的按钮：「结算」「整理到笔记」 */
@@ -155,6 +159,7 @@ const IPAD_MESSAGES = new Set<ServerMessage["type"]>([
   "session.started",
   "session.changed",
   "session.event",
+  "timer.state",
   "sessions.changed",
   "study-setup.changed",
   "practice.draft",

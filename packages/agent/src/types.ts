@@ -14,6 +14,9 @@ export const PHASE_NAMES: Record<Phase, string> = {
   settle: "结算",
 };
 
+/** 等学生作答的题 */
+export const WIDGET_ASKS = ["choice", "multi", "blank", "essay"] as const;
+
 export type WidgetKind =
   | "choice"
   | "multi"
@@ -120,7 +123,7 @@ export interface WidgetPayload {
   /** 批改表：每道题一行 */
   rows?: GradingRow[];
   /** 结算表 */
-  settle?: { items: SettleItem[]; coversUpTo: number };
+  settle?: { items: SettleItem[]; coversUpTo: number; studySeconds?: number };
   /** 笔记草稿 */
   notes?: NoteDraft[];
   /** 测底范围（思维导图）：按考点分组的细知识点；tool 是别的考点里、这里做题要用到的工具知识点 */
@@ -162,6 +165,8 @@ export interface ScopeRoute {
   now: string[];
   later: string[];
   pins: Record<string, "now" | "later">;
+  /** 开头热身的点：上次学会、隔了一天以上 */
+  warmup?: string[];
   /** 读导图时推导。 */
   details?: {
     totalMinutes: number;
@@ -218,6 +223,8 @@ export interface WidgetState {
   /** 选择题的正确选项，作答后才给界面 */
   correct?: string[];
   feedback?: string;
+  /** 这题实际用时（毫秒） */
+  durationMs?: number;
   /** 填空 / 解答交了但模型还没判 */
   pending?: boolean;
   /** 学生纠正过判分 */

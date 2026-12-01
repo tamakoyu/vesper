@@ -28,7 +28,7 @@ export const ScopeActionsContext = createContext<{ retest: OnRetest; move: OnMov
   undefined,
 );
 
-const SIGN: Record<Mark, string> = {
+export const MARK_SIGN: Record<Mark, string> = {
   "": "○",
   known: "✓",
   inferred: "✓",
@@ -42,7 +42,7 @@ const SIGN: Record<Mark, string> = {
   likely: "◒",
   retest: "↻",
 };
-const NAME: Record<Mark, string> = {
+export const MARK_NAME: Record<Mark, string> = {
   "": "待测",
   known: "会",
   inferred: "推断会",
@@ -57,7 +57,7 @@ const NAME: Record<Mark, string> = {
   retest: "这次测",
 };
 
-function pointMark(w: WidgetView, id: string): Mark {
+export function pointMark(w: WidgetView, id: string): Mark {
   const scope = w.state?.scope;
   const mark = scope?.marks?.[id];
   if (scope?.reasons?.[id]?.carried) {
@@ -87,7 +87,7 @@ export function ScopeLegend() {
     <div className="m-legend" aria-hidden="true">
       {keys.map((mark) => (
         <span key={mark}>
-          {SIGN[mark]} {NAME[mark]}
+          {MARK_SIGN[mark]} {MARK_NAME[mark]}
         </span>
       ))}
     </div>
@@ -131,14 +131,14 @@ export function ScopeSummary({ w }: { w: WidgetView }) {
       {core.length > 0 && (
         <>
           <br />
-          核心细点进度　{Array.from(counts, ([m, n]) => `${NAME[m]} ${n}`).join(" · ")}
+          核心细点进度　{Array.from(counts, ([m, n]) => `${MARK_NAME[m]} ${n}`).join(" · ")}
         </>
       )}
     </p>
   );
 }
 
-function usePointAction(w: WidgetView) {
+export function usePointAction(w: WidgetView) {
   const actions = useContext(ScopeActionsContext);
   const [pending, setPending] = useState<string>();
   const busy = useRef(false);
@@ -204,89 +204,10 @@ function usePointAction(w: WidgetView) {
   return { action, pending };
 }
 
-function routeSections(w: WidgetView) {
-  const route = w.state?.scope?.route;
-  const details = route?.details;
-  if (!route || !details) return [];
-  return [
-    { key: "now", label: "这次", ids: route.now, time: details.thisMinutes },
-    { key: "later", label: "以后", ids: route.later, time: details.laterMinutes },
-    { key: "done", label: "已会", ids: details.done, time: null },
-  ];
-}
-
-export function ScopeRouteList({ w }: { w: WidgetView }) {
-  const sections = routeSections(w);
-  const { action, pending } = usePointAction(w);
-  const names = new Map(
-    w.payload.scope?.flatMap((g) => g.points.map((p) => [p.id, p.name] as const)),
-  );
-  if (!sections.length) return null;
-  return (
-    <div className="route-batches">
-      {sections.map((section) => (
-        <section key={section.key} className={`route-batch route-${section.key}`}>
-          <h3>
-            {section.label}
-            {section.time !== null && ` · 约 ${routeMinutesText(section.time)}`}
-          </h3>
-          <ul>
-            {section.ids.map((id) => {
-              const name = names.get(id) ?? id;
-              const mark = pointMark(w, id);
-              const confirm =
-                !w.state?.scope?.marks[id] &&
-                w.state?.scope?.route?.details?.resume?.confirm.includes(id);
-              const choice = action(id, name);
-              const status = confirm ? "学过，待确认" : NAME[mark];
-              return (
-                <li key={id}>
-                  {choice ? (
-                    <button
-                      type="button"
-                      className="route-item scope-retest"
-                      aria-label={`${name}，${status}，${choice.label}`}
-                      aria-busy={pending === id}
-                      aria-pressed={choice.pressed}
-                      onClick={choice.run}
-                    >
-                      <span>{name}</span>
-                      <small>{status}</small>
-                    </button>
-                  ) : (
-                    <span className="route-item">
-                      <span>{name}</span>
-                      <small>{status}</small>
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ))}
-    </div>
-  );
-}
-
 export function ScopeMap({ w }: { w: WidgetView }) {
   const box = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
-  const original = w.payload.scope ?? [];
-  const sections = routeSections(w);
-  const groups = sections.length
-    ? sections.flatMap((section) => {
-        const ids = new Set(section.ids);
-        return original
-          .map((group) => ({ ...group, points: group.points.filter((p) => ids.has(p.id)) }))
-          .filter((group) => group.points.length)
-          .map((group, index) => ({
-            ...group,
-            batch: section.key,
-            heading: index === 0 ? section.label : "",
-          }));
-      })
-    : original.map((group) => ({ ...group, batch: "", heading: "" }));
+  const groups = w.payload.scope ?? [];
   const scope = w.state?.scope;
   const { action, pending } = usePointAction(w);
   const resultNames = {
@@ -345,8 +266,7 @@ export function ScopeMap({ w }: { w: WidgetView }) {
       <div className="m-root">{w.payload.title || "测底范围"}</div>
       <div className="m-groups">
         {groups.map((g, gi) => (
-          <div className={`m-group route-${g.batch}`} key={`${g.batch}:${g.role}:${g.leaf}`}>
-            {g.heading && <div className="route-map-heading">{g.heading}</div>}
+          <div className="m-group" key={`${g.role}:${g.leaf}`}>
             <div className={`m-g${g.role === "tool" ? " aux" : ""}`} data-g={gi}>
               {g.name}
               {g.role === "tool" && <small>相关方法或前置</small>}
@@ -362,10 +282,10 @@ export function ScopeMap({ w }: { w: WidgetView }) {
                 const label = (
                   <>
                     <span className="mk" aria-hidden="true">
-                      {SIGN[m]}
+                      {MARK_SIGN[m]}
                     </span>
                     <span className="scope-point-name">{p.name}</span>
-                    <small>{NAME[m]}</small>
+                    <small>{MARK_NAME[m]}</small>
                   </>
                 );
                 const why =
@@ -377,7 +297,7 @@ export function ScopeMap({ w }: { w: WidgetView }) {
                       <button
                         className="scope-point scope-retest"
                         type="button"
-                        aria-label={`${p.name}，${NAME[m]}，${choice.label}`}
+                        aria-label={`${p.name}，${MARK_NAME[m]}，${choice.label}`}
                         aria-pressed={choice.pressed}
                         aria-busy={pending === p.id}
                         onClick={choice.run}

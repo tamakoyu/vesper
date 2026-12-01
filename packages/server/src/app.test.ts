@@ -210,7 +210,7 @@ describe("会话管理", () => {
       expect((await f.inject({ url: "/api/sessions/branch", headers: h })).statusCode).toBe(404);
       expect((await patch("试图恢复")).statusCode).toBe(404);
       expect((await f.inject({ url: "/api/sessions", headers: h })).json()).toEqual([
-        { id: "other", title: "其他会话", updatedAt: 2 },
+        { id: "other", title: "其他会话", updatedAt: 2, studySeconds: 0 },
       ]);
       expect(db.sqlite.prepare("SELECT id FROM messages").all()).toEqual([{ id: "m3" }]);
       expect(db.sqlite.prepare("SELECT session_id FROM settlements").get()).toEqual({

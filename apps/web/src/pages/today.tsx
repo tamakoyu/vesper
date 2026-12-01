@@ -12,6 +12,7 @@ import { toast } from "../motion.tsx";
 import { useGoPractice } from "../practice-store.ts";
 import { queryClient } from "../queries.ts";
 import { useStartSession } from "../start-session.ts";
+import { durationText } from "../study-timer.ts";
 
 const PHASE: Record<string, string> = {
   diagnose: "测底",
@@ -113,7 +114,9 @@ function Strip({ t }: { t: TodaySummary }) {
     <div className="strip">
       {!isLanClient && (
         <section className="cell" aria-label="继续">
-          <div className="k">继续上次</div>
+          <div className="k">
+            继续上次{t.studySeconds >= 60 && ` · 今天学了 ${durationText(t.studySeconds)}`}
+          </div>
           {t.last ? (
             <div className="cont">
               <button
