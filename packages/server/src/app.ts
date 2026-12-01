@@ -53,6 +53,7 @@ import { paperRoutes } from "./routes/paper.ts";
 import { practiceRoutes } from "./routes/practice.ts";
 import { type SetupPaths, setupRoutes } from "./routes/setup.ts";
 import { skyRoutes } from "./routes/sky.ts";
+import { solutionRoutes } from "./routes/solution.ts";
 import { specialtyRoutes } from "./routes/specialty.ts";
 import { todayRoutes } from "./routes/today.ts";
 import { quotaKey, usageRoutes } from "./routes/usage.ts";
@@ -683,6 +684,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     markCurrentReleaseSeen,
   );
   bankRoutes(ctx);
+  solutionRoutes(ctx);
   practiceRoutes(ctx, hub);
   specialtyRoutes(ctx);
   mistakeRoutes(ctx);

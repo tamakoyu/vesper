@@ -133,3 +133,14 @@ Completions 的 `completion_tokens_details.reasoning_tokens` 与 Responses 的 `
 | `session_marks.quote`、`occurrence` | 划出的原话最多 4000 字，公式写作 `$…$`。忽略空白后，按同一条消息里原话第几次出现定位，从 0 开始 |
 
 `GET /api/sessions/:id` 的 `SessionView.marks` 带回标注。用 `POST /api/sessions/:id/marks` 新增，每会话最多 200 条，同一位置的相同原话改类型。用 `PATCH /api/marks/:id` 改类型、`DELETE /api/marks/:id` 取消。写入后广播 `session.changed`。存档和支线的标注为空。消息重试时由外键清理标注，清空会话内容时显式清理该会话的标注。
+
+## 11. H6a 标准答案解析（迁移 0013）
+
+| `question_solutions` 列 | 作用 |
+|---|---|
+| `question_id` | 题目 ID，主键，删除题目时级联清理 |
+| `content` | JSON，含答案、各小问步骤及关键说明、考法、知识点、技巧和可选的存疑说明。各段的文字为 Markdown |
+| `basis` | 题干、选项、材料、标准答案和题库解析的 SHA-256。读取时若与当前题面不符，返回 `stale: true` |
+| `prompt_version`、`model`、`created_at` | 提示词版本、生成时的「提供商/模型」和写入时间（Unix 毫秒） |
+
+`GET /api/questions/:id/solution` 读取状态和已存内容。`POST /api/questions/:id/solution` 按需启动生成，`again: true` 强制重写。生成中和重写失败时仍可读取上一份解析，成功写入时一次替换整行。运行和失败状态保存在服务进程内存中。生成结束会广播 `data.changed` 的 `solution` 主题，桌面和配对 iPad 据此刷新。模型用量使用 `purpose = solution`、`slot = main`。

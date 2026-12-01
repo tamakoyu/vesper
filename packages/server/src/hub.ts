@@ -13,7 +13,8 @@ export type DataTopic =
   | "today"
   | "vocab"
   | "usage"
-  | "notes";
+  | "notes"
+  | "solution";
 
 export type PaperInk = InkData & { redStrokes: number[] };
 /** 能发到全屏纸面上作答的控件 */
@@ -136,7 +137,15 @@ export type LoginEvent =
   | { type: "done" }
   | { type: "error"; message: string };
 
-const IPAD_TOPICS = new Set<DataTopic>(["bank", "mistakes", "score", "practice", "today", "usage"]);
+const IPAD_TOPICS = new Set<DataTopic>([
+  "bank",
+  "mistakes",
+  "score",
+  "practice",
+  "today",
+  "usage",
+  "solution",
+]);
 const IPAD_MESSAGES = new Set<ServerMessage["type"]>([
   "hello",
   "appearance.changed",

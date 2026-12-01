@@ -111,6 +111,18 @@ export const questions = sqliteTable(
   ],
 );
 
+/** 会话和错题本按题目共用的标准答案解析。 */
+export const questionSolutions = sqliteTable("question_solutions", {
+  questionId: text("question_id")
+    .primaryKey()
+    .references(() => questions.id, { onDelete: "cascade" }),
+  content: json<unknown>("content").notNull(),
+  basis: text("basis").notNull(),
+  promptVersion: integer("prompt_version").notNull(),
+  model: text("model").notNull(),
+  createdAt: createdAt(),
+});
+
 /** 几道题共用的材料：英语的文章 / 完形原文，408 综合题的公共题干。原 materialKey + engUnits。 */
 export const materials = sqliteTable(
   "materials",
