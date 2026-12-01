@@ -86,6 +86,18 @@ export function studySetupLabel(setup: StudySetup | null, context = false): stri
 export const studySetupMessage = (setup: StudySetup | null) =>
   `【设置】这次改成：${studySetupLabel(setup) || "未设置"}`;
 
+/** 学生话里说的是学还是复习；没说清返回 undefined。「复习」里也有「习」，先看复习。 */
+export function spokenKind(text: string): "chapter-study" | "chapter-review" | undefined {
+  if (/复习|回顾|过一遍|再过|巩固|重温/.test(text)) return "chapter-review";
+  if (
+    /学习|新学|自学|没学|从零|零基础|入门|教我|教一?下|讲讲|学一?下|(?:带我|想|要|来|开始)学/.test(
+      text,
+    )
+  )
+    return "chapter-study";
+  return undefined;
+}
+
 export type StudyTier = "known" | "weak" | "likely" | "none";
 
 const POINT_MINUTES = {

@@ -71,13 +71,14 @@ export function RouteTree({ w, plan }: { w: WidgetView; plan?: PlanView | null |
     ].find(Boolean);
     const choice = action(p.id, p.name);
     const node = known ? "✓" : mark === "weak" || mark === "prior-weak" ? "✗" : order.get(p.id);
+    // 树上只写名字；结论看圆点，依据在悬停提示里
+    const hint = [status, why].filter(Boolean).join(" · ");
     const inner = (
       <>
         <span className="rt-dot" aria-hidden="true">
           {node ?? (mark && mark !== "skip" ? MARK_SIGN[mark] : "")}
         </span>
         <span className="rt-name">{p.name}</span>
-        {(why || status) && <small>{why ?? status}</small>}
       </>
     );
     const cls = `rt-point ${known ? "known" : (where ?? "")}${mark === "weak" || mark === "prior-weak" ? " weak" : ""}${current.has(p.id) ? " cur" : ""}`;
@@ -95,7 +96,7 @@ export function RouteTree({ w, plan }: { w: WidgetView; plan?: PlanView | null |
             aria-pressed={choice.pressed}
             aria-busy={pending === p.id}
             aria-disabled={!!pending || undefined}
-            title={choice.label}
+            title={[hint, choice.label].filter(Boolean).join("\n")}
             onClick={() => {
               if (pending) return;
               if (where === "now" && choice.label === "移到以后")
@@ -106,7 +107,7 @@ export function RouteTree({ w, plan }: { w: WidgetView; plan?: PlanView | null |
             {inner}
           </button>
         ) : (
-          <span>{inner}</span>
+          <span title={hint || undefined}>{inner}</span>
         )}
       </li>
     );

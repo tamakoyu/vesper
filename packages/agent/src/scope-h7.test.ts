@@ -784,3 +784,22 @@ it("点用时的速度系数进入 buildRoute，改变估时和这次的点数",
   expect(slower?.now).toHaveLength(1);
   expect(slower?.details?.totalMinutes).toBeCloseTo((normal?.details?.totalMinutes ?? 0) * 1.5);
 });
+
+it("没选类型时按第一句话说的学或复习，选了以选的为准", async () => {
+  phase("diagnose", { depth: "solid" });
+  ctx.database.sqlite
+    .prepare(
+      "INSERT INTO messages(id,session_id,seq,role,parts,created_at) VALUES ('opening',?,-1,'user',?,1)",
+    )
+    .run(ctx.sessionId, JSON.stringify([{ type: "text", text: "带我学习函数" }]));
+  question("known-a", [odd], { level: 2 });
+  attempt("known-a", "correct", 2);
+  await show([odd, periodic]);
+  expect((await state())?.route?.kind).toBe("chapter-study");
+  ctx.database.sqlite
+    .prepare("UPDATE messages SET parts=? WHERE id='opening'")
+    .run(JSON.stringify([{ type: "text", text: "复习一下函数" }]));
+  expect((await state())?.route?.kind).toBe("chapter-review");
+  phase("diagnose", { kind: "chapter-study", depth: "solid" });
+  expect((await state())?.route?.kind).toBe("chapter-study");
+});

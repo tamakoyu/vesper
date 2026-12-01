@@ -22,7 +22,7 @@ import { AskPopup, BranchPane, type BranchTarget } from "./branches.tsx";
 import { CtxRing } from "./ctx-ring.tsx";
 import { PlanGraph } from "./plan-graph.tsx";
 import { RouteTree } from "./route-tree.tsx";
-import { ScopeActionsContext, ScopeLegend, ScopeMap, ScopeSummary } from "./scope-map.tsx";
+import { ScopeActionsContext, ScopeLegend, ScopeMap } from "./scope-map.tsx";
 import "./session-diagnosis.css";
 import { TimerButton, TimerDueCard } from "./session-timer.tsx";
 import { StudySetupBar, StudySetupOptions } from "./study-setup.tsx";
@@ -49,7 +49,10 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const [selectedRoute, setSelectedRoute] = useState<UnfinishedRoute>();
   const [setupDraft, setSetupDraft] = useState<StudySetup | null>();
   // 没选过也没有最近一次设置时，三行都是「智能判断」（空设置，交给夕星定）
-  const setup = setupDraft === undefined ? (recentSetup.data?.setup ?? null) : setupDraft;
+  // 上次的程度和时间带上；类型每次看他这回说的是学还是复习，不沿用
+  const recent = recentSetup.data?.setup;
+  const { kind: _lastKind, ...kept } = recent ?? {};
+  const setup = setupDraft === undefined ? (Object.keys(kept).length ? kept : null) : setupDraft;
   const [opening, setOpening] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [items, setItems] = useState<Attachment[]>([]);
@@ -623,8 +626,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
                   <RouteTree key={scope.id} w={scope} plan={plan} />
                 ) : (
                   <>
-                    <ScopeSummary w={scope} />
-                    <ScopeMap key={scope.id} w={scope} />
+                    <ScopeMap key={scope.id} w={scope} names />
                     <ScopeLegend />
                   </>
                 )}

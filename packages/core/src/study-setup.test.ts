@@ -6,6 +6,7 @@ import {
   ROUTE_WRAP_UP,
   STUDY_SETUP,
   type StudyDepth,
+  spokenKind,
 } from "./study-setup.ts";
 
 it("按程度估讲练，整章 18 点加收尾与现有预估同一量级", () => {
@@ -33,4 +34,20 @@ it("时间缺省按一小时；明确设定的时间和不限原样保留", () =
   expect(defaultBudget({ depth: "intro" })).toBe(60);
   expect(defaultBudget({ minutes: 120 })).toBe(120);
   expect(defaultBudget({ minutes: null })).toBeNull();
+});
+
+it("话里说的是学还是复习", () => {
+  for (const t of [
+    "带我学习不定积分",
+    "带我学不定积分",
+    "教我极限",
+    "学一下树",
+    "没学过图",
+    "从零开始",
+  ])
+    expect(spokenKind(t)).toBe("chapter-study");
+  for (const t of ["带我复习一下定积分", "再过一遍极限", "学过了，巩固一下", "复习学过的图"])
+    expect(spokenKind(t)).toBe("chapter-review");
+  for (const t of ["不定积分", "这道题怎么做", "为什么有个尖角就不可导"])
+    expect(spokenKind(t)).toBeUndefined();
 });

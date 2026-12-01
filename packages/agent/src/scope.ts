@@ -28,6 +28,7 @@ import { buildRoute, isSplitRoute, type RouteDestination } from "./route.ts";
 import {
   continuation,
   learningTimes,
+  openingKind,
   routeBank,
   routeHistory,
   routeProbeCap,
@@ -155,13 +156,20 @@ export function toolsOfLeaf(database: Database, leafId: string) {
 
 export function scopeSession(database: Database, sessionId: string) {
   const row = database.sqlite
-    .prepare("SELECT subject, setup, timer, phase, archived_from FROM sessions WHERE id=?")
+    .prepare(
+      `SELECT subject, setup, timer, phase, archived_from,
+              (SELECT parts FROM messages WHERE session_id = sessions.id AND role = 'user'
+                ORDER BY seq LIMIT 1) AS opening
+         FROM sessions WHERE id=?`,
+    )
     .get(sessionId);
   const setup = JSON.parse(String(row?.setup ?? "null")) as StudySetup | null;
   const timer = JSON.parse(String(row?.timer ?? "null")) as SessionTimer | null;
   return {
     subject: (row?.subject as string | null) ?? "数学",
     setup,
+    /** 没选类型时，按他开头那句话说的是学还是复习 */
+    spoken: openingKind(row?.opening),
     /** 到时间后选的「再学多久」，路线按加过的时间算 */
     extra: timer?.extra ?? 0,
     phase: row?.phase,
@@ -388,7 +396,7 @@ function deriveScope(
     ? all.filter((e) => e.session_id !== row.session_id || e.at < row.created_at)
     : all;
   const setup = activeRoute
-    ? routeSetup(session.setup, ids, past, row.created_at, session.extra)
+    ? routeSetup(session.setup, ids, past, row.created_at, session.extra, session.spoken)
     : undefined;
   const history = setup ? routeHistory(database, row, w.payload, session.subject, all) : undefined;
   const priors = setup
@@ -1009,7 +1017,7 @@ export function buildScopeTools(): ToolDef[] {
         const session = scopeSession(ctx.database, ctx.sessionId);
         const now = ctx.now();
         const all = answerEvidence(ctx.database);
-        const setup = routeSetup(session.setup, ids, all, now, session.extra);
+        const setup = routeSetup(session.setup, ids, all, now, session.extra, session.spoken);
         const route: ScopeRoute = { ...setup, now: [], later: [], pins: {} };
         const payload = {
           stem: str(a.question) || "就测这些吗？",

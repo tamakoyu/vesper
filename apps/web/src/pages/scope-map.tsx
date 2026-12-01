@@ -204,7 +204,8 @@ export function usePointAction(w: WidgetView) {
   return { action, pending };
 }
 
-export function ScopeMap({ w }: { w: WidgetView }) {
+/** names：只写知识点名字（右栏），结论看符号，依据不列 */
+export function ScopeMap({ w, names = false }: { w: WidgetView; names?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
   const groups = w.payload.scope ?? [];
@@ -269,7 +270,7 @@ export function ScopeMap({ w }: { w: WidgetView }) {
           <div className="m-group" key={`${g.role}:${g.leaf}`}>
             <div className={`m-g${g.role === "tool" ? " aux" : ""}`} data-g={gi}>
               {g.name}
-              {g.role === "tool" && <small>相关方法或前置</small>}
+              {g.role === "tool" && !names && <small>相关方法或前置</small>}
             </div>
             <ul className="m-pts" data-g={gi}>
               {g.points.map((p) => {
@@ -285,7 +286,7 @@ export function ScopeMap({ w }: { w: WidgetView }) {
                       {MARK_SIGN[m]}
                     </span>
                     <span className="scope-point-name">{p.name}</span>
-                    <small>{MARK_NAME[m]}</small>
+                    {!names && <small>{MARK_NAME[m]}</small>}
                   </>
                 );
                 const why =
@@ -307,16 +308,16 @@ export function ScopeMap({ w }: { w: WidgetView }) {
                     ) : (
                       <span className="scope-point">{label}</span>
                     )}
-                    {lastResult && !scope?.marks?.[p.id] && (
+                    {!names && lastResult && !scope?.marks?.[p.id] && (
                       <small className="why">{resultNames[lastResult]}</small>
                     )}
-                    {why && (
+                    {!names && why && (
                       <span className="why">
                         {why}
                         {reason?.quote && `（作答原文「${reason.quote}」）`}
                       </span>
                     )}
-                    {p.why && !why && <span className="why">{p.why}</span>}
+                    {!names && p.why && !why && <span className="why">{p.why}</span>}
                   </li>
                 );
               })}

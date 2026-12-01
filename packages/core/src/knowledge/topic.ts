@@ -40,6 +40,11 @@ export function topicScope(subject: string, query: string) {
         "泰勒公式",
       ].includes(leaf.name),
     );
+  // 「不定积分」说的是求原函数的整套方法，不只是概念那一节
+  if (subject === "数学" && term === "不定积分")
+    selected = leaves.filter((leaf) =>
+      ["不定积分与原函数", "换元积分法与分部积分法", "有理函数等的积分"].includes(leaf.name),
+    );
   const choices =
     !selected.length && term
       ? [
@@ -48,8 +53,10 @@ export function topicScope(subject: string, query: string) {
           ),
         ]
       : [];
+  // 只对得上一个范围，不用再问
+  if (choices.length === 1) selected = leaves.filter((leaf) => leaf.id === choices[0]);
   return {
-    choices,
+    choices: selected.length ? [] : choices,
     leaves: selected,
     points: selected.flatMap((l) => POINTS_BY_LEAF.get(l.id) ?? []),
   };

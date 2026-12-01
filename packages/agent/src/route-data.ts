@@ -6,8 +6,10 @@ import {
   type StudyKind,
   type StudySetup,
   type StudyTier,
+  spokenKind,
   TEACHING_PATTERNS,
 } from "@vesper/core";
+import type { MessagePart } from "@vesper/db";
 import { type Database, readQuestionKnowledge } from "@vesper/db";
 import { buildRoute, type RouteImportance } from "./route.ts";
 import { answerEvidence, type Evidence, pointPriors, type ScopeRow } from "./scope-evidence.ts";
@@ -26,12 +28,22 @@ export function orderedRoutePoints(groups: ScopeGroup[]) {
   );
 }
 
+/** 会话第一句话里说的是学还是复习 */
+export function openingKind(parts: unknown) {
+  return spokenKind(
+    (JSON.parse(String(parts ?? "[]")) as MessagePart[])
+      .flatMap((p) => (p.type === "text" ? [p.text] : []))
+      .join("\n"),
+  );
+}
+
 export function routeSetup(
   setup: StudySetup | null,
   points: string[],
   evidence: Evidence[],
   at: number,
   extra = 0,
+  spoken?: "chapter-study" | "chapter-review",
 ) {
   const seen = new Set(evidence.filter((e) => e.at <= at).flatMap((e) => e.ids));
   const reviewed = points.filter((id) => seen.has(id)).length;
@@ -40,6 +52,7 @@ export function routeSetup(
   return {
     kind:
       setup?.kind ??
+      spoken ??
       (points.length && reviewed * 2 >= points.length ? "chapter-review" : "chapter-study"),
     depth: setup?.depth ?? "solid",
     minutes,
@@ -132,6 +145,7 @@ interface RouteHistoryRow extends ScopeRow {
   subject: string | null;
   title: string;
   setup: string | null;
+  opening: string | null;
   phase: string | null;
   updated_at: number;
 }
@@ -139,7 +153,8 @@ interface RouteHistoryRow extends ScopeRow {
 function historyRows(database: Database, cutoff: number) {
   return database.sqlite
     .prepare(`SELECT w.id, w.rowid AS seq, w.session_id, w.created_at, w.answered_at,
-     w.payload, w.state, s.title, s.subject, s.setup, s.phase, s.updated_at
+     w.payload, w.state, s.title, s.subject, s.setup, s.phase, s.updated_at,
+     (SELECT parts FROM messages WHERE session_id = s.id AND role = 'user' ORDER BY seq LIMIT 1) AS opening
     FROM widgets w JOIN sessions s ON s.id=w.session_id
     WHERE w.kind='scope' AND w.created_at<=? AND s.archived_from IS NULL AND s.origin IS NULL
       AND s.parent_id IS NULL
@@ -283,6 +298,8 @@ export function listUnfinishedRoutes(database: Database, now = Date.now()) {
       bank.points,
       evidence,
       row.created_at,
+      0,
+      openingKind(row.opening),
     );
     if (setup.kind === "question") continue;
     seen.push({ subject, payload });
