@@ -285,6 +285,85 @@ describe("删除会话时回退学习记录", () => {
   });
 });
 
+it("主线划词标注校验所属回复、重复改类型、限制条数，并随会话清空", async () => {
+  const db = openDatabase(":memory:");
+  try {
+    const f = await make(undefined, db);
+    db.sqlite.exec(`INSERT INTO sessions (id,title,parent_id,archived_from,updated_at) VALUES
+      ('root','主线',NULL,NULL,1), ('other','另一条主线',NULL,NULL,1),
+      ('branch','支线','root',NULL,1), ('archive','存档',NULL,'learnharness',1);
+      INSERT INTO messages (id,session_id,seq,role,parts) VALUES
+      ('reply','root',1,'assistant','[]'), ('user','root',2,'user','[]'),
+      ('otherReply','other',1,'assistant','[]'), ('branchReply','branch',1,'assistant','[]'),
+      ('archivedReply','archive',1,'assistant','[]');`);
+    const base = { messageId: "reply", kind: "weak", quote: "关键 原话", occurrence: 0 };
+    const url = "/api/sessions/root";
+    const add = (changes: Record<string, unknown> = {}, sessionUrl = url) =>
+      f.inject({
+        method: "POST",
+        url: `${sessionUrl}/marks`,
+        headers: h,
+        payload: { ...base, ...changes },
+      });
+    const read = async () => (await f.inject({ url, headers: h })).json().marks;
+    for (const bad of [
+      { messageId: "missing" },
+      { messageId: "user" },
+      { messageId: "otherReply" },
+      { kind: "other" },
+      { quote: "　\t" },
+      { quote: "字".repeat(4001) },
+      { occurrence: -1 },
+      { occurrence: 1.5 },
+      { occurrence: "0" },
+    ])
+      expect((await add(bad)).statusCode).toBe(400);
+    expect((await add({ messageId: "branchReply" }, "/api/sessions/branch")).statusCode).toBe(400);
+    expect((await add({ messageId: "archivedReply" }, "/api/sessions/archive")).statusCode).toBe(
+      400,
+    );
+    expect(await read()).toEqual([]);
+
+    const first = await add();
+    expect(first.statusCode).toBe(200);
+    const mark = first.json();
+    const duplicate = await add({ kind: "key", quote: "关键原话" });
+    expect(duplicate.json()).toEqual({ ...mark, kind: "key" });
+    expect((await add({ occurrence: 1 })).json().id).not.toBe(mark.id);
+    expect((await add({ quote: "原话" })).statusCode).toBe(200);
+    expect(await read()).toHaveLength(3);
+
+    const markUrl = `/api/marks/${mark.id}`;
+    const change = (kind: string, markPath = markUrl) =>
+      f.inject({ method: "PATCH", url: markPath, headers: h, payload: { kind } });
+    expect((await change("其它")).statusCode).toBe(400);
+    expect((await change("weak", "/api/marks/missing")).statusCode).toBe(404);
+    expect((await change("weak")).statusCode).toBe(200);
+    expect(await read()).toContainEqual(mark);
+
+    const more = db.sqlite.prepare(`INSERT INTO session_marks
+      (id,session_id,message_id,kind,quote,occurrence) VALUES (?,'root','reply','key','上限测试',?)`);
+    for (let i = 0; i < 196; i++) more.run(`mark-${i}`, i);
+    const last = await Promise.all([add({ quote: "末条甲" }), add({ quote: "末条乙" })]);
+    expect(last.map((r) => r.statusCode).sort()).toEqual([200, 400]);
+    expect((await add({ kind: "key" })).json().id).toBe(mark.id);
+    expect(await read()).toHaveLength(200);
+    expect((await f.inject({ method: "DELETE", url: markUrl, headers: h })).statusCode).toBe(200);
+    expect((await f.inject({ method: "DELETE", url: markUrl, headers: h })).statusCode).toBe(404);
+    expect(await read()).toHaveLength(199);
+
+    expect((await f.inject({ method: "DELETE", url, headers: h })).statusCode).toBe(200);
+    expect(db.sqlite.prepare("SELECT archived_from FROM sessions WHERE id = 'root'").get()).toEqual(
+      {
+        archived_from: "deleted",
+      },
+    );
+    expect(db.sqlite.prepare("SELECT id FROM session_marks").all()).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
 describe("题库编辑", () => {
   it("无勘误标记的题可修改选项和分值，再恢复原值", async () => {
     const db = openDatabase(":memory:");

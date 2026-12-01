@@ -1821,9 +1821,15 @@ describe("中途出错后重试（prepareResume + resume）", () => {
         "INSERT INTO messages (id, session_id, seq, role, parts) VALUES ('half', ?, 3, 'assistant', ?)",
       )
       .run(sid, JSON.stringify([{ type: "text", text: "搜到了，这道" }]));
+    d.sqlite
+      .prepare(`INSERT INTO session_marks (id, session_id, message_id, kind, quote, occurrence)
+        VALUES ('mark-half', ?, 'half', 'weak', '搜到了', 0)`)
+      .run(sid);
     expect(await roles(engine, sid)).toEqual(["user", "assistant", "tool", "assistant"]);
+    expect((await engine.getSession(sid))?.marks).toMatchObject([{ id: "mark-half" }]);
     expect(await engine.prepareResume(sid)).toBeNull();
     expect(await roles(engine, sid)).toEqual(["user", "assistant", "tool"]);
+    expect((await engine.getSession(sid))?.marks).toEqual([]);
     models.scriptFaux([
       (context) => {
         // 模型看到的最后一条是工具结果，学生的话没有重发

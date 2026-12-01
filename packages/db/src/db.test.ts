@@ -8,6 +8,27 @@ let d: Database;
 afterEach(() => d?.close());
 
 describe("迁移", () => {
+  it("0012 给旧库加标注表，删除原消息或会话都会清掉标注", () => {
+    d = openDatabase(":memory:");
+    d.sqlite.exec("CREATE TABLE _migrations (tag TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)");
+    const previous = d.sqlite.prepare("INSERT INTO _migrations VALUES (?, 1)");
+    for (const migration of MIGRATIONS.slice(0, 12)) {
+      for (const sql of migration.statements) d.sqlite.exec(sql);
+      previous.run(migration.tag);
+    }
+    d.sqlite.exec(`INSERT INTO sessions (id,title,updated_at) VALUES ('s','学习会话',1);
+      INSERT INTO messages (id,session_id,seq,role,parts) VALUES
+      ('a','s',1,'assistant','[]'), ('b','s',2,'assistant','[]');`);
+    expect(migrate(d.sqlite)).toEqual(["0012_session_marks"]);
+    expect(migrate(d.sqlite)).toEqual([]);
+    d.sqlite.exec(`INSERT INTO session_marks (id,session_id,message_id,kind,quote,occurrence)
+      VALUES ('first','s','a','key','重点',0), ('second','s','b','weak','薄弱点',0);
+      DELETE FROM messages WHERE id = 'a';`);
+    expect(d.sqlite.prepare("SELECT id FROM session_marks").all()).toEqual([{ id: "second" }]);
+    d.sqlite.exec("DELETE FROM sessions WHERE id = 's'");
+    expect(d.sqlite.prepare("SELECT id FROM session_marks").all()).toEqual([]);
+  });
+
   it("在空库上建出全部表，再跑一次什么都不做", () => {
     d = openDatabase(":memory:");
     expect(migrate(d.sqlite)).toEqual(MIGRATIONS.map((m) => m.tag));
@@ -52,6 +73,7 @@ describe("迁移", () => {
       "0009_ipad_devices",
       "0010_notes_vault",
       "0011_study_setup",
+      "0012_session_marks",
     ]);
     expect(migrate(d.sqlite)).toEqual([]);
     expect(d.sqlite.prepare("SELECT * FROM model_usage WHERE id = 'legacy'").get()).toMatchObject({
@@ -81,7 +103,7 @@ describe("迁移", () => {
     }
     d.sqlite.exec(`INSERT INTO sessions (id, title, updated_at, archived_from)
       VALUES ('legacy', '已导入的会话', 123, 'learnharness'), ('local', '原来的会话', 123, NULL)`);
-    expect(migrate(d.sqlite)).toEqual(["0011_study_setup"]);
+    expect(migrate(d.sqlite)).toEqual(["0011_study_setup", "0012_session_marks"]);
     expect(migrate(d.sqlite)).toEqual([]);
     await d.db
       .insert(sessions)

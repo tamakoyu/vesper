@@ -18,7 +18,7 @@ import { dirname, join } from "node:path";
 import type { Context } from "@earendil-works/pi-ai";
 import { figureCaption, localDay } from "@vesper/core";
 import { expandHomePath } from "@vesper/core/platform-paths";
-import { type Database, messages, sessions } from "@vesper/db";
+import { type Database, messages, sessionMarks, sessions } from "@vesper/db";
 import type { ModelRef, ModelService, ModelStreamOptions } from "@vesper/models";
 import { asc, eq } from "drizzle-orm";
 import {
@@ -135,7 +135,8 @@ const SESSION_RULES = `整理会话时的额外要求：
 - 标出不会的地方：学习者这次答错、答不上来、要提示才会的知识点，在对应关键句加 ==高亮==；真犯过的错误写进易错点并在前面加 ★。学习者顺利做对的内容不加标记；原来标过 ==高亮== 或 ★、这次无提示做对了的，去掉标记。
 - 不复述对话，不写问答体。
 - 新建笔记的 frontmatter：source 写「由夕星会话整理（会话标题）」，created 写今天日期。修改已有笔记时保留原 frontmatter，source 末尾可补「；会话标题」。
-- 双链只能链接「已有笔记」里存在的笔记或本次一起新建的笔记，写完整路径去掉 .md。`;
+- 双链只能链接「已有笔记」里存在的笔记或本次一起新建的笔记，写完整路径去掉 .md。
+- 学习者标注的内容（见会话记录前的「学习者在会话里自己标注的内容」，没有就跳过这一条）优先于按做题对错推断：标为薄弱点的，把它对应的知识点写进笔记，关键句加 ==高亮==，即使这次做对了也加、原来有的也不去掉；没有真的写错过的不加 ★。标为重点的，把它对应的结论写进笔记并放在显眼的位置：核心结论用 > [!important]，公式写进公式速查；同一篇里 > [!important] 不超过 3 个，多出来的加粗关键词。标注是从讲解里选的原话，写进笔记时按规范改写成陈述句，不要照抄对话口吻，也不要写「学习者标注」这类字样。`;
 
 /** 读规范，以及规范里「## 示例」一节链接到的笔记（每篇截 8000 字，只学格式） */
 export function loadSpec(root: string) {
@@ -238,6 +239,50 @@ export async function sessionTranscript(
   return all.length > max ? `…（前文省略）\n${all.slice(all.length - max)}` : all;
 }
 
+/** 单独读标注，避免长会话截断时丢掉选过的早期知识点。 */
+async function markedExcerpts(database: Database, sessionId: string) {
+  const rows = await database.db
+    .select({ kind: sessionMarks.kind, quote: sessionMarks.quote })
+    .from(sessionMarks)
+    .innerJoin(messages, eq(messages.id, sessionMarks.messageId))
+    .where(eq(sessionMarks.sessionId, sessionId))
+    .orderBy(asc(messages.seq), asc(sessionMarks.createdAt), asc(sessionMarks.id))
+    .all();
+  if (!rows.length) return "";
+
+  const weak: string[] = [];
+  const key: string[] = [];
+  let length = 0;
+  let omitted = rows.length;
+  // 从最新的开始倒着装，连标题、换行和省略说明一起计入 8000 字。
+  const title = "学习者在会话里自己标注的内容（他选中文字标的，整理时必须用上）：";
+  const weakTitle = "薄弱点（他觉得没掌握、容易忘的）：";
+  const keyTitle = "重点（他觉得重要、要记住的）：";
+  const omittedLine = (n: number) => (n ? `…（省略较早的 ${n} 条标注）` : "");
+  for (const row of rows.toReversed()) {
+    const lines = row.kind === "weak" ? weak : key;
+    const line = `- ${row.quote.replace(/[\r\n\u2028\u2029]+/g, " ")}`;
+    const added =
+      line.length +
+      1 +
+      (lines.length ? 0 : (row.kind === "weak" ? weakTitle : keyTitle).length + 1);
+    const notice = omittedLine(omitted - 1);
+    if (title.length + length + added + (notice ? notice.length + 1 : 0) > 8000) break;
+    lines.push(line);
+    length += added;
+    omitted--;
+  }
+  return [
+    title,
+    ...(weak.length ? [weakTitle, ...weak.reverse()] : []),
+    ...(key.length ? [keyTitle, ...key.reverse()] : []),
+    ...(omitted ? [omittedLine(omitted)] : []),
+  ].join("\n");
+}
+
+const MARK_PLAN_RULE =
+  "- 学习者标注的薄弱点和重点都要有地方写：目标笔记要能覆盖到它们所属的章节；标了薄弱点的章节，该课程有总览时把总览也列为 update。";
+
 /* ───────── 草稿 ───────── */
 
 /** 调一次模型，拿回整段文字（不带工具） */
@@ -328,6 +373,8 @@ export async function draftNotes(input: {
   const title = s?.title ?? "";
   const transcript = await sessionTranscript(database, sessionId, input.widgetsOf);
   if (transcript.length < 200) throw new Error("这个会话内容太少，还没有可以整理的笔记");
+  const marks = await markedExcerpts(database, sessionId);
+  const beforeTranscript = marks ? `${marks}\n\n` : "";
   const existing = listNotes(root).filter((p) => NOTE_SUBJECTS.includes(p.split("/")[0] ?? ""));
   const { spec, examples } = loadSpec(root);
   const today = localDay(new Date(now));
@@ -349,11 +396,11 @@ ${existing.map((t) => t.replace(/\.md$/, "")).join("\n") || "（还没有）"}
 - 会话里讲过、用到或学习者写错过的公式 / 定义 / 结论，update 或 create 该章的公式速查（<科目>/<课程>/公式速查/NN-章名，文件名与章节笔记相同）。
 - 该课程有总览（00-…总览）时，新建章节笔记、或这次暴露了新的薄弱点，把总览也列为 update。
 - 会话是复习已有章节时，目标就是那篇章节笔记（update），不要另建新笔记。
-- 最多 4 篇；路径以 数学/、408/、英语/、政治/ 开头，不含 .md。
+- 最多 4 篇；路径以 数学/、408/、英语/、政治/ 开头，不含 .md。${marks ? `\n${MARK_PLAN_RULE}` : ""}
 
 只输出 JSON：{"targets":[{"path":"…","kind":"章节|题型|速查|总览","reason":"一句话：写进去什么"}]}
 
-会话记录（节选）：
+${beforeTranscript}会话记录（节选）：
 ${transcript.length > 24000 ? `${transcript.slice(0, 12000)}\n…\n${transcript.slice(-12000)}` : transcript}`,
       now,
       usage,
@@ -434,7 +481,7 @@ ${targetText}
 已有笔记（可用于双链）：
 ${existing.map((t) => t.replace(/\.md$/, "")).join("\n")}
 
-会话记录：
+${beforeTranscript}会话记录：
 ${transcript}`,
       now,
       usage,

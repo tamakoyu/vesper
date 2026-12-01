@@ -38,6 +38,7 @@ const view: SessionView = {
   parentId: null,
   quote: null,
   branches: [],
+  marks: [],
   plan: null,
   widgets: [widget()],
   messages: [

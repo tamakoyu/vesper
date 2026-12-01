@@ -77,6 +77,7 @@ const IPAD_ROUTES = new Map<string, ReadonlySet<string>>([
       "/api/paper",
       "/api/paper/:id/submit",
       "/api/sessions/:id/merge",
+      "/api/sessions/:id/marks",
       "/api/widgets/:id/correct",
       "/api/widgets/:id/settle-preview",
       "/api/widgets/:id/settle",
@@ -92,13 +93,14 @@ const IPAD_ROUTES = new Map<string, ReadonlySet<string>>([
     ]),
   ],
   ["PUT", new Set(["/api/practice/:id/draft", "/api/paper/:id/ink"])],
-  ["PATCH", new Set(["/api/sessions/:id"])],
+  ["PATCH", new Set(["/api/sessions/:id", "/api/marks/:id"])],
   [
     "DELETE",
     new Set([
       "/api/specialty/mistakes/:eventId",
       "/api/paper/:id",
       "/api/merges/:messageId",
+      "/api/marks/:id",
       "/api/sessions/:id",
     ]),
   ],

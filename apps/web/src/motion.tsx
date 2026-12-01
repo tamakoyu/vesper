@@ -148,6 +148,7 @@ export function SubmitButton({
 /* ───────── 提示条 ───────── */
 
 interface ToastItem {
+  undoKey?: string | undefined;
   id: number;
   slot: number;
   text: string;
@@ -174,14 +175,20 @@ const set = (next: ToastItem[]) => {
  */
 export function toast(
   text: string,
-  opts: { undo?: () => void; action?: { label: string; run: () => void }; ms?: number } = {},
+  opts: {
+    undo?: () => void;
+    undoKey?: string;
+    action?: { label: string; run: () => void };
+    ms?: number;
+  } = {},
 ) {
-  if (toasts.some((t) => t.text === text && !t.exiting)) return;
+  // 同时撤销不同操作时，即使用同一句文案，也要保留各自的撤销按钮。
+  if (toasts.some((t) => t.text === text && t.undoKey === opts.undoKey && !t.exiting)) return;
   const used = new Set(toasts.map((t) => t.slot));
   const slot = [...Array(SLOTS).keys()].find((s) => !used.has(s));
   if (slot === undefined) return;
   const id = nextId++;
-  set([...toasts, { id, slot, text, undo: opts.undo, action: opts.action }]);
+  set([...toasts, { id, slot, text, undo: opts.undo, undoKey: opts.undoKey, action: opts.action }]);
   setTimeout(() => dismiss(id), opts.ms ?? 4200);
 }
 

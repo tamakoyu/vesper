@@ -57,6 +57,7 @@ import { specialtyRoutes } from "./routes/specialty.ts";
 import { todayRoutes } from "./routes/today.ts";
 import { quotaKey, usageRoutes } from "./routes/usage.ts";
 import { sessionChannel } from "./session-channel.ts";
+import { sessionMarkRoutes } from "./session-marks.ts";
 import { isNoteTool, SessionModels } from "./session-models.ts";
 
 export interface AppOptions {
@@ -444,6 +445,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
   app.addHook("preClose", () => channel.close());
   const sessionChanged = (sessionId: string) =>
     hub.broadcastSession(sessionId, { type: "session.changed", sessionId });
+  sessionMarkRoutes(app, opts.database.sqlite, sessionChanged);
   const findWidgetSession = opts.database.sqlite.prepare(
     "SELECT session_id FROM widgets WHERE id = ?",
   );

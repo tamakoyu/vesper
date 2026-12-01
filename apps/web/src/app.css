@@ -1644,17 +1644,26 @@ fieldset.chips {
   margin: 2px 0 0 -8px;
 }
 
-/* 划词追问的浮动按钮：唯一浮起来的面，实色 + 细线 */
+/* 划词追问和标注共用的浮条 */
 .ask {
   position: fixed;
   z-index: 20;
   display: flex;
+  flex-wrap: wrap;
+  max-inline-size: calc(100vw - 16px);
   background: var(--surface);
   border: 1px solid var(--card-edge);
   border-radius: var(--r-md);
   padding: 3px;
   box-shadow: var(--pop-shadow);
   animation: pop var(--t-enter) var(--e-enter) both;
+}
+.rich::highlight(vesper-weak) {
+  background-color: var(--signal-soft);
+}
+.rich::highlight(vesper-key) {
+  text-decoration: underline 2px var(--signal);
+  text-underline-offset: 3px;
 }
 @keyframes pop {
   from {

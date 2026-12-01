@@ -473,6 +473,25 @@ export const messages = sqliteTable(
   (t) => [uniqueIndex("messages_seq").on(t.sessionId, t.seq)],
 );
 
+/** 学习者从主线回复里划出的原话；消息被重试替换时，旧标注随消息一起删。 */
+export const sessionMarks = sqliteTable(
+  "session_marks",
+  {
+    id: id(),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    messageId: text("message_id")
+      .notNull()
+      .references(() => messages.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: ["weak", "key"] }).notNull(),
+    quote: text("quote").notNull(),
+    occurrence: integer("occurrence").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("session_marks_session").on(t.sessionId)],
+);
+
 /** 会话里的控件（选择题、解答题、确认问题、批改表、计划图……）和它当前的作答状态。 */
 export const widgets = sqliteTable(
   "widgets",
