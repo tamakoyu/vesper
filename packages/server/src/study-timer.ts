@@ -1,5 +1,11 @@
 /** 计时器的接口和走表（H8）：15 秒走一次，状态变了推给正在看这个会话的两端。 */
-import { currentScope, StudyTimer, setScopeRoutePin, studyTimeSummary } from "@vesper/agent";
+import {
+  currentScope,
+  paceFactor,
+  StudyTimer,
+  setScopeRoutePin,
+  studyTimeSummary,
+} from "@vesper/agent";
 import { pointMinutes } from "@vesper/core";
 import type { Database, SettingsRepo } from "@vesper/db";
 import type { FastifyInstance } from "fastify";
@@ -17,21 +23,32 @@ export async function createStudyTimer(database: Database, settings: SettingsRep
     routeProgress: async (sessionId) => {
       const route = (await currentScope({ database, sessionId }))?.state?.scope?.route;
       return route?.details
-        ? { done: route.details.completed.length, total: route.now.length }
+        ? {
+            done: route.details.completed.length,
+            total:
+              route.now.length + (route.details.budget === null ? route.details.done.length : 0),
+            hasLater: route.later.length > 0,
+          }
         : null;
     },
     changed: (sessionId) => {
       const state = timer.state(sessionId);
-      if (state) hub.broadcastSession(sessionId, { type: "timer.state", state });
+      hub.broadcastSession(sessionId, { type: "timer.state", sessionId, state });
     },
   });
   return {
     timer,
     enabled: () => enabled,
     async setEnabled(on: boolean) {
-      if (!on) timer.flush();
       await settings.set(SETTING, on);
+      if (enabled === on) return;
+      if (!on) {
+        timer.flush();
+        timer.reset();
+      }
       enabled = on;
+      hub.broadcast({ type: "study-timer.changed", enabled });
+      hub.refreshTimers((id) => timer.state(id));
     },
   };
 }
@@ -78,54 +95,83 @@ export function studyTimerRoutes(
     timer.state(req.params.id),
   );
 
-  app.post<{ Params: { id: string }; Body: { action?: string; minutes?: number } }>(
-    "/api/sessions/:id/timer",
-    async (req, reply) => {
-      const { id } = req.params;
-      const { action, minutes } = req.body ?? {};
-      const before = timer.state(id);
-      if (!before || before.sessionId !== id)
-        return reply.code(404).send({ error: "这个会话不计时" });
-      switch (action) {
-        case "pause":
-        case "resume":
-        case "reclaim":
-          timer.set(id, action);
-          break;
-        case "dismiss":
+  const takingLater = new Set<string>();
+  app.post<{
+    Params: { id: string };
+    Body: {
+      action?: string;
+      minutes?: number;
+      awayFrom?: number;
+      due?: { kind?: string; targetMinutes?: number };
+    };
+  }>("/api/sessions/:id/timer", async (req, reply) => {
+    const { id } = req.params;
+    const { action, minutes, due, awayFrom } = req.body ?? {};
+    const before = timer.state(id);
+    if (!before || before.sessionId !== id)
+      return reply.code(404).send({ error: "这个会话不计时" });
+    if (
+      takingLater.has(id) ||
+      (due &&
+        (!before.due ||
+          before.due.kind !== due.kind ||
+          before.due.targetMinutes !== due.targetMinutes))
+    )
+      return reply.code(409).send({ error: "这张时间卡已处理或正在处理" });
+    if ((action === "extend" || action === "more") && before.busy)
+      return reply.code(409).send({ error: "等夕星回完再继续" });
+    if (action === "reclaim" && awayFrom !== undefined && awayFrom !== before.awayFrom)
+      return reply.code(409).send({ error: "这次离开的时间已处理或已过期" });
+    switch (action) {
+      case "pause":
+      case "resume":
+      case "reclaim":
+        timer.set(id, action);
+        break;
+      case "dismiss":
+        timer.dismiss(id);
+        break;
+      case "extend":
+        if (typeof minutes !== "number" || !EXTEND.has(minutes))
+          return reply.code(400).send({ error: "时间不对" });
+        if (timer.extend(id, minutes) === null)
+          return reply.code(400).send({ error: "这个会话没有时间目标" });
+        sessionChanged(id);
+        break;
+      case "more": {
+        if (before.due?.kind !== "early" || !before.due.hasLater)
+          return reply.code(409).send({ error: "当前没有可补进来的点" });
+        takingLater.add(id);
+        try {
+          await takeLater(id, before.due.spareMinutes);
           timer.dismiss(id);
-          break;
-        case "extend":
-          if (typeof minutes !== "number" || !EXTEND.has(minutes))
-            return reply.code(400).send({ error: "时间不对" });
-          if (timer.extend(id, minutes) === null)
-            return reply.code(400).send({ error: "这个会话没有时间目标" });
           sessionChanged(id);
-          break;
-        case "more": {
-          await takeLater(id, before.due?.spareMinutes ?? 0);
-          timer.dismiss(id);
-          sessionChanged(id);
-          break;
+        } finally {
+          takingLater.delete(id);
         }
-        default:
-          return reply.code(400).send({ error: "不认识的操作" });
+        break;
       }
-      return timer.state(id);
-    },
-  );
+      default:
+        return reply.code(400).send({ error: "不认识的操作" });
+    }
+    return timer.state(id);
+  });
 
   /** 提前学完：从「以后」的队头补进来，装满剩下的时间，至少补一个 */
   async function takeLater(sessionId: string, spare: number) {
     const widget = await currentScope({ database, sessionId });
     const route = widget?.state?.scope?.route;
     if (!widget || !route) return;
+    const subject = database.sqlite
+      .prepare("SELECT subject FROM sessions WHERE id = ?")
+      .get(sessionId)?.subject;
+    const factor = paceFactor(database, typeof subject === "string" ? subject : null, route.kind);
     let left = spare;
     for (const [i, id] of route.later.entries()) {
-      const cost = pointMinutes("none", route.kind, route.depth);
+      const cost = pointMinutes("none", route.kind, route.depth, factor);
       if (i && left < cost) break;
       left -= cost;
-      await setScopeRoutePin(database, widget.id, id, "now").catch(() => {});
+      await setScopeRoutePin(database, widget.id, id, "now");
     }
   }
 }

@@ -14,6 +14,8 @@ export interface HistoryEntry {
   message: Message;
   /** 当回合的原始工具调用正常回放，压摘要时只留图注。 */
   captions?: ReadonlyMap<string, string>;
+  /** 用户消息给主模型的时间行只保留在原始上下文中。 */
+  withoutTime?: Extract<Message, { role: "user" }>["content"] | null;
 }
 
 export function withFigureCaptions(
@@ -100,7 +102,11 @@ export function contextMessages(previous: string | null, history: HistoryEntry[]
 /** 历史转为供摘要阅读的资料，保留工具关联；支持视觉时同批送图。 */
 function* transcript(prefix: HistoryEntry[], vision: boolean): Generator<string | ImageContent> {
   for (const entry of prefix) {
-    const raw = entry.message;
+    if (entry.withoutTime === null) continue;
+    const raw =
+      entry.message.role === "user" && entry.withoutTime !== undefined
+        ? { ...entry.message, content: entry.withoutTime }
+        : entry.message;
     if (raw.role === "toolResult" && raw.toolName === DRAW_FIGURE) continue;
     const m =
       raw.role === "assistant" && entry.captions ? withFigureCaptions(raw, entry.captions) : raw;

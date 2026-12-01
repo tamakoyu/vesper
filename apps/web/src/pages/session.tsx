@@ -440,7 +440,13 @@ export function SessionPage({ id }: { id?: string | undefined }) {
                   </span>
                 </button>
               )}
-              {timer && !readOnly && <TimerButton timer={timer.state} seconds={timer.seconds} />}
+              {timer && !readOnly && (
+                <TimerButton
+                  key={timer.state.sessionId}
+                  timer={timer.state}
+                  seconds={timer.seconds}
+                />
+              )}
             </div>
           )}
         </header>
@@ -492,8 +498,9 @@ export function SessionPage({ id }: { id?: string | undefined }) {
             </ScopeActionsContext.Provider>
             {timer?.state.due && (
               <TimerDueCard
+                key={timer.state.sessionId}
                 timer={timer.state}
-                disabled={conv.busy}
+                disabled={conv.busy || timer.state.busy}
                 onSend={(text) => conv.send(text)}
                 onSettle={() => conv.command("settle")}
               />
@@ -613,7 +620,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
             <div className="body diagnosis-pane" id="pane-route" role="tabpanel" aria-label="路线">
               <ScopeActionsContext.Provider value={scopeActions}>
                 {route?.details ? (
-                  <RouteTree w={scope} plan={plan} />
+                  <RouteTree key={scope.id} w={scope} plan={plan} />
                 ) : (
                   <>
                     <ScopeSummary w={scope} />

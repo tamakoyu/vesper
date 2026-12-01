@@ -37,6 +37,7 @@ import { saveImage, saveTextFile } from "./files.ts";
 import { sessionTranscript } from "./notes.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import { PROMPTS } from "./prompts.gen.ts";
+import { StudyTimer } from "./study-time.ts";
 import { loadPlan } from "./tools.ts";
 import type { SessionEvent, WidgetView } from "./types.ts";
 
@@ -47,7 +48,7 @@ afterEach(() => {
   open = false;
 });
 
-async function setup(filesDir?: string) {
+async function setup(filesDir?: string, timed = false) {
   d = openDatabase(":memory:");
   open = true;
   migrate(d.sqlite);
@@ -85,6 +86,7 @@ async function setup(filesDir?: string) {
     settings,
     now: () => (t += 1000),
     retryDelayMs: 0,
+    ...(timed ? { timer: new StudyTimer({ database: d, now: () => t }) } : {}),
     ...(filesDir ? { filesDir } : {}),
   });
   return { engine, models };
@@ -158,17 +160,30 @@ describe("画图讲解", () => {
     );
   });
 
-  it("早期会话压成摘要时也只交给模型图注", async () => {
-    const { engine, models } = await setup();
+  it("压缩和笔记跳过时间行，原始消息和模型保留一次", async () => {
+    const { engine, models } = await setup(undefined, true);
     models.scriptFaux([
       call(fauxText("先看函数。"), draw()),
       fauxAssistantMessage("连续的分支。".repeat(19_000)),
     ]);
     const opened = await drain(engine.send({ text: "讲正切" }));
     const sid = sessionOf(opened);
+    const raw = () =>
+      d.sqlite.prepare("SELECT parts FROM messages WHERE session_id=? AND seq=0").get(sid)?.parts;
+    const original = raw();
+    expect(original).toContain("〔已学 0 分钟〕");
+    expect((await engine.getSession(sid))?.messages[0]?.parts).toEqual([
+      { type: "text", text: "讲正切" },
+    ]);
+    const notes = await sessionTranscript(d, sid, async () => [], 200_000);
+    expect(notes).toContain("学习者：讲正切");
+    expect(notes).not.toContain("〔已学");
     let summaryInput = "";
     const script: FauxResponseFactory = (ctx) => {
-      if (getCurrentTools(ctx.messages).length) return fauxAssistantMessage("接着讲。");
+      if (getCurrentTools(ctx.messages).length) {
+        expect(String(ctx.messages.at(-1)?.content).match(/〔已学/g)).toHaveLength(1);
+        return fauxAssistantMessage("接着讲。");
+      }
       summaryInput += String(ctx.messages.at(-1)?.content);
       return fauxAssistantMessage("已讲正切的间断点。");
     };
@@ -178,6 +193,8 @@ describe("画图讲解", () => {
     expect(summaryInput.match(/〔图：注意渐近线两侧〕/g)).toHaveLength(1);
     expect(summaryInput).not.toContain("tan(x)");
     expect(summaryInput).not.toContain("draw_figure");
+    expect(summaryInput).not.toContain("〔已学");
+    expect(raw()).toBe(original);
   });
 
   it("把校验错误交回模型修正，并按整条回复限制三张图", async () => {
@@ -205,7 +222,7 @@ describe("画图讲解", () => {
   });
 
   it("确认控件的次要操作保存成已回答，模型漏画一次后可以补画", async () => {
-    const { engine, models } = await setup();
+    const { engine, models } = await setup(undefined, true);
     models.scriptFaux([
       call(
         fauxToolCall("ask_confirm", {
@@ -226,13 +243,14 @@ describe("画图讲解", () => {
       (ctx) => {
         attempts++;
         expect(ctx.messages.at(-1)?.content).toBe(
-          "【画图】他在「看懂渐近线了吗？」这里点了「画图讲一下」：用 draw_figure 把刚才讲的内容画出来（需要的话先构造一个具体的函数或数据当模型再画），对着图重讲一遍，讲完再用 ask_confirm（explain: true）问一次看懂没有。",
+          "【画图】他在「看懂渐近线了吗？」这里点了「画图讲一下」：用 draw_figure 把刚才讲的内容画出来（需要的话先构造一个具体的函数或数据当模型再画），对着图重讲一遍，讲完再用 ask_confirm（explain: true）问一次看懂没有。\n\n〔已学 0 分钟〕",
         );
         return fauxAssistantMessage("正切函数有渐近线。");
       },
       (ctx) => {
         attempts++;
         expect(ctx.messages.at(-1)?.content).toContain("这次还没画出图");
+        expect(ctx.messages.at(-1)?.content).not.toContain("〔已学");
         return call(draw());
       },
       (ctx) => {
@@ -703,7 +721,7 @@ describe("学习会话引擎（假模型）", () => {
   });
 
   it("划词追问：开支线 → 支线里不能切阶段 → 结论并入主线 → 撤销", async () => {
-    const { engine, models } = await setup();
+    const { engine, models } = await setup(undefined, true);
     models.scriptFaux([
       fauxAssistantMessage([
         fauxText("极坐标换元时面积元素是 $r\\,dr\\,d\\theta$，多出来的 r 很关键。"),
@@ -719,6 +737,8 @@ describe("学习会话引擎（假模型）", () => {
       (context) => {
         const prompt = getCurrentSystemPrompt(context.messages);
         expect(prompt).toContain("一条支线追问");
+        expect(prompt).not.toContain("〔已学");
+        expect(JSON.stringify(context.messages)).not.toContain("〔已学");
         expect(prompt).toContain("> 多出来的 r");
         expect(prompt).toContain("面积元素是");
         expect(prompt).toContain("讲讲极坐标换元");
@@ -806,7 +826,7 @@ describe("学习会话引擎（假模型）", () => {
   it("讲题：发卷子照片 → 模型看图判卷出批改表 → 逐题记分 → 讲这道 → 纠正一行 → 解答题拍照作答", async () => {
     const dir = mkdtempSync(join(tmpdir(), "vesper-review-"));
     try {
-      const { engine, models } = await setup(dir);
+      const { engine, models } = await setup(dir, true);
       const png = Buffer.from(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
         "base64",
@@ -832,6 +852,7 @@ describe("学习会话引擎（假模型）", () => {
             (user?.content ?? []) as { type: string; data?: string; mimeType?: string }[]
           ).find((c) => c.type === "image");
           expect(img).toMatchObject({ mimeType: "image/png", data: png.toString("base64") });
+          expect(user?.content.at(-1)).toEqual({ type: "text", text: "〔已学 0 分钟〕" });
           return fauxAssistantMessage(
             [
               fauxToolCall("set_phase", { phase: "review", reason: "收到卷子照片" }),
@@ -1545,7 +1566,7 @@ describe("学习会话引擎（假模型）", () => {
   it("文本附件：只发一个 md 文件，模型收到的消息里有文件内容", async () => {
     const dir = mkdtempSync(join(tmpdir(), "vesper-file-"));
     try {
-      const { engine, models } = await setup(dir);
+      const { engine, models } = await setup(dir, true);
       const ref = saveTextFile(
         dir,
         Buffer.from("# 极坐标\n面积元素多一个 r"),
@@ -1562,9 +1583,9 @@ describe("学习会话引擎（假模型）", () => {
       ).toEqual([{ type: "error", message: "附件找不到了，重新选一次" }]);
       models.scriptFaux([
         (context) => {
-          const last = JSON.stringify(context.messages.at(-1));
+          const last = String(context.messages.at(-1)?.content);
           expect(last).toContain("【附件：笔记.md】");
-          expect(last).toContain("面积元素多一个 r");
+          expect(last).toMatch(/面积元素多一个 r\n\n〔已学 0 分钟〕$/);
           return fauxAssistantMessage([fauxText("看到了。")]);
         },
       ]);
@@ -1572,10 +1593,15 @@ describe("学习会话引擎（假模型）", () => {
       expect(ev.at(-1)?.type).toBe("done");
       const sid = (ev[0] as { sessionId: string }).sessionId;
       const view = await engine.getSession(sid);
+      const raw = () =>
+        d.sqlite.prepare("SELECT parts FROM messages WHERE session_id=? AND seq=0").get(sid)?.parts;
+      const original = raw();
+      expect(original).toContain("〔已学 0 分钟〕");
       expect(view?.title).toBe("附件 · 笔记.md");
       expect(view?.messages[0]?.parts).toEqual([
         { type: "file", path: ref.path, mime: "text/markdown", name: "笔记.md" },
       ]);
+      expect(raw()).toBe(original);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1801,7 +1827,7 @@ describe("中途出错后重试（prepareResume + resume）", () => {
     (await engine.getSession(sid))?.messages.map((m) => m.role);
 
   it("工具做完、下一步接口断了：重试从工具结果接着回，做完的工具不重跑", async () => {
-    const { engine, models } = await setup();
+    const { engine, models } = await setup(undefined, true);
     models.scriptFaux([
       fauxAssistantMessage(
         [fauxText("先查一下。"), fauxToolCall("bank_search", { query: "二重积分" })],
@@ -1838,7 +1864,15 @@ describe("中途出错后重试（prepareResume + resume）", () => {
         return fauxAssistantMessage([fauxToolCall("open_question", { id: "q-polar" })], toolUse);
       },
     ]);
+    const readUser = () =>
+      d.sqlite
+        .prepare("SELECT parts FROM messages WHERE session_id=? AND role='user'")
+        .all(sid)
+        .map(({ parts }) => String(parts));
+    const before = readUser();
+    expect(before[0]?.match(/〔已学/g)).toHaveLength(1);
     const ev2 = await drain(engine.resume(sid));
+    expect(readUser()).toEqual(before);
     expect(ev2.some((e) => e.type === "widget")).toBe(true);
     expect(ev2.at(-1)?.type).toBe("done");
     expect(

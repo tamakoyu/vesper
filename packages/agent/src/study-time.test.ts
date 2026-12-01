@@ -76,6 +76,10 @@ describe("计时", () => {
     timer.set("s", "resume");
     await pass(M, input);
     expect(seconds()).toBe(240);
+    // 忘了点继续就发消息、作答：自动走
+    timer.set("s", "pause");
+    timer.start("s");
+    expect(timer.state("s")?.running).toBe(true);
   });
 
   it("没动静自动停，只算动静之后一分钟；回来提示离开多久，能算进去", async () => {
@@ -136,6 +140,123 @@ describe("计时", () => {
     expect(Object.values(studyTimeSummary(database, T0 - M, at + M).days)).toEqual([total]);
   });
 
+  it("空闲回退撤销跨午夜和换阶段的暂记；补记按真实离开区间分天", async () => {
+    const midnight = new Date(T0);
+    midnight.setHours(24, 0, 0, 0);
+    at = midnight.getTime() - 2 * M;
+    timer.activity("s", "mac", "view");
+    timer.start("s");
+    await pass(90 * S);
+    database.sqlite.exec("UPDATE sessions SET phase='practice'");
+    await pass(4 * M);
+    expect(timer.state("s")).toMatchObject({ paused: "idle", seconds: 60 });
+    expect(rows()).toMatchObject([{ seconds: 60, phase: "teach" }]);
+    input();
+    const returnAt = at;
+    await pass(30 * S);
+    timer.set("s", "reclaim");
+    timer.flush();
+    expect(Object.values(studyTimeSummary(database, T0, at + M).days)).toEqual([120, 240]);
+    expect(
+      database.sqlite
+        .prepare(
+          "SELECT ended_at FROM study_time WHERE started_at < ? ORDER BY ended_at DESC LIMIT 1",
+        )
+        .get(returnAt)?.ended_at,
+    ).toBe(returnAt);
+    expect(make().state("s")?.seconds).toBe(seconds());
+  });
+
+  it("睡眠跨过空闲阈值时也撤回睡眠前的暂记", async () => {
+    timer.activity("s", "mac", "view");
+    timer.start("s");
+    await pass(4 * M);
+    expect(seconds()).toBe(240);
+    at += 2 * M;
+    await timer.tick();
+    expect(timer.state("s")).toMatchObject({ paused: "away", seconds: 60 });
+    expect(rows()).toMatchObject([{ seconds: 60 }]);
+  });
+
+  it("时钟往回拨不重复计算；精确在午夜按天切段", async () => {
+    const midnight = new Date(T0);
+    midnight.setHours(24, 0, 0, 0);
+    at = midnight.getTime() - 20 * S;
+    timer.activity("s", "mac", "view");
+    timer.start("s");
+    await pass(10 * S);
+    at -= 30 * S;
+    expect(seconds()).toBe(10);
+    await pass(30 * S);
+    expect(seconds()).toBe(10);
+    await pass(17 * S);
+    timer.flush();
+    expect(Object.values(studyTimeSummary(database, T0, at + M).days)).toEqual([20, 7]);
+  });
+
+  it("同一个连接看主线和支线，两个回复各自结束；删支线清掉可见性", async () => {
+    database.sqlite.exec(
+      "INSERT INTO sessions(id,title,parent_id,updated_at) VALUES ('b','支线','s',1)",
+    );
+    timer.activity("s", "mac", "view");
+    timer.activity("b", "mac", "view");
+    timer.start("s");
+    timer.busy("s", true);
+    timer.busy("b", true);
+    timer.activity("s", "mac", "leave");
+    timer.busy("s", false);
+    await pass(M);
+    expect(timer.state("s")).toMatchObject({ running: true, seconds: 60 });
+    timer.busy("b", false);
+    expect(timer.state("s")?.running).toBe(true);
+    database.sqlite.exec("UPDATE sessions SET archived_from='deleted' WHERE id='b'");
+    timer.forget(["b"]);
+    expect(timer.state("s")?.paused).toBe("away");
+    timer.activity("s", "new-mac", "view");
+    expect(timer.state("s")?.running).toBe(true);
+  });
+
+  it("补记过期会发状态；关掉期间的时长和旧题不会带回", async () => {
+    timer.activity("s", "mac", "view");
+    timer.start("s");
+    await pass(20 * S);
+    timer.disconnect("mac");
+    await pass(3 * M);
+    timer.activity("s", "mac-new", "view");
+    expect(timer.state("s")?.awaySeconds).toBe(180);
+    timer.questionShown("s", "w");
+    await pass(11 * M, () => timer.activity("s", "mac-new", "input"));
+    expect(timer.state("s")?.awaySeconds).toBe(0);
+    timer.flush();
+    timer.reset();
+    enabled = false;
+    expect(timer.questionTime("w")).toBeUndefined();
+    expect(timer.firstNote()).toBeUndefined();
+    const saved = make();
+    await pass(10 * M);
+    enabled = true;
+    expect(timer.state("s")).toMatchObject({ paused: "off", seconds: saved.state("s")?.seconds });
+    expect(timer.questionTime("w")).toBeUndefined();
+  });
+
+  it("iPad 笔迹从自动暂停恢复，手动暂停的状态继续保留；已关闭的题释放起点", async () => {
+    timer.activity("s", "ipad", "view");
+    timer.start("s");
+    widget("paper");
+    timer.questionShown("s", "paper");
+    await pass(16 * M);
+    expect(timer.state("s")?.paused).toBe("idle");
+    timer.paperInput("s");
+    expect(timer.state("s")).toMatchObject({ running: true, awaySeconds: 15 * 60 });
+    expect(timer.questionTime("paper")).toBe(M);
+    timer.set("s", "pause");
+    timer.paperInput("s");
+    expect(timer.state("s")?.paused).toBe("manual");
+    database.sqlite.exec("UPDATE widgets SET status='expired' WHERE id='paper'");
+    await timer.tick();
+    expect(timer.questionTime("paper")).toBeUndefined();
+  });
+
   it("关掉、存档、支线", async () => {
     database.sqlite.exec(`INSERT INTO sessions(id,title,parent_id,updated_at) VALUES ('b','支线','s',1);
       INSERT INTO sessions(id,title,archived_from,updated_at) VALUES ('a','存档','x',1)`);
@@ -180,6 +301,55 @@ describe("到时间", () => {
     expect(timer.state("s")?.due).toMatchObject({ kind: "time", targetMinutes: 51 });
   });
 
+  it("暂记的空闲时间不会触发到时；目标调低后仍可提示不同目标", async () => {
+    database.sqlite.exec(`UPDATE sessions SET setup = '{"minutes":2}' WHERE id='s'`);
+    timer.activity("s", "mac", "view");
+    timer.start("s");
+    await pass(4 * M);
+    expect(timer.state("s")?.due).toBeNull();
+    input();
+    await timer.tick();
+    expect(timer.state("s")?.due?.targetMinutes).toBe(2);
+    database.sqlite.exec(`UPDATE sessions SET setup = '{"minutes":1}' WHERE id='s'`);
+    expect(timer.state("s")?.due).toBeNull();
+    await timer.tick();
+    expect(timer.state("s")?.due?.targetMinutes).toBe(1);
+    database.sqlite.exec(`UPDATE sessions SET setup = '{"minutes":2}' WHERE id='s'`);
+    await timer.tick();
+    expect(timer.state("s")?.due).toBeNull();
+  });
+
+  it("异步检查到时期间删除后不补写提醒和旧时长", async () => {
+    let release: (() => void) | undefined;
+    timer = new StudyTimer({
+      database,
+      now: () => at,
+      enabled: () => enabled,
+      routeProgress: () =>
+        new Promise((resolve) => {
+          release = () => resolve({ done: 1, total: 1 });
+        }),
+    });
+    database.sqlite.exec(`UPDATE sessions SET setup = '{"minutes":1}' WHERE id='s'`);
+    timer.activity("s", "mac", "view");
+    timer.start("s");
+    at += M;
+    input();
+    const pending = timer.checkDue("s");
+    expect(release).toBeTypeOf("function");
+    database.sqlite.exec(
+      "DELETE FROM study_time; UPDATE sessions SET archived_from='deleted',timer=NULL WHERE id='s'",
+    );
+    timer.forget(["s"]);
+    release?.();
+    await pending;
+    await timer.tick();
+    expect(rows()).toEqual([]);
+    expect(
+      database.sqlite.prepare("SELECT timer FROM sessions WHERE id='s'").get()?.timer,
+    ).toBeNull();
+  });
+
   it("计划提前学完提示一次；不限不提示", async () => {
     database.sqlite.exec(`INSERT INTO plans(id,session_id,title,created_at,updated_at) VALUES ('p','s','计划',1,1);
       INSERT INTO plan_nodes(id,plan_id,label,status,ord) VALUES ('n','p','点','done',0)`);
@@ -204,10 +374,11 @@ describe("给模型的时间行、用时和速度", () => {
     timer.activity("s", "mac", "view");
     timer.start("s");
     await pass(6 * M, input);
+    widget("w");
     timer.questionShown("s", "w");
     await pass(4 * M, input);
     expect(timer.questionTime("w")).toBe(4 * M);
-    expect(await timer.note("s", "w")).toBe(
+    expect(await timer.note("s", 4 * M)).toBe(
       "〔已学 10 / 30 分钟；这次 3 / 8 个点；当前「换元法」用了 10 分，预估 12；这题用时 4 分〕",
     );
     expect(timer.questionTime("没出现过")).toBeUndefined();

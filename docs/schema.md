@@ -144,3 +144,17 @@ Completions 的 `completion_tokens_details.reasoning_tokens` 与 Responses 的 `
 | `prompt_version`、`model`、`created_at` | 提示词版本、生成时的「提供商/模型」和写入时间（Unix 毫秒） |
 
 `GET /api/questions/:id/solution` 读取状态和已存内容。`POST /api/questions/:id/solution` 按需启动生成，`again: true` 强制重写。生成中和重写失败时仍可读取上一份解析，成功写入时一次替换整行。运行和失败状态保存在服务进程内存中。生成结束会广播 `data.changed` 的 `solution` 主题，桌面和配对 iPad 据此刷新。模型用量使用 `purpose = solution`、`slot = main`。
+
+## 12. H8 学习计时（迁移 0014）
+
+| 表.列 | 作用 |
+|---|---|
+| `study_time.id`、`session_id` | 计时段的 UUIDv7 和主线会话 ID。主线和支线共用计时，物理删除主线时级联删除 |
+| `study_time.started_at`、`ended_at`、`seconds` | 段的起止为 Unix 毫秒，`seconds` 为四舍五入的有效整秒。按会话和起点各建一个索引 |
+| `study_time.phase`、`node_id` | 可空的学习阶段与计划节点。暂停、换阶段、换节点和本地午夜切段。补记离开用时按实际区间分天，节点留空。节点 ID 直接保存为文本，便于保留删会话前的时长 |
+| `sessions.timer` | 可空 JSON。`extra` 为基准时间之上的加时分钟数，`askedTargets` 为已提醒的目标分钟数组，兼容旧 `asked` 单值。`askedEarly` 记录是否已提醒提前学完 |
+| `session_marks.point_ids` | 可空 JSON 字符串数组。新建薄弱标注或改为薄弱时，从当前计划的进行中节点取点。改为重点时清空。重新关联薄弱点时，`created_at` 更新为标薄弱的时间 |
+| `messages.parts` | 用户消息可追加 `{ "type": "time", "text": "〔已学 …〕" }`。随消息固定保存，主线模型上下文按原样重放。会话视图、纯文字读取、笔记整理、摘要和支线引用省去该部分 |
+| `answer_events.duration_ms` | 沿用已有字段。选择、填空、解答记录题目首次出现在服务端消息流至提交之间的有效计时，延迟判分沿用提交时记录的用时 |
+
+逻辑删除会话会清空标题及对话。保留学习记录时，用时仍可按会话 ID、保留的科目和日期汇总。勾选回退时，删除该会话及支线关联的学习记录和用时。计时段靠约 30 秒一次的检查点和切段时落库，服务重启从已存的整秒累计重新开始。

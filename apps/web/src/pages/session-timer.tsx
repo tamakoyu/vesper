@@ -1,5 +1,5 @@
 /** 会话顶上的计时按钮，和到时间、提前学完时对话末尾的那张卡（docs/h8-timer-design.md）。 */
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "../motion.tsx";
 import {
   clockText,
@@ -13,7 +13,22 @@ import {
 type Timer = NonNullable<ReturnType<typeof useStudyTimer>>;
 
 export function TimerButton({ timer, seconds }: { timer: Timer["state"]; seconds: number }) {
+  const pending = useRef(false);
+  const [busy, setBusy] = useState(false);
   const running = timer.running;
+  async function toggle() {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    try {
+      await timerAction(timer.sessionId, { action: running ? "pause" : "resume" });
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
   const text = timerText(timer, seconds);
   const label = running
     ? `正在计时，${text}，点一下暂停`
@@ -26,12 +41,10 @@ export function TimerButton({ timer, seconds }: { timer: Timer["state"]; seconds
       type="button"
       aria-label={label}
       aria-pressed={running}
+      aria-busy={busy}
+      aria-disabled={busy || undefined}
       title={running ? "暂停计时" : timer.paused === "off" ? "开始计时" : "继续计时"}
-      onClick={() =>
-        void timerAction(timer.sessionId, { action: running ? "pause" : "resume" }).catch(
-          (e: Error) => toast(e.message),
-        )
-      }
+      onClick={() => void toggle()}
     >
       <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
         {running ? (
@@ -57,6 +70,8 @@ export function TimerButton({ timer, seconds }: { timer: Timer["state"]; seconds
   );
 }
 
+const extendText = (minutes: number) => (minutes < 60 ? `${minutes} 分钟` : targetText(minutes));
+
 export function TimerDueCard({
   timer,
   disabled,
@@ -68,19 +83,25 @@ export function TimerDueCard({
   onSend: (text: string) => void;
   onSettle: () => void;
 }) {
+  const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const { due } = timer;
   if (!due) return null;
   const off = disabled || busy;
   async function act(body: TimerAction, then?: () => void) {
-    if (off && body.action !== "dismiss") return;
+    if (!due || pending.current || (disabled && (body.action !== "dismiss" || then))) return;
+    pending.current = true;
     setBusy(true);
     try {
-      await timerAction(timer.sessionId, body);
+      await timerAction(timer.sessionId, {
+        ...body,
+        due: { kind: due.kind, targetMinutes: due.targetMinutes },
+      });
       then?.();
     } catch (e) {
       toast((e as Error).message);
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
@@ -96,14 +117,14 @@ export function TimerDueCard({
       type="button"
       aria-disabled={off || undefined}
       onClick={() =>
-        void act({ action: "extend", minutes }, () => onSend(`【时间】再学 ${targetText(minutes)}`))
+        void act({ action: "extend", minutes }, () => onSend(`【时间】再学 ${extendText(minutes)}`))
       }
     >
-      再学 {targetText(minutes)}
+      再学 {extendText(minutes)}
     </button>
   );
   return (
-    <section className="ctl timer-due" aria-label="时间">
+    <section className="ctl timer-due" aria-label="时间" aria-busy={busy}>
       <div className="ctl-h">
         <b>{title}</b>
         <span>{points}</span>
@@ -113,18 +134,20 @@ export function TimerDueCard({
           [15, 30, 60].map(extend)
         ) : (
           <>
-            <button
-              className="btn sec sm"
-              type="button"
-              aria-disabled={off || undefined}
-              onClick={() =>
-                void act({ action: "more" }, () =>
-                  onSend("【时间】这次的点提前学完了，接着学后面的"),
-                )
-              }
-            >
-              接着学后面的
-            </button>
+            {due.hasLater && (
+              <button
+                className="btn sec sm"
+                type="button"
+                aria-disabled={off || undefined}
+                onClick={() =>
+                  void act({ action: "more" }, () =>
+                    onSend("【时间】这次的点提前学完了，接着学后面的"),
+                  )
+                }
+              >
+                接着学后面的
+              </button>
+            )}
             <button
               className="btn sec sm"
               type="button"
@@ -143,6 +166,7 @@ export function TimerDueCard({
         <button
           className="btn txt sm"
           type="button"
+          aria-disabled={busy || undefined}
           onClick={() => void act({ action: "dismiss" })}
         >
           先不管

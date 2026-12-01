@@ -163,6 +163,9 @@ export interface ScopeRoute {
   depth: StudyDepth;
   minutes: number | null;
   now: string[];
+  /** 讲练开始时的批次，手动挪点和撤销时仍可恢复。 */
+  frozenNow?: string[];
+  timerExtra?: number;
   later: string[];
   pins: Record<string, "now" | "later">;
   /** 开头热身的点：上次学会、隔了一天以上 */

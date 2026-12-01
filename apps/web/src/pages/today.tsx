@@ -147,7 +147,9 @@ function Strip({ t }: { t: TodaySummary }) {
         </section>
       )}
       <section className="cell list" aria-label="到期">
-        <div className="k">到期</div>
+        <div className="k">
+          到期{isLanClient && t.studySeconds >= 60 && ` · 今天学了 ${durationText(t.studySeconds)}`}
+        </div>
         <div className="row">
           <span className="a">
             <span className="n">{t.mistakes.due}</span>道错题

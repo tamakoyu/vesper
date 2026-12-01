@@ -168,7 +168,10 @@ it("配对 iPad 可以增改删标注，当前会话的两端都收到刷新通�
   const sessionId = "marked-session";
   database.sqlite.exec(`INSERT INTO sessions (id,title,updated_at) VALUES ('marked-session','会话',1);
     INSERT INTO messages (id,session_id,seq,role,parts) VALUES
-    ('reply','marked-session',1,'assistant','[]');`);
+    ('reply','marked-session',1,'assistant','[]');
+    INSERT INTO plans(id,session_id,title,updated_at) VALUES ('mark-plan','marked-session','合成',1);
+    INSERT INTO plan_nodes(id,plan_id,label,point_ids,status,ord)
+    VALUES ('mark-node','mark-plan','合成','["point-first"]','doing',0);`);
   const watch = vi.spyOn(app.hub, "watchSession");
   const mac = await inbox(LOCAL);
   const ipad = await inbox(headers);
@@ -197,6 +200,7 @@ it("配对 iPad 可以增改删标注，当前会话的两端都收到刷新通�
     });
     expect(response.statusCode).toBe(200);
     const mark = response.json();
+    expect(mark.pointIds).toEqual(["point-first"]);
     await changed(1);
     expect(await read(LOCAL)).toEqual([mark]);
     const markUrl = `/api/marks/${mark.id}`;
@@ -205,9 +209,16 @@ it("配对 iPad 可以增改删标注，当前会话的两端都收到刷新通�
         .statusCode,
     ).toBe(200);
     await changed(2);
-    expect(await read(headers)).toEqual([{ ...mark, kind: "key" }]);
-    expect((await f.inject({ method: "DELETE", url: markUrl, headers })).statusCode).toBe(200);
+    expect(await read(headers)).toEqual([{ ...mark, kind: "key", pointIds: null }]);
+    database.sqlite.exec(`UPDATE plan_nodes SET point_ids='["point-next"]' WHERE id='mark-node'`);
+    expect(
+      (await f.inject({ method: "PATCH", url: markUrl, headers, payload: { kind: "weak" } }))
+        .statusCode,
+    ).toBe(200);
     await changed(3);
+    expect(await read(headers)).toEqual([expect.objectContaining({ pointIds: ["point-next"] })]);
+    expect((await f.inject({ method: "DELETE", url: markUrl, headers })).statusCode).toBe(200);
+    await changed(4);
     expect(await read(LOCAL)).toEqual([]);
   } finally {
     mac.ws.terminate();
@@ -1310,10 +1321,12 @@ it("计时：作答开始走，两端同步，时间行随消息存但不给界�
       "answered",
     ),
   );
-  const saved = sqlite
-    .prepare("SELECT parts FROM messages WHERE session_id = 'st' AND role = 'user'")
-    .get();
-  expect(String(saved?.parts)).toContain("已学 0 / 30 分钟");
+  await vi.waitFor(() => {
+    const saved = sqlite
+      .prepare("SELECT parts FROM messages WHERE session_id = 'st' AND role = 'user'")
+      .get();
+    expect(String(saved?.parts)).toContain("已学 0 / 30 分钟");
+  });
   const view = (await f.inject({ url: "/api/sessions/st", headers })).body;
   expect(view).not.toContain("已学 0 / 30 分钟");
 
@@ -1321,11 +1334,21 @@ it("计时：作答开始走，两端同步，时间行随消息存但不给界�
     f.inject({ method: "POST", url: "/api/sessions/st/timer", headers: h, payload });
   expect((await act({ action: "pause" })).json()).toMatchObject({ paused: "manual" });
   await vi.waitFor(() => expect(states(mac).at(-1)?.paused).toBe("manual"));
+  await vi.waitFor(() => expect(states(mac).at(-1)?.busy).toBe(false));
   expect((await act({ action: "extend", minutes: 7 })).statusCode).toBe(400);
   expect((await act({ action: "extend", minutes: 30 })).json()).toMatchObject({
     targetMinutes: 60,
   });
-  expect((await f.inject({ url: "/api/sessions/none/timer", headers })).json()).toBeNull();
+  sqlite.exec(
+    "INSERT INTO sessions (id,title,archived_from,updated_at) VALUES ('archived-timer','存档','learnharness',1)",
+  );
+  for (const id of ["none", "archived-timer"]) {
+    const url = `/api/sessions/${id}/timer`;
+    expect((await f.inject({ url, headers })).json()).toBeNull();
+    expect(
+      (await f.inject({ method: "POST", url, headers, payload: { action: "resume" } })).statusCode,
+    ).toBe(404);
+  }
   expect(
     (
       await f.inject({
@@ -1342,5 +1365,32 @@ it("计时：作答开始走，两端同步，时间行随消息存但不给界�
     headers: LOCAL,
     payload: { enabled: false },
   });
+  await vi.waitFor(() => {
+    expect(states(mac).at(-1)).toBeNull();
+    expect(states(ipad).at(-1)).toBeNull();
+  });
   expect((await act({ action: "resume" })).statusCode).toBe(404);
+  await f.inject({
+    method: "PUT",
+    url: "/api/study-timer",
+    headers: LOCAL,
+    payload: { enabled: true },
+  });
+  await vi.waitFor(() => {
+    expect(states(mac).at(-1)).toMatchObject({ paused: "off", targetMinutes: 60 });
+    expect(states(ipad).at(-1)).toMatchObject({ paused: "off", targetMinutes: 60 });
+  });
+  ipad.send({ type: "timer.set", sessionId: "st", action: "resume" });
+  await vi.waitFor(() => expect(states(mac).at(-1)?.running).toBe(true));
+  mac.send({
+    type: "chat.send",
+    sessionId: "st",
+    requestId: "setup-time",
+    text: "",
+    setup: { minutes: null },
+  });
+  await vi.waitFor(() => {
+    expect(states(mac).at(-1)?.targetMinutes).toBeNull();
+    expect(states(ipad).at(-1)?.targetMinutes).toBeNull();
+  });
 });

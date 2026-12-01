@@ -271,7 +271,6 @@ function routeView(
   measured: Evidence[],
   attempts: ReturnType<typeof diagnosisAttempts>,
   local: Evidence[],
-  resplit: boolean,
 ) {
   const bank = routeBank(database, session.subject, groups, row.created_at);
   const assessed = new Set(measured.flatMap((e) => e.ids));
@@ -284,17 +283,26 @@ function routeView(
     { ...row, phase: session.phase },
     bank.points,
     local,
-    stored.now,
+    stored.frozenNow ?? stored.now,
   );
   const changed =
     stored.kind !== setup.kind || stored.depth !== setup.depth || stored.minutes !== setup.minutes;
   const frozen =
     !!session.phase &&
     session.phase !== "diagnose" &&
-    (stored.now.length > 0 || stored.later.length > 0) &&
-    !changed &&
-    !resplit;
-  const locked = new Set([...assessed, ...Object.keys(taught), ...(frozen ? stored.now : [])]);
+    (stored.frozenNow !== undefined || stored.now.length > 0 || stored.later.length > 0) &&
+    !changed;
+  const frozenNow = frozen ? (stored.frozenNow ?? stored.now) : undefined;
+  const extended =
+    session.extra > (stored.timerExtra ?? 0) &&
+    stored.minutes !== null &&
+    setup.minutes !== null &&
+    setup.minutes > stored.minutes;
+  const locked = new Set([
+    ...assessed,
+    ...Object.keys(taught),
+    ...(frozenNow ?? (extended ? stored.now : [])),
+  ]);
   const completed = new Set<string>();
   const effective = { ...tiers };
   for (const id of bank.points) {
@@ -339,6 +347,8 @@ function routeView(
     now,
     later,
     pins: stored.pins,
+    ...(frozenNow ? { frozenNow } : {}),
+    ...(session.extra ? { timerExtra: session.extra } : {}),
     ...(stored.warmup?.length ? { warmup: stored.warmup } : {}),
     details: {
       ...details,
@@ -362,7 +372,6 @@ function deriveScope(
   all: Evidence[],
   session: ReturnType<typeof scopeSession>,
   writeRoute: boolean,
-  resplit = false,
 ) {
   const scope = w.state?.scope;
   const ids = scopePointIds(w);
@@ -398,6 +407,20 @@ function deriveScope(
       return [id, corrected ? "none" : (p?.tier ?? "none")];
     }),
   );
+  const attempts = diagnosisAttempts(database, row, evidence, next);
+  const warmupPoints = activeRoute?.warmup ?? [];
+  const tested = new Map(
+    readQuestionKnowledge(database.sqlite, {
+      questionIds: [...new Set(attempts.map((q) => q.question_id))],
+    }).map((q) => [q.id, q.tested]),
+  );
+  const warmupFailed = new Set(
+    warmupPoints.filter((id) => {
+      const latest = attempts.findLast((q) => q.evidence?.ids.includes(id));
+      return !!latest?.evidence && isWrong(latest.evidence);
+    }),
+  );
+  for (const id of warmupFailed) tiers[id] = "none";
   const resume = continuation(history?.last, tiers);
   const confirming = new Set(resume?.confirm);
   const valid = (eventId: string, result: Evidence["result"] | undefined) =>
@@ -418,6 +441,7 @@ function deriveScope(
     const last = evidence.findLast((e) => e.ids.includes(id));
     // 老存档的界面仍可展示整题证据。H7 的多点错题没有细点结论。
     if (last) auto[id] = last.result;
+    if (warmupFailed.has(id)) continue;
     if (
       stored &&
       !carried &&
@@ -470,7 +494,6 @@ function deriveScope(
       }
     }
   }
-  const attempts = diagnosisAttempts(database, row, evidence, next);
   const { followUp, skipped } = diagnosisFollowUp(attempts, ids, marks, reasons);
   for (const id of skipped) {
     marks[id] = "skip";
@@ -493,7 +516,6 @@ function deriveScope(
           evidence,
           attempts,
           local,
-          resplit,
         )
       : undefined;
   if (route && activeRoute && writeRoute) {
@@ -526,14 +548,13 @@ function deriveScope(
     },
   };
   // 热身：上次学会、隔了一天以上的点，这次还没出过题的
-  const asked = new Set(
-    route?.warmup?.length && attempts.length
-      ? readQuestionKnowledge(database.sqlite, {
-          questionIds: [...new Set(attempts.map((q) => q.question_id))],
-        }).flatMap((q) => q.tested)
-      : [],
-  );
-  const warm = (route?.warmup ?? []).filter((id) => !asked.has(id) && !auto[id]);
+  const asked = new Set(attempts.flatMap((q) => tested.get(q.question_id) ?? []));
+  const warm =
+    split && (route.minutes ?? 0) >= 30
+      ? warmupPoints.filter(
+          (id) => tiers[id] === "known" && !retest.has(id) && !asked.has(id) && !auto[id],
+        )
+      : [];
   return { widget, attempts, followUp: followUp.filter((id) => selected.includes(id)), warm };
 }
 
@@ -552,12 +573,7 @@ function scopeEvidence(database: Database, sessionId: string, list: WidgetView[]
   };
 }
 
-export function withScopeAuto(
-  database: Database,
-  sessionId: string,
-  list: WidgetView[],
-  resplit = false,
-) {
+export function withScopeAuto(database: Database, sessionId: string, list: WidgetView[]) {
   if (!list.some((w) => w.kind === "scope")) return list;
   const rows = scopeRows(database, sessionId);
   const { local, all, session } = scopeEvidence(database, sessionId, list);
@@ -574,8 +590,7 @@ export function withScopeAuto(
           local,
           all,
           session,
-          index === rows.length - 1 || resplit,
-          resplit,
+          index === rows.length - 1,
         ).widget
       : w;
   });
@@ -646,7 +661,8 @@ export async function prepareScopePlan(ctx: ToolContext, studentEnded = false) {
   if (!status) return;
   const { widget } = status;
   const remaining = probePointIds(widget).filter((id) => !widget.state?.scope?.marks[id]);
-  if (!remaining.length) return;
+  const pending = [...new Set([...status.warm, ...remaining])];
+  if (!pending.length) return;
   const stopped = diagnosisStop(status);
   const student =
     !stopped &&
@@ -656,7 +672,7 @@ export async function prepareScopePlan(ctx: ToolContext, studentEnded = false) {
       ));
   if (!stopped && !student)
     return {
-      output: { 待交代: remaining, 说明: "还有待测的点，先用 next_probe。" },
+      output: { 待交代: pending, 说明: "还有待测的点，先用 next_probe。" },
       isError: true,
     };
   const raw = ctx.database.sqlite.prepare("SELECT state FROM widgets WHERE id=?").get(widget.id);
@@ -784,7 +800,7 @@ export async function setScopeRoutePin(
   else pins[pointId] = to;
   persistRoute(database, widgetId, { ...stored, pins });
   const updated = await getWidget(database, widgetId);
-  const [view] = updated ? withScopeAuto(database, sessionId, [updated], true) : [];
+  const [view] = updated ? withScopeAuto(database, sessionId, [updated]) : [];
   if (!view) throw new Error("找不到路线");
   return view;
 }
@@ -1001,7 +1017,7 @@ export function buildScopeTools(): ToolDef[] {
           ...(topic ? { topic } : {}),
           scope,
         };
-        const { learned } = routeHistory(
+        const { learned, last } = routeHistory(
           ctx.database,
           {
             id: "",
@@ -1041,7 +1057,7 @@ export function buildScopeTools(): ToolDef[] {
             .filter(
               (id) =>
                 priors[id]?.tier === "known" &&
-                learned[id] !== undefined &&
+                last?.points.includes(id) &&
                 now - (priors[id]?.at ?? now) >= DAY_MS &&
                 !retest.includes(id),
             )

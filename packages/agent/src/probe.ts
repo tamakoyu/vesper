@@ -92,7 +92,8 @@ export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
     const waiting = new Set(pending);
     const skips = new Set(Array.isArray(a.skip) ? a.skip : []);
     // 热身最先出；上一道多点题要补的还是先补完
-    const choices = followUp.length ? followUp : [...warm, ...pending];
+    const warmingChoices = warm.filter((id) => !skips.has(id));
+    const choices = followUp.length ? followUp : warmingChoices.length ? warmingChoices : pending;
     const eligible = new Set(choices.filter((id) => !skips.has(id)));
     const bank = readQuestionKnowledge(ctx.database.sqlite, { subject: session.subject });
     let pointId = a.pointId;
@@ -136,7 +137,9 @@ export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
       const info = metadata.get(q.id);
       return info && q.tested.includes(pointId) ? [{ ...q, ...info }] : [];
     });
+    const warming = warm.includes(pointId);
     const processOnly =
+      !warming &&
       (route?.depth ?? session.setup?.depth) === "advanced" &&
       /证明|算法设计/.test(point?.name ?? "") &&
       !targeted.some((q) => SHORT_TYPES.has(q.type));
@@ -152,7 +155,10 @@ export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
           !q.shown &&
           (q.last_at === null || q.last_at < cutoff) &&
           (q.tested.length === 1 ||
-            (!followUp.length && q.tested.length === 2 && q.tested.every((id) => waiting.has(id)))),
+            (!warming &&
+              !followUp.length &&
+              q.tested.length === 2 &&
+              q.tested.every((id) => waiting.has(id)))),
       )
       .sort(
         (x, y) =>
@@ -165,7 +171,7 @@ export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
           x.id.localeCompare(y.id),
       )
       .slice(0, 3);
-    const drills = candidates.length ? [] : pointDiagnostics(bank, pointId).drills;
+    const drills = warming || candidates.length ? [] : pointDiagnostics(bank, pointId).drills;
     const usedDrills = new Set(
       ctx.database.sqlite
         .prepare("SELECT json_extract(payload,'$.drill.id') AS id FROM widgets WHERE session_id=?")

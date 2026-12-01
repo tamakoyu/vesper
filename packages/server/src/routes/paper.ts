@@ -21,6 +21,7 @@ export function paperRoutes(
   sessionBusy: (sessionId: string) => boolean,
   answerBusy: (job: PaperJob) => boolean,
   submitAnswer: (job: PaperJob, answer: WidgetAnswer) => Promise<string>,
+  onInk: (sessionId: string) => void,
 ) {
   const drafts = new Map<string, PaperJob>();
   let current: PaperJob | null = null;
@@ -135,6 +136,7 @@ export function paperRoutes(
     current.choice = choice;
     current.ink = { width: WIDTH, height: HEIGHT, strokes, redStrokes: [...new Set(redStrokes)] };
     const revision = ++current.revision;
+    onInk(current.sessionId);
     hub.broadcastLocal({
       type: "paper.ink",
       jobId: current.id,

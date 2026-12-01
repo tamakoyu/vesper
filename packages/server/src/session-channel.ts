@@ -17,6 +17,7 @@ import type { SessionModels } from "./session-models.ts";
 const IPAD_MESSAGES = new Set<ClientMessage["type"]>([
   "session.watch",
   "timer.activity",
+  "timer.set",
   "chat.send",
   "chat.stop",
   "widget.answer",
@@ -54,6 +55,7 @@ export function sessionChannel(
     ...turns.keys(),
     ...[...pending.values()].filter((id) => id !== undefined),
   ];
+  const findSession = sqlite.prepare("SELECT 1 FROM sessions WHERE id = ?");
   const lastSeq = sqlite.prepare("SELECT max(seq) AS seq FROM messages WHERE session_id = ?");
   const findWidget = sqlite.prepare("SELECT session_id, kind FROM widgets WHERE id = ?");
 
@@ -85,7 +87,7 @@ export function sessionChannel(
       paperWidgetId: options.paperWidgetId,
     };
     turns.set(sessionId, turn);
-    timer.busy(sessionId, true);
+    if (!turn.localOnly) timer.busy(sessionId, true);
     hub.broadcastSession(sessionId, turn.start, sender, turn.localOnly);
     return turn;
   }
@@ -145,10 +147,17 @@ export function sessionChannel(
           const changed = { type: "session.changed", sessionId: event.sessionId } as const;
           if (sender) hub.send(sender, changed);
           hub.broadcastSession(event.sessionId, changed, sender);
+          hub.broadcastSession(event.sessionId, {
+            type: "timer.state",
+            sessionId: event.sessionId,
+            state: timer.state(event.sessionId),
+          });
           hub.broadcast({ type: "study-setup.changed" });
           continue;
         }
         if (event.type === "error") failure = event.message;
+        if (turn && (event.type === "phase" || event.type === "plan"))
+          timer.locationChanged(turn.start.sessionId);
         publish(streamEvent(requestId, event));
         if (
           event.type === "widget" &&
@@ -171,8 +180,10 @@ export function sessionChannel(
       if (turn) {
         const { sessionId } = turn.start;
         turns.delete(sessionId);
-        timer.busy(sessionId, false);
-        void timer.checkDue(sessionId);
+        if (!turn.localOnly) {
+          const rootId = timer.busy(sessionId, false);
+          if (rootId) void timer.checkDue(rootId).catch(() => {});
+        }
         const changed = { type: "session.changed", sessionId } as const;
         if (sender) hub.send(sender, changed);
         hub.broadcastSession(sessionId, changed, sender);
@@ -242,17 +253,36 @@ export function sessionChannel(
             timer.activity(msg.sessionId, viewer, msg.kind);
           return;
         }
+        if (msg.type === "timer.set") {
+          if (
+            typeof msg.sessionId === "string" &&
+            hub.watchesSession(socket, msg.sessionId) &&
+            (msg.action === "pause" || msg.action === "resume" || msg.action === "reclaim") &&
+            timer.state(msg.sessionId)?.sessionId === msg.sessionId
+          )
+            timer.set(msg.sessionId, msg.action);
+          return;
+        }
         if (msg.type === "session.watch") {
           if (
             typeof msg.sessionId !== "string" ||
             msg.sessionId.length > 128 ||
+            (msg.watching === true && !findSession.get(msg.sessionId)) ||
             !hub.watchSession(socket, msg.sessionId, msg.watching === true)
           )
             return;
-          timer.activity(msg.sessionId, viewer, msg.watching ? "view" : "leave");
+          timer.activity(
+            msg.sessionId,
+            viewer,
+            msg.watching ? (msg.visible === false ? "hidden" : "view") : "leave",
+          );
           if (!msg.watching) return;
           const state = timer.state(msg.sessionId);
-          if (state) hub.send(socket, { type: "timer.state", state });
+          hub.send(socket, {
+            type: "timer.state",
+            sessionId: msg.sessionId,
+            state: state?.sessionId === msg.sessionId ? state : null,
+          });
           const turn = turns.get(msg.sessionId);
           if (turn && turn.sender !== socket && (!turn.localOnly || !deviceId)) {
             hub.send(socket, turn.start);

@@ -5,6 +5,7 @@
 import { routeMinutesText } from "@vesper/core";
 import { useState } from "react";
 import type { PlanView, WidgetView } from "../session-model.ts";
+import { routeTreeOrder } from "./route-tree-order.ts";
 import { MARK_NAME, MARK_SIGN, pointMark, usePointAction } from "./scope-map.tsx";
 import "../route-tree.css";
 
@@ -43,11 +44,10 @@ export function RouteTree({ w, plan }: { w: WidgetView; plan?: PlanView | null |
       if (place(p.id) && !branch.points.some((x) => x.id === p.id)) branch.points.push(p);
     branches.set(g.leaf, branch);
   }
-  const first = (points: Point[]) =>
-    Math.min(...points.map((p) => order.get(p.id) ?? Number.POSITIVE_INFINITY));
+  const sorting = routeTreeOrder(route.now, route.later);
   const rows = [...branches]
     .filter(([, b]) => b.points.length)
-    .sort(([, a], [, b]) => first(a.points) - first(b.points));
+    .sort(([, a], [, b]) => sorting.branches(a, b));
 
   const total = route.now.length + route.later.length + details.done.length;
   const nowDone = route.now.filter((id) => learned.has(id)).length;
@@ -57,12 +57,13 @@ export function RouteTree({ w, plan }: { w: WidgetView; plan?: PlanView | null |
     { key: "later", n: route.later.length, label: "以后" },
   ].filter((x) => x.n > 0);
 
-  const leaf = (p: Point) => {
+  const leaf = (p: Point, branchId: string) => {
     const mark = pointMark(w, p.id);
     const where = place(p.id);
     const known = where === "done" || learned.has(p.id) || mark === "known" || mark === "inferred";
     const confirm = !scope?.marks[p.id] && details.resume?.confirm.includes(p.id);
     const status = confirm ? "学过，待确认" : mark ? MARK_NAME[mark] : "";
+    const location = known ? "已会" : where === "later" ? "以后" : "这次";
     const reason = scope?.reasons?.[p.id];
     const why = [
       reason && reason.text !== "本次作答" ? reason.text : undefined,
@@ -81,15 +82,26 @@ export function RouteTree({ w, plan }: { w: WidgetView; plan?: PlanView | null |
     );
     const cls = `rt-point ${known ? "known" : (where ?? "")}${mark === "weak" || mark === "prior-weak" ? " weak" : ""}${current.has(p.id) ? " cur" : ""}`;
     return (
-      <li key={p.id} className={cls} aria-current={current.has(p.id) ? "step" : undefined}>
+      <li
+        key={p.id}
+        className={cls}
+        aria-current={current.has(p.id) ? "step" : undefined}
+        aria-label={choice ? undefined : [p.name, location, status].filter(Boolean).join("，")}
+      >
         {choice ? (
           <button
             type="button"
-            aria-label={`${p.name}，${status || (where === "later" ? "以后" : "这次")}，${choice.label}`}
+            aria-label={[p.name, location, status, choice.label].filter(Boolean).join("，")}
             aria-pressed={choice.pressed}
             aria-busy={pending === p.id}
+            aria-disabled={!!pending || undefined}
             title={choice.label}
-            onClick={choice.run}
+            onClick={() => {
+              if (pending) return;
+              if (where === "now" && choice.label === "移到以后")
+                setOpened((prev) => new Set([...prev, branchId]));
+              choice.run();
+            }}
           >
             {inner}
           </button>
@@ -105,8 +117,10 @@ export function RouteTree({ w, plan }: { w: WidgetView; plan?: PlanView | null |
       <div className="rt-root">
         <b>{w.payload.title || "学习路线"}</b>
         <span>
-          整体约 {routeMinutesText(details.totalMinutes)} · 这次 {route.now.length} 个点约{" "}
-          {routeMinutesText(details.thisMinutes)}
+          整体约 {routeMinutesText(details.totalMinutes)} ·{" "}
+          {details.budget === null
+            ? `共 ${total} 个点`
+            : `这次 ${route.now.length} 个点约 ${routeMinutesText(details.thisMinutes)}`}
           {details.share > 0 && ` · 占近年真题分 ${Math.round(details.share * 100)}%`}
           {details.sessionsLeft > 0 && ` · 大概再 ${details.sessionsLeft} 次`}
         </span>
@@ -129,44 +143,53 @@ export function RouteTree({ w, plan }: { w: WidgetView; plan?: PlanView | null |
       </div>
       <ul className="rt-branches">
         {rows.map(([id, b]) => {
-          const shown = b.points
-            .filter((p) => place(p.id) !== "later")
-            .sort((x, y) => (order.get(x.id) ?? 0) - (order.get(y.id) ?? 0));
-          const hidden = b.points.filter((p) => place(p.id) === "later");
+          const hidden = b.points.filter((p) => place(p.id) === "later").length;
           const open = opened.has(id);
-          const ok = b.points.filter(
-            (p) => place(p.id) === "done" || learned.has(p.id) || pointMark(w, p.id) === "known",
-          ).length;
+          const visible = b.points
+            .filter((p) => open || place(p.id) !== "later")
+            .sort(sorting.points);
+          const ok = b.points.filter((p) => {
+            const mark = pointMark(w, p.id);
+            return (
+              place(p.id) === "done" || learned.has(p.id) || mark === "known" || mark === "inferred"
+            );
+          }).length;
+          const pointRows = visible.map((p) => leaf(p, id));
+          if (hidden > 0) {
+            const firstLater = visible.findIndex((point) => place(point.id) === "later");
+            pointRows.splice(
+              firstLater < 0 ? pointRows.length : firstLater,
+              0,
+              <li key="later-toggle" className="rt-point more">
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  aria-label={
+                    open ? `收起${b.name}的以后项` : `展开${b.name}的以后项，共 ${hidden} 个`
+                  }
+                  onClick={() =>
+                    setOpened((s) => {
+                      const next = new Set(s);
+                      if (!next.delete(id)) next.add(id);
+                      return next;
+                    })
+                  }
+                >
+                  <span className="rt-dot" aria-hidden="true" />
+                  <span className="rt-name">{open ? "收起" : `以后 ${hidden} 个`}</span>
+                </button>
+              </li>,
+            );
+          }
           return (
-            <li key={id} className={`rt-branch${shown.length ? "" : " later"}`}>
+            <li key={id} className={`rt-branch${hidden === b.points.length ? " later" : ""}`}>
               <div className={`rt-leaf${b.tool ? " tool" : ""}`}>
                 <span>{b.name}</span>
                 <small>
                   {ok} / {b.points.length}
                 </small>
               </div>
-              <ul className="rt-points">
-                {shown.map(leaf)}
-                {open && hidden.map(leaf)}
-                {hidden.length > 0 && (
-                  <li className="rt-point more">
-                    <button
-                      type="button"
-                      aria-expanded={open}
-                      onClick={() =>
-                        setOpened((s) => {
-                          const next = new Set(s);
-                          if (!next.delete(id)) next.add(id);
-                          return next;
-                        })
-                      }
-                    >
-                      <span className="rt-dot" aria-hidden="true" />
-                      <span className="rt-name">{open ? "收起" : `以后 ${hidden.length} 个`}</span>
-                    </button>
-                  </li>
-                )}
-              </ul>
+              <ul className="rt-points">{pointRows}</ul>
             </li>
           );
         })}

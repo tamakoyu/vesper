@@ -3,7 +3,7 @@ import { checkVault, todaySummary, toggleDaily, toggleTask } from "@vesper/agent
 import { SCORE_SETTING_KEYS } from "@vesper/db";
 import type { Ctx } from "./ctx.ts";
 
-export function todayRoutes(ctx: Ctx) {
+export function todayRoutes(ctx: Ctx, flushStudyTime: () => void) {
   const { app, database, settings } = ctx;
   const vault = async () => {
     const p = await settings.get<string>("notes.vaultPath");
@@ -16,6 +16,7 @@ export function todayRoutes(ctx: Ctx) {
   };
 
   app.get("/api/today", async (req) => {
+    flushStudyTime();
     const summary = todaySummary(database.sqlite, {
       vaultPath: req.ipadDeviceId ? undefined : await vault(),
       examDate: await settings.get<string>(SCORE_SETTING_KEYS.examDate),

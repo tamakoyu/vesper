@@ -554,10 +554,11 @@ export class ModelService {
             .map((c) => (c.type === "text" ? c.text : ""))
             .join("")
             .trim() ?? "");
+    const visible = said.replace(/(?:\n\n)?〔已学 \d+(?: \/ \d+)? 分钟[^\n〕]*〕$/u, "");
     this.faux.appendResponses([
       fauxAssistantMessage([
         fauxText(
-          `（假模型，不联网）收到：「${said}」。\n\n这条回复是本地生成的，用来检查流式输出、主题和界面是否正常。去「设置 → 模型」登录 ChatGPT 或填 API Key 之后，把主模型换掉就能真正对话。`,
+          `（假模型，不联网）收到：「${visible}」。\n\n这条回复是本地生成的，用来检查流式输出、主题和界面是否正常。去「设置 → 模型」登录 ChatGPT 或填 API Key 之后，把主模型换掉就能真正对话。`,
         ),
       ]),
     ]);

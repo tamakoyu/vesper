@@ -441,6 +441,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     (sessionId) => channel.busy(sessionId),
     (job) => channel.answerBusy(job),
     (job, answer) => channel.submitPaper(job, answer),
+    (sessionId) => studyTimer.timer.paperInput(sessionId),
   );
   const channel: ReturnType<typeof sessionChannel> = sessionChannel(
     opts.database.sqlite,
@@ -462,7 +463,10 @@ export async function createApp(opts: AppOptions): Promise<App> {
     const sessionId = findWidgetSession.get(id)?.session_id;
     if (typeof sessionId === "string") sessionChanged(sessionId);
   }
-  app.get("/api/sessions", async () => chat.listSessions());
+  app.get("/api/sessions", async () => {
+    studyTimer.timer.flush();
+    return chat.listSessions();
+  });
   app.get("/api/routes", async () => listUnfinishedRoutes(opts.database));
   app.get("/api/study-setup", async () =>
     settings.get<{ setup?: StudySetup | null }>(STUDY_SETUP_KEY, {}),
@@ -675,8 +679,14 @@ export async function createApp(opts: AppOptions): Promise<App> {
     async (req, reply) => {
       const rollback = req.query.rollback === "1";
       try {
+        if (!rollback) studyTimer.timer.flush();
         chat.deleteSession(req.params.id, channel.busySessions(), { rollback });
         studyTimer.timer.forget([req.params.id]);
+        hub.broadcastSession(req.params.id, {
+          type: "timer.state",
+          sessionId: req.params.id,
+          state: null,
+        });
       } catch (err) {
         return reply.code(409).send({ error: (err as Error).message });
       }
@@ -730,7 +740,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
   practiceRoutes(ctx, hub);
   specialtyRoutes(ctx);
   mistakeRoutes(ctx);
-  todayRoutes(ctx);
+  todayRoutes(ctx, () => studyTimer.timer.flush());
   skyRoutes(ctx);
   englishRoutes(ctx, opts.syncMomoOnStart ?? false, opts.setupPaths?.learnHarnessDir);
   usageRoutes(ctx);

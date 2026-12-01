@@ -218,14 +218,14 @@ const sessionViewers = new Map<string, number>();
 socket.on((message) => {
   if (message.type !== "hello") return;
   for (const sessionId of sessionViewers.keys())
-    socket.send({ type: "session.watch", sessionId, watching: true });
+    socket.send({ type: "session.watch", sessionId, watching: true, visible: !document.hidden });
 });
 
 export function watchSession(sessionId: string) {
   const count = sessionViewers.get(sessionId) ?? 0;
   sessionViewers.set(sessionId, count + 1);
   if (count === 0 && socket.isConnected())
-    socket.send({ type: "session.watch", sessionId, watching: true });
+    socket.send({ type: "session.watch", sessionId, watching: true, visible: !document.hidden });
   return () => {
     const remaining = (sessionViewers.get(sessionId) ?? 1) - 1;
     if (remaining) sessionViewers.set(sessionId, remaining);

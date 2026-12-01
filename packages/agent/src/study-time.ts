@@ -23,8 +23,8 @@ const RECLAIM_FOR = 10 * MINUTE;
 const AWAY_MIN = 2 * MINUTE;
 /** 计划提前学完，至少还剩这么多才提示 */
 const EARLY_MIN = 10;
-const PACE_NODES = 20;
-const PACE_MIN_NODES = 5;
+const PACE_POINTS = 20;
+const PACE_MIN_POINTS = 5;
 
 export type TimerPause = "off" | "manual" | "idle" | "away";
 export type TimerKind = "input" | "view" | "hidden" | "leave";
@@ -36,11 +36,13 @@ export interface TimerDue {
   done: number;
   total: number;
   spareMinutes: number;
+  hasLater?: boolean;
 }
 
 export interface TimerState {
   sessionId: string;
   running: boolean;
+  busy: boolean;
   /** 为什么没在走；running 时是 null。off = 这次打开后还没开始 */
   paused: TimerPause | null;
   seconds: number;
@@ -48,6 +50,7 @@ export interface TimerState {
   targetMinutes: number | null;
   /** 刚才离开、没算进去的秒数 */
   awaySeconds: number;
+  awayFrom?: number;
   due: TimerDue | null;
 }
 
@@ -57,7 +60,6 @@ interface Segment {
   ms: number;
   phase: string | null;
   nodeId: string | null;
-  day: string;
 }
 
 interface Clock {
@@ -67,18 +69,14 @@ interface Clock {
   paused: TimerPause | null;
   lastTick: number;
   lastActivity: number;
-  /** 最后一次动静时这一段走了多久，没动静时退回到这里 */
-  msAtActivity: number;
   lastSave: number;
-  viewers: Set<string>;
-  busy: boolean;
+  viewers: Map<string, Set<string>>;
+  busy: Set<string>;
   /** 上一次自动暂停从什么时候起没算 */
   awayFrom: number | null;
-  away: { ms: number; until: number } | null;
+  away: { from: number; to: number; until: number } | null;
   due: TimerDue | null;
 }
-
-const dayOf = (at: number) => new Date(at).toDateString();
 
 /** 会话的时间目标：学习设置的时间加上「再学多久」。没选时间、排过路线的按 1 小时；不限或没有路线返回 null */
 export function timerTarget(
@@ -96,7 +94,9 @@ export interface TimerDeps {
   /** 计时开没开（设置里能关） */
   enabled?: () => boolean;
   /** 这次的点学到几个 / 一共几个 */
-  routeProgress?: (sessionId: string) => Promise<{ done: number; total: number } | null>;
+  routeProgress?: (
+    sessionId: string,
+  ) => Promise<{ done: number; total: number; hasLater?: boolean } | null>;
   changed?: (sessionId: string) => void;
 }
 
@@ -144,10 +144,9 @@ export class StudyTimer {
       paused: "off",
       lastTick: at,
       lastActivity: at,
-      msAtActivity: 0,
       lastSave: at,
-      viewers: new Set(),
-      busy: false,
+      viewers: new Map(),
+      busy: new Set(),
       awayFrom: null,
       away: null,
       due: null,
@@ -175,12 +174,12 @@ export class StudyTimer {
     const { segment } = clock;
     if (!segment) return;
     const seconds = Math.round(segment.ms / SECOND);
-    clock.lastSave = this.now();
+    clock.lastSave = clock.lastTick;
     if (!seconds) return;
     this.sqlite
       .prepare(
         `INSERT INTO study_time (id, session_id, started_at, ended_at, seconds, phase, node_id)
-         SELECT ?, id, ?, ?, ?, ?, ? FROM sessions WHERE id = ?
+         SELECT ?, id, ?, ?, ?, ?, ? FROM sessions WHERE id = ? AND archived_from IS NULL
          ON CONFLICT (id) DO UPDATE SET ended_at = excluded.ended_at, seconds = excluded.seconds`,
       )
       .run(
@@ -194,15 +193,14 @@ export class StudyTimer {
       );
   }
 
-  private open(sessionId: string, clock: Clock, at: number) {
+  private open(sessionId: string, clock: Clock, at: number, where = this.where(sessionId)) {
     clock.segment = {
       id: newId(at),
       startedAt: at,
       ms: 0,
-      ...this.where(sessionId),
-      day: dayOf(at),
+      phase: where.phase,
+      nodeId: where.nodeId,
     };
-    clock.msAtActivity = 0;
   }
 
   private close(sessionId: string, clock: Clock) {
@@ -220,119 +218,170 @@ export class StudyTimer {
     clock.awayFrom = why === "idle" || why === "away" ? from : null;
   }
 
-  private idleLimit(sessionId: string) {
-    const open = this.sqlite
+  private openQuestion(sessionId: string) {
+    return !!this.sqlite
       .prepare(
-        `SELECT 1 FROM widgets WHERE session_id = ? AND status = 'open'
-            AND kind IN (${WIDGET_ASKS.map((k) => `'${k}'`).join(",")}) LIMIT 1`,
+        `SELECT 1 FROM widgets w JOIN sessions s ON s.id = w.session_id
+          WHERE (s.id = ?1 OR s.parent_id = ?1) AND s.archived_from IS NULL
+            AND w.status = 'open' AND w.kind IN (${WIDGET_ASKS.map((k) => `'${k}'`).join(",")}) LIMIT 1`,
       )
       .get(sessionId);
-    return open ? IDLE_ANSWERING : IDLE_READING;
+  }
+
+  /** 一段跨本地午夜时，午夜前后的秒数分别入账。 */
+  private accrue(sessionId: string, clock: Clock, to: number) {
+    while (clock.segment) {
+      const segment = clock.segment;
+      const end = segment.startedAt + segment.ms;
+      if (to <= end) break;
+      const midnight = new Date(end);
+      midnight.setHours(24, 0, 0, 0);
+      const boundary = midnight.getTime();
+      segment.ms += Math.min(to, boundary) - end;
+      if (to < boundary) break;
+      this.close(sessionId, clock);
+      this.open(sessionId, clock, boundary, segment);
+    }
+  }
+
+  /** 撤回暂记的空闲时间，包括此前已经切段落库的部分。 */
+  private rewindIdle(sessionId: string, clock: Clock, cutoff: number) {
+    const segment = clock.segment;
+    if (segment) {
+      segment.ms = Math.max(0, Math.min(segment.ms, cutoff - segment.startedAt));
+      if (!Math.round(segment.ms / SECOND))
+        this.sqlite.prepare("DELETE FROM study_time WHERE id = ?").run(segment.id);
+    }
+    const rows = this.sqlite
+      .prepare(
+        "SELECT id, started_at, seconds FROM study_time WHERE session_id = ? AND ended_at > ? AND id IS NOT ?",
+      )
+      .all(sessionId, cutoff, segment?.id ?? null);
+    for (const row of rows) {
+      const seconds = Math.max(0, Math.round((cutoff - Number(row.started_at)) / SECOND));
+      if (seconds)
+        this.sqlite
+          .prepare("UPDATE study_time SET ended_at = ?, seconds = ? WHERE id = ?")
+          .run(cutoff, seconds, String(row.id));
+      else this.sqlite.prepare("DELETE FROM study_time WHERE id = ?").run(String(row.id));
+      clock.savedMs += (seconds - Number(row.seconds)) * SECOND;
+    }
   }
 
   /** 把表走到现在：睡眠、没动静、跨天、换阶段都在这里处理 */
   private advance(sessionId: string, clock: Clock) {
-    const at = this.now();
-    const gap = at - clock.lastTick;
     const from = clock.lastTick;
+    const at = Math.max(from, this.now());
     clock.lastTick = at;
     if (clock.paused || !clock.segment) return;
-    if (gap > SLEEP) {
+    const slept = at - from > SLEEP;
+    const still = at - clock.lastActivity;
+    if (
+      !clock.busy.size &&
+      still >= IDLE_READING &&
+      (!this.openQuestion(sessionId) || still >= IDLE_ANSWERING)
+    ) {
+      const cutoff = Math.min(slept ? from : at, clock.lastActivity + IDLE_CREDIT);
+      this.accrue(sessionId, clock, cutoff);
+      this.rewindIdle(sessionId, clock, cutoff);
+      this.pause(sessionId, clock, slept ? "away" : "idle", cutoff);
+      return;
+    }
+    if (slept) {
       this.pause(sessionId, clock, "away", from);
       return;
     }
-    clock.segment.ms += Math.max(0, gap);
-    if (clock.busy) this.touch(clock, at);
-    const still = at - clock.lastActivity;
-    if (still > IDLE_READING && still > this.idleLimit(sessionId)) {
-      clock.segment.ms = Math.max(0, Math.min(clock.segment.ms, clock.msAtActivity + IDLE_CREDIT));
-      this.pause(sessionId, clock, "idle", clock.lastActivity + IDLE_CREDIT);
-      return;
-    }
+    this.accrue(sessionId, clock, at);
+    if (clock.busy.size) clock.lastActivity = at;
     const next = this.where(sessionId);
-    const { segment } = clock;
-    if (
-      segment.day !== dayOf(at) ||
-      segment.phase !== next.phase ||
-      segment.nodeId !== next.nodeId
-    ) {
-      const sinceActivity = segment.ms - clock.msAtActivity;
+    const segment = clock.segment;
+    if (segment.phase !== next.phase || segment.nodeId !== next.nodeId) {
       this.close(sessionId, clock);
-      this.open(sessionId, clock, at);
-      // 换了段，没动静的时间还从原来那次动静算
-      clock.msAtActivity = -sinceActivity;
+      this.open(sessionId, clock, at, next);
     } else if (at - clock.lastSave >= SAVE_EVERY) this.save(sessionId, clock);
   }
 
-  private touch(clock: Clock, at: number) {
-    clock.lastActivity = at;
-    clock.msAtActivity = clock.segment?.ms ?? 0;
-  }
-
   private run(sessionId: string, clock: Clock) {
-    const at = this.now();
+    const at = clock.lastTick;
     if (clock.awayFrom !== null) {
-      const ms = at - clock.awayFrom;
-      clock.away = ms >= AWAY_MIN ? { ms, until: at + RECLAIM_FOR } : null;
+      const from = clock.awayFrom;
+      clock.away = at - from >= AWAY_MIN ? { from, to: at, until: at + RECLAIM_FOR } : null;
       clock.awayFrom = null;
     }
     clock.paused = null;
-    clock.lastTick = at;
     this.open(sessionId, clock, at);
-    this.touch(clock, at);
+    clock.lastActivity = at;
   }
 
-  /** 学生发消息、作答：开始计时（手动暂停的也接着走） */
+  /** 学生发消息、作答就是在学：开始计时，手动暂停的也接着走（免得忘了点继续） */
   start(sessionId: string) {
     const id = this.on() ? this.root(sessionId) : null;
     if (!id) return;
     const clock = this.clock(id);
     this.advance(id, clock);
     if (clock.paused) this.run(id, clock);
-    else this.touch(clock, this.now());
+    else clock.lastActivity = clock.lastTick;
     this.deps.changed?.(id);
   }
 
   /** 客户端报的动静。client 是一条连接，全部连接都离开或看不见才停 */
   activity(sessionId: string, client: string, kind: TimerKind) {
+    const id = this.root(sessionId);
+    if (!id) return;
+    const clock = this.clock(id);
+    const before = clock.paused;
+    this.advance(id, clock);
+    const watching = clock.viewers.get(client) ?? new Set<string>();
+    if (kind === "hidden" || kind === "leave") {
+      watching.delete(sessionId);
+      if (!watching.size) clock.viewers.delete(client);
+      if (!clock.viewers.size && !clock.paused && !clock.busy.size)
+        this.pause(id, clock, "away", clock.lastTick);
+    } else {
+      watching.add(sessionId);
+      clock.viewers.set(client, watching);
+      if (this.on() && (kind === "input" || clock.paused === "away")) this.touch(id, clock);
+    }
+    if (before !== clock.paused) this.deps.changed?.(id);
+  }
+
+  private touch(sessionId: string, clock: Clock) {
+    if (clock.paused === "idle" || clock.paused === "away") this.run(sessionId, clock);
+    else if (!clock.paused) clock.lastActivity = clock.lastTick;
+  }
+
+  /** 全屏纸面上有笔迹或选择变化。页面的可见性仍由会话连接上报。 */
+  paperInput(sessionId: string) {
     const id = this.on() ? this.root(sessionId) : null;
     if (!id) return;
     const clock = this.clock(id);
-    this.advance(id, clock);
     const before = clock.paused;
-    if (kind === "hidden" || kind === "leave") {
-      clock.viewers.delete(client);
-      if (!clock.viewers.size && !clock.paused && !clock.busy)
-        this.pause(id, clock, "away", this.now());
-    } else {
-      clock.viewers.add(client);
-      // 只是打开看一眼不算动静；离开回来的、停着的，有动静就接着走
-      if (kind === "input" || clock.paused === "away") {
-        if (clock.paused === "idle" || clock.paused === "away") this.run(id, clock);
-        else if (!clock.paused) this.touch(clock, this.now());
-      }
-    }
+    this.advance(id, clock);
+    this.touch(id, clock);
     if (before !== clock.paused) this.deps.changed?.(id);
   }
 
   /** 一条连接断了 */
   disconnect(client: string) {
-    for (const [id, clock] of this.clocks)
-      if (clock.viewers.has(client)) this.activity(id, client, "leave");
+    for (const clock of this.clocks.values())
+      for (const id of clock.viewers.get(client) ?? []) this.activity(id, client, "leave");
   }
 
   busy(sessionId: string, busy: boolean) {
-    const id = this.on() ? this.root(sessionId) : null;
+    const id = this.root(sessionId);
     if (!id) return;
     const clock = this.clock(id);
+    const before = clock.paused;
+    const wasBusy = clock.busy.size > 0;
     this.advance(id, clock);
-    clock.busy = busy;
-    if (!clock.paused) this.touch(clock, this.now());
-    // 回完了人已经不在：从现在起停
-    if (!busy && !clock.paused && !clock.viewers.size) {
-      this.pause(id, clock, "away", this.now());
-      this.deps.changed?.(id);
+    if (busy) clock.busy.add(sessionId);
+    else clock.busy.delete(sessionId);
+    if (!clock.paused) {
+      clock.lastActivity = clock.lastTick;
+      if (!clock.busy.size && !clock.viewers.size) this.pause(id, clock, "away", clock.lastTick);
     }
+    if (before !== clock.paused || wasBusy !== clock.busy.size > 0) this.deps.changed?.(id);
+    return id;
   }
 
   set(sessionId: string, action: "pause" | "resume" | "reclaim") {
@@ -340,24 +389,24 @@ export class StudyTimer {
     if (!id) return;
     const clock = this.clock(id);
     this.advance(id, clock);
-    if (action === "pause" && !clock.paused) this.pause(id, clock, "manual", this.now());
+    const at = clock.lastTick;
+    if (action === "pause") {
+      if (!clock.paused) this.pause(id, clock, "manual", at);
+      else if (clock.paused !== "off") {
+        clock.paused = "manual";
+        clock.awayFrom = null;
+      }
+    }
     if (action === "resume" && clock.paused) this.run(id, clock);
-    if (action === "reclaim" && clock.away && clock.away.until >= this.now()) {
-      const { ms } = clock.away;
+    if (action === "reclaim" && clock.away && clock.away.until > at) {
+      const { from, to } = clock.away;
       clock.away = null;
-      const at = this.now();
-      const extra: Segment = {
-        id: newId(at),
-        startedAt: at - ms,
-        ms,
-        ...this.where(id),
-        day: dayOf(at),
-      };
       const current = clock.segment;
-      clock.segment = extra;
-      this.save(id, clock);
+      // 补回实际离开的区间，不重叠当前段，也不算到返回后才开始的计划节点。
+      this.open(id, clock, from, { phase: this.where(id).phase, nodeId: null });
+      this.accrue(id, clock, to);
+      this.close(id, clock);
       clock.segment = current;
-      clock.savedMs += Math.round(ms / SECOND) * SECOND;
     }
     this.deps.changed?.(id);
   }
@@ -365,24 +414,39 @@ export class StudyTimer {
   /** 服务端每 15 秒叫一次 */
   async tick() {
     if (!this.on()) return;
+    const openWidget = this.sqlite.prepare(
+      "SELECT 1 FROM widgets WHERE id = ? AND status = 'open'",
+    );
+    for (const id of this.shown.keys()) if (!openWidget.get(id)) this.shown.delete(id);
     for (const [id, clock] of this.clocks) {
       const before = clock.paused;
       this.advance(id, clock);
-      if (clock.away && clock.away.until < this.now()) clock.away = null;
-      if (before !== clock.paused) this.deps.changed?.(id);
-      await this.checkDue(id);
+      const expired = this.expireAway(clock);
+      if (before !== clock.paused || expired || clock.viewers.size) this.deps.changed?.(id);
+      if (clock.viewers.size && !clock.busy.size) await this.checkDue(id);
     }
   }
 
+  private expireAway(clock: Clock) {
+    if (!clock.away || clock.away.until > clock.lastTick) return false;
+    clock.away = null;
+    return true;
+  }
+
   private timerRow(id: string) {
-    const row = this.sqlite.prepare("SELECT setup, timer FROM sessions WHERE id = ?").get(id);
+    const row = this.sqlite
+      .prepare("SELECT setup, timer FROM sessions WHERE id = ? AND archived_from IS NULL")
+      .get(id);
     if (!row) return null;
     const hasRoute = !!this.sqlite
-      .prepare("SELECT 1 FROM widgets WHERE session_id = ? AND kind = 'scope' LIMIT 1")
-      .get(id);
+      .prepare(
+        "SELECT json_type(state, '$.scope.route') = 'object' AS has_route FROM widgets WHERE session_id = ? AND kind = 'scope' ORDER BY created_at DESC, rowid DESC LIMIT 1",
+      )
+      .get(id)?.has_route;
     const timer = JSON.parse(String(row.timer ?? "null")) as SessionTimer | null;
     return {
       timer,
+      hasRoute,
       target: timerTarget(JSON.parse(String(row.setup ?? "null")), timer, hasRoute),
     };
   }
@@ -397,41 +461,62 @@ export class StudyTimer {
   /** 到时间、或计划提前学完：题答完、夕星回完才出，同一个目标只出一次 */
   async checkDue(sessionId: string) {
     const clock = this.clocks.get(sessionId);
+    if (!clock || !this.dueCandidate(sessionId, clock)) return;
+    const progress = (await this.deps.routeProgress?.(sessionId)) ?? { done: 0, total: 0 };
+    const due = this.dueCandidate(sessionId, clock);
+    if (!due) return;
+    const { kind, targetMinutes } = due;
+    const timer = this.timerRow(sessionId)?.timer;
+    this.saveTimer(
+      sessionId,
+      kind === "time"
+        ? { askedTargets: [...new Set([...(timer?.askedTargets ?? []), targetMinutes])] }
+        : { askedEarly: true },
+    );
+    clock.due = { ...due, ...progress };
+    this.deps.changed?.(sessionId);
+  }
+
+  private dueCandidate(sessionId: string, clock: Clock) {
+    if (
+      !this.on() ||
+      this.clocks.get(sessionId) !== clock ||
+      clock.busy.size ||
+      clock.paused === "off"
+    )
+      return null;
     const row = this.timerRow(sessionId);
-    if (!clock || !row || row.target === null || clock.busy || clock.due || clock.paused === "off")
-      return;
+    const phase = row ? this.where(sessionId).phase : null;
+    if (!row || row.target === null || phase === "settle" || this.openQuestion(sessionId))
+      return null;
     const { target, timer } = row;
-    const open = this.sqlite
-      .prepare(
-        `SELECT 1 FROM widgets WHERE session_id = ? AND status = 'open'
-            AND kind IN (${WIDGET_ASKS.map((k) => `'${k}'`).join(",")}) LIMIT 1`,
-      )
-      .get(sessionId);
-    if (open) return;
+    if (clock.due?.targetMinutes === target) return null;
     const minutes = this.total(clock) / MINUTE;
-    const time = minutes >= target && (timer?.asked ?? 0) < target;
+    // 正在等空闲判定的暂记秒数不触发到时提醒。
+    const confirmed =
+      this.total(clock) - Math.max(0, clock.lastTick - clock.lastActivity - IDLE_CREDIT);
+    const time =
+      (clock.paused ? minutes : confirmed / MINUTE) >= target &&
+      timer?.asked !== target &&
+      !timer?.askedTargets?.includes(target);
     const early =
       !time &&
       !timer?.askedEarly &&
       target - minutes >= EARLY_MIN &&
+      (phase === "teach" || phase === "practice") &&
       !!this.sqlite
         .prepare(
           `SELECT 1 FROM plans p WHERE p.session_id = ? AND p.active = 1
               AND EXISTS (SELECT 1 FROM plan_nodes n WHERE n.plan_id = p.id)
-              AND NOT EXISTS (SELECT 1 FROM plan_nodes n WHERE n.plan_id = p.id AND n.status IN ('todo', 'doing'))`,
+              AND NOT EXISTS (SELECT 1 FROM plan_nodes n WHERE n.plan_id = p.id AND n.status != 'done')`,
         )
-        .get(sessionId) &&
-      ["teach", "practice"].includes(this.where(sessionId).phase ?? "");
-    if (!time && !early) return;
-    this.saveTimer(sessionId, time ? { asked: target } : { askedEarly: true });
-    const progress = (await this.deps.routeProgress?.(sessionId)) ?? { done: 0, total: 0 };
-    clock.due = {
-      kind: time ? "time" : "early",
+        .get(sessionId);
+    if (!time && !early) return null;
+    return {
+      kind: time ? ("time" as const) : ("early" as const),
       targetMinutes: target,
-      ...progress,
       spareMinutes: Math.max(0, Math.round(target - minutes)),
     };
-    this.deps.changed?.(sessionId);
   }
 
   /** 收起到时间的卡片 */
@@ -444,9 +529,9 @@ export class StudyTimer {
 
   /** 再学多久：目标加上这么多分钟，路线跟着重算。返回新目标 */
   extend(sessionId: string, minutes: number): number | null {
-    const row = this.timerRow(sessionId);
-    const clock = this.clock(sessionId);
+    const row = this.on() && this.root(sessionId) === sessionId ? this.timerRow(sessionId) : null;
     if (!row || row.target === null) return null;
+    const clock = this.clock(sessionId);
     this.advance(sessionId, clock);
     // 已经超了的从现在起加，不然选「再学 15 分钟」马上又到
     const over = Math.max(0, Math.ceil(this.total(clock) / MINUTE) - row.target);
@@ -466,15 +551,28 @@ export class StudyTimer {
     if (!id || !row) return null;
     const clock = this.clock(id);
     this.advance(id, clock);
+    this.expireAway(clock);
+    if (clock.due?.targetMinutes !== row.target || this.where(id).phase === "settle")
+      clock.due = null;
     return {
       sessionId: id,
       running: !clock.paused,
+      busy: clock.busy.size > 0,
       paused: clock.paused,
       seconds: Math.round(this.total(clock) / SECOND),
       targetMinutes: row.target,
-      awaySeconds: clock.away ? Math.round(clock.away.ms / SECOND) : 0,
+      awaySeconds: clock.away ? Math.round((clock.away.to - clock.away.from) / SECOND) : 0,
+      ...(clock.away ? { awayFrom: clock.away.from } : {}),
       due: clock.due,
     };
+  }
+
+  /** 工具刚切阶段或更新节点，立刻切段。 */
+  locationChanged(sessionId: string) {
+    if (!this.on()) return;
+    const id = this.root(sessionId);
+    const clock = id ? this.clocks.get(id) : undefined;
+    if (id && clock) this.advance(id, clock);
   }
 
   /** 题第一次出现：从这里起算这题用时 */
@@ -488,11 +586,16 @@ export class StudyTimer {
 
   /** 这题用了多久（毫秒，只算在学的时间）；服务重启过就不知道 */
   questionTime(widgetId: string): number | undefined {
+    if (!this.on()) return undefined;
     const shown = this.shown.get(widgetId);
     const clock = shown && this.clocks.get(shown.sessionId);
     if (!shown || !clock) return undefined;
     this.advance(shown.sessionId, clock);
     return Math.max(0, Math.round(this.total(clock) - shown.ms));
+  }
+
+  questionClosed(widgetId: string) {
+    this.shown.delete(widgetId);
   }
 
   /** 计划节点实际用了多少毫秒 */
@@ -503,21 +606,36 @@ export class StudyTimer {
     return Number(saved) * SECOND;
   }
 
+  firstNote(setup?: StudySetup | null) {
+    if (!this.on()) return undefined;
+    const target = timerTarget(setup ?? null, null, false);
+    return target === null ? "〔已学 0 分钟〕" : `〔已学 0 / ${target} 分钟〕`;
+  }
+
   /** 附在学生消息末尾、只给模型看的一行；没开计时或还没开始就没有 */
-  async note(sessionId: string, widgetId?: string): Promise<string | undefined> {
+  async note(
+    sessionId: string,
+    spent?: number,
+    setup?: StudySetup | null,
+  ): Promise<string | undefined> {
     const id = this.on() ? this.root(sessionId) : null;
     const clock = id ? this.clocks.get(id) : undefined;
     if (!id || id !== sessionId || !clock || clock.paused === "off") return undefined;
     this.advance(id, clock);
     this.save(id, clock);
     const row = this.timerRow(id);
+    const target =
+      setup === undefined
+        ? row?.target
+        : timerTarget(setup, row?.timer ?? null, row?.hasRoute ?? false);
     const minutes = (ms: number) => Math.round(ms / MINUTE);
     const parts = [
-      row?.target
-        ? `已学 ${minutes(this.total(clock))} / ${row.target} 分钟`
+      target
+        ? `已学 ${minutes(this.total(clock))} / ${target} 分钟`
         : `已学 ${minutes(this.total(clock))} 分钟`,
     ];
     const progress = await this.deps.routeProgress?.(id);
+    if (!this.on() || this.clocks.get(id) !== clock || !this.root(id)) return undefined;
     if (progress?.total) parts.push(`这次 ${progress.done} / ${progress.total} 个点`);
     const { nodeId } = this.where(id);
     if (nodeId) {
@@ -529,7 +647,6 @@ export class StudyTimer {
         `当前「${node?.label}」用了 ${minutes(this.nodeMs(nodeId))} 分${expected ? `，预估 ${Math.round(expected)}` : ""}`,
       );
     }
-    const spent = widgetId ? this.questionTime(widgetId) : undefined;
     if (spent !== undefined)
       parts.push(spent < MINUTE ? "这题不到 1 分" : `这题用时 ${minutes(spent)} 分`);
     return `〔${parts.join("；")}〕`;
@@ -567,16 +684,43 @@ export class StudyTimer {
     }
   }
 
-  forget(sessionIds: Iterable<string>) {
-    for (const id of sessionIds) {
-      this.clocks.delete(id);
-      for (const [widgetId, shown] of this.shown)
-        if (shown.sessionId === id) this.shown.delete(widgetId);
+  /** 关掉时结束当前段，保留页面可见性；再打开从新的活动开始。 */
+  reset() {
+    for (const [id, clock] of this.clocks) {
+      this.close(id, clock);
+      clock.paused = "off";
+      clock.away = null;
+      clock.awayFrom = null;
+      clock.due = null;
     }
+    this.shown.clear();
+  }
+
+  forget(sessionIds: Iterable<string>) {
+    const removed = new Set(sessionIds);
+    for (const id of removed) this.clocks.delete(id);
+    for (const [id, clock] of this.clocks) {
+      for (const removedId of removed) clock.busy.delete(removedId);
+      for (const [client, watching] of clock.viewers) {
+        for (const removedId of removed) watching.delete(removedId);
+        if (!watching.size) clock.viewers.delete(client);
+      }
+      if (!clock.paused && !clock.viewers.size && !clock.busy.size) {
+        this.advance(id, clock);
+        if (!clock.paused) this.pause(id, clock, "away", clock.lastTick);
+        this.deps.changed?.(id);
+      }
+    }
+    for (const [widgetId, shown] of this.shown)
+      if (
+        removed.has(shown.sessionId) ||
+        !this.sqlite.prepare("SELECT 1 FROM widgets WHERE id = ?").get(widgetId)
+      )
+        this.shown.delete(widgetId);
   }
 }
 
-/** 你的速度：最近 20 个学完的节点「实际 ÷ 预估」的中位数，满 5 个才用，夹在 0.5–2 */
+/** 你的速度：最近 20 个学完的点「实际 ÷ 预估」的中位数，满 5 个才用，夹在 0.5–2 */
 export function paceFactor(database: Database, subject: string | null, kind: StudyKind): number {
   const review = kind === "chapter-review";
   const rows = database.sqlite
@@ -586,7 +730,8 @@ export function paceFactor(database: Database, subject: string | null, kind: Stu
          JOIN study_time t ON t.node_id = n.id
         WHERE n.status IN ('done', 'weak') AND s.subject IS ?
           AND (coalesce(json_extract(s.setup, '$.kind'), 'chapter-study') = 'chapter-review') = ?
-        GROUP BY n.id ORDER BY max(t.ended_at) DESC LIMIT ${PACE_NODES}`,
+        GROUP BY n.id HAVING sum(t.seconds) >= 60 AND json_array_length(n.point_ids) > 0
+        ORDER BY max(t.ended_at) DESC LIMIT ${PACE_POINTS}`,
     )
     .all(subject, review ? 1 : 0);
   const ratios = rows
@@ -595,11 +740,13 @@ export function paceFactor(database: Database, subject: string | null, kind: Stu
       const setup = JSON.parse(String(r.setup ?? "null")) as StudySetup | null;
       // 不到一分钟就标完的是跳过的，不算速度
       if (!ids?.length || Number(r.seconds) < 60) return [];
-      const expected = ids.length * pointMinutes("none", kind, setup?.depth ?? "solid");
-      return [Number(r.seconds) / 60 / expected];
+      const expected =
+        ids.length * pointMinutes("none", setup?.kind ?? "chapter-study", setup?.depth ?? "solid");
+      return ids.map(() => Number(r.seconds) / 60 / expected);
     })
+    .slice(0, PACE_POINTS)
     .sort((a, b) => a - b);
-  if (ratios.length < PACE_MIN_NODES) return 1;
+  if (ratios.length < PACE_MIN_POINTS) return 1;
   const mid = ratios.length >> 1;
   const median =
     ratios.length % 2
@@ -612,26 +759,36 @@ export function paceFactor(database: Database, subject: string | null, kind: Stu
 export function studyTimeSummary(database: Database, from: number, to: number) {
   const rows = database.sqlite
     .prepare(
-      `SELECT t.session_id, t.started_at, t.seconds, s.subject
+      `SELECT t.session_id, t.started_at, t.ended_at, t.seconds, s.subject
          FROM study_time t JOIN sessions s ON s.id = t.session_id
-        WHERE t.started_at >= ? AND t.started_at < ? ORDER BY t.started_at`,
+        WHERE t.ended_at > ? AND t.started_at < ? ORDER BY t.started_at`,
     )
     .all(from, to) as {
     session_id: string;
     started_at: number;
+    ended_at: number;
     seconds: number;
     subject: string | null;
   }[];
   const days: Record<string, number> = {};
   const subjects: Record<string, number> = {};
+  const sessions = new Map<string, number>();
   let total = 0;
   for (const r of rows) {
-    const day = new Date(r.started_at);
+    const start = Math.max(from, r.started_at);
+    const end = Math.min(to, r.ended_at);
+    const seconds =
+      start === r.started_at && end === r.ended_at
+        ? r.seconds
+        : Math.min(r.seconds, Math.round((end - start) / SECOND));
+    if (seconds <= 0) continue;
+    const day = new Date(start);
     const key = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
-    days[key] = (days[key] ?? 0) + r.seconds;
+    days[key] = (days[key] ?? 0) + seconds;
     const subject = r.subject ?? "其他";
-    subjects[subject] = (subjects[subject] ?? 0) + r.seconds;
-    total += r.seconds;
+    subjects[subject] = (subjects[subject] ?? 0) + seconds;
+    sessions.set(r.session_id, (sessions.get(r.session_id) ?? 0) + seconds);
+    total += seconds;
   }
-  return { total, days, subjects };
+  return { total, days, subjects, sessions: Object.fromEntries(sessions) };
 }
