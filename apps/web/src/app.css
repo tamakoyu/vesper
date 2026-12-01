@@ -1658,8 +1658,9 @@ fieldset.chips {
   box-shadow: var(--pop-shadow);
   animation: pop var(--t-enter) var(--e-enter) both;
 }
+/* 和笔记页的 ==高亮== 同一档底色 */
 .rich::highlight(vesper-weak) {
-  background-color: var(--signal-soft);
+  background-color: color-mix(in srgb, var(--signal-fill) 22%, transparent);
 }
 .rich::highlight(vesper-key) {
   text-decoration: underline 2px var(--signal);
