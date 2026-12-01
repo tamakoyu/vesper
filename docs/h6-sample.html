@@ -35,6 +35,8 @@ body { display: block; background: var(--bg); }
 .qc-tabs .src { font-size: 12px; color: var(--ink3); padding-right: 8px; white-space: nowrap; }
 .qc-page { padding: 18px 20px 22px; font-size: 14.5px; line-height: 1.85; }
 
+/* 答案解析页最上面先放题目，对着看 */
+.sol-q { padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--rule); }
 /* 答案解析：一步一块，公式单独成行；关键说明跟在那一步下面 */
 .sol-ans { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; align-items: baseline; padding-bottom: 14px; margin-bottom: 6px; border-bottom: 1px solid var(--rule); }
 .sol-ans dt { font-size: 12px; color: var(--ink3); }
@@ -99,6 +101,7 @@ const pages = {
     <div class="ctl-f"><span class="vd half">½ 部分对 · 6/10</span><span class="sp"></span><button class="btn txt sm" type="button">${src ? "题目详情" : "纠正"}</button><button class="btn sec sm" type="button" data-go="sol">看答案</button></div>`,
   wait: () => `<div class="qc-page"><div class="sol-wait" role="status"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.2 4" stroke-linecap="round"/></svg>正在写标准答案</div></div>`,
   sol: () => `<div class="qc-page">
+<div class="sol-q">${stem}</div>
 <dl class="sol-ans"><dt>答案</dt><dd>${k(R`(1) 见证明；(2) $-\dfrac13$`)}</dd></dl>
 <div class="sol-part">(1)</div><ol class="sol-steps">
 <li><div><p class="t">写出 f(−x)，作代换</p><p>${k(R`对任意 $x\in\mathbb R$，令 $t=-u$，则 $dt=-du$，`)}</p>${k(R`$$f(-x)=\int_0^{-x}e^{-t^2}\,dt=-\int_0^{x}e^{-u^2}\,du$$`)}<div class="sol-note"><b>关键</b><span>${k(R`换元后上下限一起换：$t=0\to u=0$，$t=-x\to u=x$。负号来自 $dt=-du$，漏掉它结论就反了。`)}</span></div></div></li>
@@ -118,7 +121,7 @@ let slow = false;
 function card(host, src) {
   let page = "q", ready = !slow;
   const ctl = () => host.querySelector(".ctl");
-  const tabs = () => `<div class="qc-tabs"><div class="tabs" role="tablist" aria-label="题目卡">${[["q","题目"],["sol","答案解析"],["ins","考法 · 知识点 · 技巧"]].map(([id,l]) => `<button type="button" role="tab" aria-selected="${id===page}" data-go="${id}">${l}</button>`).join("")}</div>${src ? '<button class="btn txt sm" type="button" data-close>关闭</button>' : ""}</div>`;
+  const tabs = () => `<div class="qc-tabs"><div class="tabs" role="tablist" aria-label="题目卡">${[["q","题目"],["sol","答案解析"],["ins","标注"]].map(([id,l]) => `<button type="button" role="tab" aria-selected="${id===page}" data-go="${id}">${l}</button>`).join("")}</div>${src ? '<button class="btn txt sm" type="button" data-close>关闭</button>' : ""}</div>`;
   const head = `<div class="ctl-h"><b>解答题</b><span>虚构题 · 中等</span></div>`;
   const inner = () => (page === "q" && !src ? head : tabs()) + (page === "q" ? pages.q(src) : !ready ? pages.wait() : pages[page]());
   const draw = () => { ctl().innerHTML = inner(); };
