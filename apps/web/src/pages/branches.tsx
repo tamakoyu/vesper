@@ -6,10 +6,20 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, isLanClient } from "../api.ts";
 import { useConversation } from "../conversation.ts";
+import {
+  clearMarkHighlights,
+  type LocatedMark,
+  locateMarks,
+  paintMarkHighlights,
+  REPLY_TEXT,
+  replyMessageId,
+  selectedMark,
+  selectionText,
+} from "../marks.ts";
 import { toast } from "../motion.tsx";
 import { queryClient } from "../queries.ts";
 import { InlineRich } from "../rich-text.tsx";
-import { type BranchSummary, lastContentAt } from "../session-model.ts";
+import { type BranchSummary, lastContentAt, type SessionMark } from "../session-model.ts";
 import { Composer, clipTex, Quote, Thread, useStickToBottom } from "./timeline.tsx";
 
 /** 右栏支线那一页在看什么：支线列表 / 刚选了一段、还没发出去的新支线 / 某条支线 */
@@ -19,81 +29,200 @@ export type BranchTarget =
   /** key：从草稿建出来的支线沿用草稿的 key，组件不重装，正在流式输出的回复不丢 */
   | { kind: "open"; id: string; key?: string };
 
-/* ───────── 选中文字 → 追问 ───────── */
+/* ───────── 划词追问和标注 ───────── */
 
-/** 选区里的文字：KaTeX 公式换回 $…$，免得复制出三遍字（MathML、HTML 各一份） */
-function selectionText(range: Range): string {
-  const r = range.cloneRange();
-  const edge = (n: Node) => (n instanceof Element ? n : n.parentElement)?.closest(".katex");
-  const a = edge(r.startContainer);
-  const b = edge(r.endContainer);
-  if (a) r.setStartBefore(a.closest(".katex-display") ?? a);
-  if (b) r.setEndAfter(b.closest(".katex-display") ?? b);
-  const frag = r.cloneContents();
-  for (const k of frag.querySelectorAll(".katex")) {
-    const tex = k.querySelector('annotation[encoding="application/x-tex"]')?.textContent ?? "";
-    const display = !!k.closest(".katex-display");
-    (k.closest(".katex-display") ?? k).replaceWith(display ? `\n$$${tex}$$\n` : `$${tex}$`);
+type MarkInput = Pick<SessionMark, "messageId" | "quote" | "occurrence" | "kind">;
+type Picked =
+  | {
+      kind: "selection";
+      quote: string;
+      mid: string | undefined;
+      selection: ReturnType<typeof selectedMark>;
+      overlap?: SessionMark | undefined;
+    }
+  | { kind: "mark"; mark: SessionMark };
+const EMPTY_MARKS: SessionMark[] = [];
+const CLICKABLE =
+  "a, button, input, textarea, select, label, summary, .wikilink, [role=button], [role=link], [contenteditable=true]";
+const opposite = (kind: SessionMark["kind"]) => (kind === "weak" ? "key" : "weak");
+
+function copyQuote(quote: string) {
+  if (navigator.clipboard) {
+    void navigator.clipboard.writeText(quote).then(
+      () => toast("已复制"),
+      () => toast("没复制成功"),
+    );
+    return;
   }
-  return (frag.textContent ?? "").replace(/\n{3,}/g, "\n\n").trim();
+  const copy = (event: ClipboardEvent) => {
+    if (!event.clipboardData) return;
+    event.clipboardData.setData("text/plain", quote);
+    event.preventDefault();
+  };
+  document.addEventListener("copy", copy, { once: true });
+  try {
+    toast(document.execCommand("copy") ? "已复制" : "没复制成功");
+  } catch {
+    toast("没复制成功");
+  } finally {
+    document.removeEventListener("copy", copy);
+  }
 }
 
 export function AskPopup({
   scope,
   enabled,
+  sessionId,
+  marks = EMPTY_MARKS,
   onAsk,
 }: {
   /** 只认这个区域里 AI 回复中的选区（主线的消息流） */
   scope: RefObject<HTMLElement | null>;
   enabled: boolean;
+  sessionId?: string | undefined;
+  marks?: SessionMark[] | undefined;
   onAsk: (quote: string, fromMessageId: string | undefined) => void;
 }) {
-  const [at, setAt] = useState<{ x: number; top: number; bottom: number } | null>(null);
-  const picked = useRef<{ quote: string; mid: string | undefined }>({ quote: "", mid: undefined });
+  const [at, setAt] = useState<(Picked & { x: number; top: number; bottom: number }) | null>(null);
   const box = useRef<HTMLDivElement>(null);
+  const located = useRef<LocatedMark[]>([]);
+
+  useLayoutEffect(() => {
+    const root = scope.current;
+    if (!root || !sessionId || !marks.length) return;
+    const paint = () => {
+      located.current = locateMarks(root, marks);
+      paintMarkHighlights(located.current);
+    };
+    paint();
+    // RichText 会换掉节点；一帧内多次重绘只重定位一次。图片和公式重排时 Range 会随布局移动。
+    let frame = 0;
+    const observer = new MutationObserver(() => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        paint();
+      });
+    });
+    observer.observe(root, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["data-mid"],
+    });
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      located.current = [];
+      clearMarkHighlights();
+    };
+  }, [scope, sessionId, marks]);
 
   useEffect(() => {
-    if (!enabled) {
+    const root = scope.current;
+    if (!enabled || !root) {
       setAt(null);
       return;
     }
+    const show = (picked: Picked, r: DOMRect) =>
+      setAt({ ...picked, x: r.left + r.width / 2, top: r.top, bottom: r.bottom });
     const onSel = () => {
       const sel = getSelection();
-      const root = scope.current;
-      if (!sel || sel.isCollapsed || !sel.rangeCount || !root) return setAt(null);
-      const inAi = (n: Node | null) => {
-        const el = n instanceof Element ? n : n?.parentElement;
-        return el && root.contains(el) ? el.closest(".m.ai .rich") : null;
+      if (!sel || sel.isCollapsed || !sel.rangeCount) {
+        if (box.current?.contains(document.activeElement)) return;
+        return setAt((current) => (current?.kind === "mark" ? current : null));
+      }
+      const inAi = (node: Node | null) => {
+        const el = node instanceof Element ? node : node?.parentElement;
+        return el && root.contains(el) ? el.closest(REPLY_TEXT) : null;
       };
       const host = inAi(sel.anchorNode);
-      // 两头都在同一条 AI 回复里才算
+      // 两头都留在同一个 rich 块内，别把控件或另一个回复也算进去。
       if (!host || inAi(sel.focusNode) !== host) return setAt(null);
       const range = sel.getRangeAt(0);
-      const quote = selectionText(range);
+      const quote = selectionText(range, host);
       if (!quote) return setAt(null);
-      picked.current = {
-        quote: quote.slice(0, 4000),
-        mid: host.closest<HTMLElement>("[data-mid]")?.dataset.mid,
-      };
-      const r = range.getBoundingClientRect();
-      setAt({ x: r.left + r.width / 2, top: r.top, bottom: r.bottom });
+      const mid = replyMessageId(host);
+      const selection = sessionId && mid ? selectedMark(root, host, range, mid) : undefined;
+      const span = selection?.span;
+      const overlapping = span
+        ? located.current.filter(
+            (it) => it.mark.messageId === mid && it.start < span.end && it.end > span.start,
+          )
+        : [];
+      const overlap =
+        overlapping.find((it) => it.start === span?.start && it.end === span?.end) ??
+        overlapping[0];
+      show(
+        { kind: "selection", quote: quote.slice(0, 4000), mid, selection, overlap: overlap?.mark },
+        range.getBoundingClientRect(),
+      );
     };
     const hide = () => setAt(null);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") hide();
+      const toolbar = box.current;
+      if (
+        e.key !== "Tab" ||
+        e.defaultPrevented ||
+        !toolbar ||
+        toolbar.contains(document.activeElement)
+      )
+        return;
+      // 键盘划词后直接进浮条，免得先 Tab 过消息流里剩下的链接和题目。
+      const buttons = toolbar.querySelectorAll("button");
+      const next = buttons[e.shiftKey ? buttons.length - 1 : 0];
+      if (next) {
+        e.preventDefault();
+        next.focus({ preventScroll: true });
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.target instanceof Node && !box.current?.contains(e.target))
+        setAt((current) => (current?.kind === "mark" ? null : current));
+    };
+    const onClick = (e: MouseEvent) => {
+      if (!sessionId || getSelection()?.isCollapsed === false || e.defaultPrevented) return;
+      if (!(e.target instanceof Element) || e.target.closest(CLICKABLE) || !root.contains(e.target))
+        return;
+      const host = e.target.closest(REPLY_TEXT);
+      const mid = host && replyMessageId(host);
+      if (!mid) return;
+      // 重叠时先改短的一条，外面的标注还可以从两侧点到。
+      const candidates = located.current.filter((it) => it.mark.messageId === mid);
+      candidates.sort((a, b) => a.end - a.start - (b.end - b.start));
+      for (const { mark, ranges } of candidates) {
+        for (const range of ranges) {
+          for (const rect of range.getClientRects()) {
+            if (
+              e.clientX < rect.left ||
+              e.clientX >= rect.right ||
+              e.clientY < rect.top ||
+              e.clientY >= rect.bottom
+            )
+              continue;
+            show({ kind: "mark", mark }, rect);
+            return;
+          }
+        }
+      }
     };
     document.addEventListener("selectionchange", onSel);
     document.addEventListener("keydown", onKey);
-    const root = scope.current;
-    root?.addEventListener("scroll", hide, { passive: true });
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("click", onClick);
+    document.addEventListener("scroll", hide, { capture: true, passive: true });
     return () => {
       document.removeEventListener("selectionchange", onSel);
       document.removeEventListener("keydown", onKey);
-      root?.removeEventListener("scroll", hide);
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("click", onClick);
+      document.removeEventListener("scroll", hide, true);
     };
-  }, [enabled, scope]);
+  }, [enabled, scope, sessionId]);
 
-  // 量了自己的大小再摆：选区上方居中，贴边时往里收；上方放不下就放到下方
+  // 量了自己的大小再摆：选区上方居中，贴边时往里收；上方放不下就放到下方。
   useLayoutEffect(() => {
     const el = box.current;
     if (!el || !at) return;
@@ -106,59 +235,91 @@ export function AskPopup({
   }, [at]);
 
   if (!at) return null;
-  // 按下时不让选区丢掉
-  const keep = (e: React.MouseEvent) => e.preventDefault();
-  const keepTouch = (e: React.PointerEvent) => {
-    if (isLanClient && e.pointerType !== "mouse") e.preventDefault();
+
+  const clear = () => {
+    setAt(null);
+    getSelection()?.removeAllRanges();
   };
-  return (
-    <div className="ask" ref={box} role="toolbar" aria-label="选中的文字">
-      <button
-        className="btn txt sm"
-        type="button"
-        onMouseDown={keep}
-        onPointerDown={keepTouch}
-        onClick={() => {
-          const { quote, mid } = picked.current;
-          setAt(null);
-          getSelection()?.removeAllRanges();
-          onAsk(quote, mid);
-        }}
-      >
-        追问
-      </button>
-      <button
-        className="btn txt sm"
-        type="button"
-        onMouseDown={keep}
-        onPointerDown={keepTouch}
-        onClick={() => {
-          const { quote } = picked.current;
-          if (navigator.clipboard) {
-            void navigator.clipboard.writeText(quote).then(
-              () => toast("已复制"),
-              () => toast("没复制成功"),
+  const refresh = (id: string) => queryClient.invalidateQueries({ queryKey: ["session", id] });
+  const save = (id: string, mark: MarkInput) =>
+    api(`/api/sessions/${id}/marks`, { method: "POST", body: mark }).then(() => refresh(id));
+  const add = (kind: SessionMark["kind"]) => {
+    if (!sessionId || at.kind !== "selection" || !at.selection) return;
+    const { input } = at.selection;
+    clear();
+    void save(sessionId, { ...input, kind }).catch((e: Error) => toast(`没标注成功：${e.message}`));
+  };
+  const change = (mark: SessionMark) => {
+    clear();
+    void api(`/api/marks/${mark.id}`, { method: "PATCH", body: { kind: opposite(mark.kind) } })
+      .then(() => refresh(mark.sessionId))
+      .catch((e: Error) => toast(`没改成：${e.message}`));
+  };
+  const remove = (mark: SessionMark) => {
+    clear();
+    void api(`/api/marks/${mark.id}`, { method: "DELETE" })
+      .then(() => {
+        void refresh(mark.sessionId);
+        toast("已取消标注", {
+          undoKey: mark.id,
+          undo: () => {
+            const { sessionId, messageId, kind, quote, occurrence } = mark;
+            void save(sessionId, { messageId, kind, quote, occurrence }).catch((e: Error) =>
+              toast(`没撤销成功：${e.message}`),
             );
-          } else {
-            const copy = (event: ClipboardEvent) => {
-              if (!event.clipboardData) return;
-              event.clipboardData.setData("text/plain", quote);
-              event.preventDefault();
-            };
-            document.addEventListener("copy", copy, { once: true });
-            try {
-              toast(document.execCommand("copy") ? "已复制" : "没复制成功");
-            } catch {
-              toast("没复制成功");
-            } finally {
-              document.removeEventListener("copy", copy);
-            }
-          }
-          setAt(null);
-        }}
-      >
-        复制
-      </button>
+          },
+        });
+      })
+      .catch((e: Error) => toast(`没取消成功：${e.message}`));
+  };
+
+  const button = (label: string, act: () => void) => (
+    <button
+      className="btn txt sm"
+      type="button"
+      // 按下时不让选区丢掉。局域网 iPad 继续用全局的 44px 点击区。
+      onMouseDown={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        if (isLanClient && e.pointerType !== "mouse") e.preventDefault();
+      }}
+      onClick={act}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div
+      className="ask"
+      ref={box}
+      role="toolbar"
+      aria-label={at.kind === "mark" ? "文字标注" : "选中的文字"}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setAt(null);
+      }}
+    >
+      {at.kind === "mark" ? (
+        <>
+          {button(at.mark.kind === "weak" ? "改成重点" : "改成薄弱", () => change(at.mark))}
+          {button("取消标注", () => remove(at.mark))}
+        </>
+      ) : (
+        <>
+          {button("追问", () => {
+            clear();
+            onAsk(at.quote, at.mid);
+          })}
+          {at.selection && button("薄弱", () => add("weak"))}
+          {at.selection && button("重点", () => add("key"))}
+          {button("复制", () => {
+            copyQuote(at.quote);
+            setAt(null);
+          })}
+          {at.overlap &&
+            button("取消标注", () => {
+              if (at.overlap) remove(at.overlap);
+            })}
+        </>
+      )}
     </div>
   );
 }

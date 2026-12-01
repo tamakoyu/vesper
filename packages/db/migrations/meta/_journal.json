@@ -85,6 +85,13 @@
       "when": 1795937815564,
       "tag": "0011_study_setup",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796100759053,
+      "tag": "0012_session_marks",
+      "breakpoints": true
     }
   ]
 }

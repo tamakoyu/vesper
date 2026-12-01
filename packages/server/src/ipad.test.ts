@@ -140,6 +140,59 @@ function question(id: string) {
     );
 }
 
+it("配对 iPad 可以增改删标注，当前会话的两端都收到刷新通知", async () => {
+  const f = app.fastify;
+  const headers = { ...LAN, "x-vesper-token": await pair() };
+  const sessionId = "marked-session";
+  database.sqlite.exec(`INSERT INTO sessions (id,title,updated_at) VALUES ('marked-session','会话',1);
+    INSERT INTO messages (id,session_id,seq,role,parts) VALUES
+    ('reply','marked-session',1,'assistant','[]');`);
+  const watch = vi.spyOn(app.hub, "watchSession");
+  const mac = await inbox(LOCAL);
+  const ipad = await inbox(headers);
+  try {
+    for (const client of [mac, ipad])
+      client.send({ type: "session.watch", sessionId, watching: true });
+    await vi.waitFor(() => expect(watch).toHaveBeenCalledTimes(2));
+    const changed = (count: number) =>
+      vi.waitFor(() => {
+        for (const client of [mac, ipad]) {
+          expect(
+            client.messages.filter(
+              (m) => m.type === "session.changed" && m.sessionId === sessionId,
+            ),
+          ).toHaveLength(count);
+        }
+      });
+    const url = `/api/sessions/${sessionId}`;
+    const read = async (requestHeaders: Record<string, string>) =>
+      (await f.inject({ url, headers: requestHeaders })).json().marks;
+    const response = await f.inject({
+      method: "POST",
+      url: `${url}/marks`,
+      headers,
+      payload: { messageId: "reply", kind: "weak", quote: "重点原话", occurrence: 0 },
+    });
+    expect(response.statusCode).toBe(200);
+    const mark = response.json();
+    await changed(1);
+    expect(await read(LOCAL)).toEqual([mark]);
+    const markUrl = `/api/marks/${mark.id}`;
+    expect(
+      (await f.inject({ method: "PATCH", url: markUrl, headers, payload: { kind: "key" } }))
+        .statusCode,
+    ).toBe(200);
+    await changed(2);
+    expect(await read(headers)).toEqual([{ ...mark, kind: "key" }]);
+    expect((await f.inject({ method: "DELETE", url: markUrl, headers })).statusCode).toBe(200);
+    await changed(3);
+    expect(await read(LOCAL)).toEqual([]);
+  } finally {
+    mac.ws.terminate();
+    ipad.ws.terminate();
+  }
+});
+
 function paperFixtures() {
   question("q1");
   database.sqlite.exec(`

@@ -158,7 +158,7 @@ export class ChatService {
         if (targets.has(id)) throw new Error("会话正在处理消息，请停止回复或等它完成后再删除");
       }
       const jsonIds = JSON.stringify([...targets]);
-      for (const table of ["widgets", "messages", "plans", "session_phases"]) {
+      for (const table of ["session_marks", "widgets", "messages", "plans", "session_phases"]) {
         sqlite
           .prepare(`DELETE FROM ${table} WHERE session_id IN (SELECT value FROM json_each(?))`)
           .run(jsonIds);

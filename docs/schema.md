@@ -122,3 +122,14 @@ Completions 的 `completion_tokens_details.reasoning_tokens` 与 Responses 的 `
 `notes_fts` 沿用迁移 0001 的 FTS5 trigram，三个字符起可直接查中文子串。更短的词用参数化 LIKE。若 SQLite 有 FTS5 但缺少 trigram，迁移使用 unicode61 建表，查询全部走 LIKE。已在 Node 22（SQLite 3.51.2）和 Electron 45.4.1 的 Node 模式（SQLite 3.54.1）验证 trigram，另用合成库覆盖了 unicode61 下的中文查询。
 
 `note_exports` 沿用原草稿、确认、备份和写入状态。确认导出与笔记编辑共用相对路径校验和原子文件写入。
+
+## 10. H5 划词标注（迁移 0012）
+
+| 表.列 | 作用 |
+|---|---|
+| `session_marks.id`、`created_at` | UUIDv7 和建立时间（Unix 毫秒） |
+| `session_marks.session_id`、`message_id` | 主线会话及助手消息的 ID，都是级联删除的外键。按 `session_id` 建索引 |
+| `session_marks.kind` | `weak` 薄弱点或 `key` 重点 |
+| `session_marks.quote`、`occurrence` | 划出的原话最多 4000 字，公式写作 `$…$`。忽略空白后，按同一条消息里原话第几次出现定位，从 0 开始 |
+
+`GET /api/sessions/:id` 的 `SessionView.marks` 带回标注。用 `POST /api/sessions/:id/marks` 新增，每会话最多 200 条，同一位置的相同原话改类型。用 `PATCH /api/marks/:id` 改类型、`DELETE /api/marks/:id` 取消。写入后广播 `session.changed`。存档和支线的标注为空。消息重试时由外键清理标注，清空会话内容时显式清理该会话的标注。

@@ -494,8 +494,11 @@ export function SessionPage({ id }: { id?: string | undefined }) {
       )}
 
       <AskPopup
+        key={id}
         scope={scroll.ref}
         enabled={!!id && !readOnly && !view?.parentId}
+        sessionId={view && !readOnly && !view.parentId ? view.id : undefined}
+        marks={view?.marks}
         onAsk={(quote, fromMessageId) =>
           openBranch({ kind: "draft", key: `d${Date.now()}`, quote, fromMessageId })
         }

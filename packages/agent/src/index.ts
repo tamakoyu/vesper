@@ -2,6 +2,7 @@ export {
   type BranchSummary,
   type EngineDeps,
   SessionEngine,
+  type SessionMark,
   type SessionMessageView,
   type SessionView,
   sessionTitle,

@@ -28,6 +28,7 @@ import {
   SCORE_SETTING_KEYS,
   type SettingsRepo,
   STUDY_SETUP_KEY,
+  sessionMarks,
   sessionPhases,
   sessions,
   settlements,
@@ -158,6 +159,10 @@ export interface BranchSummary {
   updatedAt: number;
 }
 
+export type SessionMark = Omit<typeof sessionMarks.$inferSelect, "createdAt"> & {
+  createdAt: number;
+};
+
 export interface SessionView {
   id: string;
   title: string;
@@ -173,6 +178,7 @@ export interface SessionView {
   /** 最近一次结算：什么时候结的、覆盖到哪条消息的时间（之后有新内容就提示再结算） */
   settled: { at: number; coversUpTo: number } | null;
   messages: SessionMessageView[];
+  marks: SessionMark[];
   widgets: WidgetView[];
   plan: PlanView | null;
 }
@@ -496,6 +502,7 @@ export class SessionEngine {
       if (done) return "这一回合已经回完了，不用重试";
       return "上一次回复没存完整，换个说法再发一次";
     }
+    // openDatabase 开启了外键，删掉半截回复时也会删掉这条回复的标注。
     for (const id of drop)
       this.deps.database.sqlite.prepare("DELETE FROM messages WHERE id = ?").run(id);
     return null;
@@ -963,6 +970,17 @@ export class SessionEngine {
         phase: r.phase,
         createdAt: r.createdAt.getTime(),
       })),
+      marks:
+        s.archivedFrom || s.parentId
+          ? []
+          : (
+              await this.db
+                .select()
+                .from(sessionMarks)
+                .where(eq(sessionMarks.sessionId, sessionId))
+                .orderBy(asc(sessionMarks.createdAt), asc(sessionMarks.id))
+                .all()
+            ).map((mark) => ({ ...mark, createdAt: mark.createdAt.getTime() })),
       widgets: withScopeAuto(
         this.deps.database,
         sessionId,

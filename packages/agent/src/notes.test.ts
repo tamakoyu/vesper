@@ -5,9 +5,10 @@ import { join, resolve } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { migrate, openDatabase, SettingsRepo } from "@vesper/db";
 import { MemorySecretStore, ModelService } from "@vesper/models";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SessionEngine } from "./engine.ts";
 import {
+  draftNotes,
   fixChapterNumber,
   hashText,
   notePath,
@@ -22,6 +23,91 @@ const drain = async (it: AsyncGenerator<SessionEvent>) => {
   for await (const e of it) out.push(e);
   return out;
 };
+
+it("整理笔记两次都先读标注，正文截断独立，无标注时保留原用户消息", async () => {
+  const root = mkdtempSync(join(tmpdir(), "vesper-notes-marks-"));
+  const database = openDatabase(":memory:");
+  try {
+    migrate(database.sqlite);
+    database.sqlite.exec("INSERT INTO sessions (id,title,updated_at) VALUES ('s','定积分',1)");
+    const addReply = database.sqlite.prepare(
+      "INSERT INTO messages (id,session_id,seq,role,parts) VALUES (?,'s',?,'assistant',?)",
+    );
+    addReply.run("early", 1, JSON.stringify([{ type: "text", text: "会话早期原文" }]));
+    addReply.run("late", 2, JSON.stringify([{ type: "text", text: "讲解".repeat(35000) }]));
+    const models = new ModelService({
+      secrets: new MemorySecretStore(),
+      withFaux: { tokensPerSecond: 0 },
+    });
+    const stream = vi.spyOn(models, "stream");
+    const run = async () => {
+      stream.mockClear();
+      models.scriptFaux([
+        fauxAssistantMessage(
+          '{"targets":[{"path":"数学/高数/05-定积分","kind":"章节","reason":"总结"}]}',
+        ),
+        fauxAssistantMessage("=== FILE: 数学/高数/05-定积分 ===\n# 定积分\n=== END ==="),
+      ]);
+      await draftNotes({
+        database,
+        models,
+        root,
+        ref: { provider: "faux", model: "faux-echo" },
+        slot: "main",
+        sessionId: "s",
+        now: 123,
+        widgetsOf: async () => [],
+        step: () => {},
+      });
+      expect(stream).toHaveBeenCalledTimes(2);
+      return stream.mock.calls.map(([, ctx]) => ({
+        user: ctx.messages[0]?.content as string,
+        system: ctx.systemPrompt,
+      }));
+    };
+    const [plainPlan, plainWrite] = await run();
+    expect(plainPlan?.user).not.toContain("学习者在会话里自己标注的内容");
+    expect(plainWrite?.user).not.toContain("学习者在会话里自己标注的内容");
+    expect(plainWrite?.system).toContain("没有真的写错过的不加 ★");
+    expect(plainPlan?.user).not.toContain("会话早期原文");
+    expect(plainWrite?.user).not.toContain("会话早期原文");
+
+    const addMark = database.sqlite.prepare(`INSERT INTO session_marks
+      (id,session_id,message_id,kind,quote,occurrence,created_at) VALUES (?,'s',?,?,?,0,?)`);
+    // 同一消息里按创建时间，消息顺序优先于创建时间。
+    addMark.run("key", "late", "key", "重点结论", 1);
+    addMark.run("weak2", "late", "weak", "另一个薄弱点", 3);
+    addMark.run("weak1", "early", "weak", "早期\n定积分", 4);
+    const [plan, write] = await run();
+    const block =
+      "学习者在会话里自己标注的内容（他选中文字标的，整理时必须用上）：\n薄弱点（他觉得没掌握、容易忘的）：\n- 早期 定积分\n- 另一个薄弱点\n重点（他觉得重要、要记住的）：\n- 重点结论";
+    const rule =
+      "- 学习者标注的薄弱点和重点都要有地方写：目标笔记要能覆盖到它们所属的章节；标了薄弱点的章节，该课程有总览时把总览也列为 update。";
+    expect(plan?.user).toContain(`${block}\n\n会话记录（节选）：`);
+    expect(write?.user).toContain(`${block}\n\n会话记录：`);
+    expect(plan?.user.replace(`\n${rule}`, "").replace(`${block}\n\n`, "")).toBe(plainPlan?.user);
+    expect(write?.user.replace(`${block}\n\n`, "")).toBe(plainWrite?.user);
+    expect(write?.system).toBe(plainWrite?.system);
+
+    database.sqlite.exec("DELETE FROM session_marks WHERE kind = 'key'");
+    addMark.run("omitted", "early", "weak", "旧".repeat(4000), 0);
+    addMark.run("kept", "late", "weak", "新".repeat(4000), 5);
+    for (const { user } of await run()) {
+      const excerpts = user.slice(
+        user.indexOf("学习者在会话里自己标注的内容"),
+        user.indexOf("\n\n会话记录"),
+      );
+      expect(excerpts.length).toBeLessThanOrEqual(8000);
+      expect(excerpts).toContain("省略较早的 1 条标注");
+      expect(excerpts).toContain("新".repeat(4000));
+      expect(excerpts).not.toContain("旧".repeat(4000));
+      expect(excerpts).not.toContain("重点（他觉得重要、要记住的）");
+    }
+  } finally {
+    database.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 describe("笔记库", () => {
   it("路径不能跑出笔记库、只能是 .md", () => {
