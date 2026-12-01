@@ -1,0 +1,288 @@
+.qcard {
+  container-type: inline-size;
+  perspective: 2600px;
+  min-width: 0;
+  margin: 0 0 22px;
+  overflow-anchor: none;
+}
+.qcard > .ctl {
+  margin: 0;
+  transform-origin: center;
+}
+.qcard > .ctl[data-flip="out"] {
+  animation: qc-flip-out 130ms var(--e-exit) both;
+}
+.qcard > .ctl[data-flip="in"] {
+  animation: qc-flip-in var(--t-exit) var(--e-enter) both;
+}
+@keyframes qc-flip-out {
+  to {
+    transform: rotateY(90deg);
+  }
+}
+@keyframes qc-flip-in {
+  from {
+    transform: rotateY(-90deg);
+  }
+}
+:is(.msgs, .branch-scroll):has(.qcard:focus-within) {
+  overflow-anchor: none;
+}
+.qc-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--rule);
+}
+.qc-tabs .tabs {
+  flex: 1;
+  border-bottom: 0;
+}
+.qc-tabs [role="tab"] {
+  min-height: 32px;
+  white-space: nowrap;
+}
+.qc-tabs > .btn {
+  flex: none;
+}
+.qcard .qc-view-answer {
+  margin-inline-start: auto;
+}
+.qcard [role="tabpanel"]:focus-visible {
+  outline-offset: -3px;
+}
+.qc-page {
+  padding: 18px 20px 22px;
+  font-size: 14.5px;
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+}
+
+.qcard :is(.mblock, .rich pre) {
+  max-width: 100%;
+}
+.qcard .mblock :is(.katex-display, .katex-display > .katex) {
+  text-align: left;
+}
+.qcard .rich pre {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.qcard .opts-s {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow-wrap: anywhere;
+}
+.qcard .fig {
+  max-width: 100%;
+}
+.qcard .fig img {
+  max-width: min(200px, 100%);
+}
+.qcard details.material summary {
+  margin-top: 0;
+}
+.qcard details.material {
+  margin-bottom: 10px;
+}
+
+.sol-q {
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--rule);
+}
+.sol-ans {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 14px;
+  align-items: baseline;
+  padding-bottom: 14px;
+  margin: 0 0 6px;
+  border-bottom: 1px solid var(--rule);
+}
+.sol-ans dt,
+.qc-annotations h4,
+.qc-where {
+  font-size: 12px;
+  color: var(--ink3);
+}
+.sol-ans dd {
+  margin: 0;
+  font-weight: 500;
+}
+.sol-ans .sol-doubt {
+  color: var(--signal);
+  font-weight: 400;
+}
+.sol-part {
+  margin: 18px 0 2px;
+  font-weight: 600;
+}
+.sol-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  counter-reset: qc-step;
+}
+.sol-steps > li {
+  counter-increment: qc-step;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  padding: 12px 0;
+}
+.sol-steps > li + li {
+  border-top: 1px solid var(--rule);
+}
+.sol-steps > li::before {
+  content: counter(qc-step);
+  font: 300 17px / 1.6 var(--num);
+  color: var(--ink3);
+}
+.qc-page :is(.rich p, .qc-annotations li) {
+  margin: 0 0 6px;
+}
+.qc-page .rich > :last-child {
+  margin-bottom: 0;
+}
+.sol-step-title {
+  margin-bottom: 6px;
+  font-weight: 500;
+}
+.sol-note {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  margin: 8px 0 2px;
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: var(--ink2);
+}
+.sol-note b {
+  color: var(--signal);
+  font-weight: 500;
+}
+
+.qc-annotations section + section {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+}
+.qc-annotations h4 {
+  margin: 0 0 8px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+.qc-pattern {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.qc-signal {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+.qc-signal b {
+  flex: none;
+  font-weight: 500;
+}
+.qc-signal .rich {
+  min-width: 0;
+}
+.qc-annotations dl {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+.qc-annotations dl > div {
+  display: grid;
+  grid-template-columns: minmax(110px, 168px) minmax(0, 1fr);
+  gap: 2px 18px;
+}
+.qc-annotations dt {
+  font-weight: 500;
+}
+.qc-where {
+  font-weight: 400;
+}
+.qc-annotations dd {
+  margin: 0;
+  color: var(--ink2);
+}
+.qc-annotations ol {
+  margin: 0;
+  padding-inline-start: 20px;
+}
+.qc-annotations li::marker {
+  font-family: var(--num);
+  color: var(--ink3);
+}
+@container (max-width: 520px) {
+  .qc-annotations dl > div,
+  .qcard .opts-s {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.sol-wait,
+.qc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--ink2);
+  font-size: 13.5px;
+}
+.sol-wait {
+  padding: 20px 0;
+}
+.sol-wait svg {
+  width: 16px;
+  height: 16px;
+  animation: spin 1s linear infinite;
+}
+
+.lightbox.question-card-dialog {
+  z-index: 39;
+}
+.question-card-dialog .dlg-panel {
+  width: min(760px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+.question-card-dialog .lb-scrim {
+  cursor: default;
+}
+.question-card-dialog .dlg-title {
+  display: none;
+}
+.question-card-dialog .qcard {
+  margin: 0;
+}
+.question-card-dialog .qcard > .ctl {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.question-card-dialog .fig img {
+  border-radius: var(--r-sm);
+}
+
+.mrow.question-card-row {
+  position: relative;
+}
+.question-card-row > .s::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.question-card-row > .acts {
+  position: relative;
+}
+
+@media (any-pointer: coarse) {
+  .qcard :is(.qc-tabs button, .ctl-f button, .qc-actions button, .fig, summary) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

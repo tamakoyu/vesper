@@ -10,6 +10,7 @@ import {
   type Phase,
   phaseTrack,
   type SessionView,
+  solutionQuestionId,
   startLive,
   threadItems,
   type WidgetView,
@@ -521,5 +522,23 @@ describe("canRetry", () => {
       "会话正在处理消息",
     ])
       expect(canRetry(e), e).toBe(false);
+  });
+});
+
+describe("会话题目看答案入口", () => {
+  it("答完、有题目 ID、判分结束才出现，跳过和不会也能看", () => {
+    for (const state of [
+      null,
+      { skipped: true },
+      { unknown: true },
+      { result: "correct" as const },
+    ]) {
+      expect(solutionQuestionId(widget({ status: "answered", state }))).toBe("q1");
+    }
+    expect(solutionQuestionId(widget({ status: "answered", state: { pending: true } }))).toBeNull();
+    expect(solutionQuestionId(widget({ status: "answered", questionId: null }))).toBeNull();
+    expect(solutionQuestionId(widget({ status: "answered", questionId: "" }))).toBeNull();
+    expect(solutionQuestionId(widget({ status: "open" }))).toBeNull();
+    expect(solutionQuestionId(widget({ status: "expired" }))).toBeNull();
   });
 });

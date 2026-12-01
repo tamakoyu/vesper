@@ -275,7 +275,7 @@ export function Tabs<T extends string>({
   label,
   end,
 }: {
-  tabs: { id: T; label: ReactNode; controls?: string }[];
+  tabs: { id: T; label: ReactNode; controls?: string; tabId?: string }[];
   value: T;
   onChange: (id: T) => void;
   label: string;
@@ -317,17 +317,21 @@ export function Tabs<T extends string>({
           key={t.id}
           type="button"
           role="tab"
+          id={t.tabId}
           aria-selected={t.id === value}
           aria-controls={t.controls}
           tabIndex={t.id === value ? 0 : -1}
           onClick={() => onChange(t.id)}
           onKeyDown={(e) => {
             if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+            e.preventDefault();
             const next = tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
             if (!next) return;
             onChange(next.id);
             requestAnimationFrame(() =>
-              box.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus(),
+              box.current
+                ?.querySelector<HTMLElement>('[aria-selected="true"]')
+                ?.focus({ preventScroll: true }),
             );
           }}
         >

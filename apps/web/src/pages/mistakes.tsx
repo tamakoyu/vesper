@@ -6,6 +6,7 @@
 import { Link } from "@tanstack/react-router";
 import type { MistakeItem } from "@vesper/agent";
 import { type ComponentProps, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { inkInput, loadDraft, usePasteImages, useSaveDraft } from "../answer-input.ts";
 import { isLanClient } from "../api.ts";
 import {
@@ -22,6 +23,7 @@ import {
   ocrMistake,
   oneLine,
   patchMistake,
+  RESULT_TEXT,
   type RedoCheck,
   type RedoReference,
   rateMistake,
@@ -29,17 +31,21 @@ import {
   SUBJECTS,
   undoRate,
   useMistakes,
+  useQuestion,
   useReports,
 } from "../data.ts";
+import { Dialog } from "../dialog.tsx";
 import { fileUrl, type ImageRef, uploadImage } from "../images.ts";
 import { type Stroke, strokesToBlob } from "../ink.ts";
 import { openImages } from "../lightbox.tsx";
 import { Tabs, toast } from "../motion.tsx";
 import { queryClient } from "../queries.ts";
 import { InlineRich, RichText } from "../rich-text.tsx";
+import { scoreText } from "../session-model.ts";
 import { InkBoard } from "./ink-board.tsx";
 import { Paper, paperSize } from "./paper.tsx";
-import { openQuestion } from "./question-sheet.tsx";
+import { QuestionCard, ViewAnswerButton } from "./question-card.tsx";
+import { openQuestion, QuestionBody } from "./question-sheet.tsx";
 
 type Tab = "redo" | "all" | "talk" | "entry";
 const CHOICE = ["单选", "多选", "完形", "阅读", "新题型"];
@@ -912,6 +918,7 @@ function All({ list }: { list: MistakeItem[] }) {
   const [err, setErr] = useState("");
   const [q, setQ] = useState("");
   const [showArchived, setShowArchived] = useState(false);
+  const [selected, setSelected] = useState<MistakeItem | null>(null);
   const { data: archived = [] } = useMistakes(true);
   const rows = (showArchived ? archived : list).filter(
     (m) =>
@@ -974,9 +981,17 @@ function All({ list }: { list: MistakeItem[] }) {
         {rows.map((m) => {
           const due = m.due <= now;
           return (
-            <div className="mrow" key={m.id}>
+            <div className="mrow question-card-row" key={m.id}>
               <i className={`d${due && !m.archived ? " due" : ""}`} />
-              <button type="button" className="s" onClick={() => openQuestion(m.questionId)}>
+              <button
+                type="button"
+                className="s"
+                aria-haspopup="dialog"
+                onClick={(e) => {
+                  e.currentTarget.focus({ preventScroll: true });
+                  setSelected(m);
+                }}
+              >
                 <InlineRich text={oneLine(m.stem)} />
               </button>
               <span className="m">
@@ -1029,7 +1044,75 @@ function All({ list }: { list: MistakeItem[] }) {
         />
         看已归档的
       </label>
+      {selected && <MistakeQuestionCard item={selected} onClose={() => setSelected(null)} />}
     </>
+  );
+}
+
+function MistakeQuestionCard({ item, onClose }: { item: MistakeItem; onClose: () => void }) {
+  const { data: q, error, refetch } = useQuestion(item.questionId);
+  const openDetails = useRef(false);
+  const last = q?.history[0];
+  const result = last ? RESULT_TEXT[last.result] : undefined;
+  const score = scoreText(last?.score, last?.maxScore);
+  return createPortal(
+    <Dialog
+      title={item.where ?? "题目卡"}
+      className="lightbox question-card-dialog"
+      onClose={() => {
+        onClose();
+        if (openDetails.current) openQuestion(item.questionId);
+      }}
+    >
+      {(close) => (
+        <QuestionCard questionId={item.questionId} label={item.type} onClose={close}>
+          <div className="ctl-b">
+            <QuestionBody
+              q={{
+                stem: item.stem,
+                options: item.options,
+                figures: q?.figures ?? item.figures.map((path) => ({ path })),
+                material: q?.material ?? null,
+                figureMissing: q?.figureMissing ?? false,
+              }}
+              expandMaterial
+            />
+            {!q && error && (
+              <div className="qc-actions">
+                <span className="err" role="alert">
+                  {error.message}
+                </span>
+                <button className="btn txt sm" type="button" onClick={() => void refetch()}>
+                  重试
+                </button>
+              </div>
+            )}
+          </div>
+          <div className="ctl-f">
+            {result && (
+              <span className={`vd ${result.cls}`}>
+                {result.mark} {result.text}
+                {score && ` · ${score}`}
+              </span>
+            )}
+            {item.errorType && <span>{item.errorType}</span>}
+            <span className="sp" />
+            <button
+              className="btn txt sm"
+              type="button"
+              onClick={() => {
+                openDetails.current = true;
+                close();
+              }}
+            >
+              题目详情
+            </button>
+            <ViewAnswerButton />
+          </div>
+        </QuestionCard>
+      )}
+    </Dialog>,
+    document.body,
   );
 }
 

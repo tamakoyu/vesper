@@ -468,7 +468,7 @@ function BranchThread({
         {conv.isLoading && target.kind === "open" && !conv.live && (
           <div className="faint">加载中…</div>
         )}
-        <Thread conv={conv} />
+        <Thread conv={conv} extras={{ onViewAnswer: scroll.pause }} />
         {target.kind === "open" && hasReply && !conv.busy && (
           <div className="branch-acts">
             {/* 并过的支线，之后又接着问了才能再并一次（并的是最新的回复） */}

@@ -108,6 +108,61 @@ export function QuestionSheet() {
   );
 }
 
+/** 题目详情和题目卡共用的题面。 */
+export function QuestionBody({
+  q,
+  expandMaterial = false,
+}: {
+  q: Pick<QuestionDetail, "material" | "stem" | "options" | "figureMissing"> & {
+    figures: { path: string }[];
+  };
+  expandMaterial?: boolean;
+}) {
+  const images = q.figures.map((f) => ({ path: f.path, mime: "image/jpeg" }));
+  return (
+    <>
+      {q.material && (
+        <details className="ans material" open={expandMaterial || undefined}>
+          <summary>
+            {q.material.kind === "综合题" ? "公共题干" : `材料 · ${q.material.key}`}
+          </summary>
+          <div className="body">
+            <RichText text={q.material.body} />
+          </div>
+        </details>
+      )}
+      <div className="stem">
+        <RichText text={q.stem} />
+      </div>
+      {q.options?.length ? (
+        <div className="opts-s">
+          {q.options.map((o) => (
+            <span key={o.key}>
+              <b>{o.key}</b>
+              <InlineRich text={o.text} />
+            </span>
+          ))}
+        </div>
+      ) : null}
+      {q.figures.length > 0 && (
+        <div className="figs">
+          {q.figures.map((f, i) => (
+            <button
+              key={f.path}
+              type="button"
+              className="fig"
+              onClick={() => openImages(images, i)}
+            >
+              <img src={fileUrl(f.path)} alt={`插图 ${i + 1}`} />
+            </button>
+          ))}
+        </div>
+      )}
+      {q.figureMissing && <p className="faint small">附图缺失</p>}
+    </>
+  );
+}
+
 function SheetBody({ q }: { q: QuestionDetail }) {
   const goPractice = useGoPractice();
   const startSession = useStartSession();
@@ -115,49 +170,7 @@ function SheetBody({ q }: { q: QuestionDetail }) {
   return (
     <>
       <div className="sh-b">
-        {q.material && (
-          <details className="ans material">
-            <summary>
-              {q.material.kind === "综合题" ? "公共题干" : `材料 · ${q.material.key}`}
-            </summary>
-            <div className="body">
-              <RichText text={q.material.body} />
-            </div>
-          </details>
-        )}
-        <div className="stem">
-          <RichText text={q.stem} />
-        </div>
-        {q.options?.length ? (
-          <div className="opts-s">
-            {q.options.map((o) => (
-              <span key={o.key}>
-                <b>{o.key}</b>
-                <InlineRich text={o.text} />
-              </span>
-            ))}
-          </div>
-        ) : null}
-        {q.figures.length > 0 && (
-          <div className="figs">
-            {q.figures.map((f, i) => (
-              <button
-                key={f.path}
-                type="button"
-                className="fig"
-                onClick={() =>
-                  openImages(
-                    q.figures.map((x) => ({ path: x.path, mime: "image/jpeg" })),
-                    i,
-                  )
-                }
-              >
-                <img src={fileUrl(f.path)} alt={`插图 ${i + 1}`} />
-              </button>
-            ))}
-          </div>
-        )}
-        {q.figureMissing && <p className="faint small">附图缺失</p>}
+        <QuestionBody q={q} />
         <details className="ans">
           <summary>答案与解析</summary>
           <div className="body">

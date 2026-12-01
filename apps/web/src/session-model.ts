@@ -484,6 +484,11 @@ export function phaseTrack(
   };
 }
 
+/** 存档和当前会话用同一条件，旧题可能没有题库 ID。 */
+export function solutionQuestionId(w: Pick<WidgetView, "questionId" | "status" | "state">) {
+  return w.status === "answered" && !w.state?.pending ? w.questionId || null : null;
+}
+
 /* ───────── 判分的文字 ───────── */
 
 export const RESULT_TEXT: Record<

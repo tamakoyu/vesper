@@ -22,8 +22,10 @@ import {
   type SettleLevel,
   type SettlePreview,
   scoreText,
+  solutionQuestionId,
   type WidgetView,
 } from "../session-model.ts";
+import { QuestionCard, ViewAnswerButton } from "./question-card.tsx";
 import { ScopeMap, ScopeSummary, scopeCount } from "./scope-map.tsx";
 import { openPaper, PaperDraft, SessionPaperStatus, submitPaper } from "./session-paper.tsx";
 
@@ -85,7 +87,15 @@ const KIND_NAME: Record<WidgetView["kind"], string> = {
   scope: "测底范围",
 };
 
-export function Widget({ w, act }: { w: WidgetView; act: WidgetActions }) {
+export function Widget({
+  w,
+  act,
+  onViewAnswer,
+}: {
+  w: WidgetView;
+  act: WidgetActions;
+  onViewAnswer: () => void;
+}) {
   const level = w.payload.difficulty ? LEVELS[w.payload.difficulty - 1]?.name : undefined;
   const side =
     w.kind === "confirm"
@@ -102,42 +112,59 @@ export function Widget({ w, act }: { w: WidgetView; act: WidgetActions }) {
             ? noteSide(w)
             : [w.payload.source, level].filter(Boolean).join(" · ");
   const open = w.status === "open" && act.canAnswer;
+  const header = (
+    <div className="ctl-h">
+      <b>{KIND_NAME[w.kind]}</b>
+      <span>{w.status === "expired" ? "已过期" : side}</span>
+    </div>
+  );
+  const body = w.state?.skipped ? (
+    <>
+      <div className="ctl-b">
+        <InlineRich className="q" text={w.payload.stem} />
+      </div>
+      <div className="ctl-f">
+        <span>已经会了，跳过</span>
+        <ViewAnswerButton />
+      </div>
+    </>
+  ) : w.kind === "choice" || w.kind === "multi" ? (
+    <Choice w={w} open={open} act={act} />
+  ) : w.kind === "blank" ? (
+    <Blank w={w} open={open} act={act} />
+  ) : w.kind === "essay" ? (
+    isLanClient ? (
+      <IpadEssay w={w} open={open} act={act} />
+    ) : (
+      <Essay w={w} open={open} act={act} />
+    )
+  ) : w.kind === "grading" ? (
+    <Grading w={w} act={act} />
+  ) : w.kind === "settle" ? (
+    <Settle w={w} act={act} />
+  ) : w.kind === "note" ? (
+    <NoteDraftView w={w} act={act} />
+  ) : w.kind === "scope" ? (
+    <Scope w={w} open={open} act={act} />
+  ) : (
+    <Confirm w={w} open={open} act={act} />
+  );
+  if (w.kind === "choice" || w.kind === "multi" || w.kind === "blank" || w.kind === "essay") {
+    return (
+      <QuestionCard
+        questionId={solutionQuestionId(w)}
+        label={KIND_NAME[w.kind]}
+        header={header}
+        onNavigate={onViewAnswer}
+      >
+        {body}
+      </QuestionCard>
+    );
+  }
   return (
     <section className="ctl" aria-label={KIND_NAME[w.kind]}>
-      <div className="ctl-h">
-        <b>{KIND_NAME[w.kind]}</b>
-        <span>{w.status === "expired" ? "已过期" : side}</span>
-      </div>
-      {w.state?.skipped ? (
-        <>
-          <div className="ctl-b">
-            <InlineRich className="q" text={w.payload.stem} />
-          </div>
-          <div className="ctl-f">
-            <span>已经会了，跳过</span>
-          </div>
-        </>
-      ) : w.kind === "choice" || w.kind === "multi" ? (
-        <Choice w={w} open={open} act={act} />
-      ) : w.kind === "blank" ? (
-        <Blank w={w} open={open} act={act} />
-      ) : w.kind === "essay" ? (
-        isLanClient ? (
-          <IpadEssay w={w} open={open} act={act} />
-        ) : (
-          <Essay w={w} open={open} act={act} />
-        )
-      ) : w.kind === "grading" ? (
-        <Grading w={w} act={act} />
-      ) : w.kind === "settle" ? (
-        <Settle w={w} act={act} />
-      ) : w.kind === "note" ? (
-        <NoteDraftView w={w} act={act} />
-      ) : w.kind === "scope" ? (
-        <Scope w={w} open={open} act={act} />
-      ) : (
-        <Confirm w={w} open={open} act={act} />
-      )}
+      {header}
+      {body}
     </section>
   );
 }
@@ -307,7 +334,7 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
         )}
         {w.status === "open" && <PaperPanel paper={paper} />}
       </div>
-      {(answered || w.status === "expired" || multi || open) && (
+      {(answered || w.status === "expired" || multi || open || solutionQuestionId(w)) && (
         <div className="ctl-f">
           {answered ? (
             <>
@@ -321,7 +348,7 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
             </>
           ) : w.status === "expired" ? (
             <span>这道题没有作答</span>
-          ) : (
+          ) : w.status === "answered" ? null : (
             <>
               {ink && strokes.length > 0 && (
                 <button className="btn txt sm" type="button" onClick={() => open && setStrokes([])}>
@@ -350,6 +377,7 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
               />
             </>
           )}
+          <ViewAnswerButton />
         </div>
       )}
     </>
@@ -488,6 +516,7 @@ function GradedFoot({
             纠正
           </button>
         )}
+        <ViewAnswerButton />
       </div>
       {rj && <Rejudge current={st.result} onPick={(r) => act.correct(w, r)} onClose={close} />}
     </>
@@ -740,6 +769,10 @@ function Blank({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
       ) : w.status === "expired" ? (
         <div className="ctl-f">
           <span>这道题没有作答</span>
+        </div>
+      ) : solutionQuestionId(w) ? (
+        <div className="ctl-f">
+          <ViewAnswerButton />
         </div>
       ) : (
         <div className="ctl-f">
@@ -1007,7 +1040,9 @@ function IpadEssay({ w, open, act }: { w: WidgetView; open: boolean; act: Widget
       ) : (
         <div className="ctl-f">
           {answered ? (
-            <JudgingNote />
+            state?.pending || !w.questionId ? (
+              <JudgingNote />
+            ) : null
           ) : w.status === "expired" ? (
             <span>这道题没有作答</span>
           ) : (
@@ -1068,6 +1103,7 @@ function IpadEssay({ w, open, act }: { w: WidgetView; open: boolean; act: Widget
               )}
             </>
           )}
+          <ViewAnswerButton />
         </div>
       )}
     </>
@@ -1237,7 +1273,9 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
         // 交了以后提交按钮留着播完对勾、换成「已提交」，左边换成判分中
         <div className="ctl-f">
           {answered ? (
-            <JudgingNote />
+            st?.pending || !w.questionId ? (
+              <JudgingNote />
+            ) : null
           ) : (
             <>
               <button
@@ -1273,6 +1311,7 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
             }}
             run={() => submit()}
           />
+          <ViewAnswerButton />
         </div>
       )}
     </>

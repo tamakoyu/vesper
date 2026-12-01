@@ -86,6 +86,17 @@ describe("richHtml", () => {
     expect(html).toBe("<p><strong>注意</strong> </p>");
     expect(math[0]?.tex).toBe("a_1 * b_2");
   });
+  it("C 代码围栏内的公式样文字和缩进原样显示", () => {
+    const code = '    printf("$x$ < %d", n);';
+    const { html, math } = richHtml(["$a_1$", "", "```c", code, "```", "", "$b_1$"].join("\n"));
+    expect(html).toContain("<pre><code>    printf(&quot;$x$ &lt; %d&quot;, n);</code></pre>");
+    expect(math.map((m) => m.tex)).toEqual(["a_1", "b_1"]);
+  });
+  it("流式 C 代码里没成对的美元符号不截断后续代码", () => {
+    const { html, math } = richHtml(["```c", '    puts("$");', "    return 0;"].join("\n"), true);
+    expect(html).toContain("    return 0;</code></pre>");
+    expect(math).toEqual([]);
+  });
 });
 
 describe("unescapeTex：模型多转义的公式", () => {
