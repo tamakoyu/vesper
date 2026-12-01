@@ -737,7 +737,8 @@ describe("学习会话引擎（假模型）", () => {
       (context) => {
         const prompt = getCurrentSystemPrompt(context.messages);
         expect(prompt).toContain("一条支线追问");
-        expect(prompt).not.toContain("〔已学");
+        // 提示词里有一行举例（72 / 120），这里查的是主线真实的时间行
+        expect(prompt.replace(/〔已学 72 [^〕]*〕/, "")).not.toContain("〔已学");
         expect(JSON.stringify(context.messages)).not.toContain("〔已学");
         expect(prompt).toContain("> 多出来的 r");
         expect(prompt).toContain("面积元素是");
