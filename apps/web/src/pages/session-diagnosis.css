@@ -1,0 +1,163 @@
+.diagnosis-progress {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-height: 24px;
+  margin: 0;
+  padding: 3px 0 5px;
+  border: 0;
+  background: transparent;
+  color: var(--ink2);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: start;
+  cursor: pointer;
+}
+
+.diagnosis-progress:hover,
+.scope-retest:hover {
+  color: var(--ink);
+}
+
+.diagnosis-progress:focus-visible,
+.scope-retest:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 3px;
+}
+
+.diagnosis-progress-label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+
+.diagnosis-progress-track {
+  display: block;
+  height: 1.5px;
+  background: var(--rule2);
+}
+
+.diagnosis-progress-track > span {
+  display: block;
+  height: 100%;
+  background: var(--ink2);
+}
+
+.mind .m-pt {
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.scope-point {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  min-width: 0;
+}
+
+.scope-point small {
+  color: var(--ink2);
+  font-size: 12px;
+}
+
+.mind .m-pt .why {
+  display: block;
+  padding-inline-start: 20px;
+}
+
+.scope-retest {
+  min-height: 24px;
+  max-width: 100%;
+  align-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink2);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.scope-retest .scope-point-name {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.m-pt.skip .scope-point-name {
+  color: var(--ink3);
+  text-decoration: line-through;
+  text-decoration-color: var(--rule3);
+}
+
+@media (pointer: coarse) {
+  .diagnosis-progress,
+  .scope-retest {
+    min-height: 44px;
+  }
+}
+
+.rside .diagnosis-pane {
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+}
+
+.diagnosis-pane .mind {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow: visible;
+}
+
+.diagnosis-pane .mind svg {
+  display: none;
+}
+
+.diagnosis-pane .m-root,
+.diagnosis-pane .m-g {
+  justify-self: start;
+  white-space: normal;
+}
+
+.diagnosis-pane .m-group {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+
+.diagnosis-pane .m-groups,
+.diagnosis-pane .m-pts {
+  margin-inline-start: 5px;
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--rule3);
+}
+
+@media (max-width: 900px) {
+  .sess .mind {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    overflow: visible;
+  }
+
+  .sess .mind svg {
+    display: none;
+  }
+
+  .sess .mind .m-root,
+  .sess .mind .m-g {
+    justify-self: start;
+    white-space: normal;
+  }
+
+  .mind .m-group {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+  }
+
+  .mind .m-groups,
+  .mind .m-pts {
+    margin-inline-start: 5px;
+    padding-inline-start: 10px;
+    border-inline-start: 1px solid var(--rule3);
+  }
+}

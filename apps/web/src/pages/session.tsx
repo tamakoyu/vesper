@@ -1,5 +1,5 @@
 /**
- * 学习会话页（plan.md 5、6.2）：阶段条、消息流、右栏（计划图 / 支线追问）。
+ * 学习会话页（plan.md 5、6.2）：阶段条、消息流、右栏（计划图 / 测底 / 支线追问）。
  * 样子照 docs/m3-sample.html，交互照 docs/motion.md。数据和动作在 conversation.ts，消息流在 timeline.tsx，
  * 划词追问在 branches.tsx。
  */
@@ -19,6 +19,8 @@ import { takeStart } from "../start-session.ts";
 import { AskPopup, BranchPane, type BranchTarget } from "./branches.tsx";
 import { CtxRing } from "./ctx-ring.tsx";
 import { PlanGraph } from "./plan-graph.tsx";
+import { ScopeLegend, ScopeMap, ScopeRetestContext, ScopeSummary } from "./scope-map.tsx";
+import "./session-diagnosis.css";
 import { StudySetupBar, StudySetupOptions } from "./study-setup.tsx";
 import {
   type Attachment,
@@ -28,7 +30,7 @@ import {
   useStickToBottom,
 } from "./timeline.tsx";
 
-type SideTab = "plan" | "branch";
+type SideTab = "plan" | "diagnose" | "branch";
 
 /** 等学生作答的控件 */
 const ASK_KINDS = new Set(["choice", "multi", "blank", "essay", "confirm", "scope"]);
@@ -50,9 +52,10 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const [sideOpen, setSideOpen] = useState(false);
   // 宽窗口时右栏可以收起，记住上次的状态；窄窗口时右栏是抽屉，用 sideOpen
   const [sideOff, setSideOff] = useStoredFlag("vesper-side-off");
-  const [sideTab, setSideTab] = useState<SideTab>("plan");
+  const [sideTab, setSideTab] = useState<SideTab>();
   const [branch, setBranch] = useState<BranchTarget>({ kind: "list" });
   const sideBtn = useRef<HTMLButtonElement>(null);
+  const sideTrigger = useRef<HTMLElement | null>(null);
   const sideFirst = useRef<HTMLDivElement>(null);
   const stickRef = useRef<() => void>(() => {});
 
@@ -61,10 +64,16 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     onActivity: () => stickRef.current(),
   });
   const scroll = useStickToBottom(conv);
+  const retestScope = conv.readOnly ? undefined : conv.retestScope;
   stickRef.current = () => {
     scroll.stick.current = true;
   };
   const { view, live, readOnly, phase, plan } = conv;
+  const scope = [...conv.widgets.values()].findLast((w) => w.kind === "scope");
+  const progress = scope?.state?.scope?.progress;
+  const showDiagnosis = phase === "diagnose" && !!scope;
+  const selectedTab =
+    sideTab && (sideTab !== "diagnose" || scope) ? sideTab : showDiagnosis ? "diagnose" : "plan";
   // 有题在等作答：问题在题目卡片里问，不出「补充一句」
   const waiting = [...conv.widgets.values()].some(
     (w) => w.status === "open" && ASK_KINDS.has(w.kind),
@@ -80,11 +89,11 @@ export function SessionPage({ id }: { id?: string | undefined }) {
         ?.models.find((m) => m.id === main.model)?.name ?? main.model)
     : undefined;
 
-  // 换了会话：右栏回到计划图，回到底部
+  // 换了会话：右栏恢复阶段默认标签，回到底部
   useEffect(() => {
     void id;
     setSideOpen(false);
-    setSideTab("plan");
+    setSideTab(undefined);
     setBranch({ kind: "list" });
     setSayOpen(false);
     scroll.stick.current = true;
@@ -182,7 +191,11 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const narrow = () => matchMedia("(max-width: 1180px)").matches;
   // 右栏：窄窗口是抽屉，宽窗口可以收起。打开时（抽屉）焦点移进去，关上时回到打开它的按钮
   function openSide(tab?: SideTab) {
-    if (tab) setSideTab(tab);
+    setSideTab(tab ?? (showDiagnosis ? "diagnose" : undefined));
+    sideTrigger.current =
+      document.activeElement instanceof HTMLElement && !document.activeElement.closest("#rside")
+        ? document.activeElement
+        : null;
     setSideOff(false);
     setSideOpen(true);
     if (narrow())
@@ -194,7 +207,12 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     const inside = document.activeElement?.closest("#rside");
     if (narrow()) setSideOpen(false);
     else setSideOff(true);
-    if (inside) requestAnimationFrame(() => sideBtn.current?.focus());
+    if (inside)
+      requestAnimationFrame(() => {
+        const trigger = sideTrigger.current;
+        if (trigger?.isConnected && trigger.offsetWidth) trigger.focus();
+        else sideBtn.current?.focus();
+      });
   }
 
   function openBranch(target: BranchTarget) {
@@ -295,7 +313,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
                     onClick={() => openSide()}
                   >
                     <PanelIcon side="right" />
-                    {branches.length ? "计划图 · 支线" : "计划图"}
+                    {showDiagnosis ? "测底" : branches.length ? "计划图 · 支线" : "计划图"}
                   </button>
                 </>
               )}
@@ -360,6 +378,34 @@ export function SessionPage({ id }: { id?: string | undefined }) {
               )}
             </ol>
           )}
+          {id && showDiagnosis && progress && (
+            <button
+              className="diagnosis-progress"
+              type="button"
+              aria-controls="rside"
+              title="查看测底进度"
+              onClick={() => openSide("diagnose")}
+            >
+              <span className="diagnosis-progress-label">
+                {progress.asked > 0 && (
+                  <span>
+                    第 {progress.asked} 题 · 约{" "}
+                    {Math.min(progress.cap, progress.asked + progress.left)} 题
+                  </span>
+                )}
+                <span>
+                  已定 {progress.decided} / {progress.total} 点
+                </span>
+              </span>
+              <span className="diagnosis-progress-track" aria-hidden="true">
+                <span
+                  style={{
+                    width: `${progress.total ? (100 * progress.decided) / progress.total : 0}%`,
+                  }}
+                />
+              </span>
+            </button>
+          )}
         </header>
 
         <div className="msgs" ref={scroll.ref} onScroll={scroll.onScroll}>
@@ -372,10 +418,15 @@ export function SessionPage({ id }: { id?: string | undefined }) {
             )}
             {notFound && <p className="err">{conv.loadError?.message}</p>}
             {conv.isLoading && id && !live && <div className="faint">加载中…</div>}
-            <Thread
-              conv={conv}
-              extras={{ branchesFrom, openBranch: (bid) => openBranch({ kind: "open", id: bid }) }}
-            />
+            <ScopeRetestContext.Provider value={retestScope}>
+              <Thread
+                conv={conv}
+                extras={{
+                  branchesFrom,
+                  openBranch: (bid) => openBranch({ kind: "open", id: bid }),
+                }}
+              />
+            </ScopeRetestContext.Provider>
           </div>
         </div>
 
@@ -447,10 +498,13 @@ export function SessionPage({ id }: { id?: string | undefined }) {
           <div ref={sideFirst}>
             <Tabs<SideTab>
               label="右栏"
-              value={sideTab}
+              value={selectedTab}
               onChange={setSideTab}
               tabs={[
                 { id: "plan", label: "计划图", controls: "pane-plan" },
+                ...(scope
+                  ? [{ id: "diagnose" as const, label: "测底", controls: "pane-diagnose" }]
+                  : []),
                 {
                   id: "branch",
                   label: (
@@ -475,7 +529,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
               }
             />
           </div>
-          {sideTab === "plan" ? (
+          {selectedTab === "plan" ? (
             <div className="body" id="pane-plan" role="tabpanel">
               {plan?.nodes.length ? (
                 <PlanGraph plan={plan} onPick={jumpTo} />
@@ -484,6 +538,17 @@ export function SessionPage({ id }: { id?: string | undefined }) {
                   还没有计划图。摸完底之后，夕星会按你的情况排一张，学到哪里在这里看，点节点跳到讲它的地方。
                 </p>
               )}
+            </div>
+          ) : selectedTab === "diagnose" && scope ? (
+            <div
+              className="body diagnosis-pane"
+              id="pane-diagnose"
+              role="tabpanel"
+              aria-label="测底"
+            >
+              <ScopeSummary w={scope} />
+              <ScopeMap key={scope.id} w={scope} retest={retestScope} />
+              <ScopeLegend />
             </div>
           ) : (
             <div className="body branch-body" id="pane-branch" role="tabpanel">

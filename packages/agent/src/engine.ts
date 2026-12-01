@@ -66,7 +66,7 @@ import {
   writeNotes,
 } from "./notes.ts";
 import { buildSystemPrompt } from "./prompt.ts";
-import { withScopeAuto } from "./scope.ts";
+import { currentScope, prepareScopePlan, scopeSession, withScopeAuto } from "./scope.ts";
 import { checkResults, leafCatalog, previewSettlement, saveSettlement } from "./settle.ts";
 import { buildTools, loadPlan } from "./tools.ts";
 import type {
@@ -193,6 +193,7 @@ const MAIN_ONLY = new Set([
   "settle",
   "show_scope",
   "scope_mark",
+  "next_probe",
 ]);
 
 /** 连接中途断开时，同一个模型请求最多悄悄重发几次 */
@@ -410,6 +411,16 @@ export class SessionEngine {
     }
     yield { type: "widget", widget: res.widget };
     const sessionId = await this.sessionOfWidget(widgetId);
+    if (res.widget.kind === "scope" || res.widget.payload.phase === "diagnose") {
+      const scope = await currentScope({
+        database: this.deps.database,
+        sessionId,
+        messageId: res.widget.messageId,
+        now: () => this.now(),
+        emit: () => {},
+      });
+      if (scope) yield { type: "widget", widget: scope, update: true };
+    }
     await this.append(sessionId, "user", [
       { type: "answer", widgetId, text: res.note },
       ...(seesImages ? images : []).map((i) => ({
@@ -652,6 +663,20 @@ export class SessionEngine {
         text: "【结算】学生点了「结算」，已经进入结算阶段。回看整段会话，先用一两句话总结，再调用 settle 给出结算表。",
       },
     ]);
+    if (s.phase === "diagnose") {
+      const events: SessionEvent[] = [];
+      await prepareScopePlan(
+        {
+          database: this.deps.database,
+          sessionId: s.id,
+          messageId,
+          now: () => this.now(),
+          emit: (ev) => events.push(ev),
+        },
+        true,
+      );
+      yield* events;
+    }
     await this.db
       .insert(sessionPhases)
       .values({ id: newId(this.now()), sessionId: s.id, phase: "settle", messageId, reason, at })
@@ -1037,9 +1062,6 @@ export class SessionEngine {
         .where(eq(sessions.id, sessionId))
         .get()
     )?.p;
-    const tools: Tool[] = this.tools
-      .filter((t) => !(isBranch && MAIN_ONLY.has(t.name)))
-      .map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }));
 
     const latestInput = await this.db
       .select({ seq: messages.seq, parts: messages.parts })
@@ -1073,6 +1095,10 @@ export class SessionEngine {
     let why = explain;
     for (let step = 0; step < maxSteps; step++) {
       let context: Context;
+      const phase = scopeSession(this.deps.database, sessionId).phase;
+      const tools: Tool[] = this.tools
+        .filter((t) => !(isBranch && MAIN_ONLY.has(t.name)) && (!t.phase || t.phase === phase))
+        .map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }));
       try {
         context = yield* this.modelContext(
           sessionId,
@@ -1249,8 +1275,17 @@ export class SessionEngine {
           return Promise.resolve({ output: holdNote(why as string, c.name), isError: true });
         return this.exec(ctx, c, isBranch);
       };
-      const ordered = calls.some((c) =>
-        ["show_scope", "scope_mark", "set_phase", "plan_init", "grade_answer"].includes(c.name),
+      const ordered = calls.some(
+        (c) =>
+          ASK_TOOLS.has(c.name) ||
+          [
+            "show_scope",
+            "scope_mark",
+            "set_phase",
+            "plan_init",
+            "grade_answer",
+            "next_probe",
+          ].includes(c.name),
       );
       const results: ToolResult[] = [];
       if (ordered) {

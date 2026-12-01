@@ -1,5 +1,4 @@
 import {
-  type AnswerResult,
   GAP_PATTERN,
   gapReview,
   guessPoints,
@@ -7,65 +6,45 @@ import {
   POINTS_BY_LEAF,
   type QuestionKnowledge,
   requestedTopic,
+  type StudySetup,
   teachingUse,
   topicMethods,
   topicScope,
 } from "@vesper/core";
 import {
   type Database,
+  type MessagePart,
   messages,
   questionCounts,
   readQuestionKnowledge,
   widgets,
 } from "@vesper/db";
-import { and, desc, eq } from "drizzle-orm";
-import type { ScopeGroup, ScopeMark, ToolContext, ToolDef, WidgetView } from "./types.ts";
-import { createWidget } from "./widgets.ts";
+import { and, desc, eq, sql } from "drizzle-orm";
+import {
+  answerEvidence,
+  automaticPoints,
+  type Evidence,
+  evidenceForScope,
+  isSingle,
+  isWrong,
+  pointPriors,
+  type ScopeRow,
+  scopeRows,
+} from "./scope-evidence.ts";
+import type {
+  ScopeGroup,
+  ScopeMark,
+  ScopePrior,
+  ScopeReason,
+  ToolContext,
+  ToolDef,
+  WidgetState,
+  WidgetView,
+} from "./types.ts";
+import { createWidget, getWidget } from "./widgets.ts";
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 const leafOf = (pointId: string) => pointId.split("#")[0] ?? pointId;
-
-/** 学生作答证据保留原题结果。未观察到使用的可选方法不产生证据。 */
-function answerEvidence(database: Database, sessionId?: string) {
-  const filter = sessionId === undefined ? "" : " WHERE e.session_id = ?";
-  const rows = database.sqlite
-    .prepare(
-      `SELECT e.id, e.question_id, e.result, e.at, e.point_ids, e.answer_text, e.answer_choice, e.session_id, e.photo_path, e.ink_id, q.type,
-              (SELECT w.state FROM widgets w WHERE w.event_id = e.id LIMIT 1) AS widget_state
-         FROM answer_events e JOIN questions q ON q.id=e.question_id${filter} ORDER BY e.at, e.rowid`,
-    )
-    .all(...(sessionId === undefined ? [] : [sessionId])) as {
-    id: string;
-    question_id: string;
-    result: AnswerResult;
-    at: number;
-    point_ids: string | null;
-    answer_text: string | null;
-    answer_choice: string | null;
-    session_id: string | null;
-    photo_path: string | null;
-    ink_id: string | null;
-    type: string;
-    widget_state: string | null;
-  }[];
-  const questionIds = [...new Set(rows.map((r) => r.question_id))];
-  const points = new Map(
-    readQuestionKnowledge(database.sqlite, { questionIds }).map((q) => [q.id, q.tested]),
-  );
-  return rows.map(({ widget_state, ...r }) => {
-    const observed: string[] = JSON.parse(r.point_ids ?? "[]") ?? [];
-    const route = (JSON.parse(widget_state ?? "null") as WidgetView["state"])?.route;
-    const ids = observed.length ? observed : (points.get(r.question_id) ?? []);
-    // 记录了实际解法时，该解法的方法算本次观察到的细点；被这条解法绕开的目标不算
-    return {
-      ...r,
-      route,
-      ids: route
-        ? [...new Set([...ids.filter((id) => !route.skipped.includes(id)), ...route.methods])]
-        : ids,
-    };
-  });
-}
 
 export function pointStats(database: Database, ids: string[]) {
   const requested = new Set(ids);
@@ -158,165 +137,335 @@ export function toolsOfLeaf(database: Database, leafId: string) {
   return [...counts.values()].sort((a, b) => b.method - a.method || b.n - a.n);
 }
 
-export function withScopeAuto(database: Database, sessionId: string, list: WidgetView[]) {
-  if (!list.some((w) => w.kind === "scope")) return list;
-  const evidence = answerEvidence(database, sessionId);
-  return list.map((w) => {
-    if (w.kind !== "scope") return w;
-    const scope = w.state?.scope;
-    const marks = { ...scope?.marks };
-    const reasons = { ...scope?.reasons };
-    const inScope = new Set(w.payload.scope?.flatMap((g) => g.points.map((p) => p.id)));
-    const auto: Record<string, AnswerResult> = {};
-    for (const e of evidence) for (const id of e.ids) if (inScope.has(id)) auto[id] = e.result;
-    const carried = Object.values(reasons).some((r) => r.session && r.session !== sessionId);
-    // 上次摸底带入的结论按原会话的作答核对，原作答改判后同样撤回
-    const all = carried ? answerEvidence(database) : evidence;
-    for (const [id, reason] of Object.entries(reasons)) {
-      if (!reason.eventId) continue;
-      const pool = reason.session && reason.session !== sessionId ? all : evidence;
-      if (!pool.some((e) => e.id === reason.eventId && e.result === reason.result)) {
-        delete marks[id];
-        delete reasons[id];
+export function scopeSession(database: Database, sessionId: string) {
+  const row = database.sqlite
+    .prepare("SELECT subject, setup, phase, archived_from FROM sessions WHERE id=?")
+    .get(sessionId);
+  return {
+    subject: (row?.subject as string | null) ?? "数学",
+    setup: JSON.parse(String(row?.setup ?? "null")) as StudySetup | null,
+    phase: row?.phase,
+    archived: !!row?.archived_from,
+  };
+}
+
+export function scopePointIds(widget: WidgetView) {
+  return [...new Set(widget.payload.scope?.flatMap((g) => g.points.map((p) => p.id)))];
+}
+
+export function diagnosticCap(minutes: StudySetup["minutes"]) {
+  switch (minutes) {
+    case 30:
+      return 6;
+    case 120:
+      return 20;
+    case 240:
+      return 30;
+    default:
+      return 12;
+  }
+}
+
+function diagnosticQuestions(database: Database, scope: ScopeRow, next?: ScopeRow) {
+  if (scope.answered_at === null) return [];
+  return database.sqlite
+    .prepare(`SELECT w.id, w.question_id, w.event_id, w.status, json_extract(w.state,'$.pending') AS pending FROM widgets w
+      LEFT JOIN messages m ON m.id=w.message_id
+      WHERE w.session_id=? AND w.rowid>? AND w.rowid<? AND w.created_at>=?
+        AND w.kind IN ('choice','multi','blank','essay') AND w.question_id IS NOT NULL
+        AND (CASE WHEN json_type(w.payload,'$.phase') IS NOT NULL
+             THEN json_extract(w.payload,'$.phase')
+             ELSE coalesce((SELECT p.phase FROM session_phases p
+               WHERE p.session_id=w.session_id AND p.at<=w.created_at
+               ORDER BY p.at DESC, p.rowid DESC LIMIT 1), m.phase) END)='diagnose'
+      ORDER BY w.created_at, w.rowid`)
+    .all(scope.session_id, scope.seq, next?.seq ?? Number.MAX_SAFE_INTEGER, scope.answered_at) as {
+    id: string;
+    question_id: string;
+    event_id: string | null;
+    pending: 1 | null;
+    status: WidgetView["status"];
+  }[];
+}
+
+export function diagnosisAttempts(
+  database: Database,
+  scope: ScopeRow,
+  evidence: Evidence[],
+  next?: ScopeRow,
+) {
+  const events = new Map(evidence.map((e) => [e.id, e]));
+  return diagnosticQuestions(database, scope, next).map((q) => ({
+    ...q,
+    evidence: q.event_id ? events.get(q.event_id) : undefined,
+  }));
+}
+
+function diagnosisFollowUp(
+  attempts: ReturnType<typeof diagnosisAttempts>,
+  ids: string[],
+  marks: Record<string, ScopeMark>,
+  reasons: Record<string, ScopeReason>,
+) {
+  const unresolved: string[] = [];
+  const skipped = new Set<string>();
+  for (const [index, { evidence }] of attempts.entries()) {
+    if (!evidence || !isWrong(evidence) || isSingle(evidence)) continue;
+    const involved = evidence.ids.filter((id) => ids.includes(id));
+    if (involved.some((id) => marks[id] === "weak" && reasons[id]?.eventId === evidence.id))
+      continue;
+    const follow = attempts
+      .slice(index + 1)
+      .find(({ evidence: e }) => e && isSingle(e) && involved.some((id) => e.ids.includes(id)));
+    for (const id of involved) {
+      if (marks[id]) continue;
+      if (follow) skipped.add(id);
+      else unresolved.push(id);
+    }
+  }
+  return { followUp: [...new Set(unresolved)].filter((id) => !skipped.has(id)), skipped };
+}
+
+function isCarried(scope: WidgetState["scope"], id: string) {
+  const reason = scope?.reasons?.[id];
+  return !!(reason?.carried || reason?.session || (!reason && scope?.carried?.points.includes(id)));
+}
+
+function deriveScope(
+  database: Database,
+  w: WidgetView,
+  row: ScopeRow,
+  next: ScopeRow | undefined,
+  local: Evidence[],
+  events: Map<string, Evidence>,
+  cap: number,
+) {
+  const scope = w.state?.scope;
+  const ids = scopePointIds(w);
+  const marks: Record<string, ScopeMark> = {};
+  const reasons: Record<string, ScopeReason> = {};
+  const prior: Record<string, ScopePrior> = {};
+  const auto: NonNullable<NonNullable<WidgetState["scope"]>["auto"]> = {};
+  const retest = new Set(scope?.retest);
+  const evidence = evidenceForScope(local, row, next);
+  const automatic = automaticPoints(evidence);
+  const valid = (eventId: string, result: Evidence["result"] | undefined) =>
+    events.get(eventId)?.result === result && events.has(eventId);
+  for (const id of ids) {
+    const historical = scope?.prior?.[id];
+    if (
+      historical &&
+      (!historical.eventId || valid(historical.eventId, historical.result)) &&
+      historical.supporting?.every((e) => valid(e.eventId, e.result)) !== false
+    )
+      prior[id] = historical;
+    const stored = scope?.marks?.[id];
+    const reason = scope?.reasons?.[id];
+    const carried = isCarried(scope, id);
+    const last = evidence.findLast((e) => e.ids.includes(id));
+    // 老存档的界面仍可展示整题证据。H7 的多点错题没有细点结论。
+    if (last) auto[id] = last.result;
+    if (
+      stored &&
+      !carried &&
+      !reason?.unmeasured &&
+      (!reason?.eventId || valid(reason.eventId, reason.result))
+    ) {
+      marks[id] = stored;
+      if (reason) reasons[id] = reason;
+      continue;
+    }
+    const found = automatic.get(id);
+    if (found) {
+      const { e, mark } = found;
+      marks[id] = mark;
+      reasons[id] = {
+        text: e.unknown ? "这题选了不会" : "本次作答",
+        eventId: e.id,
+        result: e.result,
+      };
+    } else if (
+      stored &&
+      carried &&
+      !retest.has(id) &&
+      (!historical || prior[id]) &&
+      (!reason?.eventId || valid(reason.eventId, reason.result))
+    ) {
+      marks[id] = stored;
+      if (reason) reasons[id] = { ...reason, carried: true };
+    } else {
+      const unmeasured = reason?.unmeasured ? reason.text : scope?.unmeasured?.[id];
+      if (unmeasured) {
+        marks[id] = "skip";
+        reasons[id] = { text: unmeasured };
       }
     }
-    return { ...w, state: { ...w.state, scope: { ...scope, marks, reasons, auto } } };
+  }
+  const attempts = diagnosisAttempts(database, row, evidence, next);
+  const { followUp, skipped } = diagnosisFollowUp(attempts, ids, marks, reasons);
+  for (const id of skipped) {
+    marks[id] = "skip";
+    reasons[id] = { text: "多点题未能确定此处，已另测一道单点题。" };
+  }
+  const progress = {
+    asked: attempts.length,
+    answered: attempts.filter((q) => q.status === "answered").length,
+    cap,
+    left: ids.length - Object.keys(marks).length,
+    decided: Object.keys(marks).length,
+    total: ids.length,
+  };
+  const widget: WidgetView = {
+    ...w,
+    state: { ...w.state, scope: { ...scope, marks, reasons, auto, prior, progress } },
+  };
+  return { widget, attempts, followUp };
+}
+
+function scopeEvidence(database: Database, sessionId: string, list: WidgetView[]) {
+  const local = answerEvidence(database, sessionId);
+  const carried = list.some(
+    (w) =>
+      Object.values(w.state?.scope?.reasons ?? {}).some((r) => r.carried || r.session) ||
+      Object.values(w.state?.scope?.prior ?? {}).some((p) => p.eventId),
+  );
+  return {
+    local,
+    events: new Map((carried ? answerEvidence(database) : local).map((e) => [e.id, e])),
+    cap: diagnosticCap(scopeSession(database, sessionId).setup?.minutes),
+  };
+}
+
+export function withScopeAuto(database: Database, sessionId: string, list: WidgetView[]) {
+  if (!list.some((w) => w.kind === "scope")) return list;
+  const rows = scopeRows(database, sessionId);
+  const { local, events, cap } = scopeEvidence(database, sessionId, list);
+  return list.map((w) => {
+    if (w.kind !== "scope") return w;
+    const index = rows.findIndex((row) => row.id === w.id);
+    const row = rows[index];
+    return row ? deriveScope(database, w, row, rows[index + 1], local, events, cap).widget : w;
   });
+}
+
+export async function diagnosisProgress(database: Database, sessionId: string) {
+  const row = scopeRows(database, sessionId).at(-1);
+  if (!row) return;
+  const w = await getWidget(database, row.id);
+  if (!w) return;
+  const { local, events, cap } = scopeEvidence(database, sessionId, [w]);
+  return deriveScope(database, w, row, undefined, local, events, cap);
 }
 
 export async function currentScope(ctx: ToolContext) {
-  const row = await ctx.database.db
-    .select()
-    .from(widgets)
-    .where(and(eq(widgets.sessionId, ctx.sessionId), eq(widgets.kind, "scope")))
-    .orderBy(desc(widgets.createdAt))
-    .get();
-  if (!row) return undefined;
-  const [w] = withScopeAuto(ctx.database, ctx.sessionId, [
-    {
-      ...row,
-      kind: "scope",
-      payload: row.payload as WidgetView["payload"],
-      state: row.state as WidgetView["state"],
-      status: row.status as WidgetView["status"],
-    },
-  ]);
-  return w;
+  return (await diagnosisProgress(ctx.database, ctx.sessionId))?.widget;
 }
 
-/** 提前收尾时，真实作答待验证，未测点留到下次。只有学生的最新回复明确收尾才批量处理。 */
-export async function prepareScopePlan(ctx: ToolContext) {
-  const scope = await currentScope(ctx);
-  if (!scope) return;
-  const marks = { ...scope.state?.scope?.marks };
-  const reasons = { ...scope.state?.scope?.reasons };
-  const remaining = scope.payload.scope?.flatMap((g) => g.points.filter((p) => !marks[p.id])) ?? [];
-  if (!remaining.length) return;
-  const latest = await ctx.database.db
-    .select({ parts: messages.parts })
-    .from(messages)
-    .where(and(eq(messages.sessionId, ctx.sessionId), eq(messages.role, "user")))
-    .orderBy(desc(messages.seq))
-    .get();
-  const student =
-    latest?.parts
-      .flatMap((p) => {
-        if (p.type === "text") return [p.text];
-        if (p.type !== "answer") return [];
-        // 控件作答说明还含题面和正确选项，直接读学生填写的原文。
-        const row = ctx.database.sqlite
-          .prepare("SELECT state FROM widgets WHERE session_id=? AND id=?")
-          .get(ctx.sessionId, p.widgetId);
-        const state = JSON.parse(String(row?.state ?? "{}")) as WidgetView["state"];
-        return [state?.text ?? "", ...(state?.choice ?? [])];
-      })
-      .join("\n") ?? "";
-  if (
-    !/今天到这里|先到这里|到此为止|提前结束|时间到了|直接给(?:我)?(?:摸底|现状)?报告/.test(student)
-  )
-    return {
-      output: {
-        待交代: remaining.map((p) => p.id),
-        说明: "逐项标明有证据的判断或未测原因，再进入计划。",
-      },
-      isError: true,
-    };
-  // 提前结束只替没作答的点记“本次未测”；本次有作答的点要按作答证据给出判断，不能替模型记成待验证
-  const attemptedOpen = remaining.filter((p) => scope.state?.scope?.auto?.[p.id]);
-  if (attemptedOpen.length)
-    return {
-      output: {
-        待判断: attemptedOpen.map((p) => p.id),
-        说明: "这些点本次有作答。按作答里的步骤用 scope_mark 标出判断（引用作答原文和 eventId）；证据不够就标 uncertain 并写明缺什么。没作答的点会自动记为本次未测。",
-      },
-      isError: true,
-    };
-  for (const p of remaining) {
-    const attempted = !!scope.state?.scope?.auto?.[p.id];
-    marks[p.id] = attempted ? "uncertain" : "skip";
-    reasons[p.id] = {
-      text: attempted ? "本次有整题作答，细点仍需单测。" : "学生提前结束，本次未测。",
-    };
-  }
-  const carried = scope.state?.scope?.carried;
-  const state = { ...scope.state, scope: { ...(carried ? { carried } : {}), marks, reasons } };
-  await ctx.database.db.update(widgets).set({ state }).where(eq(widgets.id, scope.id)).run();
-  ctx.emit({
-    type: "widget",
-    widget: { ...scope, state: { ...state, scope: { ...scope.state?.scope, marks, reasons } } },
-  });
+export function diagnosisStop(status: Awaited<ReturnType<typeof diagnosisProgress>>) {
+  const progress = status?.widget.state?.scope?.progress;
+  if (!status || !progress) return;
+  if (!progress.left) return "要测的点都有结论了";
+  if (progress.asked >= progress.cap) return `已到 ${progress.cap} 题上限`;
+  if (status.attempts.slice(-3).filter((q) => q.evidence && isWrong(q.evidence)).length === 3)
+    return "已连续 3 题做不出来";
 }
 
-/** 同一专题上一次摸底里有作答依据、且作答没被改判的结论，带到新会话；待验证和未测的留作余项。 */
-function priorScope(ctx: ToolContext, subject: string, topic: string, scope: ScopeGroup[]) {
-  const rows = ctx.database.sqlite
+function latestStudentText(ctx: ToolContext) {
+  const latest = ctx.database.sqlite
     .prepare(
-      `SELECT w.id, w.session_id, w.payload, w.state, w.created_at FROM widgets w JOIN sessions s ON s.id = w.session_id
-        WHERE w.kind = 'scope' AND w.session_id != ? AND s.subject = ? ORDER BY w.created_at DESC, w.rowid DESC`,
+      "SELECT parts FROM messages WHERE session_id=? AND role='user' ORDER BY seq DESC LIMIT 1",
     )
-    .all(ctx.sessionId, subject) as {
-    id: string;
-    session_id: string;
-    payload: string;
-    state: string | null;
-    created_at: number;
-  }[];
-  const prior = rows.find((r) => {
-    const payload = JSON.parse(r.payload) as WidgetView["payload"];
-    return payload.topic === topic || (!payload.topic && payload.title === topic);
-  });
-  if (!prior) return undefined;
-  const [checked] = withScopeAuto(ctx.database, prior.session_id, [
-    {
-      id: prior.id,
-      kind: "scope",
-      messageId: "",
-      questionId: null,
-      payload: JSON.parse(prior.payload),
-      state: JSON.parse(prior.state ?? "{}"),
-      status: "answered",
-      eventId: null,
-    },
-  ]);
-  const inScope = new Set(scope.flatMap((g) => g.points.map((p) => p.id)));
-  const marks: Record<string, ScopeMark> = {};
-  const reasons: NonNullable<NonNullable<WidgetView["state"]>["scope"]>["reasons"] = {};
-  for (const [id, mark] of Object.entries(checked?.state?.scope?.marks ?? {})) {
-    const reason = checked?.state?.scope?.reasons?.[id];
-    if (!inScope.has(id) || mark === "skip" || mark === "uncertain" || !reason?.eventId) continue;
-    marks[id] = mark;
-    reasons[id] = {
-      ...reason,
-      text: `上次摸底：${reason.text}`,
-      session: reason.session ?? prior.session_id,
+    .get(ctx.sessionId);
+  const parts = JSON.parse(String(latest?.parts ?? "[]")) as MessagePart[];
+  return parts
+    .flatMap((p) => {
+      if (p.type === "text") return [p.text];
+      if (p.type !== "answer") return [];
+      // 控件作答消息还含题面和正确选项，只读学生填写的原文。
+      const row = ctx.database.sqlite
+        .prepare("SELECT state FROM widgets WHERE session_id=? AND id=?")
+        .get(ctx.sessionId, p.widgetId);
+      const state = JSON.parse(String(row?.state ?? "null")) as WidgetState | null;
+      return [state?.text ?? "", ...(state?.choice ?? [])];
+    })
+    .join("\n");
+}
+
+export async function prepareScopePlan(ctx: ToolContext, studentEnded = false) {
+  const status = await diagnosisProgress(ctx.database, ctx.sessionId);
+  if (!status) return;
+  const { widget } = status;
+  const remaining = scopePointIds(widget).filter((id) => !widget.state?.scope?.marks[id]);
+  if (!remaining.length) return;
+  const stopped = diagnosisStop(status);
+  const student =
+    !stopped &&
+    (studentEnded ||
+      /今天到这里|先到这里|到此为止|提前结束|时间到了|结束测底|直接给(?:我)?(?:摸底|现状)?报告|(?:^|[，。！？、\s])(?:(?:已经|这次|今天|测)?够了|(?:不用|不要|不必|别)(?:再|继续)?测了?)(?:$|[，。！？、\s])/.test(
+        latestStudentText(ctx),
+      ));
+  if (!stopped && !student)
+    return {
+      output: { 待交代: remaining, 说明: "还有待测的点，先用 next_probe。" },
+      isError: true,
     };
+  const raw = ctx.database.sqlite.prepare("SELECT state FROM widgets WHERE id=?").get(widget.id);
+  const scope = (JSON.parse(String(raw?.state ?? "null")) as WidgetState | null)?.scope;
+  const marks = { ...scope?.marks };
+  const reasons = { ...scope?.reasons };
+  const unmeasured = { ...scope?.unmeasured };
+  const text = student ? "学生提前结束。" : `${stopped}。`;
+  for (const id of remaining) {
+    // 重测未完成时保留历史依据，撤销后仍可恢复。
+    if (isCarried(scope, id)) unmeasured[id] = text;
+    else {
+      marks[id] = "skip";
+      reasons[id] = { text, unmeasured: true };
+    }
   }
-  const points = Object.keys(marks);
-  if (!points.length) return undefined;
-  return {
-    at: new Date(prior.created_at).toISOString().slice(0, 10),
-    scope: { marks, reasons, carried: { sessionId: prior.session_id, points } },
-  };
+  ctx.database.sqlite
+    .prepare(
+      `UPDATE widgets SET state=json_set(coalesce(state,'{}'), '$.scope.marks', json(?),
+      '$.scope.reasons', json(?), '$.scope.unmeasured', json(?)) WHERE id=?`,
+    )
+    .run(JSON.stringify(marks), JSON.stringify(reasons), JSON.stringify(unmeasured), widget.id);
+  const updated = await currentScope(ctx);
+  if (updated) ctx.emit({ type: "widget", widget: updated, update: true });
+}
+
+export async function retestScopePoint(
+  database: Database,
+  widgetId: string,
+  pointId: string,
+  on: boolean,
+) {
+  const row = database.sqlite
+    .prepare("SELECT session_id FROM widgets WHERE id=? AND kind='scope'")
+    .get(widgetId);
+  if (!row) throw new Error("找不到测底导图");
+  const sessionId = String(row.session_id);
+  if (scopeSession(database, sessionId).archived) throw new Error("存档会话只读");
+  const original = await getWidget(database, widgetId);
+  const [effective] = original ? withScopeAuto(database, sessionId, [original]) : [];
+  const scope = effective?.state?.scope;
+  if (
+    !effective ||
+    !scopePointIds(effective).includes(pointId) ||
+    (!scope?.reasons?.[pointId]?.carried && !scope?.retest?.includes(pointId))
+  )
+    throw new Error("只能重测带入结论的细点");
+  const state = database.sqlite.prepare("SELECT state FROM widgets WHERE id=?").get(widgetId);
+  const stored = JSON.parse(String(state?.state ?? "{}")) as WidgetState;
+  const retest = new Set(stored.scope?.retest);
+  if (on) retest.add(pointId);
+  else retest.delete(pointId);
+  database.sqlite
+    .prepare("UPDATE widgets SET state=json_set(state, '$.scope.retest', json(?)) WHERE id=?")
+    .run(JSON.stringify([...retest]), widgetId);
+  const updated = await getWidget(database, widgetId);
+  const [view] = updated ? withScopeAuto(database, sessionId, [updated]) : [];
+  if (!view) throw new Error("找不到测底导图");
+  return view;
 }
 
 const MARKS: ScopeMark[] = ["known", "weak", "inferred", "skip", "hinted", "partial", "uncertain"];
@@ -376,7 +525,7 @@ export function buildScopeTools(): ToolDef[] {
     {
       name: "show_scope",
       description:
-        "测底前把这次要测的范围画成思维导图给学生看：按考点分组列出细知识点，包括这个主题本身的考点（core）和做题要用到的别的考点的工具知识点（tool）。学生可以确认或者说要调整。调用后这一回合结束。测底过程中用 scope_mark 给每个点标结论，导图会跟着变。",
+        "测底前把这次要测的范围画成思维导图给学生看：按考点分组列出细知识点，包括这个主题本身的考点（core）和做题要用到的别的考点的工具知识点（tool）。学生可以确认或者说要调整。调用后这一回合结束。历史已会、已知不会的点直接带入，学生要求重测的点填 retest。确认后用 next_probe 选题；作答会自动更新结论。",
       parameters: {
         type: "object",
         properties: {
@@ -401,6 +550,11 @@ export function buildScopeTools(): ToolDef[] {
             },
           },
           question: { type: "string", description: "问学生的话，比如「就测这些吗？」" },
+          retest: {
+            type: "array",
+            items: { type: "string" },
+            description: "学生点名要求这次重测的细知识点 id",
+          },
         },
         required: ["title"],
       },
@@ -412,6 +566,7 @@ export function buildScopeTools(): ToolDef[] {
           topic?: string;
           points?: { id: string; role?: string; why?: string }[];
           question?: string;
+          retest?: string[];
         },
       ) => {
         const groups = new Map<string, ScopeGroup>();
@@ -479,6 +634,13 @@ export function buildScopeTools(): ToolDef[] {
               : "core";
           if (role === "tool" && groups.get(`core|${leaf}`)?.points.some((x) => x.id === p.id))
             continue;
+          if (role === "core") {
+            const tools = groups.get(`tool|${leaf}`);
+            if (tools) {
+              tools.points = tools.points.filter((point) => point.id !== p.id);
+              if (!tools.points.length) groups.delete(`tool|${leaf}`);
+            }
+          }
           const key = `${role}|${leaf}`;
           const g = groups.get(key) ?? {
             leaf,
@@ -503,7 +665,31 @@ export function buildScopeTools(): ToolDef[] {
           .map((g) => ({ ...g, points: g.points.sort((x, y) => order(x.id) - order(y.id)) }))
           .sort((x, y) => (x.role === y.role ? 0 : x.role === "core" ? -1 : 1));
         const topic = catalog.points.length ? named || str(a.topic) || str(a.title) : undefined;
-        const carry = topic ? priorScope(ctx, subject, topic, scope) : undefined;
+        const ids = [...new Set(scope.flatMap((g) => g.points.map((p) => p.id)))];
+        const priors = pointPriors(
+          ctx.database,
+          ids,
+          ctx.now(),
+          scopeSession(ctx.database, ctx.sessionId).setup?.depth,
+        );
+        const prior: Record<string, ScopePrior> = {};
+        const marks: Record<string, ScopeMark> = {};
+        const reasons: Record<string, ScopeReason> = {};
+        const retest: string[] = [];
+        for (const [id, p] of Object.entries(priors)) {
+          if (p.tier === "none") continue;
+          prior[id] = p;
+          if (p.tier === "likely") continue;
+          marks[id] = p.tier;
+          reasons[id] = {
+            text: p.why ?? "",
+            carried: true,
+            ...(p.eventId ? { eventId: p.eventId } : {}),
+            ...(p.sessionId ? { session: p.sessionId } : {}),
+            ...(p.result ? { result: p.result } : {}),
+          };
+          if (Array.isArray(a.retest) && a.retest.includes(id)) retest.push(id);
+        }
         const widget = await createWidget(
           ctx.database,
           {
@@ -517,17 +703,28 @@ export function buildScopeTools(): ToolDef[] {
               ...(topic ? { topic } : {}),
               scope,
             },
-            state: { scope: carry?.scope ?? { marks: {} } },
+            state: { scope: { marks, reasons, prior, retest } },
           },
           ctx.now(),
         );
-        ctx.emit({ type: "widget", widget });
-        const total = scope.reduce((n, g) => n + g.points.length, 0);
-        const resumed = carry
-          ? `已接着 ${carry.at} 的同一专题摸底，带入 ${carry.scope.carried.points.length} 项有作答依据的结论；余 ${total - carry.scope.carried.points.length} 项待测，优先测这些。`
-          : "";
+        const [view] = withScopeAuto(ctx.database, ctx.sessionId, [widget]);
+        ctx.emit({ type: "widget", widget: view ?? widget });
+        const count = (tier: ScopePrior["tier"]) =>
+          ids.filter((id) => priors[id]?.tier === tier).length;
+        const pending = ids.filter((id) => !view?.state?.scope?.marks[id]);
         return {
-          output: `测底范围已给学生（控件 ${widget.id}，${total} 个细知识点），等他确认。${resumed}`,
+          output: {
+            说明: "测底范围已给学生，等他确认；确认后用 next_probe。",
+            控件: widget.id,
+            四档: {
+              已会: count("known"),
+              已知不会: count("weak"),
+              大概会: count("likely"),
+              没测过: count("none"),
+            },
+            这次测: retest,
+            待测: pending,
+          },
           terminal: true,
         };
       },
@@ -555,7 +752,9 @@ export function buildScopeTools(): ToolDef[] {
                 id: p.id,
                 名称: p.name,
                 结论: w.state?.scope?.marks[p.id] ?? "待验证",
-                判断依据: w.state?.scope?.reasons?.[p.id]?.text,
+                预判: w.state?.scope?.prior?.[p.id]?.tier,
+                判断依据:
+                  w.state?.scope?.reasons?.[p.id]?.text ?? w.state?.scope?.prior?.[p.id]?.why,
                 关联作答: w.state?.scope?.reasons?.[p.id]?.eventId,
                 引用步骤: w.state?.scope?.reasons?.[p.id]?.quote,
                 近期作答: evidence
@@ -582,7 +781,7 @@ export function buildScopeTools(): ToolDef[] {
     {
       name: "scope_mark",
       description:
-        "依据 scope_report 的作答记录逐点标记。known/weak 用于已单测的点，综合或选择题须引用学生实际步骤才可标 inferred/partial。其余可标 hinted、uncertain 或 skip，并说明依据。",
+        "依据 scope_report 的作答记录修正细点结论。答对可标 known，单点答错或选不会可标 weak，多点答错需引用实际步骤才能标 weak。发现蒙对可标 uncertain。其余可标 inferred、partial、hinted 或 skip，写清依据。",
       parameters: {
         type: "object",
         properties: {
@@ -596,7 +795,7 @@ export function buildScopeTools(): ToolDef[] {
                 reason: { type: "string", description: "具体到学生哪一步，或说明跳过原因" },
                 quote: {
                   type: "string",
-                  description: "综合题或选择题，引用学生实际写出的步骤以支持细点判断",
+                  description: "多点题判不会时引用学生的实际步骤，手写和拍照可引用图中的文字",
                 },
                 eventId: { type: "string", description: "scope_report 提供的作答 ID，可关联改判" },
               },
@@ -629,7 +828,7 @@ export function buildScopeTools(): ToolDef[] {
           .select()
           .from(widgets)
           .where(and(eq(widgets.sessionId, ctx.sessionId), eq(widgets.kind, "scope")))
-          .orderBy(desc(widgets.createdAt))
+          .orderBy(desc(widgets.createdAt), sql`widgets.rowid DESC`)
           .get();
         if (!row) return { output: "这次会话还没有测底范围，先用 show_scope", isError: true };
         const inScope = new Set(
@@ -665,29 +864,27 @@ export function buildScopeTools(): ToolDef[] {
                 isError: true,
               };
             if (
-              (m.mark === "known" && event.result !== "correct") ||
-              (m.mark === "weak" && event.result !== "wrong") ||
+              (m.mark === "known" && (event.result !== "correct" || isWrong(event))) ||
+              (m.mark === "inferred" && isWrong(event)) ||
+              (m.mark === "weak" && !isWrong(event)) ||
               (m.mark === "hinted" && event.result !== "hinted")
             )
               return {
                 output: "细点判断与关联作答的判分不符，请核对作答或保留待验证。",
                 isError: true,
               };
+            const applicablePoint = event.ids.includes(m.id);
+            if (!applicablePoint && (m.mark === "weak" || m.mark === "known"))
+              return { output: "这次作答并未考到该细点。", isError: true };
             const indirect =
-              event.ids.length !== 1 ||
-              !event.ids.includes(m.id) ||
-              ["单选", "多选"].includes(event.type);
-            if (indirect && (m.mark === "weak" || m.mark === "known"))
-              return {
-                output:
-                  "综合、可选方法或选择题的一个结果不足以单独定为会或不会。可凭实际步骤标 partial/inferred，或先标 uncertain，再出单点题。",
-                isError: true,
-              };
+              !isSingle(event) || !applicablePoint || ["单选", "多选"].includes(event.type);
+            const needsQuote =
+              m.mark === "weak" ? !isSingle(event) : m.mark !== "known" && indirect;
             // 手写 / 拍照的作答，步骤在图里，服务端核对不了原文：写出引用就行（模型看得到图）；
             // 打字的作答照旧要逐字出现在作答里
             const quote = m.quote?.trim() ?? "";
             const pictured = !!(event.photo_path || event.ink_id);
-            if (indirect && (!quote || (!pictured && !event.answer_text?.includes(quote))))
+            if (needsQuote && (!quote || (!pictured && !event.answer_text?.includes(quote))))
               return {
                 output: pictured
                   ? "请在 quote 里写出图上实际写的那一步。仅有选项或推测的错因先标 uncertain。"
@@ -702,27 +899,15 @@ export function buildScopeTools(): ToolDef[] {
             ...(event ? { eventId: event.id, result: event.result } : {}),
           };
         }
-        const carried = state.scope?.carried;
-        const next = { ...state, scope: { ...(carried ? { carried } : {}), marks, reasons } };
-        await ctx.database.db
-          .update(widgets)
-          .set({ state: next })
-          .where(eq(widgets.id, row.id))
-          .run();
-        const list = withScopeAuto(ctx.database, ctx.sessionId, [
-          {
-            id: row.id,
-            kind: "scope",
-            messageId: row.messageId,
-            questionId: null,
-            payload: row.payload as WidgetView["payload"],
-            state: next,
-            status: row.status as WidgetView["status"],
-            eventId: row.eventId,
-          },
-        ]);
-        if (list[0]) ctx.emit({ type: "widget", widget: list[0] });
-        const left = [...inScope].filter((id) => !list[0]?.state?.scope?.marks[id]);
+        ctx.database.sqlite
+          .prepare(
+            `UPDATE widgets SET state=json_set(coalesce(state,'{}'), '$.scope.marks', json(?),
+           '$.scope.reasons', json(?)) WHERE id=?`,
+          )
+          .run(JSON.stringify(marks), JSON.stringify(reasons), row.id);
+        const view = await currentScope(ctx);
+        if (view) ctx.emit({ type: "widget", widget: view, update: true });
+        const left = [...inScope].filter((id) => !view?.state?.scope?.marks[id]);
         return {
           output: `已标。${outside.length ? `不在范围里的没标：${outside.join("、")}。` : ""}还没结论的 ${left.length} 个${left.length ? `：${left.map((id) => POINT_BY_ID.get(id)?.name ?? id).join("、")}` : ""}。`,
         };

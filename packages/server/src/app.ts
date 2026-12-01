@@ -7,6 +7,7 @@ import {
   MAX_IMAGE_BYTES,
   MAX_TEXT_BYTES,
   resolveFile,
+  retestScopePoint,
   SessionEngine,
   saveImage,
   saveTextFile,
@@ -507,6 +508,22 @@ export async function createApp(opts: AppOptions): Promise<App> {
           typeof req.body?.row === "string" ? req.body.row : undefined,
         );
         widgetChanged(widget.id);
+        return widget;
+      } catch (err) {
+        return reply.code(400).send({ error: (err as Error).message });
+      }
+    },
+  );
+  app.post<{ Params: { id: string }; Body: { pointId?: unknown; on?: unknown } }>(
+    "/api/widgets/:id/retest",
+    async (req, reply) => {
+      const { id } = req.params;
+      const { pointId, on } = req.body ?? {};
+      if (typeof pointId !== "string" || typeof on !== "boolean")
+        return reply.code(400).send({ error: "请指定细点和是否重测" });
+      try {
+        const widget = await retestScopePoint(opts.database, id, pointId, on);
+        widgetChanged(id);
         return widget;
       } catch (err) {
         return reply.code(400).send({ error: (err as Error).message });

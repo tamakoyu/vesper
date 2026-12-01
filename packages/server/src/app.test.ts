@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp } from "./app.ts";
 import { sessionTitle } from "./chat.ts";
 import type { ServerMessage } from "./hub.ts";
+import { allowedIpadRoute } from "./ipad.ts";
 import { learnHarnessToken } from "./routes/english.ts";
 
 const TOKEN = "t0ken";
@@ -283,6 +284,55 @@ describe("删除会话时回退学习记录", () => {
       db.close();
     }
   });
+});
+
+it("测底重测接口校验范围与只读权限，撤销后恢复带入结论", async () => {
+  const db = openDatabase(":memory:");
+  try {
+    const f = await make(undefined, db);
+    db.sqlite.exec(`INSERT INTO sessions(id,title,phase,archived_from,updated_at) VALUES
+      ('main','摸底','diagnose',NULL,1), ('archive','旧会话','diagnose','learnharness',1);`);
+    const stmt =
+      db.sqlite.prepare(`INSERT INTO widgets(id,session_id,message_id,kind,payload,state,status)
+      VALUES (?,?,'m','scope',?,?,'open')`);
+    const payload = JSON.stringify({
+      stem: "范围",
+      scope: [{ points: [{ id: "prior" }, { id: "new" }] }],
+    });
+    const state = JSON.stringify({
+      scope: {
+        marks: { prior: "known" },
+        reasons: { prior: { text: "今天做对", carried: true } },
+        prior: { prior: { tier: "known" } },
+      },
+    });
+    stmt.run("scope", "main", payload, state);
+    stmt.run("archived-scope", "archive", payload, state);
+    const retest = (widgetId: string, pointId: string, on: unknown) =>
+      f.inject({
+        method: "POST",
+        url: `/api/widgets/${widgetId}/retest`,
+        headers: h,
+        payload: { pointId, on },
+      });
+    expect(allowedIpadRoute("POST", "/api/widgets/:id/retest")).toBe(true);
+    expect((await retest("scope", "prior", "true")).statusCode).toBe(400);
+    expect((await retest("scope", "new", true)).statusCode).toBe(400);
+    expect((await retest("archived-scope", "prior", true)).statusCode).toBe(400);
+    const view = await f.inject({ url: "/api/sessions/archive", headers: h });
+    expect(view.json()).toMatchObject({ readOnly: true, widgets: [{ kind: "scope" }] });
+    const on = await retest("scope", "prior", true);
+    expect(on.statusCode).toBe(200);
+    expect(on.json().state.scope).toMatchObject({ marks: {}, retest: ["prior"] });
+    expect(on.json().state.scope.marks).toEqual({});
+    const off = await retest("scope", "prior", false);
+    expect(off.statusCode).toBe(200);
+    expect(off.json().state.scope).toMatchObject({ marks: { prior: "known" }, retest: [] });
+  } finally {
+    await app?.fastify.close();
+    app = undefined;
+    db.close();
+  }
 });
 
 it("主线划词标注校验所属回复、重复改类型、限制条数，并随会话清空", async () => {

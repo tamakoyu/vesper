@@ -447,6 +447,25 @@ describe("applyEvent", () => {
     expect(l.items).toMatchObject([{ k: "widget", widgetId: "w2", mid: "a9" }]);
   });
 
+  it("初次画出带历史结论的导图，后续进度更新只改原控件", () => {
+    const scope = widget({ kind: "scope", state: { scope: { marks: { p1: "known" } } } });
+    const proposed = applyEvent(
+      startLive("r", "s1", 3),
+      { type: "widget", widget: scope },
+      "diagnose",
+    );
+    expect(proposed.items).toMatchObject([{ k: "widget", widgetId: scope.id }]);
+    const progress = { asked: 1, answered: 1, cap: 12, left: 1, decided: 1, total: 2 };
+    const update = { ...scope, state: { scope: { marks: { p1: "known" as const }, progress } } };
+    const replaced = applyEvent(
+      proposed,
+      { type: "widget", widget: update, update: true },
+      "diagnose",
+    );
+    expect(replaced.items).toBe(proposed.items);
+    expect(replaced.widgets[scope.id]?.state?.scope?.progress).toEqual(progress);
+  });
+
   it("done / error", () => {
     const l = startLive("r", "s1", 3);
     expect(

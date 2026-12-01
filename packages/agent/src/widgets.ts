@@ -23,8 +23,8 @@ import {
   sessions,
   widgets,
 } from "@vesper/db";
-import { eq } from "drizzle-orm";
-import type { WidgetKind, WidgetPayload, WidgetState, WidgetView } from "./types.ts";
+import { asc, eq, sql } from "drizzle-orm";
+import type { Phase, WidgetKind, WidgetPayload, WidgetState, WidgetView } from "./types.ts";
 
 type WidgetRow = typeof widgets.$inferSelect;
 
@@ -127,6 +127,13 @@ export async function createWidget(
   now = Date.now(),
 ): Promise<WidgetView> {
   const id = newId(now);
+  const payload = w.questionId
+    ? {
+        ...w.payload,
+        phase: (database.sqlite.prepare("SELECT phase FROM sessions WHERE id = ?").get(w.sessionId)
+          ?.phase ?? null) as Phase | null,
+      }
+    : w.payload;
   await database.db
     .insert(widgets)
     .values({
@@ -135,7 +142,7 @@ export async function createWidget(
       messageId: w.messageId,
       kind: w.kind,
       questionId: w.questionId,
-      payload: w.payload,
+      payload,
       state: w.state ?? null,
       status: "open",
       eventId: null,
@@ -148,7 +155,7 @@ export async function createWidget(
     kind: w.kind,
     messageId: w.messageId,
     questionId: w.questionId,
-    payload: w.payload,
+    payload,
     state: w.state ?? null,
     status: "open",
     eventId: null,
@@ -165,6 +172,7 @@ export async function listWidgets(database: Database, sessionId: string): Promis
     .select()
     .from(widgets)
     .where(eq(widgets.sessionId, sessionId))
+    .orderBy(asc(widgets.createdAt), sql`widgets.rowid`)
     .all();
   return rows.map(toView);
 }
@@ -377,19 +385,31 @@ export async function answerWidget(
   if (w.kind === "confirm" || w.kind === "scope") {
     const pick = answer.choice?.[0] ?? answer.text ?? "";
     if (!pick.trim()) throw new Error("还没选");
+    if (w.kind === "scope") {
+      // 只更新确认选项，保留另一端刚写入的重测选择。
+      const updated = database.sqlite
+        .prepare(
+          `UPDATE widgets SET state=json_set(coalesce(state,'{}'), '$.choice', json(?)),
+          status='answered', answered_at=? WHERE id=? AND status='open' RETURNING state`,
+        )
+        .get(JSON.stringify([pick]), now, w.id);
+      if (!updated) throw new Error("测底范围已经确认");
+      return {
+        widget: {
+          ...w,
+          state: JSON.parse(String(updated.state)) as WidgetState,
+          status: "answered" as const,
+        },
+        note: `【作答】测底范围「${w.payload.title ?? ""}」：${pick}`,
+      };
+    }
     const widget = await saveState(
       database,
       w,
       { choice: [pick] },
       { status: "answered", at: now },
     );
-    return {
-      widget,
-      note:
-        w.kind === "scope"
-          ? `【作答】测底范围「${w.payload.title ?? ""}」：${pick}`
-          : `【作答】确认问题「${w.payload.stem}」：${pick}`,
-    };
+    return { widget, note: `【作答】确认问题「${w.payload.stem}」：${pick}` };
   }
 
   const { q, difficulty } = await questionInfo(database, w.questionId as string);

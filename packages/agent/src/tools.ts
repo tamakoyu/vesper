@@ -39,11 +39,16 @@ import {
 } from "@vesper/db";
 import { and, asc, eq } from "drizzle-orm";
 import { checkVault, readNote, searchNotes } from "./notes.ts";
+import { nextProbe } from "./probe.ts";
 import {
   buildScopeTools,
+  currentScope,
+  diagnosisProgress,
+  diagnosisStop,
   pointDiagnostics,
   pointStats,
   prepareScopePlan,
+  scopeSession,
   statText,
   toolDegree,
   toolsOfLeaf,
@@ -374,7 +379,7 @@ export function buildTools(): ToolDef[] {
       run: async (ctx, a: { phase: Phase; reason: string }) => {
         if (!PHASE_IDS.includes(a.phase))
           return { output: `没有这个阶段：${a.phase}`, isError: true };
-        if (a.phase === "plan" || a.phase === "settle") {
+        if (a.phase !== "diagnose") {
           const active = ctx.database.sqlite
             .prepare("SELECT phase FROM sessions WHERE id=?")
             .get(ctx.sessionId);
@@ -1509,6 +1514,10 @@ export function buildTools(): ToolDef[] {
         if (!items.length)
           return { output: "至少一个考点；这次会话没有可结算的内容就直接告诉学生", isError: true };
         // 模型计划走完直接给结算表、没先 set_phase 时，阶段条也要走到「结算」
+        if (s.phase === "diagnose") {
+          const pending = await prepareScopePlan(ctx);
+          if (pending) return pending;
+        }
         if (s.phase !== "settle") await enterPhase(ctx, "settle", "这次的内容走完了，结算一下");
         const coversUpTo = await lastMessageAt(ctx.database, ctx.sessionId, ctx.now());
         const preview = previewSettlement(
@@ -1911,8 +1920,33 @@ export function buildTools(): ToolDef[] {
       },
     },
     ...buildScopeTools(),
+    nextProbe,
   ];
-  return tools as ToolDef[];
+  const questionTools = new Set(["open_question", "ask_question", "open_probe"]);
+  return tools.map((tool) => {
+    if (!questionTools.has(tool.name) && tool.name !== "grade_answer") return tool;
+    return {
+      ...tool,
+      run: async (ctx, args) => {
+        const diagnosing = scopeSession(ctx.database, ctx.sessionId).phase === "diagnose";
+        if (diagnosing && questionTools.has(tool.name)) {
+          const status = await diagnosisProgress(ctx.database, ctx.sessionId);
+          if (status?.widget.status === "answered") {
+            const stop = diagnosisStop(status);
+            if (stop) return { output: { 收尾: stop }, isError: true };
+            if (status.attempts.some((q) => q.status === "open" || q.pending))
+              return { output: "请先完成上一道测底题。", isError: true };
+          }
+        }
+        const result = await tool.run(ctx, args);
+        if (diagnosing && !result.isError) {
+          const widget = await currentScope(ctx);
+          if (widget) ctx.emit({ type: "widget", widget, update: true });
+        }
+        return result;
+      },
+    };
+  }) as ToolDef[];
 }
 
 /** 会话当前的计划图（没有就是 null）。节点 id 去掉了计划 id 前缀。 */

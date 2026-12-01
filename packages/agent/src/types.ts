@@ -115,6 +115,8 @@ export interface WidgetPayload {
   /** 按考纲补齐的专题名，用于接着上次摸底 */
   topic?: string;
   difficulty?: number;
+  /** 出题时的阶段，供测底题数统计。 */
+  phase?: Phase | null;
   /** 批改表：每道题一行 */
   rows?: GradingRow[];
   /** 结算表 */
@@ -136,6 +138,36 @@ export interface ScopeGroup {
 
 /** 测底过程中每个细知识点的结论：会 / 不会 / 做对了更难的题推断会 / 这次不测 */
 export type ScopeMark = "known" | "weak" | "inferred" | "skip" | "hinted" | "partial" | "uncertain";
+
+export interface ScopeProgress {
+  asked: number;
+  answered: number;
+  cap: number;
+  left: number;
+  decided: number;
+  total: number;
+}
+
+export interface ScopePrior {
+  tier: "known" | "weak" | "likely" | "none";
+  at?: number;
+  why?: string;
+  eventId?: string;
+  sessionId?: string;
+  result?: AnswerResult;
+  /** 两道不同题支持同一结论时，改判任一道都需撤回。 */
+  supporting?: { eventId: string; result: AnswerResult }[];
+}
+
+export interface ScopeReason {
+  text: string;
+  quote?: string;
+  eventId?: string;
+  result?: AnswerResult;
+  session?: string;
+  carried?: true;
+  unmeasured?: true;
+}
 
 export interface WidgetState {
   draw?: boolean;
@@ -175,19 +207,13 @@ export interface WidgetState {
   /** 测底范围：模型标的结论（scope_mark）；作答记录推出来的结论在读会话时另外算 */
   scope?: {
     marks: Record<string, ScopeMark>;
-    reasons?: Record<
-      string,
-      {
-        text: string;
-        quote?: string;
-        eventId?: string;
-        result?: AnswerResult;
-        /** 从同一专题上一次摸底带入的结论，记下原会话 */
-        session?: string;
-      }
-    >;
+    reasons?: Record<string, ScopeReason>;
     auto?: Record<string, AnswerResult>;
-    /** 接着上次摸底时，带入结论的来源会话 */
+    prior?: Record<string, ScopePrior>;
+    retest?: string[];
+    progress?: ScopeProgress;
+    unmeasured?: Record<string, string>;
+    /** H7 前保存的同专题带入记录。 */
     carried?: { sessionId: string; points: string[] };
   };
   /** 笔记草稿：放弃了 / 写进去的结果 */
@@ -238,7 +264,7 @@ export type SessionEvent =
       summary: string;
       status: "running" | "done" | "error";
     }
-  | { type: "widget"; widget: WidgetView }
+  | { type: "widget"; widget: WidgetView; update?: true }
   | { type: "phase"; phase: Phase; reason: string }
   | { type: "plan"; plan: PlanView }
   | { type: "done"; usage: TokenUsage }
@@ -267,6 +293,7 @@ export interface ToolResult {
 
 export interface ToolDef<A = Record<string, unknown>> {
   name: string;
+  phase?: Phase;
   description: string;
   /** 参数的 JSON Schema */
   parameters: object;

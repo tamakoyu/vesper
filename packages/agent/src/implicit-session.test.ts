@@ -8,6 +8,7 @@ import {
   fauxAssistantMessage,
   fauxText,
   fauxToolCall,
+  getCurrentTools,
 } from "@earendil-works/pi-ai";
 import { exactPoints, topicScope } from "@vesper/core";
 import { type Database, migrate, openDatabase, questions, SettingsRepo } from "@vesper/db";
@@ -25,7 +26,7 @@ const drain = async (it: AsyncGenerator<SessionEvent>) => {
   return out;
 };
 const widgetOf = (events: SessionEvent[]) => {
-  const w = events.filter((e) => e.type === "widget").at(-1);
+  const w = events.filter((e) => e.type === "widget" && !e.update).at(-1);
   if (w?.type !== "widget") throw new Error("没有控件");
   return w.widget;
 };
@@ -92,8 +93,18 @@ it("函数基础摸底：缺题细点单步诊断、提示后做对、提前结�
 
   // 1. 学生要摸底，模型查专题后画范围
   models.scriptFaux([
-    call("set_phase", { phase: "diagnose", reason: "全面摸底函数基础" }),
-    call("exam_focus", { point: "函数基础" }),
+    (context) => {
+      expect(getCurrentTools(context.messages).some((tool) => tool.name === "next_probe")).toBe(
+        false,
+      );
+      return call("set_phase", { phase: "diagnose", reason: "全面摸底函数基础" });
+    },
+    (context) => {
+      expect(getCurrentTools(context.messages).some((tool) => tool.name === "next_probe")).toBe(
+        true,
+      );
+      return call("exam_focus", { point: "函数基础" });
+    },
     call("show_scope", { title: "函数基础", topic: "函数基础" }),
   ]);
   const start = await drain(
@@ -150,6 +161,10 @@ it("函数基础摸底：缺题细点单步诊断、提示后做对、提前结�
   const total = scopeState(sessionA).payload.scope?.flatMap((g) => g.points).length ?? 0;
   expect(total).toBeGreaterThan(topicScope("数学", "函数基础").points.length);
   expect(Object.values(a?.marks ?? {}).filter((m) => m === "skip")).toHaveLength(total - 1);
+  const closed = (await engine.getSession(sessionA))?.widgets.find((w) => w.kind === "scope");
+  expect(Object.values(closed?.state?.scope?.marks ?? {}).filter((m) => m === "skip")).toHaveLength(
+    total - 1,
+  );
 
   // 5. 新会话接着测：上次有作答依据的结论带入，其余待测
   models.scriptFaux([call("show_scope", { title: "函数基础（续）", topic: "函数基础" })]);
@@ -159,7 +174,11 @@ it("函数基础摸底：缺题细点单步诊断、提示后做对、提前结�
   expect(b.payload.topic).toBe("函数基础");
   expect(b.state?.scope?.marks).toEqual({ [point]: "known" });
   expect(b.state?.scope?.reasons?.[point]?.session).toBe(sessionA);
-  expect(toolOutput(sessionB, "show_scope")).toContain(`余 ${total - 1} 项待测`);
+  const output = JSON.parse(toolOutput(sessionB, "show_scope"))[0];
+  const summary = JSON.parse(output.output);
+  expect(summary.四档).toEqual({ 已会: 1, 已知不会: 0, 大概会: 0, 没测过: total - 1 });
+  expect(summary.待测).toHaveLength(total - 1);
+  expect(summary.待测).not.toContain(point);
 
   // 6. 学生把上次那次复验改判为错，带入的结论随之撤回
   d.sqlite.exec("UPDATE answer_events SET result='wrong' WHERE result='correct'");

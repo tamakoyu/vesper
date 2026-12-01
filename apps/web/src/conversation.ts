@@ -127,8 +127,24 @@ export function useConversation(
         return;
       }
       const cur = liveRef.current;
-      if (m.type === "session.changed" && cur?.sessionId === m.sessionId && cur.done) {
-        void finish(cur);
+      if (m.type === "session.changed" && m.sessionId === (idRef.current ?? cur?.sessionId)) {
+        if (cur?.sessionId === m.sessionId && cur.done) void finish(cur);
+        else {
+          const key = ["session", m.sessionId];
+          void queryClient.invalidateQueries({ queryKey: key }).then(() => {
+            const turn = liveRef.current;
+            if (!turn || turn.sessionId !== m.sessionId) return;
+            const fresh = queryClient
+              .getQueryData<SessionView>(key)
+              ?.widgets.filter((w) => w.kind === "scope" && turn.widgets[w.id]);
+            if (!fresh?.length) return;
+            const widgets = { ...turn.widgets };
+            for (const w of fresh) widgets[w.id] = w;
+            const next = { ...turn, widgets };
+            liveRef.current = next;
+            setLive(next);
+          });
+        }
         return;
       }
       if (!("requestId" in m)) return;
@@ -422,6 +438,33 @@ export function useConversation(
     },
   };
 
+  async function retestScope(w: WidgetView, pointId: string, on: boolean) {
+    if (!id || readOnly) return false;
+    const key = ["session", id];
+    try {
+      const updated = await api<WidgetView>(`/api/widgets/${encodeURIComponent(w.id)}/retest`, {
+        method: "POST",
+        body: { pointId, on },
+      });
+      patchWidget(id, updated);
+      const turn = liveRef.current;
+      if (turn?.sessionId === id && turn.widgets[w.id]) {
+        const next = applyEvent(
+          turn,
+          { type: "widget", widget: updated, update: true },
+          view?.phase ?? null,
+        );
+        liveRef.current = next;
+        setLive(next);
+      }
+      void queryClient.invalidateQueries({ queryKey: key });
+      return true;
+    } catch (err) {
+      toast(`设置重测失败，${(err as Error).message}`);
+      return false;
+    }
+  }
+
   return {
     view,
     isLoading,
@@ -436,6 +479,7 @@ export function useConversation(
     widgets,
     send,
     changeStudySetup,
+    retestScope,
     command,
     retry,
     isBusy,
