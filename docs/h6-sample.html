@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="yuzutsu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>夕星 题目卡看答案样板</title>
+<!-- 字体、令牌、页面样式直接用应用里的那几份 -->
+<link rel="stylesheet" href="../packages/ui/node_modules/@fontsource-variable/inter/index.css">
+<link rel="stylesheet" href="../packages/ui/node_modules/@fontsource-variable/newsreader/index.css">
+<link rel="stylesheet" href="../packages/ui/node_modules/@fontsource/noto-serif-sc/400.css">
+<link rel="stylesheet" href="../packages/ui/node_modules/lxgw-wenkai-webfont/lxgwwenkai-regular.css">
+<link rel="stylesheet" href="../apps/web/node_modules/katex/dist/katex.min.css">
+<link rel="stylesheet" href="../packages/ui/src/tokens.css">
+<link rel="stylesheet" href="../apps/web/src/app.css">
+<link rel="stylesheet" href="../apps/web/src/pages.css">
+<script src="../apps/web/node_modules/katex/dist/katex.min.js"></script>
+<style>
+/* ── 样板外壳，不属于应用 ── */
+html, body { height: auto; overflow: auto; }
+body { display: block; background: var(--bg); }
+.proto { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 20px; font-size: 12px; background: var(--sunken); border-bottom: 1px solid var(--rule); }
+.stage { max-width: 760px; margin: 28px auto 80px; padding: 0 20px; }
+.stage > h2 { font: 400 18px var(--font-display); margin: 36px 0 12px; }
+
+/* ── 新加的样式（进应用时放 apps/web/src/question-card.css，只引用令牌） ── */
+.qcard { perspective: 2600px; margin: 0 0 22px; }
+.qcard .ctl { margin: 0; transform-origin: 50% 50%; }
+/* 翻面：先转到侧边、换内容、再转正；只动 transform，共 300ms */
+.qcard .ctl[data-flip="out"] { transform: rotateY(90deg); transition: transform 130ms var(--e-exit, ease-in); }
+.qcard .ctl[data-flip="in"] { transform: rotateY(-90deg); transition: none; }
+.qcard .ctl[data-flip="on"] { transform: none; transition: transform 170ms var(--e-enter); }
+@media (prefers-reduced-motion: reduce) { .qcard .ctl { transform: none !important; transition: none !important; } }
+.qc-tabs { display: flex; gap: 4px; padding: 0 8px; border-bottom: 1px solid var(--rule); align-items: center; }
+.qc-tabs .tabs { flex: 1; border-bottom: 0; }
+.qc-tabs .src { font-size: 12px; color: var(--ink3); padding-right: 8px; white-space: nowrap; }
+.qc-page { padding: 18px 20px 22px; font-size: 14.5px; line-height: 1.85; }
+
+/* 答案解析：一步一块，公式单独成行；关键说明跟在那一步下面 */
+.sol-ans { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; align-items: baseline; padding-bottom: 14px; margin-bottom: 6px; border-bottom: 1px solid var(--rule); }
+.sol-ans dt { font-size: 12px; color: var(--ink3); }
+.sol-ans dd { margin: 0; font-weight: 500; }
+.sol-part { margin: 18px 0 2px; font-weight: 600; }
+.sol-steps { list-style: none; margin: 0; padding: 0; counter-reset: s; }
+.sol-steps > li { counter-increment: s; display: grid; grid-template-columns: 26px minmax(0, 1fr); padding: 12px 0; }
+.sol-steps > li + li { border-top: 1px solid var(--rule); }
+.sol-steps > li::before { content: counter(s); font: 300 17px/1.6 var(--num); color: var(--ink3); }
+.sol-steps p { margin: 0 0 6px; }
+.sol-steps .t { font-weight: 500; }
+.sol-steps .katex-display { margin: 8px 0; text-align: left; overflow-x: auto; overflow-y: hidden; }
+.sol-steps .katex-display > .katex { text-align: left; }
+.sol-note { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; margin: 8px 0 2px; font-size: 13.5px; line-height: 1.75; color: var(--ink2); }
+.sol-note b { color: var(--signal); font-weight: 500; }
+
+/* 考法、知识点、技巧：三段，靠小标题和细线分 */
+.ins section + section { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--rule); }
+.ins h4 { margin: 0 0 8px; font-size: 12px; font-weight: 500; color: var(--ink3); letter-spacing: .02em; }
+.ins .name { font-weight: 600; margin: 0 0 4px; }
+.ins p { margin: 0 0 6px; }
+.ins dl { display: grid; grid-template-columns: minmax(110px, 168px) minmax(0, 1fr); gap: 10px 18px; margin: 0; }
+.ins dt { font-weight: 500; }
+.ins dt small { display: block; font-weight: 400; font-size: 12px; color: var(--ink3); }
+.ins dd { margin: 0; color: var(--ink2); }
+.ins ol { margin: 0; padding-left: 20px; }
+.ins li { margin: 0 0 6px; }
+.ins li::marker { font-family: var(--num); color: var(--ink3); }
+@media (max-width: 560px) { .ins dl { grid-template-columns: minmax(0, 1fr); gap: 2px; } .ins dd { margin-bottom: 10px; } }
+.sol-wait { display: flex; align-items: center; gap: 10px; color: var(--ink2); font-size: 13.5px; padding: 28px 0; }
+.sol-wait svg { width: 16px; height: 16px; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.ov { position: fixed; inset: 0; z-index: 30; display: none; place-items: center; background: rgb(0 0 0 / .32); padding: 24px; }
+.ov[data-on] { display: grid; }
+.ov .box { width: min(760px, 100%); max-height: calc(100vh - 48px); overflow: auto; border-radius: var(--r-lg); }
+.ov .qcard { margin: 0; }
+</style>
+</head>
+<body>
+<div class="proto">
+  <b>题目卡 · 看答案</b><span class="faint">虚构题目</span><span style="flex:1"></span>
+  <span class="seg" id="theme"><button type="button" data-v="yuzutsu" aria-pressed="true">夕星</button><button type="button" data-v="yumebanchi" aria-pressed="false">夢番地</button><button type="button" data-v="sparkle" aria-pressed="false">スパークル</button></span>
+  <span class="seg" id="wait"><button type="button" data-v="0" aria-pressed="true">已有答案</button><button type="button" data-v="1" aria-pressed="false">第一次看（要生成）</button></span>
+</div>
+<div class="stage">
+  <h2>会话里答完的题目卡</h2>
+  <div id="a"></div>
+  <h2>错题本 · 全部（点一行打开题目卡）</h2>
+  <div class="mlist">
+    <div class="mrow"><i class="d due"></i><button type="button" class="s" id="open">设 f(x)=∫₀ˣ e^(−t²)dt，(1) 证明 f 是奇函数；(2) 求极限…</button><span class="m">会话 · 算错 · 重做 1 次</span><span class="w sig">今天到期</span></div>
+    <div class="mrow"><i class="d"></i><button type="button" class="s">设 A 为三阶矩阵，且 A 的特征值为 1，2，3，求 |A² − 2A + E|</button><span class="m">练习 · 概念混淆 · 重做 0 次</span><span class="w">3 天后</span></div>
+  </div>
+</div>
+<div class="ov" id="ov"><div class="box" id="b"></div></div>
+<script>
+const R = String.raw;
+const k = s => s.replace(/\$\$([\s\S]+?)\$\$/g, (_, t) => katex.renderToString(t, { displayMode: true, throwOnError: false })).replace(/\$([^$]+)\$/g, (_, t) => katex.renderToString(t, { throwOnError: false }));
+const stem = k(R`设 $f(x)=\int_0^x e^{-t^2}\,dt$。<br>(1) 证明 $f(x)$ 是奇函数；<br>(2) 求 $\lim_{x\to0}\dfrac{f(x)-x}{x^3}$。`);
+const pages = {
+  q: src => `<div class="ctl-b"><div class="q">${stem}</div><div class="shot ans-shot"></div></div>
+    <div class="ctl-f"><span class="vd half">½ 部分对 · 6/10</span><span class="sp"></span><button class="btn txt sm" type="button">${src ? "题目详情" : "纠正"}</button><button class="btn sec sm" type="button" data-go="sol">看答案</button></div>`,
+  wait: () => `<div class="qc-page"><div class="sol-wait" role="status"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.2 4" stroke-linecap="round"/></svg>正在写标准答案</div></div>`,
+  sol: () => `<div class="qc-page">
+<dl class="sol-ans"><dt>答案</dt><dd>${k(R`(1) 见证明；(2) $-\dfrac13$`)}</dd></dl>
+<div class="sol-part">(1)</div><ol class="sol-steps">
+<li><div><p class="t">写出 f(−x)，作代换</p><p>${k(R`对任意 $x\in\mathbb R$，令 $t=-u$，则 $dt=-du$，`)}</p>${k(R`$$f(-x)=\int_0^{-x}e^{-t^2}\,dt=-\int_0^{x}e^{-u^2}\,du$$`)}<div class="sol-note"><b>关键</b><span>${k(R`换元后上下限一起换：$t=0\to u=0$，$t=-x\to u=x$。负号来自 $dt=-du$，漏掉它结论就反了。`)}</span></div></div></li>
+<li><div><p class="t">得出结论</p>${k(R`$$f(-x)=-f(x)$$`)}<p>${k(R`又 $f(x)$ 的定义域 $\mathbb R$ 关于原点对称，所以 $f(x)$ 是奇函数。`)}</p></div></li></ol>
+<div class="sol-part">(2)</div><ol class="sol-steps">
+<li><div><p class="t">验证条件，用洛必达法则</p><p>${k(R`$x\to0$ 时 $f(x)-x\to0$，$x^3\to0$，且 $f'(x)=e^{-x^2}$，故`)}</p>${k(R`$$\lim_{x\to0}\frac{f(x)-x}{x^3}=\lim_{x\to0}\frac{e^{-x^2}-1}{3x^2}$$`)}<div class="sol-note"><b>关键</b><span>${k(R`写明是 $\tfrac00$ 型再用洛必达；变上限积分求导 $\left(\int_0^x g(t)dt\right)'=g(x)$。`)}</span></div></div></li>
+<li><div><p class="t">等价无穷小代换</p><p>${k(R`$x\to0$ 时 $e^{-x^2}-1\sim -x^2$，`)}</p>${k(R`$$\lim_{x\to0}\frac{e^{-x^2}-1}{3x^2}=\lim_{x\to0}\frac{-x^2}{3x^2}=-\frac13$$`)}</div></li></ol></div>`,
+  ins: () => `<div class="qc-page ins">
+<section><h4>考法</h4><p class="name">变上限积分函数的性质与极限</p><p>${k(R`给出一个积不出来的 $\int_0^x g(t)dt$，先考奇偶性或单调性，再考它参与的 $\tfrac00$ 型极限。`)}</p><p>${k(R`<b>怎么认出来：</b>被积函数原函数写不出（$e^{-t^2}$、$\tfrac{\sin t}{t}$），分母是 $x$ 的幂。`)}</p></section>
+<section><h4>知识点</h4><dl>
+<dt>变上限积分求导<small>高数 · 定积分</small></dt><dd>${k(R`$\left(\int_0^x g(t)dt\right)'=g(x)$，要求 $g$ 连续。(2) 第 1 步用。`)}</dd>
+<dt>定积分换元法<small>高数 · 定积分</small></dt><dd>换元必换限。(1) 第 1 步用。</dd>
+<dt>等价无穷小<small>高数 · 极限</small></dt><dd>${k(R`$e^{u}-1\sim u\ (u\to0)$，这里 $u=-x^2$。(2) 第 2 步用。`)}</dd></dl></section>
+<section><h4>技巧</h4><ol><li>${k(R`看到 $\int_0^x$ 出现在极限里，先洛必达一次把积分号去掉，再用等价无穷小或泰勒，别急着连用洛必达。`)}</li><li>${k(R`也可以用泰勒：$e^{-t^2}=1-t^2+o(t^2)$，逐项积分得 $f(x)=x-\tfrac{x^3}{3}+o(x^3)$，一步得 $-\tfrac13$。`)}</li><li>${k(R`$\int_0^x$ 偶函数 是奇函数，$\int_0^x$ 奇函数 是偶函数，选择题可直接用。`)}</li></ol></section></div>`,
+};
+let slow = false;
+function card(host, src) {
+  let page = "q", ready = !slow;
+  const ctl = () => host.querySelector(".ctl");
+  const tabs = () => `<div class="qc-tabs"><div class="tabs" role="tablist" aria-label="题目卡">${[["q","题目"],["sol","答案解析"],["ins","考法 · 知识点 · 技巧"]].map(([id,l]) => `<button type="button" role="tab" aria-selected="${id===page}" data-go="${id}">${l}</button>`).join("")}</div>${src ? '<button class="btn txt sm" type="button" data-close>关闭</button>' : ""}</div>`;
+  const head = `<div class="ctl-h"><b>解答题</b><span>虚构题 · 中等</span></div>`;
+  const inner = () => (page === "q" && !src ? head : tabs()) + (page === "q" ? pages.q(src) : !ready ? pages.wait() : pages[page]());
+  const draw = () => { ctl().innerHTML = inner(); };
+  host.innerHTML = `<div class="qcard"><section class="ctl"></section></div>`; draw();
+  host.onclick = e => {
+    if (e.target.closest("[data-close]")) return ov.removeAttribute("data-on");
+    const to = e.target.closest("[data-go]")?.dataset.go; if (!to || to === page) return;
+    if (to !== "q" && !ready) setTimeout(() => { ready = true; if (page !== "q") draw(); }, 2500);
+    const flip = page === "q" || to === "q"; page = to;
+    if (!flip || matchMedia("(prefers-reduced-motion: reduce)").matches) return draw();
+    const c = ctl(); c.dataset.flip = "out";
+    setTimeout(() => { draw(); c.dataset.flip = "in"; void c.offsetWidth; c.dataset.flip = "on"; setTimeout(() => delete c.dataset.flip, 180); }, 130);
+  };
+}
+card(a);
+document.getElementById("open").onclick = () => { card(b, true); ov.setAttribute("data-on", ""); };
+ov.onclick = e => { if (e.target === ov) ov.removeAttribute("data-on"); };
+addEventListener("keydown", e => { if (e.key === "Escape") ov.removeAttribute("data-on"); });
+const seg = (id, f) => { const el = document.getElementById(id); el.onclick = e => { const v = e.target.dataset.v; if (!v) return; for (const x of el.children) x.setAttribute("aria-pressed", x === e.target); f(v); }; };
+seg("theme", v => { document.documentElement.dataset.theme = v; });
+seg("wait", v => { slow = v === "1"; card(a); });
+</script>
+</body>
+</html>
