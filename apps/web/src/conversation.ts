@@ -127,8 +127,24 @@ export function useConversation(
         return;
       }
       const cur = liveRef.current;
-      if (m.type === "session.changed" && cur?.sessionId === m.sessionId && cur.done) {
-        void finish(cur);
+      if (m.type === "session.changed" && m.sessionId === (idRef.current ?? cur?.sessionId)) {
+        if (cur?.sessionId === m.sessionId && cur.done) void finish(cur);
+        else {
+          const key = ["session", m.sessionId];
+          void queryClient.invalidateQueries({ queryKey: key }).then(() => {
+            const turn = liveRef.current;
+            if (!turn || turn.sessionId !== m.sessionId) return;
+            const fresh = queryClient
+              .getQueryData<SessionView>(key)
+              ?.widgets.filter((w) => w.kind === "scope" && turn.widgets[w.id]);
+            if (!fresh?.length) return;
+            const widgets = { ...turn.widgets };
+            for (const w of fresh) widgets[w.id] = w;
+            const next = { ...turn, widgets };
+            liveRef.current = next;
+            setLive(next);
+          });
+        }
         return;
       }
       if (!("requestId" in m)) return;
@@ -225,6 +241,7 @@ export function useConversation(
     images: ImageRef[] = [],
     files: FileRef[] = [],
     setup?: StudySetup | null,
+    subject?: string,
   ): boolean {
     const t = id && setup !== undefined ? studySetupMessage(setup) : text.trim();
     if ((!t && !images.length && !files.length) || isBusy() || readOnly) return false;
@@ -240,6 +257,7 @@ export function useConversation(
       ...(id ? { sessionId: id } : {}),
       text: t,
       ...(!id && branch ? { branch } : {}),
+      ...(!id && subject ? { subject } : {}),
       ...(setup === undefined ? {} : { setup }),
       ...(images.length ? { images } : {}),
       ...(files.length ? { files } : {}),
@@ -422,6 +440,43 @@ export function useConversation(
     },
   };
 
+  async function updateScope(
+    w: WidgetView,
+    path: "retest" | "route",
+    body: { pointId: string; on: boolean } | { pointId: string; to: "now" | "later" | null },
+  ) {
+    if (!id || readOnly) return false;
+    const key = ["session", id];
+    try {
+      const updated = await api<WidgetView>(`/api/widgets/${encodeURIComponent(w.id)}/${path}`, {
+        method: "POST",
+        body,
+      });
+      patchWidget(id, updated);
+      const turn = liveRef.current;
+      if (turn?.sessionId === id && turn.widgets[w.id]) {
+        const next = applyEvent(
+          turn,
+          { type: "widget", widget: updated, update: true },
+          view?.phase ?? null,
+        );
+        liveRef.current = next;
+        setLive(next);
+      }
+      void queryClient.invalidateQueries({ queryKey: key });
+      return true;
+    } catch (err) {
+      toast(`${path === "retest" ? "设置重测失败" : "调整路线失败"}，${(err as Error).message}`);
+      return false;
+    }
+  }
+
+  const retestScope = (w: WidgetView, pointId: string, on: boolean) =>
+    updateScope(w, "retest", { pointId, on });
+
+  const pinRoute = (w: WidgetView, pointId: string, to: "now" | "later" | null) =>
+    updateScope(w, "route", { pointId, to });
+
   return {
     view,
     isLoading,
@@ -436,6 +491,8 @@ export function useConversation(
     widgets,
     send,
     changeStudySetup,
+    retestScope,
+    pinRoute,
     command,
     retry,
     isBusy,

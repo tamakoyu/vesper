@@ -342,7 +342,9 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
               {/* 从 LearnHarness 导入的题没挂作答记录，不说「已记」 */}
               {w.eventId && (
                 <span>
-                  {st.result === "correct" ? "已记一条作答" : "已记一条作答 · 已进错题本"}
+                  {st.result === "correct" || st.diagnosticUnknown
+                    ? "已记一条作答"
+                    : "已记一条作答 · 已进错题本"}
                 </span>
               )}
             </>
@@ -2028,6 +2030,7 @@ function Scope({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
         <span>✓ 推断会（有步骤证据）</span>
         <span className="k">✗ 不会</span>
         <span>◐ 部分掌握</span>
+        <span>◒ 大概会</span>
         <span>△ 提示后会</span>
         <span>? 待验证</span>
         <span>— 这次不测</span>

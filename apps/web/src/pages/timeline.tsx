@@ -364,6 +364,7 @@ export function Composer({
   autoFocus,
   note,
   attach,
+  textareaRef,
   onEscape,
   onBlur,
 }: {
@@ -381,6 +382,7 @@ export function Composer({
   onBlur?: (e: React.FocusEvent) => void;
   /** 可以带附件（主线：卷子照片进入讲题，或者 txt / md / csv） */
   attach?: Attachments;
+  textareaRef?: React.Ref<HTMLTextAreaElement>;
 }) {
   const pick = useRef<HTMLInputElement>(null);
   const canSend = !!draft.trim() || !!attach?.items.length;
@@ -469,6 +471,7 @@ export function Composer({
           </>
         )}
         <textarea
+          ref={textareaRef}
           rows={1}
           placeholder={placeholder ?? ""}
           aria-label={label}

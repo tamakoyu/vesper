@@ -85,3 +85,31 @@ export function studySetupLabel(setup: StudySetup | null, context = false): stri
 
 export const studySetupMessage = (setup: StudySetup | null) =>
   `【设置】这次改成：${studySetupLabel(setup) || "未设置"}`;
+
+export type StudyTier = "known" | "weak" | "likely" | "none";
+
+const POINT_MINUTES = {
+  "chapter-study": { intro: 6, solid: 12, deep: 18, advanced: 28 },
+  "chapter-review": { intro: 3, solid: 5, deep: 8, advanced: 13 },
+} as const;
+
+export const PROBE_MINUTES = 2.5;
+export const ROUTE_WRAP_UP = 1.1;
+
+/** 只算讲练，测底另计。大概会的短时确认已包含在内。 */
+export function pointMinutes(tier: StudyTier, kind: StudyKind, depth: StudyDepth, factor = 1) {
+  if (tier === "known") return 0;
+  if (tier === "likely") return 3 * factor;
+  return POINT_MINUTES[kind === "chapter-review" ? kind : "chapter-study"][depth] * factor;
+}
+
+export function defaultBudget(setup?: StudySetup | null): StudyMinutes {
+  return setup?.minutes === undefined ? 60 : setup.minutes;
+}
+
+export function routeMinutesText(minutes: number) {
+  const rounded = Math.round(minutes / 5) * 5 || Math.ceil(minutes);
+  if (rounded < 60) return `${rounded} 分钟`;
+  const rest = rounded % 60;
+  return `${Math.floor(rounded / 60)} 小时${rest ? ` ${rest} 分` : ""}`;
+}

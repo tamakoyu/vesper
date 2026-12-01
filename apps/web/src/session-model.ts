@@ -60,6 +60,7 @@ const QUIET_TOOLS = new Set([
   "ask_confirm",
   DRAW_FIGURE,
   "grade_answer",
+  "next_probe",
   // LearnHarness 导入的旧会话：这几类已经转成控件显示
   "quiz",
   "probe",
@@ -408,7 +409,8 @@ export function applyEvent(live: Live, ev: SessionEvent, phase: Phase | null): L
       // 新出的控件（还没人答过）接在时间线后面；已有控件的更新（作答、判分）只改它的状态
       const fresh =
         ev.widget.status === "open" &&
-        !ev.widget.state &&
+        !ev.update &&
+        (!ev.widget.state || ev.widget.kind === "scope") &&
         !live.items.some((x) => x.k === "widget" && x.widgetId === ev.widget.id);
       return {
         ...live,

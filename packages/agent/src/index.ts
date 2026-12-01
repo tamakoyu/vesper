@@ -24,6 +24,8 @@ export * from "./note-files.ts";
 export { checkVault, listNotes, loadSpec, notePath } from "./notes.ts";
 export { buildSystemPrompt, RULES } from "./prompt.ts";
 export { PROMPTS } from "./prompts.gen.ts";
+export { listUnfinishedRoutes, type UnfinishedRoute } from "./route-data.ts";
+export { retestScopePoint, setScopeRoutePin } from "./scope.ts";
 export * from "./study/bank.ts";
 export * from "./study/english.ts";
 export * from "./study/llm.ts";

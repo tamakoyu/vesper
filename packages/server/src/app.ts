@@ -4,12 +4,15 @@ import fastifyStatic from "@fastify/static";
 import fastifyWebsocket from "@fastify/websocket";
 import {
   IMAGE_TYPES,
+  listUnfinishedRoutes,
   MAX_IMAGE_BYTES,
   MAX_TEXT_BYTES,
   resolveFile,
+  retestScopePoint,
   SessionEngine,
   saveImage,
   saveTextFile,
+  setScopeRoutePin,
   TEXT_TYPES,
 } from "@vesper/agent";
 import {
@@ -455,6 +458,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     if (typeof sessionId === "string") sessionChanged(sessionId);
   }
   app.get("/api/sessions", async () => chat.listSessions());
+  app.get("/api/routes", async () => listUnfinishedRoutes(opts.database));
   app.get("/api/study-setup", async () =>
     settings.get<{ setup?: StudySetup | null }>(STUDY_SETUP_KEY, {}),
   );
@@ -507,6 +511,38 @@ export async function createApp(opts: AppOptions): Promise<App> {
           typeof req.body?.row === "string" ? req.body.row : undefined,
         );
         widgetChanged(widget.id);
+        return widget;
+      } catch (err) {
+        return reply.code(400).send({ error: (err as Error).message });
+      }
+    },
+  );
+  app.post<{ Params: { id: string }; Body: { pointId?: unknown; on?: unknown } }>(
+    "/api/widgets/:id/retest",
+    async (req, reply) => {
+      const { id } = req.params;
+      const { pointId, on } = req.body ?? {};
+      if (typeof pointId !== "string" || typeof on !== "boolean")
+        return reply.code(400).send({ error: "请指定细点和是否重测" });
+      try {
+        const widget = await retestScopePoint(opts.database, id, pointId, on);
+        widgetChanged(id);
+        return widget;
+      } catch (err) {
+        return reply.code(400).send({ error: (err as Error).message });
+      }
+    },
+  );
+  app.post<{ Params: { id: string }; Body: { pointId?: unknown; to?: unknown } }>(
+    "/api/widgets/:id/route",
+    async (req, reply) => {
+      const { id } = req.params;
+      const { pointId, to } = req.body ?? {};
+      if (typeof pointId !== "string" || (to !== "now" && to !== "later" && to !== null))
+        return reply.code(400).send({ error: "请指定细点和要移到哪里" });
+      try {
+        const widget = await setScopeRoutePin(opts.database, id, pointId, to);
+        widgetChanged(id);
         return widget;
       } catch (err) {
         return reply.code(400).send({ error: (err as Error).message });

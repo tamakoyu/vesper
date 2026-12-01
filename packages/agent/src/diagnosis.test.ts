@@ -224,7 +224,7 @@ it("学生指定函数基础时，模型只列一个子考点也会补齐目录"
   ).toContain(id("变限积分求导"));
 });
 
-it("猜中选项、缺少作答或编造步骤均不能作为掌握证据", async () => {
+it("单点选择题答对可标会，缺作答或编造步骤仍会退回", async () => {
   await call("show_scope", { title: "单题", points: [{ id: id("奇偶性") }] });
   const mark = (kind: string, quote?: string) =>
     call("scope_mark", { marks: [{ id: id("奇偶性"), mark: kind, reason: "奇偶性步骤", quote }] });
@@ -232,7 +232,7 @@ it("猜中选项、缺少作答或编造步骤均不能作为掌握证据", asyn
   database.sqlite.exec(
     "UPDATE questions SET type='单选' WHERE id='exercise'; INSERT INTO answer_events(id,question_id,at,result,context,session_id,answer_text) VALUES ('mc','exercise',20,'correct','session','lesson','我只检查了定义域')",
   );
-  expect((await mark("known")).isError).toBe(true);
+  expect((await mark("known")).isError).toBeFalsy();
   expect((await mark("inferred", "我比较了函数值")).isError).toBe(true);
   expect((await mark("partial", "我只检查了定义域")).isError).toBeFalsy();
 });
@@ -264,34 +264,23 @@ it("模型讲评能读到本次变式题面、解析及学生实际交的答案"
   expect(answer.note).toContain("只提交");
 });
 
-it("直接画计划也要核对范围，明确收尾时有作答的点先按证据判断、没作答的记未测", async () => {
+it("直接画计划也要核对范围，明确收尾时自动得出有证据的结论并记未测", async () => {
   await call("show_scope", { title: "单题", points: [{ id: id("奇偶性") }, { id: id("周期性") }] });
   const plan = { title: "下次复习", nodes: [{ id: "p1", label: "单测奇偶性" }] };
   expect((await call("plan_init", plan)).isError).toBe(true);
   database.sqlite.exec(
-    "INSERT INTO answer_events(id,question_id,at,result,context,session_id) VALUES ('ev','exercise',30,'correct','session','lesson')",
+    "INSERT INTO answer_events(id,question_id,at,result,context,session_id) VALUES ('ev','exercise',1700000000001,'correct','session','lesson')",
   );
   database.sqlite
     .prepare(
       "INSERT INTO messages(id,session_id,seq,role,parts) VALUES ('stop','lesson',2,'user',?)",
     )
     .run(JSON.stringify([{ type: "text", text: "今天到这里，请给我报告。" }]));
-  // 提前结束：有作答的点要先按证据判断，没作答的点自动记为本次未测
-  const pending = await call("plan_init", plan);
-  expect(pending.isError).toBe(true);
-  expect(pending.output).toMatchObject({ 待判断: [id("奇偶性")] });
-  expect((await call("set_phase", { phase: "settle", reason: "收尾" })).isError).toBe(true);
-  expect(
-    (
-      await call("scope_mark", {
-        marks: [{ id: id("奇偶性"), mark: "uncertain", reason: "只交了答案", eventId: "ev" }],
-      })
-    ).isError,
-  ).toBeFalsy();
+  // 明确收尾无需模型补记：单点填空的正确作答自动给结论，余项记未测。
   expect((await call("plan_init", plan)).isError).toBeFalsy();
   expect((await call("scope_report", {})).output).toMatchObject({
     细点: expect.arrayContaining([
-      expect.objectContaining({ 名称: "奇偶性", 结论: "uncertain" }),
+      expect.objectContaining({ 名称: "奇偶性", 结论: "known", 关联作答: "ev" }),
       expect.objectContaining({ 名称: "周期性", 结论: "skip" }),
     ]),
   });

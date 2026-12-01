@@ -97,6 +97,7 @@ export type ClientMessage =
       requestId: string;
       sessionId?: string;
       text: string;
+      subject?: string;
       setup?: StudySetup | null;
       /** 划词追问：开一条支线（新会话），主线 id、选中的那段、出自哪条回复 */
       branch?: { parentId: string; quote: string; fromMessageId?: string };

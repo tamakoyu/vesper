@@ -1,4 +1,5 @@
 import { QueryClient, useQuery } from "@tanstack/react-query";
+import type { UnfinishedRoute } from "@vesper/agent";
 import {
   type Appearance,
   DEFAULT_APPEARANCE,
@@ -33,6 +34,8 @@ socket.on((m) => {
     queryClient.invalidateQueries({ queryKey: ["models"] });
     queryClient.invalidateQueries({ queryKey: ["usage", "session"] });
   }
+  if (m.type === "session.changed" || m.type === "sessions.changed" || m.type === "hello")
+    queryClient.invalidateQueries({ queryKey: ["routes"] });
   if (m.type === "session.changed") {
     queryClient.invalidateQueries({ queryKey: ["session", m.sessionId] }, { cancelRefetch: false });
     queryClient.invalidateQueries({ queryKey: ["messages", m.sessionId] });
@@ -84,6 +87,14 @@ export const useSessions = (enabled = true) =>
     queryKey: ["sessions"],
     queryFn: () => api<SessionSummary[]>("/api/sessions"),
     enabled,
+  });
+
+export const useUnfinishedRoutes = (enabled: boolean) =>
+  useQuery({
+    queryKey: ["routes"],
+    queryFn: () => api<UnfinishedRoute[]>("/api/routes"),
+    enabled,
+    refetchOnMount: "always",
   });
 
 export const useRecentStudySetup = (enabled: boolean) =>

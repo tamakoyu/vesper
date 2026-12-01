@@ -316,6 +316,11 @@ export function sessionChannel(
                     {
                       sessionId: msg.sessionId,
                       text: input?.text ?? "",
+                      ...(!msg.sessionId &&
+                      typeof msg.subject === "string" &&
+                      ["数学", "408", "英语", "政治"].includes(msg.subject)
+                        ? { subject: msg.subject }
+                        : {}),
                       ...(msg.setup !== undefined ? { setup: msg.setup } : {}),
                       ...(msg.branch && !msg.sessionId ? { branch: msg.branch } : {}),
                       ...(input?.images ? { images: input.images } : {}),
