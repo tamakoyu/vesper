@@ -197,7 +197,9 @@ describe("会话管理", () => {
         VALUES ('result','root','user','[]',1,1);
         INSERT INTO questions (id,subject,source,type,stem) VALUES ('q','数学','会话','解答','题干');
         INSERT INTO answer_events (id,question_id,at,result,context,session_id)
-        VALUES ('answer','q',1,'correct','session','root');`);
+        VALUES ('answer','q',1,'correct','session','root');
+        UPDATE sessions SET subject='数学' WHERE id='root';
+        INSERT INTO study_time VALUES ('spent','root',1,61001,61,'teach',NULL);`);
       const url = "/api/sessions/root";
       const patch = (title: string) =>
         f.inject({ method: "PATCH", url, headers: h, payload: { title } });
@@ -213,6 +215,10 @@ describe("会话管理", () => {
         { id: "other", title: "其他会话", updatedAt: 2, studySeconds: 0 },
       ]);
       expect(db.sqlite.prepare("SELECT id FROM messages").all()).toEqual([{ id: "m3" }]);
+      expect(db.sqlite.prepare("SELECT title FROM sessions WHERE id='root'").get()?.title).toBe("");
+      expect(
+        (await f.inject({ url: "/api/study-time?from=0&to=100000", headers: h })).json(),
+      ).toMatchObject({ total: 61, sessions: { root: 61 }, subjects: { 数学: 61 } });
       expect(db.sqlite.prepare("SELECT session_id FROM settlements").get()).toEqual({
         session_id: "root",
       });
@@ -249,7 +255,9 @@ describe("删除会话时回退学习记录", () => {
         INSERT INTO settlements (id,session_id,by,items,covers_up_to,settled_at)
           VALUES ('s1','root','user','[]',1,1), ('s2','other','user','[]',1,1);
         INSERT INTO coverage (id,point_id,status,session_id,at)
-          VALUES ('c1','p','taught','root',1), ('c2','p','taught','other',1);`);
+          VALUES ('c1','p','taught','root',1), ('c2','p','taught','other',1);
+        INSERT INTO study_time VALUES ('spent','root',1,61001,61,'teach',NULL),
+          ('other-time','other',1,21001,21,'practice',NULL);`);
       const url = "/api/sessions/root";
       // 删除前先看这次会话（连同支线）记了什么
       expect((await f.inject({ url: `${url}/footprint`, headers: h })).json()).toEqual({
@@ -276,6 +284,9 @@ describe("删除会话时回退学习记录", () => {
       ).toEqual({ mistake_id: null });
       expect(ids("SELECT id FROM settlements")).toEqual(["s2"]);
       expect(ids("SELECT id FROM coverage")).toEqual(["c2"]);
+      expect(
+        (await f.inject({ url: "/api/study-time?from=0&to=100000", headers: h })).json(),
+      ).toMatchObject({ total: 21, sessions: { other: 21 } });
       // 拾星从剩下的记录重算，接口照常能读
       expect((await f.inject({ url: "/api/sky/overview", headers: h })).statusCode).toBe(200);
       // 删过的会话不能再看
@@ -878,6 +889,7 @@ describe("会话（WebSocket）", () => {
       "assistant",
     ]);
     expect(history[1].text).toContain("收到：「极限是什么」");
+    expect(JSON.stringify(history)).not.toContain("〔已学");
     const sessions = (await f.inject({ url: "/api/sessions", headers: h })).json();
     expect(sessions).toHaveLength(1);
     expect(sessions[0].title).toBe("极限是什么");

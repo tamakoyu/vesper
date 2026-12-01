@@ -41,6 +41,9 @@ socket.on((m) => {
     queryClient.invalidateQueries({ queryKey: ["messages", m.sessionId] });
     queryClient.invalidateQueries({ queryKey: ["usage", "session", m.sessionId] });
   }
+  if (m.type === "study-timer.changed")
+    queryClient.setQueryData(["study-timer"], { enabled: m.enabled });
+  if (m.type === "hello") queryClient.invalidateQueries({ queryKey: ["study-timer"] });
   if (m.type === "appearance.changed") queryClient.invalidateQueries({ queryKey: ["appearance"] });
   if (m.type === "study-setup.changed" || m.type === "hello")
     queryClient.invalidateQueries({ queryKey: ["study-setup"] });

@@ -139,7 +139,10 @@ function priorConclusions(database: Database, evidence: Evidence[]) {
     local.push(row);
     scopes.set(row.session_id, local);
   }
-  const conclusions = new Map<string, Map<string, "known" | "weak" | "unverified">>();
+  const conclusions = new Map<
+    string,
+    Map<string, "known" | "weak" | "unverified" | "warmup-miss">
+  >();
   for (const [sessionId, rows] of scopes) {
     const local = bySession.get(sessionId) ?? [];
     for (const [index, row] of rows.entries()) {
@@ -164,11 +167,13 @@ function priorConclusions(database: Database, evidence: Evidence[]) {
         const marks = conclusions.get(event.id) ?? new Map();
         marks.set(
           id,
-          mark === "weak"
-            ? "weak"
-            : mark === "known" || mark === "inferred"
-              ? "known"
-              : "unverified",
+          scope?.route?.warmup?.includes(id) && isWrong(event)
+            ? "warmup-miss"
+            : mark === "weak"
+              ? "weak"
+              : mark === "known" || mark === "inferred"
+                ? "known"
+                : "unverified",
         );
         conclusions.set(event.id, marks);
       }
@@ -231,16 +236,13 @@ export function pointPriors(
     ids.map((id): [string, ScopePrior] => {
       const history = byPoint.get(id) ?? [];
       const scoped = (e: Evidence) => conclusions.get(e.id)?.get(id);
-      const missed = (e: Evidence) => scoped(e) === "weak" || (isSingle(e) && isWrong(e));
+      const missed = (e: Evidence) =>
+        scoped(e) === "warmup-miss" || scoped(e) === "weak" || (isSingle(e) && isWrong(e));
       const independent = (e: Evidence) =>
-        e.result === "correct" && !isWrong(e) && scoped(e) !== "unverified";
+        e.result === "correct" && !isWrong(e) && scoped(e) !== "unverified" && scoped(e) !== "weak";
       // 标过「薄弱」、之后没独立做对过：不算会，下次先确认
       const flaggedAt = flagged.get(id);
-      if (
-        flaggedAt !== undefined &&
-        !history.some((e) => e.at >= flaggedAt && independent(e)) &&
-        !history.some((e) => e.at >= flaggedAt && missed(e))
-      ) {
+      if (flaggedAt !== undefined && !history.some((e) => e.at > flaggedAt && independent(e))) {
         const days = Math.floor((now - flaggedAt) / DAY_MS);
         return [
           id,
@@ -284,6 +286,8 @@ export function pointPriors(
           },
         ];
       const miss = history[lastMiss];
+      if (miss && scoped(miss) === "warmup-miss" && !successes.length)
+        return [id, { tier: "none", at: miss.at, why: "热身后待确认" }];
       if (
         miss &&
         within(miss, 14) &&

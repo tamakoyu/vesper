@@ -36,9 +36,27 @@ export function sessionMarkRoutes(
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const visible = `WHERE id = ? AND session_id IN (SELECT id FROM sessions WHERE ${editable})`;
-  const update = sqlite.prepare(
-    `UPDATE session_marks SET kind = ? ${visible} RETURNING session_id AS sessionId`,
+  const find = sqlite.prepare(
+    `SELECT kind, session_id AS sessionId, point_ids AS points, created_at AS at FROM session_marks ${visible}`,
   );
+  const update = sqlite.prepare(
+    "UPDATE session_marks SET kind = ?, point_ids = ?, created_at = ? WHERE id = ?",
+  );
+  function setKind(id: string, kind: SessionMark["kind"]) {
+    const current = find.get(id);
+    if (!current) return;
+    const sessionId = String(current.sessionId);
+    const points =
+      kind === "key"
+        ? null
+        : current.kind === "weak"
+          ? current.points
+          : studying.get(sessionId)?.point_ids;
+    const pointIds = JSON.parse(String(points ?? "null")) as string[] | null;
+    const at = current.kind !== "weak" && pointIds?.length ? Date.now() : Number(current.at);
+    update.run(kind, pointIds?.length ? JSON.stringify(pointIds) : null, at, id);
+    return { sessionId, pointIds, createdAt: at };
+  }
   const remove = sqlite.prepare(
     `DELETE FROM session_marks ${visible} RETURNING session_id AS sessionId`,
   );
@@ -61,13 +79,12 @@ export function sessionMarkRoutes(
         row.quote.replace(/\s/g, "") === compact,
     );
     if (same) {
-      update.get(kind, same.id);
-      return { ...same, sessionId, kind };
+      return { ...same, sessionId, kind, ...setKind(same.id, kind) };
     }
     if (rows.length >= 200) return "一条会话最多保存 200 条标注";
     const id = newId();
     const createdAt = Date.now();
-    const points = studying.get(sessionId)?.point_ids;
+    const points = kind === "weak" ? studying.get(sessionId)?.point_ids : null;
     const pointIds = JSON.parse(String(points ?? "null")) as string[] | null;
     insert.run(
       id,
@@ -114,7 +131,7 @@ export function sessionMarkRoutes(
     (req, reply) => {
       const kind = req.body?.kind;
       if (!isKind(kind)) return reply.code(400).send({ error: "标注类型不对" });
-      const row = update.get(kind, req.params.id) as { sessionId: string } | undefined;
+      const row = setKind(req.params.id, kind);
       if (!row) return reply.code(404).send({ error: "标注不存在" });
       changed(row.sessionId);
       return { ok: true };

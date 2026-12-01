@@ -1,9 +1,16 @@
-import { type AnswerResult, exactPoints, type StudySetup } from "@vesper/core";
+import { type AnswerResult, exactPoints, POINTS, type StudySetup } from "@vesper/core";
 import { migrate, openDatabase } from "@vesper/db";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { listUnfinishedRoutes } from "./route-data.ts";
-import { diagnosisProgress, diagnosticCap, retestScopePoint, setScopeRoutePin } from "./scope.ts";
+import {
+  diagnosisProgress,
+  diagnosticCap,
+  prepareScopePlan,
+  retestScopePoint,
+  setScopeRoutePin,
+} from "./scope.ts";
 import { DAY_MS, pointPriors } from "./scope-evidence.ts";
+import { StudyTimer } from "./study-time.ts";
 import { buildTools } from "./tools.ts";
 import type { SessionEvent, ToolContext, WidgetView } from "./types.ts";
 import { answerWidget, correctWidget } from "./widgets.ts";
@@ -620,4 +627,160 @@ it("小项不分次，已会也计入整范围进度", async () => {
     details: { budget: null, done: [odd], completed: [odd] },
   });
   expect((await state())?.progress).toMatchObject({ total: 2, left: 1, decided: 1, cap: 6 });
+});
+
+it("热身只取上次学过且隔天的已会点，最多三点；答错回待确认", async () => {
+  const [extra = "", fresh = ""] = POINTS.map((p) => p.id).filter(
+    (id) => id.startsWith("数学/") && ![odd, periodic, monotone, proof].includes(id),
+  );
+  const points = [odd, periodic, monotone, proof, extra, fresh];
+  expect(points.every(Boolean)).toBe(true);
+  const { sqlite } = ctx.database;
+  const at = TODAY - 4 * DAY_MS;
+  sqlite.exec(
+    "INSERT INTO sessions (id,title,subject,phase,updated_at) VALUES ('previous','上次','数学','settle',1)",
+  );
+  sqlite
+    .prepare(
+      "INSERT INTO widgets(id,session_id,message_id,kind,payload,state,status,created_at) VALUES ('prev-map','previous','m','scope',?,?,'answered',?)",
+    )
+    .run(
+      JSON.stringify({
+        scope: [
+          {
+            role: "core",
+            leaf: "合成",
+            name: "合成",
+            points: points.map((id) => ({ id, name: id })),
+          },
+        ],
+      }),
+      JSON.stringify({
+        scope: {
+          route: {
+            kind: "chapter-study",
+            depth: "solid",
+            minutes: 60,
+            now: points.slice(0, 5),
+            later: [fresh],
+            pins: {},
+          },
+        },
+      }),
+      at,
+    );
+  sqlite
+    .prepare(
+      "INSERT INTO session_phases(id,session_id,phase,at) VALUES ('prev-teach','previous','teach',?)",
+    )
+    .run(at + 1);
+  sqlite
+    .prepare(
+      "INSERT INTO plans(id,session_id,title,created_at,updated_at) VALUES ('prev-plan','previous','上次',?,?)",
+    )
+    .run(at, at);
+  for (const [i, point] of points.entries()) {
+    if (point !== fresh)
+      sqlite
+        .prepare(
+          "INSERT INTO plan_nodes(id,plan_id,label,point_ids,status,ord,done_at) VALUES (?,'prev-plan','合成',?,'done',?,?)",
+        )
+        .run(`prev-${i}`, JSON.stringify([point]), i, at);
+    question(`known-${i}`, [point], { type: "填空" });
+    attempt(`known-${i}`, "correct", point === extra ? 0 : 2, null, point === extra ? -100 : 0);
+    question(`warm-${i}`, [point]);
+  }
+  sqlite.exec(`UPDATE sessions SET setup = '{"kind":"chapter-study","minutes":15}' WHERE id='s'`);
+  expect((await show(points)).state?.scope?.route?.warmup).toBeUndefined();
+  phase("diagnose", { kind: "chapter-study", minutes: 30 });
+  await confirm(await show(points));
+  const warm = (await state())?.route?.warmup ?? [];
+  expect(warm).toHaveLength(3);
+  expect(warm.every((id) => [odd, periodic, monotone, proof].includes(id))).toBe(true);
+  const point = warm[0] ?? "";
+  expect((await prepareScopePlan(ctx))?.isError).toBe(true);
+  expect((await call("next_probe")).output).toMatchObject({
+    热身: expect.any(String),
+    下一个点: { id: point },
+    候选题: [expect.objectContaining({ id: `warm-${points.indexOf(point)}` })],
+  });
+  await submit(await open(`warm-${points.indexOf(point)}`), "B");
+  const after = (await diagnosisProgress(ctx.database, "s"))?.widget.state?.scope;
+  expect(after?.marks[point]).toBeUndefined();
+  expect(after?.route?.details?.done).not.toContain(point);
+  expect(after?.route?.details?.resume?.confirm).toContain(point);
+  expect((await diagnosisProgress(ctx.database, "s"))?.warm).not.toContain(point);
+  expect(pointPriors(ctx.database, [point], clock)[point]?.tier).toBe("none");
+  expect((await call("next_probe", { pointId: point })).isError).toBe(true);
+  for (const other of warm.slice(1)) await submit(await open(`warm-${points.indexOf(other)}`), "A");
+  const progress = (await state())?.progress;
+  expect(progress).toMatchObject({ asked: 3, cap: 4 });
+  question("confirm-warm-miss", [point]);
+  await submit(await open("confirm-warm-miss"), "A");
+  expect((await state())?.progress).toMatchObject({ asked: 4, cap: 4 });
+  expect((await call("open_question", { id: "warm-5" })).isError).toBe(true);
+});
+
+it("薄弱标注需在标注之后独立答对才恢复已会；取消即撤回", () => {
+  const { sqlite } = ctx.database;
+  question("before-mark", [odd], { type: "填空" });
+  question("after-mark", [odd], { type: "填空" });
+  attempt("before-mark", "correct", 2);
+  expect(prior(odd)?.tier).toBe("known");
+  const at = TODAY - DAY_MS;
+  sqlite
+    .prepare(
+      "INSERT INTO session_marks(id,session_id,message_id,kind,quote,occurrence,created_at,point_ids) VALUES ('weak','s','m','weak','合成',0,?,?)",
+    )
+    .run(at, JSON.stringify([odd]));
+  attempt("after-mark", "correct", 1);
+  attempt("after-mark", "hinted", 1, null, 1);
+  expect(prior(odd)).toMatchObject({ tier: "none", at });
+  attempt("after-mark", "correct", 1, null, 2);
+  expect(prior(odd)?.tier).toBe("known");
+  sqlite.prepare("UPDATE session_marks SET created_at=? WHERE id='weak'").run(at + 3);
+  expect(prior(odd)?.tier).toBe("none");
+  sqlite.exec("DELETE FROM session_marks WHERE id='weak'");
+  expect(prior(odd)?.tier).toBe("known");
+});
+
+it("加时重算已冻结的路线；手动补点和撤销保留新批次", async () => {
+  const points = [odd, periodic, monotone, proof];
+  const setup = { kind: "chapter-study", minutes: 30 } as const;
+  phase("diagnose", setup);
+  const widget = await show(points);
+  await confirm(widget);
+  phase("teach", setup);
+  const before = (await state())?.route;
+  expect(before?.now).toHaveLength(2);
+  const timer = new StudyTimer({ database: ctx.database, now: () => clock });
+  expect(timer.extend("s", 15)).toBe(45);
+  const extended = (await state())?.route;
+  expect(extended?.now).toHaveLength(3);
+  expect(extended?.now).toEqual(expect.arrayContaining(before?.now ?? []));
+  const deferred = extended?.later[0] ?? "";
+  const move = (to: "now" | null) => setScopeRoutePin(ctx.database, widget.id, deferred, to);
+  expect((await move("now")).state?.scope?.route?.now).toEqual(
+    expect.arrayContaining([deferred, ...(extended?.now ?? [])]),
+  );
+  expect((await move(null)).state?.scope?.route?.now).toEqual(extended?.now);
+});
+
+it("点用时的速度系数进入 buildRoute，改变估时和这次的点数", async () => {
+  const { sqlite } = ctx.database;
+  phase("diagnose", { kind: "chapter-study", minutes: 30 });
+  const points = [odd, periodic, monotone, proof];
+  await show(points);
+  const normal = (await state())?.route;
+  expect(normal?.now).toHaveLength(2);
+  sqlite.exec("INSERT INTO plans(id,session_id,title,updated_at) VALUES ('pace','s','合成',1);");
+  sqlite
+    .prepare(
+      "INSERT INTO plan_nodes(id,plan_id,label,point_ids,status,ord) VALUES ('paced','pace','合成',?,'done',0)",
+    )
+    .run(JSON.stringify([...points, "合成第五个点"]));
+  sqlite.exec("INSERT INTO study_time VALUES ('spent','s',0,5400000,5400,'teach','paced')");
+  const slower = (await state())?.route;
+  expect(slower?.now).toHaveLength(1);
+  expect(slower?.details?.totalMinutes).toBeCloseTo((normal?.details?.totalMinutes ?? 0) * 1.5);
 });

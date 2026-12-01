@@ -337,9 +337,14 @@ export class SessionEngine {
       if (setup !== undefined && s.parentId)
         return yield { type: "error", message: "在主线会话里修改学习设置" };
       this.deps.timer?.start(sessionId);
-      await this.append(sessionId, "user", [...parts, ...(await this.timeParts(sessionId))], {
-        setup,
-      });
+      await this.append(
+        sessionId,
+        "user",
+        [...parts, ...(await this.timeParts(sessionId, undefined, setup))],
+        {
+          setup,
+        },
+      );
     } else {
       const b = input.branch;
       const parent = b
@@ -372,6 +377,8 @@ export class SessionEngine {
             }
           : {}),
       });
+      const time = b ? undefined : this.deps.timer?.firstNote(setup);
+      if (time) parts.push({ type: "time", text: time });
       await this.db.batch([
         insert,
         this.messageInsert(sessionId, 0, null, "user", parts),
@@ -426,6 +433,7 @@ export class SessionEngine {
     } catch (err) {
       return yield { type: "error", message: (err as Error).message };
     }
+    if (res.widget.status !== "open") this.deps.timer?.questionClosed(widgetId);
     yield { type: "widget", widget: res.widget };
     const sessionId = await this.sessionOfWidget(widgetId);
     if (res.widget.kind === "scope" || res.widget.payload.phase === "diagnose") {
@@ -434,7 +442,7 @@ export class SessionEngine {
     }
     this.deps.timer?.start(sessionId);
     const isQuestion = (WIDGET_ASKS as readonly string[]).includes(res.widget.kind);
-    const time = await this.timeParts(sessionId, isQuestion ? widgetId : undefined);
+    const time = await this.timeParts(sessionId, isQuestion ? durationMs : undefined);
     await this.append(sessionId, "user", [
       { type: "answer", widgetId, text: res.note },
       ...(seesImages ? images : []).map((i) => ({
@@ -554,6 +562,7 @@ export class SessionEngine {
         explain = needsExplanation(w, { choice: w.state?.choice ?? [] });
       }
     }
+    this.deps.timer?.start(sessionId);
     yield* this.run(sessionId, opts, explain);
   }
 
@@ -1550,10 +1559,16 @@ export class SessionEngine {
             !(r.seq < turnStart && p.type === "command" && p.name === DRAW_RETRY),
         );
         const time = r.parts.flatMap((p) => (p.type === "time" ? [p.text] : []));
-        const text = [plainText(visible), ...attached, ...time].filter(Boolean).join("\n\n");
+        const text = [plainText(visible), ...attached].filter(Boolean).join("\n\n");
         const pics = r.parts.flatMap((p) => (p.type === "image" ? [p] : []));
         if (!pics.length) {
-          if (text) push({ role: "user", content: text, timestamp: t });
+          const body = [text, ...time].filter(Boolean).join("\n\n");
+          if (body)
+            out.push({
+              seq: r.seq,
+              message: { role: "user", content: body, timestamp: t },
+              ...(time.length ? { withoutTime: text || null } : {}),
+            });
           continue;
         }
         const content: Exclude<Extract<Message, { role: "user" }>["content"], string> = [];
@@ -1563,7 +1578,17 @@ export class SessionEngine {
           if (data) content.push({ type: "image", data, mimeType: p.mime });
           else content.push({ type: "text", text: "（这里原来有一张图片，文件已经找不到了）" });
         }
-        push({ role: "user", content, timestamp: t });
+        if (time.length)
+          out.push({
+            seq: r.seq,
+            message: {
+              role: "user",
+              content: [...content, { type: "text", text: time.join("\n\n") }],
+              timestamp: t,
+            },
+            withoutTime: content,
+          });
+        else push({ role: "user", content, timestamp: t });
       } else if (r.role === "assistant") {
         const raw = r.parts.find((p) => p.type === "provider_message");
         lastAssistantHadRaw = !!raw;
@@ -1644,8 +1669,12 @@ export class SessionEngine {
   }
 
   /** 计时器附的那一行。随消息存库，历史不变，不影响缓存 */
-  private async timeParts(sessionId: string, widgetId?: string): Promise<MessagePart[]> {
-    const text = await this.deps.timer?.note(sessionId, widgetId);
+  private async timeParts(
+    sessionId: string,
+    durationMs?: number,
+    setup?: StudySetup | null,
+  ): Promise<MessagePart[]> {
+    const text = await this.deps.timer?.note(sessionId, durationMs, setup);
     return text ? [{ type: "time", text }] : [];
   }
 

@@ -60,7 +60,8 @@ export type ServerMessage =
     }
   | { type: "session.changed"; sessionId: string }
   /** 计时器：走着没有、走了多久、到时间了没有（H8） */
-  | { type: "timer.state"; state: TimerState }
+  | { type: "timer.state"; sessionId: string; state: TimerState | null }
+  | { type: "study-timer.changed"; enabled: boolean }
   | { type: "sessions.changed" }
   | { type: "study-setup.changed" }
   | { type: "appearance.changed" }
@@ -109,9 +110,10 @@ export type ClientMessage =
       files?: { path: string; mime: string; name: string }[];
     }
   | { type: "chat.stop"; requestId: string; sessionId?: string }
-  | { type: "session.watch"; sessionId: string; watching: boolean }
+  | { type: "session.watch"; sessionId: string; watching: boolean; visible?: boolean }
   /** 会话页上的动静，计时器据此暂停和继续 */
   | { type: "timer.activity"; sessionId: string; kind: TimerKind }
+  | { type: "timer.set"; sessionId: string; action: "pause" | "resume" | "reclaim" }
   /** 上一回合中途出错（接口或连接断了）：点「重试」让模型从断开的地方接着回，不重发学生的话 */
   | { type: "session.resume"; requestId: string; sessionId: string }
   /** 点了会话页上的按钮：「结算」「整理到笔记」 */
@@ -160,6 +162,7 @@ const IPAD_MESSAGES = new Set<ServerMessage["type"]>([
   "session.changed",
   "session.event",
   "timer.state",
+  "study-timer.changed",
   "sessions.changed",
   "study-setup.changed",
   "practice.draft",
@@ -232,6 +235,18 @@ export class Hub {
       if (ws !== except && client.sessions.has(sessionId) && (!localOnly || !client.deviceId))
         this.send(ws, msg);
     }
+  }
+
+  refreshTimers(stateFor: (sessionId: string) => TimerState | null) {
+    const states = new Map<string, TimerState | null>();
+    for (const [ws, client] of this.clients)
+      for (const sessionId of client.sessions) {
+        if (!states.has(sessionId)) {
+          const state = stateFor(sessionId);
+          states.set(sessionId, state?.sessionId === sessionId ? state : null);
+        }
+        this.send(ws, { type: "timer.state", sessionId, state: states.get(sessionId) ?? null });
+      }
   }
 
   disconnectDevice(id: string) {

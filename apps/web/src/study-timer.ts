@@ -3,38 +3,17 @@ import type { TimerKind, TimerState } from "@vesper/agent";
 import { useEffect, useRef, useState } from "react";
 import { api, socket } from "./api.ts";
 import { toast } from "./motion.tsx";
+import { durationText } from "./study-timer-text.ts";
+
+export { clockText, durationText, targetText, timerText } from "./study-timer-text.ts";
 
 const REPORT_EVERY = 15_000;
 
-/** 1:02:05 / 42:10 */
-export function clockText(seconds: number) {
-  const s = Math.max(0, Math.floor(seconds));
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const h = Math.floor(s / 3600);
-  const m = Math.floor(s / 60) % 60;
-  return h ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`;
-}
-
-/** 1 小时 20 分 / 48 分 */
-export function durationText(seconds: number) {
-  const m = Math.max(1, Math.round(seconds / 60));
-  if (m < 60) return `${m} 分`;
-  return m % 60 ? `${Math.floor(m / 60)} 小时 ${m % 60} 分` : `${m / 60} 小时`;
-}
-
-/** 目标：30 分 / 2 小时 / 2 小时 15 分 */
-export const targetText = (minutes: number) => durationText(minutes * 60);
-
-export function timerText(state: TimerState, seconds: number) {
-  if (state.targetMinutes === null) return clockText(seconds);
-  const left = state.targetMinutes * 60 - seconds;
-  if (left > 0 && left <= 600) return `还有 ${Math.ceil(left / 60)} 分`;
-  return `${clockText(seconds)} / ${targetText(state.targetMinutes)}`;
-}
-
-export type TimerAction =
-  | { action: "pause" | "resume" | "reclaim" | "dismiss" | "more" }
-  | { action: "extend"; minutes: number };
+export type TimerAction = (
+  | { action: "pause" | "resume" | "dismiss" | "more" }
+  | { action: "reclaim"; awayFrom?: number }
+  | { action: "extend"; minutes: number }
+) & { due?: Pick<NonNullable<TimerState["due"]>, "kind" | "targetMinutes"> };
 
 export const timerAction = (sessionId: string, body: TimerAction) =>
   api<TimerState | null>(`/api/sessions/${encodeURIComponent(sessionId)}/timer`, {
@@ -51,16 +30,22 @@ export function useStudyTimer(sessionId: string | undefined) {
     setSnap(null);
     current.current = null;
     if (!sessionId) return;
-    const apply = (state: TimerState) => {
-      const away = current.current?.awaySeconds ?? 0;
+    const apply = (state: TimerState | null) => {
+      if (!state) {
+        current.current = null;
+        setSnap(null);
+        return;
+      }
+      const previousAway = current.current?.awayFrom;
+      const { awayFrom } = state;
       current.current = state;
       setSnap({ state, at: performance.now() });
-      if (state.awaySeconds > 0 && away === 0)
+      if (state.awaySeconds > 0 && awayFrom !== undefined && previousAway !== awayFrom)
         toast(`离开了 ${durationText(state.awaySeconds)}，没算进去`, {
           action: {
             label: "算进去",
             run: () =>
-              void timerAction(state.sessionId, { action: "reclaim" }).catch((e: Error) =>
+              void timerAction(state.sessionId, { action: "reclaim", awayFrom }).catch((e: Error) =>
                 toast(e.message),
               ),
           },
@@ -68,21 +53,26 @@ export function useStudyTimer(sessionId: string | undefined) {
         });
     };
     const off = socket.on((m) => {
-      if (m.type === "timer.state" && m.state.sessionId === sessionId) apply(m.state);
+      if (m.type === "timer.state" && m.sessionId === sessionId) apply(m.state);
+    });
+    const connection = socket.onConnection(() => {
+      if (!socket.isConnected()) apply(null);
     });
     return () => {
       off();
+      connection();
     };
   }, [sessionId]);
 
   // 动静：按键、点、滚、写字；看不见和离开立刻报
   useEffect(() => {
     if (!sessionId) return;
-    let last = 0;
+    let last = -Infinity;
     const send = (kind: TimerKind) => {
       if (socket.isConnected()) socket.send({ type: "timer.activity", sessionId, kind });
     };
     const onInput = () => {
+      if (document.hidden || !socket.isConnected()) return;
       const now = performance.now();
       // 停着的时候有动静马上报，不等节流
       const stopped = current.current?.paused === "idle" || current.current?.paused === "away";
@@ -92,7 +82,7 @@ export function useStudyTimer(sessionId: string | undefined) {
     };
     const onVisible = () => send(document.visibilityState === "hidden" ? "hidden" : "view");
     const onLeave = () => send("leave");
-    const onShow = () => send("view");
+    const onShow = onVisible;
     const events = ["pointerdown", "keydown", "wheel", "touchmove", "scroll"] as const;
     for (const e of events) document.addEventListener(e, onInput, { capture: true, passive: true });
     document.addEventListener("visibilitychange", onVisible);
@@ -113,7 +103,7 @@ export function useStudyTimer(sessionId: string | undefined) {
     return () => clearInterval(t);
   }, [running]);
 
-  if (!snap) return null;
+  if (!snap || snap.state.sessionId !== sessionId) return null;
   const seconds =
     snap.state.seconds + (running ? Math.floor((performance.now() - snap.at) / 1000) : 0);
   return { state: snap.state, seconds };

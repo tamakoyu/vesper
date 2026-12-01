@@ -424,6 +424,8 @@ export interface SessionTimer {
   extra?: number;
   /** 到过哪个目标（分钟）、已经出过提醒；同一个目标只提醒一次 */
   asked?: number;
+  /** 各目标值逐个去重，兼容旧的 asked。 */
+  askedTargets?: number[];
   /** 「比预计早学完」出过了 */
   askedEarly?: boolean;
 }
