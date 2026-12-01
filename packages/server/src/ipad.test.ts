@@ -140,6 +140,28 @@ function question(id: string) {
     );
 }
 
+it("配对 iPad 可以读取和生成答案解析，并收到失败后的刷新通知", async () => {
+  question("solution-ipad");
+  const headers = { ...LAN, "x-vesper-token": await pair() };
+  const ipad = await inbox(headers);
+  const url = "/api/questions/solution-ipad/solution";
+  const get = () => app.fastify.inject({ url, headers });
+  expect((await app.fastify.inject({ url, headers: LAN })).statusCode).toBe(401);
+  expect((await get()).json()).toEqual({ status: "none" });
+  const start = await app.fastify.inject({ method: "POST", url, headers, payload: {} });
+  expect(start.statusCode).toBe(200);
+  expect(start.json()).toEqual({ status: "running" });
+  await vi.waitFor(() =>
+    expect(ipad.messages).toContainEqual({ type: "data.changed", what: ["solution"] }),
+  );
+  expect((await get()).json()).toEqual({
+    status: "failed",
+    error: "先在设置里选主模型",
+  });
+  expect((await app.fastify.inject({ method: "DELETE", url, headers })).statusCode).toBe(403);
+  ipad.ws.close();
+});
+
 it("配对 iPad 可以增改删标注，当前会话的两端都收到刷新通知", async () => {
   const f = app.fastify;
   const headers = { ...LAN, "x-vesper-token": await pair() };

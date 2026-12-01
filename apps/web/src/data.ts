@@ -14,6 +14,7 @@ import type {
   QuestionDetail,
   QuestionEdit,
   QuickRule,
+  SolutionState,
   TodaySummary,
   UnitReview,
 } from "@vesper/agent";
@@ -22,7 +23,7 @@ import { api, socket, token } from "./api.ts";
 import { queryClient } from "./queries.ts";
 
 const TOPIC_KEYS: Record<DataTopic, string[]> = {
-  bank: ["bank", "question", "review-queue", "specialty"],
+  bank: ["bank", "question", "review-queue", "specialty", "solution"],
   mistakes: ["mistakes", "bank", "question", "today"],
   score: ["score", "today", "sky", "specialty"],
   practice: ["practice", "bank", "today", "english"],
@@ -30,10 +31,12 @@ const TOPIC_KEYS: Record<DataTopic, string[]> = {
   vocab: ["vocab", "english", "today", "momo"],
   usage: ["usage"],
   notes: ["notes"],
+  solution: ["solution"],
 };
 socket.on((m) => {
   if (m.type === "hello") {
     void queryClient.invalidateQueries({ queryKey: ["practice", "list"] });
+    void queryClient.invalidateQueries({ queryKey: ["solution"] });
     return;
   }
   if (m.type !== "data.changed") return;
@@ -62,6 +65,25 @@ export const useQuestion = (id: string | null) =>
     queryFn: () => api<QuestionDetail>(`/api/questions/${id}`),
     enabled: !!id,
   });
+
+const solutionPath = (id: string) => `/api/questions/${encodeURIComponent(id)}/solution`;
+
+export const useSolution = (questionId: string | null | undefined, enabled: boolean) =>
+  useQuery({
+    queryKey: ["solution", questionId],
+    queryFn: ({ signal }) => api<SolutionState>(solutionPath(questionId ?? ""), { signal }),
+    enabled: !!questionId && enabled,
+    refetchInterval: (query) => (query.state.data?.status === "running" ? 5000 : false),
+  });
+
+export async function startSolution(questionId: string, again = false) {
+  const state = await api<SolutionState>(solutionPath(questionId), {
+    method: "POST",
+    body: { again },
+  });
+  void queryClient.invalidateQueries({ queryKey: ["solution", questionId] });
+  return state;
+}
 
 export interface SubjectPoint {
   id: string;

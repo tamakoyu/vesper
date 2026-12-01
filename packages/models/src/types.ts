@@ -86,6 +86,7 @@ export type ModelPurpose =
   | "branch"
   | "compaction"
   | "notes"
+  | "solution"
   | "grade"
   | "diagnose"
   | "mistake_diagnose"

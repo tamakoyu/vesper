@@ -19,7 +19,7 @@ describe("迁移", () => {
     d.sqlite.exec(`INSERT INTO sessions (id,title,updated_at) VALUES ('s','学习会话',1);
       INSERT INTO messages (id,session_id,seq,role,parts) VALUES
       ('a','s',1,'assistant','[]'), ('b','s',2,'assistant','[]');`);
-    expect(migrate(d.sqlite)).toEqual(["0012_session_marks"]);
+    expect(migrate(d.sqlite)).toEqual(["0012_session_marks", "0013_question_solutions"]);
     expect(migrate(d.sqlite)).toEqual([]);
     d.sqlite.exec(`INSERT INTO session_marks (id,session_id,message_id,kind,quote,occurrence)
       VALUES ('first','s','a','key','重点',0), ('second','s','b','weak','薄弱点',0);
@@ -27,6 +27,30 @@ describe("迁移", () => {
     expect(d.sqlite.prepare("SELECT id FROM session_marks").all()).toEqual([{ id: "second" }]);
     d.sqlite.exec("DELETE FROM sessions WHERE id = 's'");
     expect(d.sqlite.prepare("SELECT id FROM session_marks").all()).toEqual([]);
+  });
+
+  it("0013 给旧题库加答案解析表，删除题目时级联清理", () => {
+    d = openDatabase(":memory:");
+    d.sqlite.exec("CREATE TABLE _migrations (tag TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)");
+    const previous = d.sqlite.prepare("INSERT INTO _migrations VALUES (?, 1)");
+    for (const migration of MIGRATIONS.slice(0, 13)) {
+      for (const sql of migration.statements) d.sqlite.exec(sql);
+      previous.run(migration.tag);
+    }
+    d.sqlite.exec(`INSERT INTO questions (id, subject, source, type, stem, answer)
+      VALUES ('q', '数学', '会话', '解答', '合成题', '原有答案');`);
+    expect(migrate(d.sqlite)).toEqual(["0013_question_solutions"]);
+    expect(migrate(d.sqlite)).toEqual([]);
+    d.sqlite.exec(`INSERT INTO question_solutions (question_id, content, basis, prompt_version, model)
+      VALUES ('q', '{"answer":"新解析"}', 'hash', 1, 'fake/model');`);
+    expect(d.sqlite.prepare("SELECT answer FROM questions").get()).toEqual({ answer: "原有答案" });
+    expect(
+      d.sqlite
+        .prepare("SELECT json_extract(content, '$.answer') AS answer FROM question_solutions")
+        .get(),
+    ).toEqual({ answer: "新解析" });
+    d.sqlite.exec("DELETE FROM questions WHERE id = 'q'");
+    expect(d.sqlite.prepare("SELECT question_id FROM question_solutions").all()).toEqual([]);
   });
 
   it("在空库上建出全部表，再跑一次什么都不做", () => {
@@ -74,6 +98,7 @@ describe("迁移", () => {
       "0010_notes_vault",
       "0011_study_setup",
       "0012_session_marks",
+      "0013_question_solutions",
     ]);
     expect(migrate(d.sqlite)).toEqual([]);
     expect(d.sqlite.prepare("SELECT * FROM model_usage WHERE id = 'legacy'").get()).toMatchObject({
@@ -103,7 +128,11 @@ describe("迁移", () => {
     }
     d.sqlite.exec(`INSERT INTO sessions (id, title, updated_at, archived_from)
       VALUES ('legacy', '已导入的会话', 123, 'learnharness'), ('local', '原来的会话', 123, NULL)`);
-    expect(migrate(d.sqlite)).toEqual(["0011_study_setup", "0012_session_marks"]);
+    expect(migrate(d.sqlite)).toEqual([
+      "0011_study_setup",
+      "0012_session_marks",
+      "0013_question_solutions",
+    ]);
     expect(migrate(d.sqlite)).toEqual([]);
     await d.db
       .insert(sessions)

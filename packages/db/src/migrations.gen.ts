@@ -161,5 +161,11 @@ export const MIGRATIONS: readonly { tag: string; statements: readonly string[] }
       "CREATE TABLE `session_marks` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`session_id` text NOT NULL,\n\t`message_id` text NOT NULL,\n\t`kind` text NOT NULL,\n\t`quote` text NOT NULL,\n\t`occurrence` integer NOT NULL,\n\t`created_at` integer DEFAULT (unixepoch('subsec') * 1000) NOT NULL,\n\tFOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON UPDATE no action ON DELETE cascade\n);",
       "CREATE INDEX `session_marks_session` ON `session_marks` (`session_id`);"
     ]
+  },
+  {
+    "tag": "0013_question_solutions",
+    "statements": [
+      "CREATE TABLE `question_solutions` (\n\t`question_id` text PRIMARY KEY NOT NULL,\n\t`content` text NOT NULL,\n\t`basis` text NOT NULL,\n\t`prompt_version` integer NOT NULL,\n\t`model` text NOT NULL,\n\t`created_at` integer DEFAULT (unixepoch('subsec') * 1000) NOT NULL,\n\tFOREIGN KEY (`question_id`) REFERENCES `questions`(`id`) ON UPDATE no action ON DELETE cascade\n);"
+    ]
   }
 ];
