@@ -141,6 +141,8 @@ export interface WidgetState {
   draw?: boolean;
   /** 学生点了「已经会了，下一个」，这道题没作答 */
   skipped?: boolean;
+  /** 学生点了「不会」：没作答，直接记成没做出来 */
+  unknown?: boolean;
   /** 学生选的选项（选择 / 多选）或确认问题选的那一项 */
   choice?: string[];
   /** 学生写的答案（填空 / 解答） */

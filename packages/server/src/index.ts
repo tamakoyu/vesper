@@ -7,6 +7,7 @@ export type {
   PaperCloseReason,
   PaperInk,
   PaperJob,
+  PaperKind,
   ServerMessage,
   SessionPaper,
 } from "./hub.ts";

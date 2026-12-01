@@ -431,7 +431,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     hub,
     opts.filesDir,
     (sessionId) => channel.busy(sessionId),
-    (job) => channel.essayBusy(job),
+    (job) => channel.answerBusy(job),
     (job, answer) => channel.submitPaper(job, answer),
   );
   const channel: ReturnType<typeof sessionChannel> = sessionChannel(

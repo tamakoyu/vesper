@@ -226,6 +226,7 @@ const NOT_RIGHT = new Set(["wrong", "partial", "careless"]);
  */
 export function needsExplanation(w: WidgetView, answer: WidgetAnswer): string | undefined {
   if (w.state?.skipped) return undefined;
+  if (w.state?.unknown) return "他说这道题不会";
   if (w.kind === "choice" || w.kind === "multi")
     return w.state?.result === "correct" ? undefined : "他这道选择题答错了";
   if (w.kind === "grading") return "他要你讲批改表里的这道题";
@@ -380,12 +381,12 @@ export class SessionEngine {
     } catch (err) {
       return yield { type: "error", message: (err as Error).message };
     }
-    // 选择题的白板草稿可写可不写：主模型不能看图时照样能交，草稿只存进作答记录、不发给模型
+    // 选择题的白板草稿、点「不会」时附的草稿可写可不写：主模型不能看图时照样能交，草稿只存进作答记录、不发给模型
     let seesImages = true;
     const ready = await this.checkModel(images.length > 0);
     if (ready) {
       const kind = (await getWidget(this.deps.database, widgetId))?.kind;
-      const optional = kind === "choice" || kind === "multi";
+      const optional = answer.unknown === true || kind === "choice" || kind === "multi";
       if (!optional || !images.length || (await this.checkModel(false))) return yield ready;
       seesImages = false;
     }

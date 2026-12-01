@@ -150,7 +150,10 @@ function paperFixtures() {
     INSERT INTO widgets (id, session_id, message_id, kind, question_id, payload, status) VALUES
       ('w1', 'session', 'm1', 'essay', 'q1', '{"stem":"先写第一题"}', 'open'),
       ('w2', 'session', 'm1', 'essay', 'q1', '{"stem":"再写第二题"}', 'open'),
-      ('w3', 'session', 'm1', 'choice', 'q1', '{"stem":"选择题"}', 'open'),
+      ('w3', 'session', 'm1', 'choice', 'q1', '{"stem":"选择题","options":[{"key":"A","text":"甲"},{"key":"B","text":"乙"}]}', 'open'),
+      ('w5', 'session', 'm1', 'multi', 'q1', '{"stem":"多选题","options":[{"key":"A","text":"甲"},{"key":"B","text":"乙"}]}', 'open'),
+      ('w6', 'session', 'm1', 'blank', 'q1', '{"stem":"填空题"}', 'open'),
+      ('w7', 'session', 'm1', 'confirm', NULL, '{"stem":"看懂了吗"}', 'open'),
       ('w4', 'session', 'm1', 'essay', 'q1', '{"stem":"答完的题"}', 'answered');
   `);
 }
@@ -308,7 +311,7 @@ describe("纸上作答", () => {
         payload: { reason },
       });
     expect((await current()).json()).toBeNull();
-    for (const widgetId of ["missing", "w3", "w4"])
+    for (const widgetId of ["missing", "w4", "w7"])
       expect((await open(widgetId)).statusCode).toBe(404);
     expect((await open("w1", LOCAL, "wrong-session")).statusCode).toBe(404);
     expect((await f.inject({ url: "/api/sessions/session", headers })).statusCode).toBe(200);
@@ -318,7 +321,10 @@ describe("纸上作答", () => {
       sessionId: "session",
       widgetId: "w1",
       source: "合成会话",
+      kind: "essay",
       stem: "先写第一题",
+      options: [],
+      choice: [],
       figures: ["bank/figure.png"],
       ink: { width: 1000, height: 2400, strokes: [], redStrokes: [] },
     });
@@ -341,6 +347,7 @@ describe("纸上作答", () => {
         revision: 1,
         strokes,
         redStrokes: [0],
+        choice: [],
       });
       expect(ipad.messages).toContainEqual({ type: "paper.open", job });
     });
@@ -351,7 +358,7 @@ describe("纸上作答", () => {
     expect((await current()).json()).toBeNull();
     const restore = (sessionId: string, headers = LOCAL) =>
       f.inject({ url: `/api/paper?sessionId=${sessionId}`, headers });
-    expect((await restore("session", headers)).statusCode).toBe(403);
+    expect((await restore("session", headers)).json().drafts).toHaveLength(1);
     expect((await restore("wrong-session")).json()).toEqual({ job: null, drafts: [] });
     expect((await restore("session")).json()).toEqual({
       job: null,
@@ -391,6 +398,80 @@ describe("纸上作答", () => {
         reason: "recalled",
       }),
     );
+  });
+
+  it("选择题和填空题也能上纸面：选项跟着草稿走，没打草稿也能交选择", async () => {
+    paperFixtures();
+    const f = app.fastify;
+    const headers = { ...LAN, "x-vesper-token": await pair() };
+    const open = async (widgetId: string, choice?: unknown) =>
+      f.inject({
+        method: "POST",
+        url: "/api/paper",
+        headers,
+        payload: { sessionId: "session", widgetId, ...(choice ? { choice } : {}) },
+      });
+    const write = (id: string, payload: object) =>
+      f.inject({ method: "PUT", url: `/api/paper/${id}/ink`, headers, payload });
+    const submit = (id: string, payload: object) =>
+      f.inject({ method: "POST", url: `/api/paper/${id}/submit`, headers, payload });
+    await f.inject({
+      method: "PUT",
+      url: "/api/models/slots",
+      headers: LOCAL,
+      payload: { main: { provider: FAUX_PROVIDER, model: "faux-echo" } },
+    });
+
+    const blank = (await open("w6")).json<PaperJob>();
+    expect(blank).toMatchObject({ kind: "blank", stem: "填空题", options: [], choice: [] });
+    expect((await write(blank.id, { strokes, choice: ["A"] })).statusCode).toBe(400);
+    expect((await submit(blank.id, { revision: 0 })).json()).toEqual({ error: "还没写答案" });
+
+    expect((await open("w5", ["C"])).statusCode).toBe(400);
+    const multi = (await open("w5", ["B"])).json<PaperJob>();
+    expect(multi).toMatchObject({ kind: "multi", choice: ["B"] });
+    expect((await write(multi.id, { strokes, choice: ["B", "A"] })).statusCode).toBe(200);
+
+    const job = (await open("w3")).json<PaperJob>();
+    expect(job).toMatchObject({ kind: "choice", options: [{ key: "A" }, { key: "B" }] });
+    expect((await submit(job.id, { revision: 0 })).json()).toEqual({ error: "还没选答案" });
+    expect((await write(job.id, { strokes: [], choice: ["A", "B"] })).statusCode).toBe(400);
+    expect((await write(job.id, { strokes: [], choice: ["B"] })).statusCode).toBe(200);
+
+    expect((await open("w5")).json()).toMatchObject({ choice: ["A", "B"], ink: { strokes } });
+    const again = (await open("w3")).json<PaperJob>();
+    expect(again.choice).toEqual(["B"]);
+    const ipad = await inbox(headers);
+    expect((await submit(again.id, { revision: 0 })).statusCode).toBe(202);
+    await vi.waitFor(() =>
+      expect(ipad.messages).toContainEqual({
+        type: "paper.closed",
+        jobId: again.id,
+        reason: "submitted",
+      }),
+    );
+    const unknown = await vi.waitFor(async () => {
+      const response = await open("w6");
+      expect(response.statusCode).toBe(200);
+      return response.json<PaperJob>();
+    });
+    const done = () =>
+      expect(ipad.messages).toContainEqual({
+        type: "paper.closed",
+        jobId: unknown.id,
+        reason: "submitted",
+      });
+    expect((await submit(unknown.id, { revision: 0, unknown: true })).statusCode).toBe(202);
+    await vi.waitFor(done);
+    expect(
+      JSON.parse(
+        String(database.sqlite.prepare("SELECT state FROM widgets WHERE id = 'w6'").get()?.state),
+      ),
+    ).toMatchObject({ unknown: true, result: "wrong" });
+
+    const row = database.sqlite.prepare("SELECT status, state FROM widgets WHERE id = 'w3'").get();
+    expect(row?.status).toBe("answered");
+    expect(JSON.parse(String(row?.state)).choice).toEqual(["B"]);
   });
 
   it("iPad 没开电脑会话也能直接提交，两端同步作答，失败时保留笔迹", async () => {

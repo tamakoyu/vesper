@@ -6,7 +6,6 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { type AnswerResult, DRAW_LABEL, LEVELS } from "@vesper/core";
-import type { PaperJob } from "@vesper/server";
 import { useEffect, useRef, useState } from "react";
 import { inkInput, loadDraft, usePasteImages, useSaveDraft } from "../answer-input.ts";
 import { api, isLanClient } from "../api.ts";
@@ -26,7 +25,7 @@ import {
   type WidgetView,
 } from "../session-model.ts";
 import { ScopeMap, ScopeSummary, scopeCount } from "./scope-map.tsx";
-import { openIpadPaper, SessionPaperStatus, submitDesktopPaper } from "./session-paper.tsx";
+import { openPaper, PaperDraft, SessionPaperStatus, submitPaper } from "./session-paper.tsx";
 
 /** 手写笔迹的矢量数据，随手写图片一起交，存进 ink 表 */
 export type InkData = { strokes: number[][][]; width: number; height: number };
@@ -44,6 +43,8 @@ export interface WidgetActions {
       draw?: boolean;
       /** 「已经会了，下一个」：不判分、不记作答 */
       skip?: boolean;
+      /** 「不会」：没作答，记成没做出来 */
+      unknown?: boolean;
       text?: string;
       images?: ImageRef[];
       ink?: InkData;
@@ -55,7 +56,7 @@ export interface WidgetActions {
   ) => Promise<Outcome>;
   /** 纠正判分；批改表带题号 */
   correct: (w: WidgetView, to: AnswerResult, row?: string) => void;
-  /** 解答题「不会，讲一下」：发一句话给夕星 */
+  /** 填空、解答题「给点提示」：发一句话给夕星 */
   askHelp: (w: WidgetView) => void;
   /** 结算表：改了评估，按真实数据重算拾星 */
   settlePreview: (w: WidgetView, results: SettleLevel[]) => Promise<SettlePreview>;
@@ -143,19 +144,31 @@ export function Widget({ w, act }: { w: WidgetView; act: WidgetActions }) {
 
 /* ───────── 选择 / 多选 ───────── */
 
+/** 选择题最后一项「不会」，和真选项（字母）区分开 */
+const UNKNOWN = "?";
+const UNKNOWN_OPTION = { key: UNKNOWN, text: "不会" };
+
 function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActions }) {
   const multi = w.kind === "multi";
   const [picked, setPicked] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
-  // 思路：写不写都行，写了跟着答案一起交给老师。可以打字，也可以切到白板手写（打草稿）；
-  // 有笔的设备（iPad）默认就是白板
+  // 思路：写不写都行，写了跟着答案一起交给老师。可以打字，也可以打草稿：
+  // iPad 上点「作答」进全屏纸面，电脑上点笔切到小白板，或者发到 iPad 的纸面上写
   const [thinking, setThinking] = useState("");
-  const [ink, setInk] = useState(inkInput);
+  const [ink, setInk] = useState(false);
+  const paper = usePaper(w, open, act);
   const [strokes, setStrokes] = useState<Pt[][]>([]);
   const st = w.state;
   const answered = w.status === "answered" && !!st;
-  const mine = answered ? (st.choice ?? []) : picked;
+  const mine = answered ? (st.unknown ? [UNKNOWN] : (st.choice ?? [])) : picked;
+  const options = w.payload.options ?? [];
   const right = st?.correct ?? [];
+  // 多选题在纸面上选的，退出后卡片上接着选
+  const paperChoice = multi ? paper.job?.choice.join("") : undefined;
+  useEffect(() => {
+    if (paperChoice !== undefined) setPicked([...paperChoice]);
+  }, [paperChoice]);
+  const toPaper = () => paper.send(multi ? picked.filter((k) => k !== UNKNOWN) : undefined);
 
   async function submit(choice: string[]): Promise<Outcome> {
     let extra: { images?: ImageRef[]; ink?: InkData } = {};
@@ -167,8 +180,8 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
         return "bad";
       }
     }
-    return act.answer(w, {
-      choice,
+    return paper.submit({
+      ...(choice[0] === UNKNOWN ? { unknown: true } : { choice }),
       ...(thinking.trim() ? { text: thinking.trim() } : {}),
       ...extra,
     });
@@ -188,7 +201,8 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
       <div className="ctl-b">
         <InlineRich className="q" text={w.payload.stem} />
         <fieldset className={`opts${answered || !open ? " answered" : ""}`} aria-label="选项">
-          {(w.payload.options ?? []).map((o) => {
+          {/* 最后一项「不会」：选了就不猜，记成没做出来 */}
+          {(answered && !st.unknown ? options : [...options, UNKNOWN_OPTION]).map((o) => {
             const isMine = mine.includes(o.key);
             const isRight = answered && right.includes(o.key);
             const mark = !answered
@@ -196,7 +210,9 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
               : isMine && isRight
                 ? "✓ 对"
                 : isMine
-                  ? "✗ 你的答案"
+                  ? o.key === UNKNOWN
+                    ? "没作答"
+                    : "✗ 你的答案"
                   : isRight
                     ? "✓ 正确答案"
                     : "";
@@ -204,7 +220,7 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
               "opt",
               isMine && "pick",
               isRight && "right",
-              answered && isMine && !isRight && "wrong",
+              answered && isMine && !isRight && o.key !== UNKNOWN && "wrong",
             ]
               .filter(Boolean)
               .join(" ");
@@ -219,12 +235,16 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
                   multi
                     ? open &&
                       setPicked((p) =>
-                        p.includes(o.key) ? p.filter((x) => x !== o.key) : [...p, o.key],
+                        p.includes(o.key)
+                          ? p.filter((x) => x !== o.key)
+                          : o.key === UNKNOWN
+                            ? [UNKNOWN]
+                            : [...p.filter((x) => x !== UNKNOWN), o.key],
                       )
                     : pickOne(o.key)
                 }
               >
-                <span className="l">{o.key}</span>
+                <span className="l">{o.key === UNKNOWN ? "" : o.key}</span>
                 <InlineRich text={o.text} />
                 <span className="r">{mark}</span>
               </button>
@@ -271,24 +291,27 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
                 readOnly={!open}
                 onChange={(e) => setThinking(e.target.value)}
               />
-              <button
-                type="button"
-                className="ret"
-                aria-label="白板手写"
-                title="白板手写（打草稿）"
-                onClick={() => open && setInk(true)}
-              >
-                <PenIcon />
-              </button>
+              {!isLanClient && (
+                <button
+                  type="button"
+                  className="ret"
+                  aria-label="白板手写"
+                  title="白板手写（打草稿）"
+                  onClick={() => open && setInk(true)}
+                >
+                  <PenIcon />
+                </button>
+              )}
             </label>
           ))
         )}
+        {w.status === "open" && <PaperPanel paper={paper} open={open} onSend={toPaper} />}
       </div>
       {(answered || w.status === "expired" || multi || open) && (
         <div className="ctl-f">
           {answered ? (
             <>
-              {st.result && <Verdict result={st.result} plain />}
+              {st.result && <Verdict result={st.result} plain unknown={st.unknown} />}
               {/* 从 LearnHarness 导入的题没挂作答记录，不说「已记」 */}
               {w.eventId && (
                 <span>
@@ -306,11 +329,18 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
                 </button>
               )}
               <SkipButton w={w} open={open} act={act} />
+              <span className="sp" />
+              <PaperButton
+                paper={paper}
+                open={open}
+                primary={!multi || !picked.length}
+                onSend={toPaper}
+              />
             </>
           )}
-          {multi && w.status !== "expired" && (
+          {multi && w.status !== "expired" && (!isLanClient || answered || picked.length > 0) && (
             <>
-              <span className="sp" />
+              {answered && <span className="sp" />}
               <SubmitButton
                 label="提交答案"
                 doneLabel="已提交"
@@ -334,6 +364,7 @@ function Verdict({
   max,
   corrected,
   plain,
+  unknown,
 }: {
   result: AnswerResult;
   score?: number | null | undefined;
@@ -341,9 +372,12 @@ function Verdict({
   corrected?: boolean | undefined;
   /** 选择题：服务端按标准答案判，说「答对 / 答错」 */
   plain?: boolean;
+  /** 选了「不会」，没作答 */
+  unknown?: boolean | undefined;
 }) {
   const r = RESULT_TEXT[result];
-  const name = plain ? (r.tone === "ok" ? "答对" : "答错") : r.name;
+  const name =
+    unknown && !corrected ? "不会" : plain ? (r.tone === "ok" ? "答对" : "答错") : r.name;
   const s = scoreText(score, max);
   return (
     <span className={`vd ${r.tone}`}>
@@ -422,7 +456,13 @@ function GradedFoot({
   return (
     <>
       <div className="ctl-f">
-        <Verdict result={st.result} score={st.score} max={st.maxScore} corrected={st.corrected} />
+        <Verdict
+          result={st.result}
+          score={st.score}
+          max={st.maxScore}
+          corrected={st.corrected}
+          unknown={st.unknown}
+        />
         {note}
         <span className="sp" />
         {act.drawQuestion && w.status === "answered" && (
@@ -503,6 +543,127 @@ function SkipButton({ w, open, act }: { w: WidgetView; open: boolean; act: Widge
   );
 }
 
+/** 填空、解答题的「不会」：没作答，记成没做出来，夕星来讲（写了一半的一起带上） */
+function UnknownButton({ open, run }: { open: boolean; run: () => Promise<Outcome> }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      className="btn txt sm"
+      type="button"
+      aria-disabled={!open || busy || undefined}
+      onClick={async () => {
+        if (!open || busy) return;
+        setBusy(true);
+        await run();
+        setBusy(false);
+      }}
+    >
+      不会
+    </button>
+  );
+}
+
+/* ───────── 全屏纸面（选择 / 填空 / 解答共用） ───────── */
+
+type PaperState = ReturnType<typeof usePaper>;
+
+/** 一道题的全屏纸面：iPad 上点开自己写，电脑上发到 iPad；交的时候带上纸面的笔迹 */
+function usePaper(w: WidgetView, open: boolean, act: WidgetActions) {
+  const paper = useWidgetPaper(w.id);
+  const connected = usePaperPresence();
+  const [pending, setPending] = useState(false);
+  const viewing = useRef(true);
+  useEffect(() => {
+    viewing.current = true;
+    return () => {
+      viewing.current = false;
+    };
+  }, []);
+  const { sessionId } = act;
+  const can = open && !!sessionId && (isLanClient || connected);
+
+  async function dispatch(run: (sessionId: string) => Promise<unknown>) {
+    if (!can || pending || !sessionId) return;
+    setPending(true);
+    try {
+      await run(sessionId);
+    } catch (error) {
+      toast((error as Error).message);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return {
+    job: paper?.job,
+    active: !!paper?.active,
+    connected,
+    pending,
+    can,
+    send: (choice?: string[]) => void dispatch((id) => openPaper(id, w.id, choice)),
+    recall: () =>
+      void dispatch(async (id) => {
+        if (!paper?.active) return;
+        await api(`/api/paper/${paper.job.id}`, { method: "DELETE", body: { reason: "recalled" } });
+        await refreshPaper(id);
+      }),
+    submit: (extra: Parameters<typeof submitPaper>[4] = {}): Promise<Outcome> =>
+      sessionId && paper
+        ? submitPaper(w.id, sessionId, act.answer, () => viewing.current, extra)
+        : act.answer(w, extra),
+  };
+}
+
+/** iPad 上「作答」进全屏纸面；电脑上 iPad 连着时「纸上作答」发过去 */
+function PaperButton({
+  paper,
+  open,
+  primary,
+  onSend,
+}: {
+  paper: PaperState;
+  open: boolean;
+  primary: boolean;
+  onSend: () => void;
+}) {
+  if (!isLanClient && (!paper.connected || paper.active)) return null;
+  return (
+    <button
+      className={`btn ${isLanClient ? (primary ? "pri" : "sec") : "txt"} sm`}
+      type="button"
+      disabled={!open || !paper.can || paper.pending}
+      onClick={onSend}
+    >
+      {isLanClient ? (paper.pending ? "正在打开…" : "作答") : "纸上作答"}
+    </button>
+  );
+}
+
+/** 电脑上看 iPad 的实时笔迹；iPad 上退出纸面后留着草稿的样子 */
+function PaperPanel({
+  paper,
+  open,
+  onSend,
+}: {
+  paper: PaperState;
+  open: boolean;
+  onSend: () => void;
+}) {
+  const { job, active } = paper;
+  if (!job || (!job.ink.strokes.length && (isLanClient || !active))) return null;
+  return isLanClient ? (
+    <PaperDraft job={job} />
+  ) : (
+    <SessionPaperStatus
+      job={job}
+      active={active}
+      disabled={!open || paper.pending}
+      onSend={onSend}
+      onRecall={paper.recall}
+    />
+  );
+}
+
 /* ───────── 填空 ───────── */
 
 function Blank({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActions }) {
@@ -513,10 +674,15 @@ function Blank({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
   const [ink, setInk] = useState(false);
   const [strokes, setStrokes] = useState<Pt[][]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
-  const ready = open && (ink ? strokes.length > 0 : !!text.trim());
+  const paper = usePaper(w, open, act);
+  // 纸面上写了也能交：电脑上直接提交，iPad 上在纸面里提交
+  const onPaper = !isLanClient && !!paper.job?.ink.strokes.length;
+  const ready = open && (onPaper || (ink ? strokes.length > 0 : !!text.trim()));
 
-  async function submit(): Promise<Outcome> {
-    if (!ink) return act.answer(w, { text: text.trim() });
+  async function submit(unknown = false): Promise<Outcome> {
+    const flag = unknown ? { unknown } : {};
+    if (!ink || !strokes.length)
+      return paper.submit({ ...flag, ...(text.trim() ? { text: text.trim() } : {}) });
     let images: ImageRef[] = [];
     try {
       images = [await uploadImage(await inkToBlob(strokes))];
@@ -524,7 +690,7 @@ function Blank({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
       toast(`图片没传上去：${(e as Error).message}`);
       return "bad";
     }
-    return act.answer(w, { images, ink: inkData(strokes) });
+    return paper.submit({ ...flag, images, ink: inkData(strokes) });
   }
 
   return (
@@ -576,17 +742,22 @@ function Blank({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
                   }
                 }}
               />
-              <button
-                type="button"
-                className="ret"
-                aria-label="手写"
-                title="手写"
-                onClick={() => open && setInk(true)}
-              >
-                <PenIcon />
-              </button>
+              {!isLanClient && (
+                <button
+                  type="button"
+                  className="ret"
+                  aria-label="手写"
+                  title="手写"
+                  onClick={() => open && setInk(true)}
+                >
+                  <PenIcon />
+                </button>
+              )}
             </label>
           ))
+        )}
+        {w.status === "open" && (
+          <PaperPanel paper={paper} open={open} onSend={() => paper.send()} />
         )}
       </div>
       {st?.pending ? (
@@ -615,18 +786,22 @@ function Blank({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
             onClick={() => open && act.askHelp(w)}
             aria-disabled={!open || undefined}
           >
-            不会，讲一下
+            给点提示
           </button>
+          <UnknownButton open={open} run={() => submit(true)} />
           <SkipButton w={w} open={open} act={act} />
-          <SubmitButton
-            className="btn pri sm"
-            label="提交答案"
-            doneLabel="已提交"
-            done={answered}
-            ready={ready}
-            onNotReady={() => inputRef.current?.focus()}
-            run={submit}
-          />
+          <PaperButton paper={paper} open={open} primary={!ready} onSend={() => paper.send()} />
+          {(!isLanClient || ready || answered) && (
+            <SubmitButton
+              className="btn pri sm"
+              label="提交答案"
+              doneLabel="已提交"
+              done={answered}
+              ready={ready}
+              onNotReady={() => inputRef.current?.focus()}
+              run={() => submit()}
+            />
+          )}
         </div>
       )}
     </>
@@ -823,7 +998,7 @@ function PickedPhotos({
  * 或「选照片」从相册挑。有了照片就在这里直接提交，不用进纸面。
  */
 function IpadEssay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActions }) {
-  const [busy, setBusy] = useState(false);
+  const paper = usePaper(w, open, act);
   const state = w.state;
   const answered = w.status === "answered";
   // 刷新后照片还在：和桌面版解答题共用一份草稿
@@ -874,8 +1049,14 @@ function IpadEssay({ w, open, act }: { w: WidgetView; open: boolean; act: Widget
                 disabled={!open}
                 onClick={() => act.askHelp(w)}
               >
-                不会，讲一下
+                给点提示
               </button>
+              <UnknownButton
+                open={open && !uploading}
+                run={() =>
+                  paper.submit({ unknown: true, ...(photos.length ? { images: photos } : {}) })
+                }
+              />
               <SkipButton w={w} open={open} act={act} />
               <span className="sp" />
               <button
@@ -914,24 +1095,7 @@ function IpadEssay({ w, open, act }: { w: WidgetView; open: boolean; act: Widget
                   run={() => act.answer(w, { images: photos })}
                 />
               ) : (
-                <button
-                  className="btn pri sm"
-                  type="button"
-                  disabled={!open || busy || !act.sessionId}
-                  onClick={async () => {
-                    if (!act.sessionId) return;
-                    setBusy(true);
-                    try {
-                      await openIpadPaper(act.sessionId, w.id);
-                    } catch (err) {
-                      toast((err as Error).message);
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  {busy ? "正在打开…" : "作答"}
-                </button>
+                <PaperButton paper={paper} open={open} primary onSend={() => paper.send()} />
               )}
             </>
           )}
@@ -946,11 +1110,9 @@ type EssayTab = "type" | "ink" | "photo" | "paper";
 function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActions }) {
   const st = w.state;
   const answered = w.status === "answered";
-  const paper = useWidgetPaper(w.id);
-  const connected = usePaperPresence();
-  const sessionId = act.sessionId;
-  const showPaper = !!sessionId && !inkInput;
-  const paperId = showPaper ? paper?.job.id : undefined;
+  const paper = usePaper(w, open, act);
+  const showPaper = !!act.sessionId && !inkInput;
+  const paperId = showPaper ? paper.job?.id : undefined;
   // 刷新后接着写：文字和已经传上去的照片记在本机，交了就删
   const draftKey = `vesper-essay-${w.id}`;
   const [saved] = useState(() =>
@@ -966,45 +1128,20 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const pick = useRef<HTMLInputElement>(null);
-  const [paperPending, setPaperPending] = useState(false);
-  const viewing = useRef(true);
-  useEffect(() => {
-    viewing.current = true;
-    return () => {
-      viewing.current = false;
-    };
-  }, []);
   useEffect(() => {
     if (paperId) setTab("paper");
   }, [paperId]);
-
-  async function dispatchPaper(action: "send" | "recall") {
-    if (!sessionId || !open || !connected || paperPending) return;
-    setPaperPending(true);
-    try {
-      if (action === "send") {
-        await api<PaperJob>("/api/paper", { method: "POST", body: { sessionId, widgetId: w.id } });
-      } else if (paper?.active) {
-        await api(`/api/paper/${paper.job.id}`, { method: "DELETE", body: { reason: "recalled" } });
-      }
-      await refreshPaper(sessionId);
-    } catch (error) {
-      toast((error as Error).message);
-    } finally {
-      setPaperPending(false);
-    }
-  }
 
   const has = {
     type: !!text.trim(),
     ink: strokes.length > 0,
     photo: photos.length > 0,
-    paper: !!paper?.job.ink.strokes.length,
+    paper: !!paper.job?.ink.strokes.length,
   };
   const ready =
     open &&
     (tab === "paper"
-      ? has.paper && !paperPending
+      ? has.paper && !paper.pending
       : !uploading && (has.type || has.ink || has.photo));
   useSaveDraft(draftKey, w.status === "open" && (has.type || has.photo) ? { text, photos } : null);
   usePasteImages(
@@ -1016,9 +1153,9 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
     boxRef,
   );
 
-  async function submit(): Promise<Outcome> {
-    if (tab === "paper" && sessionId)
-      return submitDesktopPaper(w.id, sessionId, act.answer, () => viewing.current);
+  async function submit(unknown = false): Promise<Outcome> {
+    const flag = unknown ? { unknown } : {};
+    if (tab === "paper") return paper.submit(flag);
     let images: ImageRef[] = [];
     try {
       images = [...(has.ink ? [await uploadImage(await inkToBlob(strokes))] : []), ...photos];
@@ -1027,6 +1164,7 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
       return "bad";
     }
     return act.answer(w, {
+      ...flag,
       ...(text.trim() ? { text: text.trim() } : {}),
       ...(images.length ? { images } : {}),
       ...(has.ink ? { ink: inkData(strokes) } : {}),
@@ -1063,7 +1201,7 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
               value={tab}
               onChange={(next) => {
                 setTab(next);
-                if (next === "paper" && !paper) void dispatchPaper("send");
+                if (next === "paper" && !paper.job) paper.send();
               }}
               tabs={
                 inkInput
@@ -1101,11 +1239,11 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
                 <InkPad strokes={strokes} setStrokes={setStrokes} disabled={!open} />
               ) : tab === "paper" ? (
                 <SessionPaperStatus
-                  job={paper?.job}
-                  active={!!paper?.active}
-                  disabled={!open || paperPending}
-                  onSend={() => void dispatchPaper("send")}
-                  onRecall={() => void dispatchPaper("recall")}
+                  job={paper.job}
+                  active={paper.active}
+                  disabled={!open || paper.pending}
+                  onSend={() => paper.send()}
+                  onRecall={paper.recall}
                 />
               ) : (
                 // biome-ignore lint/a11y/noStaticElementInteractions: 拖图片进来；里面的按钮各自可以用键盘
@@ -1177,8 +1315,9 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
                 onClick={() => open && act.askHelp(w)}
                 aria-disabled={!open || undefined}
               >
-                不会，讲一下
+                给点提示
               </button>
+              <UnknownButton open={open && !uploading} run={() => submit(true)} />
               <SkipButton w={w} open={open} act={act} />
             </>
           )}
@@ -1193,7 +1332,7 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
             onNotReady={() => {
               if (tab === "type") areaRef.current?.focus();
             }}
-            run={submit}
+            run={() => submit()}
           />
         </div>
       )}

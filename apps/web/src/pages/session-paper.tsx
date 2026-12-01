@@ -52,12 +52,22 @@ export function SessionPaperStatus({
           </button>
         )}
       </div>
-      {(connected || !!strokes.length) && <PaperMirror strokes={strokes} />}
+      {(connected || !!strokes.length) && <PaperMirror strokes={strokes} label="iPad 上的笔迹" />}
     </div>
   );
 }
 
-function PaperMirror({ strokes }: { strokes: Stroke[] }) {
+/** 退出全屏纸面后，题目卡片上留着的草稿 */
+export function PaperDraft({ job }: { job: PaperJob }) {
+  const strokes = useMemo(() => fromPaperInk(job.ink), [job]);
+  return (
+    <div className="paper-live">
+      <PaperMirror strokes={strokes} label="草稿" />
+    </div>
+  );
+}
+
+function PaperMirror({ strokes, label }: { strokes: Stroke[]; label: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const el = canvas.current;
@@ -87,31 +97,34 @@ function PaperMirror({ strokes }: { strokes: Stroke[] }) {
     };
   }, [strokes]);
 
-  return <canvas ref={canvas} role="img" aria-label="iPad 上的笔迹" />;
+  return <canvas ref={canvas} role="img" aria-label={label} />;
 }
 
-export async function submitDesktopPaper(
+/** 交上去时带着纸面上的笔迹；extra 是卡片上选的选项、打的字。还没上过纸面就只交 extra */
+export async function submitPaper(
   widgetId: string,
   sessionId: string,
   answer: WidgetActions["answer"],
   isViewing: () => boolean,
+  extra: Parameters<WidgetActions["answer"]>[1] = {},
 ) {
+  const optional = !!(extra.unknown || extra.choice?.length || extra.text || extra.images?.length);
   try {
     for (let attempt = 0; attempt < 3 && isViewing(); attempt++) {
       const snapshot = getWidgetPaper(widgetId);
-      if (!snapshot) return "bad";
+      if (!snapshot) return optional ? answer({ id: widgetId }, extra) : "bad";
       const { job, active } = snapshot;
       const blob = await strokesToBlob(fromPaperInk(job.ink));
-      if (!blob) return "bad";
-      const image = await uploadImage(blob);
+      if (!blob && !optional) return "bad";
+      const image = blob && (await uploadImage(blob));
       if (!isViewing()) return null;
       if (getWidgetPaper(widgetId) !== snapshot) continue;
-      if (!socket.isConnected()) throw new Error("电脑连接已断开，请重试");
+      if (!socket.isConnected()) throw new Error("连接已断开，请重试");
       const result = await answer(
         { id: widgetId },
         {
-          images: [image],
-          ink: job.ink,
+          ...extra,
+          ...(image ? { images: [image, ...(extra.images ?? [])], ink: job.ink } : {}),
           ...(active ? { paperJobId: job.id, paperRevision: job.revision } : {}),
         },
         { paper: true },
@@ -128,9 +141,13 @@ export async function submitDesktopPaper(
   }
 }
 
-export async function openIpadPaper(sessionId: string, widgetId: string) {
-  await api<PaperJob>("/api/paper", { method: "POST", body: { sessionId, widgetId } });
-  await refreshPaper();
+/** 把一道题放到全屏纸面：iPad 上点是自己打开，电脑上点是发到 iPad */
+export async function openPaper(sessionId: string, widgetId: string, choice?: string[]) {
+  await api<PaperJob>("/api/paper", {
+    method: "POST",
+    body: { sessionId, widgetId, ...(choice ? { choice } : {}) },
+  });
+  await refreshPaper(sessionId);
 }
 
 export function IpadSessionPaper({ children }: { children: ReactNode }) {
@@ -148,10 +165,14 @@ export function IpadSessionPaper({ children }: { children: ReactNode }) {
 
 const SAVE_INTERVAL_MS = 300;
 
+const paperDraft = (job: PaperJob) => ({ strokes: fromPaperInk(job.ink), choice: job.choice });
+
 function IpadPaperJob({ job }: { job: PaperJob }) {
-  const [strokes, setStrokes] = useState(() => fromPaperInk(job.ink));
-  const latest = useRef(strokes);
-  const saved = useRef(strokes);
+  const [draft, setDraft] = useState(() => paperDraft(job));
+  const { strokes, choice } = draft;
+  const choosing = job.kind === "choice" || job.kind === "multi";
+  const latest = useRef(draft);
+  const saved = useRef(draft);
   const revision = useRef(job.revision);
   const lastSend = useRef(-Infinity);
   const inFlight = useRef<Promise<void> | null>(null);
@@ -159,6 +180,7 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
   const submitTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const operation = useRef<"exit" | "submit" | null>(null);
   const [busy, setBusy] = useState(false);
+  const [unsure, setUnsure] = useState(false);
   const [error, setError] = useState("");
   const path = `/api/paper/${job.id}`;
 
@@ -173,7 +195,7 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
         lastSend.current = performance.now();
         const result = await api<{ revision: number }>(`${path}/ink`, {
           method: "PUT",
-          body: toPaperInk(snapshot),
+          body: { ...toPaperInk(snapshot.strokes), choice: snapshot.choice },
         });
         saved.current = snapshot;
         revision.current = result.revision;
@@ -194,11 +216,11 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
 
   useEffect(() => {
     if (job.revision <= revision.current || latest.current !== saved.current) return;
-    const next = fromPaperInk(job.ink);
+    const next = paperDraft(job);
     revision.current = job.revision;
     latest.current = next;
     saved.current = next;
-    setStrokes(next);
+    setDraft(next);
   }, [job]);
   useEffect(() => {
     alive.current = true;
@@ -226,9 +248,9 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
     };
   }, [fail, job.id, persist]);
 
-  async function finish(action: "exit" | "submit") {
+  async function finish(action: "exit" | "submit" | "unknown") {
     if (operation.current) return;
-    operation.current = action;
+    operation.current = action === "exit" ? "exit" : "submit";
     setBusy(true);
     setError("");
     try {
@@ -236,14 +258,23 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
       if (!alive.current) return;
       if (action === "exit") {
         await api(path, { method: "DELETE", body: { reason: "left" } });
-        await refreshPaper();
+        await refreshPaper(job.sessionId);
         return;
       }
-      const blob = await strokesToBlob(latest.current);
-      if (!blob) throw new Error("还没写答案");
-      const image = await uploadImage(blob);
+      const blob = await strokesToBlob(latest.current.strokes);
+      const unknown = action === "unknown";
+      // 选择题可以不打草稿，只选答案；不会的题也一样
+      if (!blob && !choosing && !unknown) throw new Error("还没写答案");
+      const image = blob && (await uploadImage(blob));
       if (!alive.current) return;
-      await api(`${path}/submit`, { method: "POST", body: { image, revision: revision.current } });
+      await api(`${path}/submit`, {
+        method: "POST",
+        body: {
+          ...(image ? { image } : {}),
+          ...(unknown ? { unknown } : {}),
+          revision: revision.current,
+        },
+      });
       if (alive.current && operation.current === "submit")
         submitTimer.current = setTimeout(() => fail("尚未确认作答，请重试"), 15_000);
     } catch (error) {
@@ -251,33 +282,62 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
     }
   }
 
+  function change(next: Partial<typeof draft>) {
+    setUnsure(false);
+    latest.current = { ...latest.current, ...next };
+    setDraft(latest.current);
+    setError("");
+    void persist().catch((error: Error) => {
+      if (alive.current) setError(error.message);
+    });
+  }
+
   return (
     <Paper
       session
       title="纸上作答"
-      question={job}
-      strokes={strokes}
-      onInk={(next) => {
-        latest.current = next;
-        setStrokes(next);
-        setError("");
-        void persist().catch((error: Error) => {
-          if (alive.current) setError(error.message);
-        });
+      question={{
+        ...job,
+        ...(choosing ? { type: job.kind === "multi" ? "多选" : "单选" } : {}),
       }}
+      strokes={strokes}
+      onInk={(strokes) => change({ strokes })}
+      choice={
+        choosing
+          ? { value: choice.join(""), onChange: (value) => change({ choice: [...value] }) }
+          : undefined
+      }
       onExit={() => void finish("exit")}
       error={error}
       busy={busy}
       actions={
-        <button
-          className="paper-chip"
-          type="button"
-          disabled={busy || !strokes.length}
-          aria-busy={busy}
-          onClick={() => void finish("submit")}
-        >
-          {busy ? "处理中…" : "提交"}
-        </button>
+        <>
+          <button
+            className="paper-chip"
+            type="button"
+            disabled={busy}
+            onBlur={() => setUnsure(false)}
+            onClick={() => {
+              // 挨着「提交」，点两下才算，免得误触
+              if (unsure) void finish("unknown");
+              setUnsure(!unsure);
+            }}
+          >
+            {unsure ? "确定不会" : "不会"}
+          </button>
+          <button
+            className="paper-chip"
+            type="button"
+            disabled={busy || !(choosing ? choice : strokes).length}
+            aria-busy={busy}
+            onClick={() => {
+              setUnsure(false);
+              void finish("submit");
+            }}
+          >
+            {busy ? "处理中…" : "提交"}
+          </button>
+        </>
       }
     />
   );

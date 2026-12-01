@@ -319,7 +319,7 @@ export function useConversation(
   );
 
   useEffect(() => {
-    if (!isLanClient && id && !readOnly) return watchPaper(id);
+    if (id && !readOnly) return watchPaper(id);
   }, [id, readOnly]);
 
   const correct = useCallback<WidgetActions["correct"]>(
@@ -370,7 +370,7 @@ export function useConversation(
       : {}),
     answer,
     correct,
-    askHelp: () => send("这道题我不会，讲一下吧。"),
+    askHelp: () => send("这道题我卡住了，给点提示。"),
     settlePreview: (w, results) =>
       api<SettlePreview>(`/api/widgets/${w.id}/settle-preview`, {
         method: "POST",

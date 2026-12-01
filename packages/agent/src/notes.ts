@@ -228,7 +228,7 @@ export async function sessionTranscript(
         out.push(
           `【题目·${w.kind === "essay" ? "解答" : w.kind === "blank" ? "填空" : "选择"}】${w.payload.stem}${
             st?.choice?.length ? ` 学习者选 ${st.choice.join("")}` : ""
-          }${st?.text ? ` 学习者答：${st.text.slice(0, 400)}` : ""}${st?.result ? `（${RESULT_NAME[st.result]}）` : ""}${
+          }${st?.unknown ? " 学习者选了「不会」" : ""}${st?.text ? ` 学习者答：${st.text.slice(0, 400)}` : ""}${st?.result ? `（${RESULT_NAME[st.result]}）` : ""}${
             st?.feedback ? ` 判分说明：${st.feedback.slice(0, 300)}` : ""
           }`,
         );

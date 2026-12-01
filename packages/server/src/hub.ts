@@ -16,11 +16,18 @@ export type DataTopic =
   | "notes";
 
 export type PaperInk = InkData & { redStrokes: number[] };
+/** 能发到全屏纸面上作答的控件 */
+export type PaperKind = "choice" | "multi" | "blank" | "essay";
 export interface PaperJob {
   id: string;
   sessionId: string;
   widgetId: string;
+  kind: PaperKind;
   stem: string;
+  /** 选择题的选项，印在题干下面 */
+  options: { key: string; text: string }[];
+  /** 选择题在 iPad 上选了哪几个（还没提交） */
+  choice: string[];
   figures: string[];
   source: string;
   ink: PaperInk;
@@ -76,6 +83,7 @@ export type ServerMessage =
       revision: number;
       strokes: number[][][];
       redStrokes: number[];
+      choice: string[];
     }
   | { type: "paper.closed"; jobId: string; reason: PaperCloseReason }
   | { type: "paper.submit.failed"; jobId: string; submissionId: string; error: string }
@@ -109,6 +117,8 @@ export type ClientMessage =
       widgetId: string;
       draw?: boolean;
       skip?: boolean;
+      /** 选了「不会」 */
+      unknown?: boolean;
       choice?: string[];
       text?: string;
       /** 解答题手写 / 拍照的图片（先上传） */

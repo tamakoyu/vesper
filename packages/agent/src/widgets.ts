@@ -275,6 +275,8 @@ export interface WidgetAnswer {
   ink?: { strokes: number[][][]; width: number; height: number };
   /** 题目卡片上点了「已经会了，下一个」：不判分、不记作答 */
   skip?: boolean;
+  /** 题目上点了「不会」：没作答，记成没做出来、进错题本（卡住前写的思路和草稿可以附上） */
+  unknown?: boolean;
 }
 
 /** 手写的笔迹存进 ink 表，作答记录指向它；没手写返回 undefined */
@@ -392,6 +394,44 @@ export async function answerWidget(
 
   const { q, difficulty } = await questionInfo(database, w.questionId as string);
   if (!q) throw new Error("题目不见了");
+
+  if (answer.unknown === true) {
+    if (!["choice", "multi", "blank", "essay"].includes(w.kind))
+      throw new Error("这个控件不能选「不会」");
+    const text = (answer.text ?? "").trim().slice(0, 4000);
+    const images = answer.images ?? [];
+    const inkId = await saveInk(database, answer, images, now);
+    const score = q.score ? 0 : null;
+    const eventId = await record(database, w, session, {
+      result: "wrong",
+      at: now,
+      text: text ? `不会。${text}` : "不会",
+      difficulty,
+      score,
+      maxScore: q.score,
+      photoPath: images[0]?.path ?? null,
+      inkId: inkId ?? null,
+    });
+    const correct = w.kind === "choice" || w.kind === "multi" ? letters(q.answer) : undefined;
+    const widget = await saveState(
+      database,
+      w,
+      {
+        unknown: true,
+        result: "wrong",
+        ...(correct ? { correct } : { score, maxScore: q.score }),
+        ...(text ? { text } : {}),
+        ...(images.length ? { images } : {}),
+        ...(inkId ? { inkId } : {}),
+      },
+      { status: "answered", eventId, at: now },
+    );
+    const key = correct?.join("") ?? q.answer;
+    return {
+      widget,
+      note: `【作答】他在这道题（控件 ${w.id}）上选了「不会」，没有作答。服务端已按没做出来记录，已进错题本，不要再调用 grade_answer。${key ? `\n标准答案：${key}` : ""}${text ? `\n他写到的地方：\n${text}` : ""}${!images.length ? "" : seesImages ? "\n他卡住前写的草稿在这条消息的图片里，先看图认出写到了哪一步。" : "\n他写了草稿，但你现在看不了图，别猜草稿内容。"}\n\n他没有答错，不要编他的错因、不要说他把什么当成了什么。按当前阶段处理「说不会」：测底只简短讲、把这个点标 weak、换下一个点；其他阶段按「答错之后」从头完整讲。`,
+    };
+  }
 
   if (w.kind === "choice" || w.kind === "multi") {
     const pick = letters(answer.choice);

@@ -24,8 +24,8 @@ function notify() {
 
 function withRecentInk(job: PaperJob): PaperJob {
   if (lastInk?.jobId !== job.id || lastInk.revision <= job.revision) return job;
-  const { revision, strokes, redStrokes } = lastInk;
-  return { ...job, revision, ink: { ...job.ink, strokes, redStrokes } };
+  const { revision, strokes, redStrokes, choice } = lastInk;
+  return { ...job, revision, choice, ink: { ...job.ink, strokes, redStrokes } };
 }
 
 function restoreCurrent(job: PaperJob | null) {
@@ -74,6 +74,10 @@ export function watchPaper(sessionId: string) {
   };
 }
 
+function refreshViewers() {
+  for (const sessionId of paperViewers.keys()) void refreshPaper(sessionId).catch(() => {});
+}
+
 socket.onConnection(() => {
   if (socket.isConnected()) return;
   connected = false;
@@ -84,8 +88,7 @@ socket.on((message) => {
   switch (message.type) {
     case "hello":
       if (isLanClient) void refreshPaper().catch(() => {});
-      else
-        for (const sessionId of paperViewers.keys()) void refreshPaper(sessionId).catch(() => {});
+      refreshViewers();
       break;
     case "paper.presence":
       connected = message.connected;
@@ -111,6 +114,8 @@ socket.on((message) => {
         retained.set(current.job.widgetId, { ...current, active: false });
       }
       restoreCurrent(null);
+      // iPad 自己不存草稿：退出或被收回后向服务端取，题目卡片上接着显示
+      if (isLanClient && message.reason !== "submitted") refreshViewers();
       break;
   }
 });

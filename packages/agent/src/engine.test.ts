@@ -32,7 +32,7 @@ import {
 } from "@vesper/db";
 import { MemorySecretStore, ModelService } from "@vesper/models";
 import { afterEach, describe, expect, it } from "vitest";
-import { SessionEngine } from "./engine.ts";
+import { needsExplanation, SessionEngine } from "./engine.ts";
 import { saveImage, saveTextFile } from "./files.ts";
 import { sessionTranscript } from "./notes.ts";
 import { buildSystemPrompt } from "./prompt.ts";
@@ -1406,6 +1406,36 @@ describe("学习会话引擎（假模型）", () => {
     expect(after.eventId ?? null).toBeNull();
     expect(d.sqlite.prepare("SELECT count(*) AS n FROM answer_events").get()).toEqual({ n: 0 });
     expect(d.sqlite.prepare("SELECT count(*) AS n FROM mistakes").get()).toEqual({ n: 0 });
+  });
+
+  it("题目上选「不会」：记成没做出来、进错题本，不等判分，模型先讲解", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      fauxAssistantMessage([fauxToolCall("open_question", { id: "q-polar" })], {
+        stopReason: "toolUse",
+      }),
+    ]);
+    const e1 = await drain(engine.send({ text: "测一下二重积分" }));
+    const q = (e1.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
+    models.scriptFaux([
+      (context) => {
+        const last = JSON.stringify(context.messages.at(-1));
+        expect(last).toContain("选了「不会」");
+        expect(last).toContain("写到一半");
+        return fauxAssistantMessage([fauxText("那我们从头讲。")]);
+      },
+    ]);
+    const e2 = await drain(engine.answer(q.id, { unknown: true, text: "写到一半" }));
+    expect(e2.at(-1)?.type).toBe("done");
+    const after = (e2.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
+    expect(after.status).toBe("answered");
+    expect(after.state).toMatchObject({ unknown: true, result: "wrong", text: "写到一半" });
+    expect(after.state?.pending).toBeUndefined();
+    expect(needsExplanation(after, { unknown: true })).toContain("不会");
+    expect(d.sqlite.prepare("SELECT result, answer_text FROM answer_events").all()).toEqual([
+      { result: "wrong", answer_text: "不会。写到一半" },
+    ]);
+    expect(d.sqlite.prepare("SELECT count(*) AS n FROM mistakes").get()).toEqual({ n: 1 });
   });
 
   it("完整流程（M3 完成标准）：测底 → 计划 → 讲解 → 练习 → 结算", async () => {

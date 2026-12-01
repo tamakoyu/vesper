@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { SessionEngine, SessionEvent, WidgetAnswer } from "@vesper/agent";
 import { isStudySetup, studySetupMessage } from "@vesper/core";
 import type { WebSocket } from "ws";
-import type { ClientMessage, Hub, PaperJob, ServerMessage } from "./hub.ts";
+import type { ClientMessage, Hub, PaperJob, PaperKind, ServerMessage } from "./hub.ts";
 import { validInk } from "./ink.ts";
 import type { paperRoutes } from "./routes/paper.ts";
 import type { SessionModels } from "./session-models.ts";
@@ -17,6 +17,9 @@ const IPAD_MESSAGES = new Set<ClientMessage["type"]>([
   "session.resume",
 ]);
 
+/** 能发到 iPad 纸面上的控件：答完要收掉纸面 */
+const PAPER_KINDS = new Set<string>(["choice", "multi", "blank", "essay"] satisfies PaperKind[]);
+
 type Start = Extract<ServerMessage, { type: "session.started" }>;
 type Stream = Extract<ServerMessage, { type: "chat.event" | "session.event" }>;
 type Turn = {
@@ -25,7 +28,7 @@ type Turn = {
   sender: WebSocket | undefined;
   abort: AbortController;
   localOnly: boolean;
-  essayId: string | undefined;
+  paperWidgetId: string | undefined;
 };
 
 export function sessionChannel(
@@ -52,7 +55,7 @@ export function sessionChannel(
     options: {
       input?: Pick<Start, "text" | "images" | "files">;
       localOnly?: boolean;
-      essayId?: string | undefined;
+      paperWidgetId?: string | undefined;
       newSession?: boolean;
     } = {},
   ) {
@@ -69,7 +72,7 @@ export function sessionChannel(
       sender,
       abort,
       localOnly: options.localOnly ?? false,
-      essayId: options.essayId,
+      paperWidgetId: options.paperWidgetId,
     };
     turns.set(sessionId, turn);
     hub.broadcastSession(sessionId, turn.start, sender, turn.localOnly);
@@ -98,7 +101,7 @@ export function sessionChannel(
     turn: Turn | undefined,
     options: {
       input?: Pick<Start, "text" | "images" | "files">;
-      essayId?: string;
+      paperWidgetId?: string;
       parentId?: string;
     },
   ) {
@@ -138,7 +141,7 @@ export function sessionChannel(
         publish(streamEvent(requestId, event));
         if (
           event.type === "widget" &&
-          event.widget.id === options.essayId &&
+          event.widget.id === options.paperWidgetId &&
           event.widget.status === "answered"
         )
           paper.answered(event.widget.id);
@@ -163,7 +166,7 @@ export function sessionChannel(
   return {
     busy: (sessionId: string) => turns.has(sessionId),
     busySessions: occupied,
-    essayBusy: (job: PaperJob) => turns.get(job.sessionId)?.essayId === job.widgetId,
+    answerBusy: (job: PaperJob) => turns.get(job.sessionId)?.paperWidgetId === job.widgetId,
     close: () => {
       for (const abort of pending.keys()) abort.abort();
     },
@@ -171,7 +174,9 @@ export function sessionChannel(
       const requestId = randomUUID();
       const abort = new AbortController();
       pending.set(abort, undefined);
-      const turn = begin(job.sessionId, requestId, abort, undefined, { essayId: job.widgetId });
+      const turn = begin(job.sessionId, requestId, abort, undefined, {
+        paperWidgetId: job.widgetId,
+      });
       return models.withoutNotes(() =>
         run(
           engine.answer(job.widgetId, answer, { signal: abort.signal }),
@@ -179,7 +184,7 @@ export function sessionChannel(
           abort,
           undefined,
           turn,
-          { essayId: job.widgetId },
+          { paperWidgetId: job.widgetId },
         ),
       );
     },
@@ -244,8 +249,10 @@ export function sessionChannel(
         const widget =
           msg.type === "widget.answer" ? findWidget.get(String(msg.widgetId)) : undefined;
         const sessionId = msg.type === "widget.answer" ? widget?.session_id : msg.sessionId;
-        const essayId =
-          msg.type === "widget.answer" && widget?.kind === "essay" ? msg.widgetId : undefined;
+        const paperWidgetId =
+          msg.type === "widget.answer" && PAPER_KINDS.has(String(widget?.kind))
+            ? msg.widgetId
+            : undefined;
         try {
           if (typeof sessionId === "string" && turns.has(sessionId))
             throw new Error("会话正在处理消息");
@@ -293,7 +300,7 @@ export function sessionChannel(
             ? begin(sessionId, requestId, abort, socket, {
                 ...(input ? { input } : {}),
                 localOnly,
-                essayId,
+                paperWidgetId,
               })
             : undefined;
         // 重试删掉了出错留下的半截回复：发起的窗口也按服务端的起点重新接（别的窗口 begin 时已经收到）
@@ -321,6 +328,7 @@ export function sessionChannel(
                     {
                       ...(msg.draw === true ? { draw: true } : {}),
                       ...(msg.skip === true ? { skip: true } : {}),
+                      ...(msg.unknown === true ? { unknown: true } : {}),
                       ...(msg.choice ? { choice: msg.choice } : {}),
                       ...(msg.text ? { text: msg.text } : {}),
                       ...(msg.images ? { images: msg.images } : {}),
@@ -332,7 +340,7 @@ export function sessionChannel(
           const execute = () =>
             run(events, requestId, abort, socket, turn, {
               ...(input ? { input } : {}),
-              ...(essayId ? { essayId } : {}),
+              ...(paperWidgetId ? { paperWidgetId } : {}),
               ...(msg.type === "chat.send" && msg.branch ? { parentId: msg.branch.parentId } : {}),
             });
           await (deviceId ? models.withoutNotes(execute) : execute());
