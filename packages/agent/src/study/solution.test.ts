@@ -93,7 +93,7 @@ describe("H6 答案格式", () => {
   it("小问用罗马数字、一步写几条关键也收", () => {
     const text = output
       .replace("=== 小问 (1) ===", "=== 小问 (Ⅰ) ===")
-      .replace("--- 关键\n", "--- 关键\n先看条件。\n--- 关键\n");
+      .replace("--- 关键\n先检查", "--- 关键\n先看条件。\n--- 关键\n先检查");
     const { parts } = parseSolution(text);
     expect(parts[0]?.name).toContain("(I)");
     expect(parts[0]?.steps.find((s) => s.note)?.note).toMatch(/^先看条件。\n\n/);
