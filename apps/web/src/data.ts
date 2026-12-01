@@ -81,7 +81,9 @@ export async function startSolution(questionId: string, again = false) {
     method: "POST",
     body: { again },
   });
-  void queryClient.invalidateQueries({ queryKey: ["solution", questionId] });
+  const queryKey = ["solution", questionId];
+  queryClient.setQueryData(queryKey, state);
+  void queryClient.invalidateQueries({ queryKey });
   return state;
 }
 

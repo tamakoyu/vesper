@@ -374,7 +374,11 @@ export function SessionPage({ id }: { id?: string | undefined }) {
             {conv.isLoading && id && !live && <div className="faint">加载中…</div>}
             <Thread
               conv={conv}
-              extras={{ branchesFrom, openBranch: (bid) => openBranch({ kind: "open", id: bid }) }}
+              extras={{
+                branchesFrom,
+                openBranch: (bid) => openBranch({ kind: "open", id: bid }),
+                onViewAnswer: scroll.pause,
+              }}
             />
           </div>
         </div>
