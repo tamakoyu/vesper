@@ -142,6 +142,30 @@ export async function pairDevice(code: string) {
 type Listener = (m: ServerMessage) => void;
 
 /** 和本地服务之间唯一的 WebSocket，断了自动重连。 */
+const ENTRY_SCRIPT = 'script[type="module"][src]';
+const RELOADED_FOR_KEY = "vesper-reloaded-for";
+
+/**
+ * 电脑上的夕星更新、重启后，iPad 上一直开着的页面（尤其是主屏幕网页应用）还跑着旧代码，
+ * 新加的按钮都看不到。每次连上电脑时比一下首页的入口脚本，换了就刷新一次。
+ */
+async function reloadIfUpdated() {
+  const mine = document.querySelector(ENTRY_SCRIPT)?.getAttribute("src");
+  if (!mine) return;
+  try {
+    const html = await (await fetch("/", { cache: "no-store" })).text();
+    const latest = new DOMParser()
+      .parseFromString(html, "text/html")
+      .querySelector(ENTRY_SCRIPT)
+      ?.getAttribute("src");
+    if (!latest || latest === mine) return;
+    // 刷新后还是旧页面（被缓存挡住）就不再刷，免得每次重连都刷
+    if (sessionStorage.getItem(RELOADED_FOR_KEY) === latest) return;
+    sessionStorage.setItem(RELOADED_FOR_KEY, latest);
+    location.reload();
+  } catch {}
+}
+
 class Socket {
   private ws: WebSocket | undefined;
   private readonly listeners = new Set<Listener>();
@@ -166,6 +190,7 @@ class Socket {
     this.ws = ws;
     ws.onopen = () => {
       this.retry = 0;
+      if (isLanClient) void reloadIfUpdated();
       for (const notify of this.connectionListeners) notify();
       for (const m of this.queue.splice(0)) ws.send(JSON.stringify(m));
     };
