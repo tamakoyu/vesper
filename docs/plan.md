@@ -952,6 +952,13 @@ lint、类型、主题和 LearnHarness 计分核查通过，3 个 LearnHarness �
 - 假模型测试覆盖选择答错、填空判对及判错、选「不会」带草稿、纠正、普通题回归和测底排除。桌面及 iPad 分支完成卡片静态渲染检查。用正式库的临时副本装载了 3 个 LearnHarness 旧会话并渲染其中的 81 个控件。浏览器三套主题、720 像素交互及 iPad 真机仍待验收。
 - `pnpm lint` 和 `pnpm typecheck` 通过。`pnpm test` 的 agent 157 项全过，server 的墨墨同步 3 项及版本检查 2 项因沙箱无法监听本机端口失败。`lh:verify` 的 tsx 命令入口也受套接字限制，使用 `node --import tsx` 运行同一脚本，235 个考点、总分、证据、错题及完成情况均一致。
 
+**H10 实施结果（2026-12-04）**
+
+- H10a：诊断和方案见 [h10-teaching-design.md](h10-teaching-design.md)，旧讲法摘录见 [h10-old-excerpts.md](h10-old-excerpts.md)，同题新旧对照样板见 [h10-sample.html](h10-sample.html)。用户确认第 6 节五项都按推荐。
+- H10b-1 提示词：`base.md`、`method.md`、`teach.md`、`after-wrong.md`、`diagnose.md`、`review.md`、`solution.md`。结论和例子先行、原理按需；一行一个动作、一回合一个新符号、只讲标准办法、前置先查；一个知识点分回合讲，每块配「你来一步」；答错从第一处错接着讲，用「你来一步」代替「看懂了吗」；测底答错和不会只记一句。引擎在测底阶段不再因讲解太短退回控件。
+- H10b-3 回放：`pnpm --filter @vesper/desktop h10:replay --case <名字>`，结果写到 `docs/h10-replay/`。按用户要求只跑了数学：`math-concept-ok`（2 回合）和 `math-concept-stuck`（8 回合，「你来一步」选不会、检查题答错）。模型照新规则先给题和结论、举最简单的例子再出「你来一步」；选不会时只用一个代入数字的例子重讲那一步；答错时指出错在哪、从那一步接着讲再让他重做。数学讲题和 408 两个场景没跑，留给真机使用时看。
+- `pnpm lint`、`pnpm typecheck`、`pnpm test`（全仓）、`lh:verify` 通过。
+
 #### A 切换期收尾
 
 | 编号 | 任务 | 交给 GPT | 做法和要点 | 完成标准 |
