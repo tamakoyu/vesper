@@ -68,7 +68,7 @@ import {
   type ToolDef,
   type WidgetKind,
 } from "./types.ts";
-import { createWidget, gradeWidget, record } from "./widgets.ts";
+import { createWidget, getWidget, gradeWidget, record } from "./widgets.ts";
 
 const PHASE_IDS = Object.keys(PHASE_NAMES) as Phase[];
 const ERROR_TYPES = ["概念不清", "方法选择", "计算失误", "审题错误", "知识盲区", "其他"] as const;
@@ -248,7 +248,8 @@ async function issueQuestion(
     options?: { key: string; text: string }[];
     answer: string;
     analysis?: string;
-    difficulty: number;
+    difficulty?: number;
+    step?: boolean;
     topic?: string;
     pointIds?: string[];
     adaptedFrom?: string;
@@ -257,6 +258,9 @@ async function issueQuestion(
     change?: string;
   },
 ) {
+  const step = a.step === true;
+  if (!step && !Number.isFinite(a.difficulty))
+    return { output: "请填写难度档 difficulty（1–5）", isError: true };
   const kind = kindOfType(str(a.type));
   if ((kind === "choice" || kind === "multi") && !(a.options?.length && a.options.length >= 2))
     return { output: "选择题要给至少两个选项", isError: true };
@@ -310,18 +314,20 @@ async function issueQuestion(
       createdAt: at,
     })
     .run();
-  const difficulty = clampD(a.difficulty);
-  await ctx.database.db
-    .insert(questionDifficulty)
-    .values({ questionId: id, level: difficulty, standard: 2, by: "ai", at })
-    .run();
-  const pts = pointsFor(a.pointIds, str(a.subject), `${str(a.topic)} ${str(a.stem)}`);
-  for (const p of pts)
+  const difficulty = step ? null : clampD(a.difficulty);
+  if (difficulty !== null) {
     await ctx.database.db
-      .insert(questionPoints)
-      .values({ questionId: id, pointId: p, relation: "tested", at, by: "ai" })
-      .onConflictDoNothing()
+      .insert(questionDifficulty)
+      .values({ questionId: id, level: difficulty, standard: 2, by: "ai", at })
       .run();
+    const pts = pointsFor(a.pointIds, str(a.subject), `${str(a.topic)} ${str(a.stem)}`);
+    for (const p of pts)
+      await ctx.database.db
+        .insert(questionPoints)
+        .values({ questionId: id, pointId: p, relation: "tested", at, by: "ai" })
+        .onConflictDoNothing()
+        .run();
+  }
   const widget = await createWidget(
     ctx.database,
     {
@@ -339,7 +345,7 @@ async function issueQuestion(
           : a.adaptedFrom
             ? `改编自 ${a.adaptedFrom}`
             : "AI 出题",
-        difficulty,
+        ...(difficulty === null ? { step: true } : { difficulty }),
       },
     },
     ctx.now(),
@@ -615,7 +621,7 @@ export function buildTools(): ToolDef[] {
     {
       name: "ask_question",
       description:
-        "自己出一道题给学生（单选 / 多选 / 填空 / 解答控件）。必须先自己完整解一遍，写清标准答案和难度档。调用后这一回合结束。",
+        "自己出一道题给学生（单选 / 多选 / 填空 / 解答控件）。必须先自己完整解一遍，写清标准答案；普通题还要写难度档。调用后这一回合结束。",
       parameters: {
         type: "object",
         properties: {
@@ -636,7 +642,12 @@ export function buildTools(): ToolDef[] {
             description: "标准答案：选择题写字母（多选写 AC），填空写结果，解答写关键步骤和结果",
           },
           analysis: { type: "string", description: "解析，按「解题过程怎么写」" },
-          difficulty: { type: "number", description: "难度档 1–5" },
+          difficulty: { type: "number", description: "难度档 1–5，普通题必填" },
+          step: {
+            type: "boolean",
+            description:
+              "「你来一步」：讲解中让学生做一小步，不计分、不进错题本；只用于讲解途中，检查题不要用。",
+          },
           topic: { type: "string", description: "考点，学生看得懂的说法" },
           pointIds: {
             type: "array",
@@ -647,7 +658,7 @@ export function buildTools(): ToolDef[] {
           change: { type: "string", description: "改动的条件和保留的考法" },
           adaptedFrom: { type: "string", description: "改编自哪道题，比如「2023 数一 T11」" },
         },
-        required: ["type", "subject", "stem", "answer", "difficulty"],
+        required: ["type", "subject", "stem", "answer"],
       },
       summary: (a: { type: string }) => `出了一道${a.type}题`,
       run: issueQuestion,
@@ -1331,7 +1342,7 @@ export function buildTools(): ToolDef[] {
     {
       name: "mark_taught",
       description:
-        "记下这次会话讲到了某个考点（讲完一个考点时调用；练过写 practiced，决定跳过写 skipped）。下次会话和今日页据此知道讲到哪了。",
+        "记下这次会话讲到了某个考点（讲完一个考点时调用；练过写 practiced，决定跳过写 skipped）。「你来一步」的作答不计为 practiced。下次会话和今日页据此知道讲到哪了。",
       parameters: {
         type: "object",
         properties: {
@@ -1417,7 +1428,7 @@ export function buildTools(): ToolDef[] {
     {
       name: "settle",
       description:
-        "结算这次会话：按计分考点给评估（考点用结算阶段目录里的编号 K…），学生看到结算表，确认前可以改，确认后计入拾星。调用后这一回合结束。逐题记过的题（控件里做的、批改表里的）不要算进来。",
+        "结算这次会话：按计分考点给评估（考点用结算阶段目录里的编号 K…），学生看到结算表，确认前可以改，确认后计入拾星。调用后这一回合结束。逐题记过的题（控件里做的、批改表里的）不要算进来。「你来一步」的作答也不要作为结算评估的依据。",
       parameters: {
         type: "object",
         properties: {
@@ -1575,7 +1586,7 @@ export function buildTools(): ToolDef[] {
     {
       name: "grade_answer",
       description:
-        "判学生在填空 / 解答控件里的作答（收到「【作答】」后先调用这个，再讲评）。会写进作答记录，答错的自动进错题本。",
+        "判学生在填空 / 解答控件里的作答（收到「【作答】」后先调用这个，再讲评）。普通题会写进作答记录，答错的自动进错题本。「你来一步」只在卡片上写评判结果。",
       parameters: {
         type: "object",
         properties: {
@@ -1586,7 +1597,7 @@ export function buildTools(): ToolDef[] {
             description:
               "correct 独立做对 / hinted 提示后做对 / partial 部分对 / careless 粗心错（方法对、算错或看错题）/ wrong 做错",
           },
-          score: { type: "number", description: "解答题按步骤给的分" },
+          score: { type: "number", description: "普通解答题按步骤给的分" },
           maxScore: { type: "number" },
           feedback: { type: "string", description: "一句判分说明，学生会看到" },
           route: {
@@ -1626,23 +1637,25 @@ export function buildTools(): ToolDef[] {
       ) => {
         if (!ANSWER_RESULTS.includes(a.result))
           return { output: `结果只能是 ${ANSWER_RESULTS.join(" / ")}`, isError: true };
+        const widgetId = str(a.widgetId);
+        const step = (await getWidget(ctx.database, widgetId))?.payload.step === true;
         let route: ReturnType<typeof usedRoute>;
         // 题库外的题：学生走了没列出的路线，补上这条并记为他走的路线
-        if (a.addRoute) {
-          const added = appendRoute(ctx.database, str(a.widgetId), a.addRoute, a.part);
+        if (!step && a.addRoute) {
+          const added = appendRoute(ctx.database, widgetId, a.addRoute, a.part);
           if (typeof added === "string") return { output: added, isError: true };
           a.route = added;
         }
         // 有多条解法的题必须表态学生走的是哪条：没用到的那条的方法不能算作证据
-        if (a.route === undefined) {
-          const routes = teachingPart(ctx.database, str(a.widgetId), a.part)?.routes ?? [];
+        if (!step && a.route === undefined) {
+          const routes = teachingPart(ctx.database, widgetId, a.part)?.routes ?? [];
           if (routes.length >= 2)
             return {
               output: `这道题有 ${routes.length} 条教学解法：${routes.map((r, i) => `${i + 1}. ${r.signal}`).join("；")}。对照学生写出的步骤，用 route 填他实际用的是第几条，再调用一次；只交了答案、看不出路线，或他走的路线不在上面时填 route: 0。`,
               isError: true,
             };
-        } else if (Number(a.route) !== 0) {
-          route = usedRoute(ctx.database, str(a.widgetId), Number(a.route), a.part);
+        } else if (!step && Number(a.route) !== 0) {
+          route = usedRoute(ctx.database, widgetId, Number(a.route), a.part);
           if (!route)
             return {
               output: "这道题没有对应的教学解法，或解法序号不对；看不出路线时不填 route",
@@ -1652,7 +1665,7 @@ export function buildTools(): ToolDef[] {
         try {
           const widget = await gradeWidget(
             ctx.database,
-            str(a.widgetId),
+            widgetId,
             {
               result: a.result,
               score: a.score ?? null,
@@ -1663,6 +1676,8 @@ export function buildTools(): ToolDef[] {
             ctx.now(),
           );
           ctx.emit({ type: "widget", widget });
+          if (widget.payload.step)
+            return { output: `「你来一步」已评判：${a.result}，不计分、不进错题本。` };
           return {
             output: `已记录：${a.result}${route?.skipped.length ? `；本次未用到的方法保留待验证：${route.skipped.map((id) => id.split("#").pop()).join("、")}` : ""}${a.result === "wrong" || a.result === "careless" ? "，已进错题本，可以用 log_mistake 补错因" : ""}`,
           };
@@ -1673,7 +1688,7 @@ export function buildTools(): ToolDef[] {
     },
     {
       name: "record_question",
-      description: "记一道口头问答、没走控件的题（走了控件的题会自动记录，不要再记）。",
+      description: "记一道口头问答、没走控件的题。控件题和「你来一步」不要用这个工具补记。",
       parameters: {
         type: "object",
         properties: {
@@ -1755,9 +1770,12 @@ export function buildTools(): ToolDef[] {
         a: { widgetId: string; errorType: string; diagnosis: string; topic?: string },
       ) => {
         const w = ctx.database.sqlite
-          .prepare("SELECT question_id FROM widgets WHERE id = ? AND session_id = ?")
+          .prepare(
+            "SELECT question_id, json_extract(payload, '$.step') AS step FROM widgets WHERE id = ? AND session_id = ?",
+          )
           .get(str(a.widgetId), ctx.sessionId) as Row | undefined;
         if (!w?.question_id) return { output: "这个会话里没有这个控件", isError: true };
+        if (w.step === 1) return { output: "这是你来一步，不记录错题。" };
         const m = await ctx.database.db
           .select()
           .from(mistakes)

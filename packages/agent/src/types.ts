@@ -118,6 +118,8 @@ export interface WidgetPayload {
   /** 按考纲补齐的专题名，用于接着上次摸底 */
   topic?: string;
   difficulty?: number;
+  /** 讲解中的「你来一步」，作答只保存在控件里。 */
+  step?: true;
   /** 出题时的阶段，供测底题数统计。 */
   phase?: Phase | null;
   /** 批改表：每道题一行 */

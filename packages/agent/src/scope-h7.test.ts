@@ -134,6 +134,44 @@ const state = async () => (await diagnosisProgress(ctx.database, "s"))?.widget.s
 const prior = (pointId: string, depth?: StudySetup["depth"]) =>
   pointPriors(ctx.database, [pointId], TODAY, depth)[pointId];
 
+it("同在测底阶段，你来一步不占题数也不提供证据，普通题照常", async () => {
+  await confirm(await show([odd]));
+  const args = {
+    type: "单选",
+    subject: "数学",
+    stem: "合成样题",
+    answer: "A",
+    options: [
+      { key: "A", text: "一" },
+      { key: "B", text: "二" },
+    ],
+    pointIds: [odd],
+  };
+  expect(await call("ask_question", args)).toMatchObject({ isError: true });
+  expect(await call("ask_question", { ...args, step: true })).toMatchObject({ terminal: true });
+  const step = lastWidget();
+  expect(step.payload).toMatchObject({ phase: "diagnose", step: true });
+  expect((await diagnosisProgress(ctx.database, "s"))?.attempts).toEqual([]);
+  await submit(step, "A");
+  expect((await diagnosisProgress(ctx.database, "s"))?.attempts).toEqual([]);
+  expect(prior(odd)?.tier).toBe("none");
+  const mark = await call("scope_mark", {
+    marks: [{ id: odd, mark: "known", reason: "刚才做对了", eventId: step.id }],
+  });
+  expect(mark.isError).toBe(true);
+
+  expect(await call("ask_question", { ...args, step: false, difficulty: 3 })).toMatchObject({
+    terminal: true,
+  });
+  const ordinary = lastWidget();
+  const { widget } = await submit(ordinary, "B");
+  expect(widget.eventId).toEqual(expect.any(String));
+  expect((await diagnosisProgress(ctx.database, "s"))?.attempts).toMatchObject([
+    { id: ordinary.id, evidence: { result: "wrong" } },
+  ]);
+  expect(ctx.database.sqlite.prepare("SELECT count(*) AS n FROM mistakes").get()).toEqual({ n: 1 });
+});
+
 it("单点填空、解答用 30 天，单点选择用 14 天，边界按毫秒计算", () => {
   question("short", [odd], { type: "填空" });
   question("long", [periodic], { type: "解答" });

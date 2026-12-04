@@ -2,7 +2,8 @@
  * 题目控件：建控件、记作答、纠正判分。
  *
  * 作答自动记录（plan.md 5.2）：学生在控件里作答，这里直接写作答事件、进错题本，不靠模型记得去调工具。
- * 选择题服务端直接判；填空和解答等模型用 grade_answer 判（填空和标准答案一字不差的直接判对）。
+ * 选择题服务端直接判；填空和解答等模型用 grade_answer 判（普通填空和标准答案一字不差的直接判对）。
+ * 「你来一步」的评判只保存在控件状态里。
  */
 import {
   type AnswerResult,
@@ -274,6 +275,16 @@ export async function record(
   return eventId;
 }
 
+/** 共用会话题的作答流程，引导练习只保存控件状态。 */
+async function recordWidgetAnswer(
+  database: Database,
+  w: WidgetView,
+  sessionId: string,
+  answer: Parameters<typeof record>[3],
+) {
+  return w.payload.step ? null : record(database, w, sessionId, answer);
+}
+
 export interface WidgetAnswer {
   /** 确认控件上的次要操作，与预设选项及输入框里的文字区分开。 */
   draw?: boolean;
@@ -331,6 +342,8 @@ export async function answerWidget(
   const w = await getWidget(database, widgetId);
   if (!w) throw new Error("找不到这个控件");
   if (w.status !== "open") throw new Error("这道题已经答过了");
+  const step = w.payload.step === true;
+  const noteStart = step ? "【作答】这是你来一步，不计分。" : "【作答】";
   const session = (
     await database.db
       .select({ s: widgets.sessionId })
@@ -340,7 +353,7 @@ export async function answerWidget(
   )?.s as string;
 
   if (answer.skip === true) {
-    if (!["choice", "multi", "blank", "essay"].includes(w.kind))
+    if (step || !["choice", "multi", "blank", "essay"].includes(w.kind))
       throw new Error("这个控件不能跳过");
     const widget = await saveState(database, w, { skipped: true }, { status: "answered", at: now });
     const stem = w.payload.stem.replace(/\s+/g, " ").slice(0, 60);
@@ -428,9 +441,10 @@ export async function answerWidget(
     const inkId = await saveInk(database, answer, images, now);
     const score = q.score ? 0 : null;
     const diagnosing =
+      !step &&
       database.sqlite.prepare("SELECT phase FROM sessions WHERE id=?").get(session)?.phase ===
-      "diagnose";
-    const eventId = await record(database, w, session, {
+        "diagnose";
+    const eventId = await recordWidgetAnswer(database, w, session, {
       result: "wrong",
       skipMistake: diagnosing,
       at: now,
@@ -458,9 +472,13 @@ export async function answerWidget(
       { status: "answered", eventId, at: now },
     );
     const key = correct?.join("") ?? q.answer;
+    const recorded = step ? "" : diagnosing ? "，这次只记作答" : "，已进错题本";
+    const followUp = step
+      ? "只补讲这一步，帮他从卡住的地方接下去。"
+      : "按当前阶段处理「说不会」：测底只简短讲、把这个点标 weak、换下一个点；其他阶段按「答错之后」从头完整讲。";
     return {
       widget,
-      note: `【作答】他在这道题（控件 ${w.id}）上选了「不会」，没有作答。服务端已按没做出来记录${diagnosing ? "，这次只记作答" : "，已进错题本"}，不要再调用 grade_answer。${key ? `\n标准答案：${key}` : ""}${text ? `\n他写到的地方：\n${text}` : ""}${!images.length ? "" : seesImages ? "\n他卡住前写的草稿在这条消息的图片里，先看图认出写到了哪一步。" : "\n他写了草稿，但你现在看不了图，别猜草稿内容。"}\n\n他没有答错，不要编他的错因、不要说他把什么当成了什么。按当前阶段处理「说不会」：测底只简短讲、把这个点标 weak、换下一个点；其他阶段按「答错之后」从头完整讲。`,
+      note: `${noteStart}他在这道题（控件 ${w.id}）上选了「不会」，没有作答。服务端已按没做出来记录${recorded}，不要再调用 grade_answer。${key ? `\n标准答案：${key}` : ""}${text ? `\n他写到的地方：\n${text}` : ""}${!images.length ? "" : seesImages ? "\n他卡住前写的草稿在这条消息的图片里，先看图认出写到了哪一步。" : "\n他写了草稿，但你现在看不了图，别猜草稿内容。"}\n\n他没有答错，不要编他的错因、不要说他把什么当成了什么。${followUp}`,
     };
   }
 
@@ -473,7 +491,7 @@ export async function answerWidget(
     const images = answer.images ?? [];
     const inkId = await saveInk(database, answer, images, now);
     const result: AnswerResult = pick.join("") === key.join("") ? "correct" : "wrong";
-    const eventId = await record(database, w, session, {
+    const eventId = await recordWidgetAnswer(database, w, session, {
       result,
       at: now,
       choice: pick.join(""),
@@ -510,7 +528,7 @@ export async function answerWidget(
         .join("、");
     return {
       widget,
-      note: `【作答】${w.kind === "multi" ? "多选题" : "选择题"}：选了 ${spell(pick)}，正确答案 ${spell(key)}，${result === "correct" ? "答对" : "答错"}（服务端已判分并记录${result === "correct" ? "" : "，已进错题本"}）。${thinking ? `\n他写的思路：\n${thinking}` : images.length ? "" : "他没写思路。"}${!images.length ? "" : seesImages ? "\n他在白板上手写了草稿 / 思路，在这条消息的图片里，讲评时先看图认出他是怎么想的。" : "\n他在白板上手写了草稿 / 思路，但你现在看不了图，讲评时别猜草稿内容，需要就请他口头说一下怎么想的。"}`,
+      note: `${noteStart}${w.kind === "multi" ? "多选题" : "选择题"}：选了 ${spell(pick)}，正确答案 ${spell(key)}，${result === "correct" ? "答对" : "答错"}（服务端已判分并记录${step || result === "correct" ? "" : "，已进错题本"}）。${thinking ? `\n他写的思路：\n${thinking}` : images.length ? "" : "他没写思路。"}${!images.length ? "" : seesImages ? "\n他在白板上手写了草稿 / 思路，在这条消息的图片里，讲评时先看图认出他是怎么想的。" : "\n他在白板上手写了草稿 / 思路，但你现在看不了图，讲评时别猜草稿内容，需要就请他口头说一下怎么想的。"}`,
     };
   }
 
@@ -520,7 +538,7 @@ export async function answerWidget(
   const images = answer.images ?? [];
   if (!text && !images.length) throw new Error("还没写答案");
   const retried = missedDrillBefore(database, w, session);
-  if (w.kind === "blank" && q.answer && normBlank(text) === normBlank(q.answer)) {
+  if (!step && w.kind === "blank" && q.answer && normBlank(text) === normBlank(q.answer)) {
     const result: AnswerResult = retried ? "hinted" : "correct";
     const eventId = await record(database, w, session, {
       result,
@@ -563,7 +581,7 @@ export async function answerWidget(
     : "";
   return {
     widget,
-    note: `【作答】${w.kind === "blank" ? "填空题" : "解答题"}（控件 ${w.id}）：\n${text || "（没打字）"}${pics}\n\n请先调用 grade_answer 判分，再讲评。${retried ? "这道单步题本次会话前面没做对，这次做对按 hinted 记。" : ""}`,
+    note: `${noteStart}${w.kind === "blank" ? "填空题" : "解答题"}（控件 ${w.id}）：\n${text || "（没打字）"}${pics}\n\n${step ? `本步题干：${q.stem}\n参考答案：${q.answer ?? ""}\n` : ""}请先调用 grade_answer 判分，再讲评。${retried ? "这道单步题本次会话前面没做对，这次做对按 hinted 记。" : ""}`,
   };
 }
 
@@ -599,6 +617,9 @@ export async function gradeWidget(
   const w = await getWidget(database, widgetId);
   if (!w) throw new Error("找不到这个控件");
   if (!w.state?.pending) throw new Error("这道题不需要判，或者已经判过了");
+  const { pending: _p, ...rest } = w.state;
+  if (w.payload.step)
+    return saveState(database, w, { ...rest, result: g.result, feedback: g.feedback });
   const session = (
     await database.db
       .select({ s: widgets.sessionId })
@@ -619,7 +640,6 @@ export async function gradeWidget(
     feedback: g.feedback,
     difficulty,
   });
-  const { pending: _p, ...rest } = w.state;
   return saveState(
     database,
     w,
@@ -723,17 +743,19 @@ export async function correctWidget(
       note: `【纠正】学生把批改表第 ${r.no} 题的判分从「${RESULT_NAME[st.result]}」改成了「${RESULT_NAME[result]}」，以学生为准。`,
     };
   }
-  if (!w.eventId || !w.state?.result) throw new Error("这道题还没判，不用纠正");
+  if ((!w.eventId && !w.payload.step) || !w.state?.result)
+    throw new Error("这道题还没判，不用纠正");
   const before = w.state.result;
   if (before === result) return { widget: w, note: null };
-  await correctEvent(
-    database,
-    { eventId: w.eventId, questionId: w.questionId as string, result },
-    now,
-  );
+  if (w.eventId && !w.payload.step)
+    await correctEvent(
+      database,
+      { eventId: w.eventId, questionId: w.questionId as string, result },
+      now,
+    );
   const widget = await saveState(database, w, { ...w.state, result, corrected: true });
   return {
     widget,
-    note: `【纠正】学生把这道题的判分从「${RESULT_NAME[before]}」改成了「${RESULT_NAME[result]}」，以学生为准。`,
+    note: `【纠正】${w.payload.step ? "这是你来一步，不计分。" : ""}学生把这道题的判分从「${RESULT_NAME[before]}」改成了「${RESULT_NAME[result]}」，以学生为准。`,
   };
 }

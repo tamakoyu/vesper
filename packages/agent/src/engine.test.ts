@@ -21,7 +21,7 @@ import {
   getCurrentSystemPrompt,
   getCurrentTools,
 } from "@earendil-works/pi-ai";
-import type { PlotSpec } from "@vesper/core";
+import { exactPoints, type PlotSpec } from "@vesper/core";
 import {
   type Database,
   migrate,
@@ -37,6 +37,8 @@ import { saveImage, saveTextFile } from "./files.ts";
 import { sessionTranscript } from "./notes.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import { PROMPTS } from "./prompts.gen.ts";
+import { pointStats } from "./scope.ts";
+import { leafCoverage } from "./study/sky.ts";
 import { StudyTimer } from "./study-time.ts";
 import { loadPlan } from "./tools.ts";
 import type { SessionEvent, WidgetView } from "./types.ts";
@@ -1459,6 +1461,171 @@ describe("学习会话引擎（假模型）", () => {
       { result: "wrong", answer_text: "不会。写到一半" },
     ]);
     expect(d.sqlite.prepare("SELECT count(*) AS n FROM mistakes").get()).toEqual({ n: 1 });
+  });
+
+  it("你来一步：选择、模型判填空和不会只更新控件，作答与草稿仍交给模型", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vesper-step-"));
+    try {
+      const { engine, models } = await setup(dir);
+      const draft = saveImage(dir, Buffer.from("合成草稿"), "image/png");
+      const strokes = [
+        [
+          [0, 0, 0.5],
+          [10, 12, 0.6],
+        ],
+      ];
+      const point = exactPoints("数学", ["奇偶性"])[0];
+      if (!point) throw new Error("找不到测试细点");
+      const leaf = point.id.split("#")[0] as string;
+      const now = () => Date.UTC(2026, 10, 24);
+      const score = () => {
+        const sky = new ScoreRepo(d).engine(now);
+        return { evidence: sky.collect(), evaluation: sky.evaluate(now()) };
+      };
+      const coverageBefore = leafCoverage(d.sqlite, [leaf], now());
+      const scoreBefore = score();
+      const cases = [
+        {
+          question: {
+            type: "单选",
+            options: [
+              { key: "A", text: "偶函数" },
+              { key: "B", text: "奇函数" },
+            ],
+            answer: "A",
+            difficulty: 4,
+          },
+          answer: { choice: ["B"], text: "我看了定义域" },
+          modelText: "B「奇函数」",
+          state: { result: "wrong", choice: ["B"], correct: ["A"], text: "我看了定义域" },
+        },
+        {
+          question: { type: "填空", answer: "偶函数" },
+          answer: { text: "偶函数" },
+          modelText: "参考答案：偶函数",
+          state: { result: "correct", text: "偶函数", feedback: "判断正确" },
+        },
+        {
+          question: { type: "填空", answer: "偶函数" },
+          answer: { text: "奇函数" },
+          modelText: "奇函数",
+          state: { result: "wrong", text: "奇函数", feedback: "漏看了函数值" },
+        },
+        {
+          question: { type: "解答", answer: "对照正负自变量" },
+          answer: {
+            unknown: true,
+            text: "我写到代入这一步",
+            images: [draft],
+            ink: { strokes, width: 10, height: 12 },
+          },
+          modelText: "我写到代入这一步",
+          state: { result: "wrong", unknown: true, text: "我写到代入这一步", images: [draft] },
+        },
+      ];
+      for (const { question, answer, modelText, state } of cases) {
+        models.scriptFaux([
+          fauxAssistantMessage(
+            [
+              fauxToolCall("ask_question", {
+                ...question,
+                subject: "数学",
+                stem: "判断奇偶性",
+                pointIds: [point.id],
+                step: true,
+              }),
+            ],
+            { stopReason: "toolUse" },
+          ),
+        ]);
+        const issued = await drain(engine.send({ text: "讲奇偶性", subject: "数学" }));
+        const open = issued.find((e) => e.type === "widget")?.widget;
+        if (!open) throw new Error("没有出题");
+        expect(open.payload.step).toBe(true);
+        expect(open.payload.difficulty).toBeUndefined();
+        expect((await drain(engine.answer(open.id, { skip: true }))).at(-1)).toMatchObject({
+          type: "error",
+          message: "这个控件不能跳过",
+        });
+        const grade = question.type === "填空";
+        const reply: FauxResponseFactory = (context) => {
+          const last = JSON.stringify(context.messages.at(-1));
+          expect(last).toContain("【作答】这是你来一步，不计分");
+          expect(last).toContain(modelText);
+          expect(last).not.toContain("已进错题本");
+          if (question.type === "单选") expect(last).toContain("我看了定义域");
+          if (answer.unknown) expect(last).toContain('"type":"image"');
+          return fauxAssistantMessage(
+            grade
+              ? [
+                  fauxToolCall("grade_answer", {
+                    widgetId: open.id,
+                    result: state.result,
+                    feedback: state.feedback ?? "",
+                  }),
+                ]
+              : [
+                  fauxToolCall("log_mistake", {
+                    widgetId: open.id,
+                    errorType: "概念不清",
+                    diagnosis: "这次只补讲。",
+                  }),
+                ],
+            { stopReason: "toolUse" },
+          );
+        };
+        models.scriptFaux([
+          reply,
+          (context) => {
+            expect(JSON.stringify(context.messages.at(-1))).toContain(
+              grade ? "「你来一步」已评判" : "这是你来一步，不记录错题",
+            );
+            return fauxAssistantMessage([fauxText("接着看这一步。")]);
+          },
+        ]);
+        const events = await drain(engine.answer(open.id, answer));
+        expect(events.at(-1)?.type, JSON.stringify(events.at(-1))).toBe("done");
+        if (grade) {
+          expect(events.find((e) => e.type === "widget")?.widget.state?.pending).toBe(true);
+        }
+        const answered = events.findLast((e) => e.type === "widget")?.widget;
+        expect(answered).toMatchObject({ status: "answered", eventId: null, state });
+        if (grade && state.result === "correct") {
+          await expect(engine.correct(open.id, "wrong")).resolves.toMatchObject({
+            eventId: null,
+            state: { result: "wrong", corrected: true },
+          });
+        }
+        const sessionId = issued.find((event) => event.type === "session")?.sessionId as string;
+        expect(
+          (await engine.getSession(sessionId))?.widgets.find((w) => w.id === open.id),
+        ).toMatchObject({
+          status: "answered",
+          eventId: null,
+          payload: { step: true },
+        });
+      }
+      for (const table of [
+        "answer_events",
+        "mistakes",
+        "coverage",
+        "question_points",
+        "question_difficulty",
+        "ability",
+        "score_snapshots",
+      ]) {
+        expect(one(`SELECT count(*) AS n FROM ${table}`), table).toEqual({ n: 0 });
+      }
+      expect(pointStats(d, [point.id]).size).toBe(0);
+      expect(one("SELECT strokes, image_path FROM ink")).toMatchObject({
+        strokes: JSON.stringify(strokes),
+        image_path: draft.path,
+      });
+      expect(leafCoverage(d.sqlite, [leaf], now())).toEqual(coverageBefore);
+      expect(score()).toEqual(scoreBefore);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("完整流程（M3 完成标准）：测底 → 计划 → 讲解 → 练习 → 结算", async () => {

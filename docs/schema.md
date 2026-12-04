@@ -158,3 +158,11 @@ Completions 的 `completion_tokens_details.reasoning_tokens` 与 Responses 的 `
 | `answer_events.duration_ms` | 沿用已有字段。选择、填空、解答记录题目首次出现在服务端消息流至提交之间的有效计时，延迟判分沿用提交时记录的用时 |
 
 逻辑删除会话会清空标题及对话。保留学习记录时，用时仍可按会话 ID、保留的科目和日期汇总。勾选回退时，删除该会话及支线关联的学习记录和用时。计时段靠约 30 秒一次的检查点和切段时落库，服务重启从已存的整秒累计重新开始。
+
+## 13. H10b-2「你来一步」
+
+`widgets.payload.step = true` 表示讲解中的引导练习。题干、选项、参考答案和解析沿用 `questions` 里的会话题格式。学生的答案、草稿引用、评判结果和反馈沿用 `widgets.state`，模型照常收到会话消息中的「【作答】」。手写笔迹仍使用 `ink`，由控件状态引用。
+
+`widgets.event_id` 留空，出题时不写 `question_difficulty` 或 `question_points`，答题、模型评判及学生纠正均不写 `answer_events` 或 `mistakes`。因此以作答事件汇总的覆盖、掌握度、能力和拾星沿用原有查询。测底进度还会直接数控件，这条查询明确排除 `step = true`；旧控件没有该字段时照常处理。
+
+已有的控件 JSON 足以保存引导练习及评判，因此无需新增表、字段或迁移。

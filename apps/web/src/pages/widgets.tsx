@@ -98,6 +98,7 @@ export function Widget({
   act: WidgetActions;
   onViewAnswer: () => void;
 }) {
+  const label = w.payload.step ? "你来一步" : KIND_NAME[w.kind];
   const level = w.payload.difficulty ? LEVELS[w.payload.difficulty - 1]?.name : undefined;
   const side =
     w.kind === "confirm"
@@ -116,8 +117,8 @@ export function Widget({
   const open = w.status === "open" && act.canAnswer;
   const header = (
     <div className="ctl-h">
-      <b>{KIND_NAME[w.kind]}</b>
-      <span>{w.status === "expired" ? "已过期" : side}</span>
+      <b>{label}</b>
+      <span>{w.status === "expired" ? "已过期" : w.payload.step ? "" : side}</span>
     </div>
   );
   const body = w.state?.skipped ? (
@@ -155,7 +156,7 @@ export function Widget({
     return (
       <QuestionCard
         questionId={solutionQuestionId(w)}
-        label={KIND_NAME[w.kind]}
+        label={label}
         header={header}
         onNavigate={onViewAnswer}
       >
@@ -509,7 +510,7 @@ function GradedFoot({
             {DRAW_LABEL}
           </button>
         )}
-        {w.eventId && (
+        {(w.eventId || w.payload.step) && (
           <button
             ref={btn}
             className="btn txt sm"
@@ -559,6 +560,7 @@ function Judging() {
 /** 题目卡片上的「已经会了，下一个」：不作答，让夕星直接讲下一个 */
 function SkipButton({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActions }) {
   const [busy, setBusy] = useState(false);
+  if (w.payload.step) return null;
   return (
     <button
       className="btn txt sm"

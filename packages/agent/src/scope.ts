@@ -196,6 +196,7 @@ function diagnosticQuestions(database: Database, scope: ScopeRow, next?: ScopeRo
       LEFT JOIN messages m ON m.id=w.message_id
       WHERE w.session_id=? AND w.rowid>? AND w.rowid<? AND w.created_at>=?
         AND w.kind IN ('choice','multi','blank','essay') AND w.question_id IS NOT NULL
+        AND json_extract(w.payload,'$.step') IS NOT 1
         AND (CASE WHEN json_type(w.payload,'$.phase') IS NOT NULL
              THEN json_extract(w.payload,'$.phase')
              ELSE coalesce((SELECT p.phase FROM session_phases p

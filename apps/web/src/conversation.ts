@@ -360,7 +360,7 @@ export function useConversation(
       try {
         await apply(to);
         toast(
-          `${row !== undefined ? `第 ${row} 题` : ""}已纠正为「${RESULT_TEXT[to].name}」· 拾星已重算`,
+          `${row !== undefined ? `第 ${row} 题` : ""}已纠正为「${RESULT_TEXT[to].name}」${w.payload.step ? "" : "· 拾星已重算"}`,
           {
             ...(from
               ? {

@@ -250,7 +250,7 @@ export function needsExplanation(w: WidgetView, answer: WidgetAnswer): string | 
 }
 
 const holdNote = (why: string, tool: string) =>
-  `${HOLD_MARK}这个控件没有出给学生：${why}，可你这一轮还没在正文里给他写讲解（思考过程他看不到）。先在正文里把讲解写出来——答错的按「答错之后」讲（正确答案、为什么会错、正确过程、一句话规律）；他点了某一步就只把那一步讲透；他打字提问就先回答他的问题——再在同一条回复里重新调用 ${tool}。`;
+  `${HOLD_MARK}这个控件没有出给学生：${why}，可你这一轮还没在正文里给他写讲解（思考过程他看不到）。先在正文里把讲解写出来。「你来一步」只补讲当前这一步；普通题答错的按「答错之后」讲（正确答案、为什么会错、正确过程、一句话规律）；他点了某一步就只把那一步讲透；他打字提问就先回答他的问题。讲完再在同一条回复里重新调用 ${tool}。`;
 
 const explanationText = (p: MessagePart) =>
   p.type === "text" ? [p.text] : p.type === "figure" ? [figureCaption(p.caption)] : [];
