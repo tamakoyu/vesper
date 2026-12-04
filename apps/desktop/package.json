@@ -10,6 +10,7 @@
     "test": "vitest run --passWithNoTests",
     "e2e": "playwright test",
     "build": "pnpm --filter @vesper/web build && node build.mjs",
+    "h10:replay": "node scripts/run-h10-replay.mjs",
     "start": "pnpm build && electron .",
     "dist:mac": "pnpm build && electron-builder --mac --publish never",
     "dist:win": "pnpm build && electron-builder --win --publish never",
