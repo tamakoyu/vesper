@@ -1842,6 +1842,30 @@ describe("答错后先讲解再出控件", () => {
     expect(held).toBeTruthy();
   });
 
+  it("测底里答错只记一句就出下一题：不退回（H10 测底不讲解）", async () => {
+    const s = await setup();
+    s.models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("set_phase", { phase: "diagnose", reason: "摸底" }),
+          fauxToolCall("open_question", { id: "q-polar" }),
+        ],
+        toolUse,
+      ),
+    ]);
+    const first = await drain(s.engine.send({ text: "帮我摸底二重积分" }));
+    const w = (first.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
+    s.models.scriptFaux([
+      fauxAssistantMessage(
+        [fauxText("这个点记下了，后面专门讲。"), fauxToolCall("open_question", { id: "q-polar" })],
+        toolUse,
+      ),
+    ]);
+    const ev = await drain(s.engine.answer(w.id, { choice: ["A"] }));
+    expect(widgetsOf(ev).filter((x) => x.kind === "choice" && x.status === "open")).toHaveLength(1);
+    expect(ev.some((e) => e.type === "tool" && e.status === "error")).toBe(false);
+  });
+
   it("答错后不讲就直接出下一题，也退回", async () => {
     const { engine, models, w } = await openChoice();
     models.scriptFaux([

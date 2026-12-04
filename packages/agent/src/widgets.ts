@@ -475,7 +475,7 @@ export async function answerWidget(
     const recorded = step ? "" : diagnosing ? "，这次只记作答" : "，已进错题本";
     const followUp = step
       ? "只补讲这一步，帮他从卡住的地方接下去。"
-      : "按当前阶段处理「说不会」：测底只简短讲、把这个点标 weak、换下一个点；其他阶段按「答错之后」从头完整讲。";
+      : "按当前阶段处理「说不会」：测底不讲解，把这个点标 weak，一句话说后面专门讲，换下一个点；其他阶段按「答错之后」里「他选了『不会』」完整讲。";
     return {
       widget,
       note: `${noteStart}他在这道题（控件 ${w.id}）上选了「不会」，没有作答。服务端已按没做出来记录${recorded}，不要再调用 grade_answer。${key ? `\n标准答案：${key}` : ""}${text ? `\n他写到的地方：\n${text}` : ""}${!images.length ? "" : seesImages ? "\n他卡住前写的草稿在这条消息的图片里，先看图认出写到了哪一步。" : "\n他写了草稿，但你现在看不了图，别猜草稿内容。"}\n\n他没有答错，不要编他的错因、不要说他把什么当成了什么。${followUp}`,
