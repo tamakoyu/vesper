@@ -545,11 +545,12 @@ function verifyFaux(path: string, db: DatabaseSync, c: ReplayCase, maxTurns: num
   if (c.script[1] !== "unknown") assert.equal(answers[1]?.answer_text, "4\n\n把两个 2 相加。");
 }
 
-try {
-  const code = await run();
+// 不能在模块顶层 await：Electron 要等入口模块执行完才发 ready，顶层等 run() 会卡在 whenReady。
+const finish = async (code: number) => {
   process.exitCode = code;
-} catch (error) {
+  if (process.versions.electron) (await import("electron")).app.exit(code);
+};
+run().then(finish, (error) => {
   console.error(String(error));
-  process.exitCode = 1;
-}
-if (process.versions.electron) (await import("electron")).app.exit(process.exitCode ?? 1);
+  return finish(1);
+});
