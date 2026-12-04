@@ -1,0 +1,952 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="yuzutsu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>夕星 · 教学新旧对照</title>
+<link rel="stylesheet" href="../packages/ui/node_modules/@fontsource-variable/inter/index.css">
+<link rel="stylesheet" href="../packages/ui/node_modules/@fontsource-variable/newsreader/index.css">
+<link rel="stylesheet" href="../packages/ui/node_modules/@fontsource/noto-serif-sc/400.css">
+<link rel="stylesheet" href="../packages/ui/node_modules/lxgw-wenkai-webfont/lxgwwenkai-regular.css">
+<link rel="stylesheet" href="../packages/ui/node_modules/lxgw-wenkai-screen-webfont/lxgwwenkaigbscreen.css">
+<link rel="stylesheet" href="../apps/web/node_modules/katex/dist/katex.min.css">
+<link rel="stylesheet" href="../packages/ui/src/tokens.css">
+<link rel="stylesheet" href="../apps/web/src/app.css">
+<link rel="stylesheet" href="../apps/web/src/pages.css">
+<script src="../apps/web/node_modules/katex/dist/katex.min.js" defer></script>
+<script src="../apps/web/node_modules/katex/dist/contrib/auto-render.min.js" defer></script>
+<style>
+html, body { height: auto; overflow: auto; }
+body { display: block; background: var(--bg); }
+[hidden] { display: none !important; }
+.proto { position: sticky; top: 0; z-index: 5; background: var(--sunken); border-bottom: 1px solid var(--rule); }
+.proto-inner { max-width: 1320px; margin: auto; padding: 8px clamp(16px, 3vw, 32px); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.proto h1 { margin: 0 auto 0 0; font: 400 20px var(--font-display); }
+.proto .seg button { min-height: 32px; }
+.proto .seg button[aria-pressed="true"] { font-weight: 600; }
+.proto .seg button:focus-visible { outline-offset: 3px; }
+.stage { max-width: 1320px; margin: 0 auto; padding: 24px clamp(16px, 3vw, 32px) 64px; }
+.stage h2 { margin: 0 0 16px; font: 400 26px var(--font-display); }
+.stage h3 { margin: 0 0 18px; font: 400 19px var(--font-display); }
+.comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.comparison > section { min-width: 0; padding-inline: clamp(16px, 2vw, 24px); }
+.comparison > section:first-child { padding-inline-start: 0; }
+.comparison > section + section { padding-inline-end: 0; border-inline-start: 1px solid var(--rule); }
+.excerpt-note, .question-note { color: var(--ink2); font-size: 13px; margin: 0 0 18px; }
+.branch-heading { margin: 16px 0 14px; padding-top: 10px; border-top: 1px solid var(--rule); font-size: 14px; font-weight: 600; }
+.rich .board { padding-left: 26px; }
+.board > li { padding: 4px 0; }
+.board > li + li { border-top: 1px solid var(--rule); }
+.board > li > p { color: var(--ink2); margin: 0 0 4px; font-size: 13px; }
+.board .katex-display, .board .katex-display > .katex { text-align: left; }
+.bub, .q { min-width: 0; }
+.ctl button:disabled, .lesson-next:disabled { opacity: 1; cursor: default; }
+.lesson-next { margin-top: 4px; }
+.ctl-b .opt { overflow-wrap: anywhere; }
+.changes { border-top: 1px solid var(--rule); padding-top: 16px; margin-top: 12px; }
+.changes h3 { margin-bottom: 8px; }
+.changes ul { margin: 0; padding-left: 22px; }
+.changes li + li { margin-top: 4px; }
+@media (width < 900px) {
+  .comparison { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .comparison > section { padding-inline: 0; }
+  .comparison > section + section { padding: 20px 0 0; border: 0; border-top: 1px solid var(--rule); }
+}
+@media (pointer: coarse) { .proto .seg button, .ctl button, .lesson-next { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .proto .seg button { transition: none; } }
+</style>
+</head>
+<body>
+<header class="proto">
+  <div class="proto-inner">
+    <h1>教学新旧对照</h1>
+    <div class="seg" id="scenes" role="group" aria-label="场景">
+      <button type="button" data-value="A" aria-controls="scene-A" aria-pressed="true" aria-label="A 变限积分求导">A</button>
+      <button type="button" data-value="B" aria-controls="scene-B" aria-pressed="false" aria-label="B 三条麦克劳林公式">B</button>
+      <button type="button" data-value="C" aria-controls="scene-C" aria-pressed="false" aria-label="C 参数方程二阶导">C</button>
+      <button type="button" data-value="D" aria-controls="scene-D" aria-pressed="false" aria-label="D 倒数展开">D</button>
+      <button type="button" data-value="E" aria-controls="scene-E" aria-pressed="false" aria-label="E 测底连续选不会">E</button>
+    </div>
+    <div class="seg" id="themes" role="group" aria-label="主题">
+      <button type="button" data-value="yuzutsu" aria-pressed="true">夕星</button>
+      <button type="button" data-value="yumebanchi" aria-pressed="false">夢番地</button>
+      <button type="button" data-value="sparkle" aria-pressed="false">スパークル</button>
+    </div>
+  </div>
+</header>
+<main class="stage">
+<noscript><p class="err">请启用 JavaScript 以切换场景和渲染公式。</p></noscript>
+<p class="err" id="math-error" role="status" hidden>本地 KaTeX 未加载，公式暂显示为原始记号。请在已安装依赖的仓库里打开本页。</p>
+<section id="scene-A" data-scene aria-labelledby="title-A">
+  <h2 id="title-A">A · 变限积分求导</h2>
+  <div class="comparison">
+    <section aria-labelledby="old-A">
+      <h3 id="old-A">旧讲法</h3>
+      <div class="msgs-in" data-excerpt></div>
+      <script type="text/plain" data-source>
+> 说明：学生截图的就是这一段，说基本看不懂。之后出了检查题。
+
+**夕星：**
+
+先看一道不用算出原函数的题：$F(x)=\int_0^{x^2}(1+t)\,dt$，怎么直接求 $F'(x)$？关键是分清两件事：**积分上端每移动一点，积分增加多少；而 $x$ 每变一点，上端又移动多少。**
+
+**夕星：**
+
+看图上的阴影：上端从 $u$ 移到 $u+h$，积分只增加了这一窄条。用增加量除以宽度 $h$，得到这小段上函数的平均值。只要被积函数 $f$ 在附近连续，窄条越窄，这个平均值就越接近端点的高度 $f(u)$。所以固定下限 $a$，让上限 $u$ 变化，有
+$$
+G(u)=\int_a^u f(t)\,dt
+\quad\Longrightarrow\quad
+G'(u)=f(u).
+$$
+这里 $t$ 只是积分里的变量，积分写完以后，决定 $G$ 的是上限 $u$。
+
+回到开头的题。它问的是对 $x$ 求导，可上端不是 $x$，而是 $x^2$。先把上端当成独立变量 $u$：由上面的结论，$G'(u)=1+u$。再沿着 $x\to x^2\to G(x^2)$ 这条链求导：
+$$
+F'(x)=G'(x^2)\cdot (x^2)'.
+$$
+第一项是**把上端代进被积函数**，第二项是乘上上端随 $x$ 变化的速度。因此
+$$
+F'(x)=(1+x^2)\cdot 2x.
+$$
+
+只要被积函数连续、上限 $g(x)$ 可导，而且 $x$ 只出现在上限里，就按这两步做：**先代上限，再乘上限的导数。**
+
+</script>
+    </section>
+    <section aria-labelledby="new-A">
+      <h3 id="new-A">新讲法</h3>
+      <div class="msgs-in">
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <p>学完这一节，你就能直接求出这道题的导数。</p>
+          </div>
+        </div>
+        <section class="ctl">
+          <div class="ctl-h"><b>本节要会的题</b></div>
+          <div class="ctl-b"><div class="q">已知 $F(x)=\int_0^{x^2}(1+t)\,dt$，求 $F'(x)$。</div></div>
+          <div class="ctl-f"><button class="btn sec sm" type="button" disabled>看前置公式</button></div>
+        </section>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <p>开头这题的上限是 $x^2$。等会儿要给上限求导，先温习幂函数求导和链式法则。</p>
+            <div class="tbl"><table>
+              <thead><tr><th scope="col">前置</th><th scope="col">一行式子</th><th scope="col">白话</th><th scope="col">小例子</th></tr></thead>
+              <tbody>
+                <tr><td>幂函数求导</td><td>$(x^n)'=nx^{n-1}$</td><td>把指数 $n$ 乘到前面，指数减 1。</td><td>$(x^2)'=2x$。</td></tr>
+                <tr><td>链式法则</td><td>$\bigl((x+1)^2\bigr)'=2(x+1)\cdot(x+1)'$</td><td>先对外面的平方求导，保留里面原样，再乘内层的导数。</td><td>内层是 $x+1$，它的导数是 $1$。</td></tr>
+              </tbody>
+            </table></div>
+          </div>
+        </div>
+        <section class="ctl">
+          <div class="ctl-h"><b>你来一步</b></div>
+          <div class="ctl-b"><div class="q">在链式法则那一行里，哪一个因子是内层的导数？</div></div>
+          <div class="ctl-f"><button class="btn sec sm" type="button" disabled>提交答案</button></div>
+        </section>
+        <div class="m me" aria-label="学生"><div class="bub">是最后的 $(x+1)'$。</div></div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <h4>结论</h4>
+            <p>对，最后那个因子就是内层的导数。回到积分，公式里的 $a$ 是固定下限，$g(x)$ 是会随 $x$ 变的上限，$f(t)$ 是被积函数。</p>
+            <div class="mblock">$$\left(\int_a^{g(x)} f(t)\,dt\right)'=f(g(x))\,g'(x)$$</div>
+            <p>条件是被积函数 $f$ 在积分经过的区间上连续，上限 $g$ 对 $x$ 可导，且 $x$ 只出现在上限里。</p>
+            <p>你先拿上限去算被积函数在端点的值，再乘上限变化的速度。</p>
+            <p><strong>上限代进去，再乘上限的导数。</strong></p>
+            <button class="btn sec sm lesson-next" type="button" disabled>看例 1</button>
+          </div>
+        </div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <h4>例 1 · 只有上限会变</h4>
+            <p>开头这题的被积函数是 $1+t$，上限是 $x^2$。你看两项在板书上各从哪儿来。</p>
+            <ol class="board">
+              <li><div class="mblock">$$1+t\;\longrightarrow\;1+x^2$$</div><p>把上限放进被积函数。</p></li>
+              <li><div class="mblock">$$(x^2)'=2x$$</div><p>单独求上限的导数。</p></li>
+              <li><div class="mblock">$$F'(x)=(1+x^2)\cdot2x$$</div><p>把端点的值和上限的导数相乘。</p></li>
+            </ol>
+          </div>
+        </div>
+        <section class="ctl">
+          <div class="ctl-h"><b>你来一步</b></div>
+          <div class="ctl-b"><div class="q">把被积函数换成 $2+t$，上限仍是 $x^2$。先写第二个因子，也就是上限的导数。</div></div>
+          <div class="ctl-f"><button class="btn sec sm" type="button" disabled>提交答案</button><button class="btn sec sm" type="button" disabled>第 2 步没懂</button></div>
+        </section>
+        <h4 class="branch-heading">分支一 · 这一步做对了</h4>
+        <div class="m me" aria-label="学生"><div class="bub">$2x$。</div></div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <p>对，上限还是 $x^2$，所以这一项还是 $2x$。</p>
+            <button class="btn sec sm lesson-next" type="button" disabled>看例 2</button>
+          </div>
+        </div>
+        <h4 class="branch-heading">分支二 · 卡在第 2 步</h4>
+        <div class="m me" aria-label="学生"><div class="bub">$(x^2)'$ 那里没懂</div></div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <p>你卡在平方怎么求导。回到前置表的幂函数公式，这里的指数是 2。</p>
+            <ol class="board">
+              <li><div class="mblock">$$(x^n)'=nx^{n-1}$$</div><p>先写出幂函数求导公式。</p></li>
+              <li><div class="mblock">$$n=2$$</div><p>把原指数 2 拿到前面作系数。</p></li>
+              <li><div class="mblock">$$n-1=2-1=1$$</div><p>原指数减 1，新的指数是 1。</p></li>
+              <li><div class="mblock">$$(x^2)'=2x^1$$</div><p>把系数 2 和一次幂写在一起。</p></li>
+              <li><div class="mblock">$$2x^1=2x$$</div><p>把 $x$ 的一次幂写成 $x$。</p></li>
+            </ol>
+            <p>拿 $x$ 从 3 变到 3.01 核对一下。导数乘这次很小的变化量，给出平方增加量的近似值。</p>
+            <ol class="board" start="6">
+              <li><div class="mblock">$$2\cdot 3=6$$</div><p>算出 $x=3$ 处的导数。</p></li>
+              <li><div class="mblock">$$6\times0.01=0.06$$</div><p>用导数乘 $x$ 的增加量，估算平方会增加多少。</p></li>
+              <li><div class="mblock">$$3.01^2-3^2=0.0601$$</div><p>直接用两个平方相减，算出实际增加量。</p></li>
+            </ol>
+            <p>你看，实际增加了 $0.0601$，和估算的 $0.06$ 很接近。</p>
+          </div>
+        </div>
+        <section class="ctl">
+          <div class="ctl-h"><b>你来一步</b></div>
+          <div class="ctl-b"><div class="q">把指数换成 3，求 $(x^3)'$。</div></div>
+          <div class="ctl-f"><button class="btn sec sm" type="button" disabled>提交答案</button></div>
+        </section>
+        <div class="m me" aria-label="学生"><div class="bub">$3x^2$。</div></div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <p>对，3 乘到前面，指数减到 2。回到例 1，原来的上限是 $x^2$，所以它的导数是 $2x$。</p>
+            <button class="btn sec sm lesson-next" type="button" disabled>看例 2</button>
+          </div>
+        </div>
+        <h4 class="branch-heading">两条分支在这里接上</h4>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <h4>例 2 · 只有下限会变</h4>
+            <p>这次会动的是下限。你先交换上下限，积分前就多一个负号。</p>
+            <ol class="board">
+              <li><div class="mblock">$$\int_{x^2}^{0}(1+t)\,dt=-\int_0^{x^2}(1+t)\,dt$$</div><p>交换上下限，在积分前加负号。</p></li>
+              <li><div class="mblock">$$1+t\;\longrightarrow\;1+x^2$$</div><p>在换过来的式子里，把上限放进被积函数。</p></li>
+              <li><div class="mblock">$$(x^2)'=2x$$</div><p>单独求会动的端点的导数。</p></li>
+              <li><div class="mblock">$$\left(\int_{x^2}^{0}(1+t)\,dt\right)'=-(1+x^2)\cdot2x$$</div><p>乘上刚才算出的导数，保留换上下限带来的负号。</p></li>
+            </ol>
+          </div>
+        </div>
+        <section class="ctl">
+          <div class="ctl-h"><b>你来一步</b></div>
+          <div class="ctl-b"><div class="q">把 $1+t$ 换成 $2+t$。下限还是 $x^2$，写出带符号的端点值。</div></div>
+          <div class="ctl-f"><button class="btn sec sm" type="button" disabled>提交答案</button></div>
+        </section>
+        <div class="m me" aria-label="学生"><div class="bub">$-(2+x^2)$。</div></div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <h4>例 3 · 上下限都在变</h4>
+            <p>对，负号来自下限在动。两个端点都在动的时候，你可以拿 $0$ 作分界，把两段分开算。</p>
+            <ol class="board">
+              <li><div class="mblock">$$\int_{x^2}^{x}(1+t)\,dt=\int_{x^2}^{0}(1+t)\,dt+\int_0^x(1+t)\,dt$$</div><p>先从原下限走到 0，再从 0 走到原上限。</p></li>
+              <li><div class="mblock">$$-\int_0^{x^2}(1+t)\,dt+\int_0^x(1+t)\,dt$$</div><p>交换第一段的上下限，在它前面加负号。</p></li>
+              <li><div class="mblock">$$1+t\;\longrightarrow\;1+x$$</div><p>先把原上限放进被积函数。</p></li>
+              <li><div class="mblock">$$(x)'=1$$</div><p>求原上限的导数。</p></li>
+              <li><div class="mblock">$$\left(\int_0^x(1+t)\,dt\right)'=(1+x)\cdot1$$</div><p>把上限的两个因子相乘。</p></li>
+              <li><div class="mblock">$$\left(\int_0^{x^2}(1+t)\,dt\right)'=(1+x^2)\cdot2x$$</div><p>第二段就是例 1 的结果。</p></li>
+              <li><div class="mblock">$$\left(\int_{x^2}^{x}(1+t)\,dt\right)'=(1+x)\cdot1-(1+x^2)\cdot2x$$</div><p>按两段之间的减号合起来。</p></li>
+            </ol>
+          </div>
+        </div>
+        <section class="ctl">
+          <div class="ctl-h"><b>你来一步</b></div>
+          <div class="ctl-b"><div class="q">把上限换成 $2x$，下限不变。只写来自上限的整项。</div></div>
+          <div class="ctl-f"><button class="btn sec sm" type="button" disabled>提交答案</button></div>
+        </section>
+        <div class="m me" aria-label="学生"><div class="bub">$(1+2x)\cdot2$。</div></div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <h4>原理</h4>
+            <p>对。上限往右走一小步，积分就增加一条很窄的带符号面积，近似等于端点高度乘移动距离。</p>
+            <p>[图：上限右移时多出的窄条]</p>
+            <p>你想看这句话为什么成立，可以划词问。</p>
+            <h4>易错点</h4>
+            <p>一是只把 $x^2$ 代进去，漏写后面的 $2x$。二是把下限那一项写成加号。你用下面这道题独立试一次。</p>
+          </div>
+        </div>
+        <section class="ctl">
+          <div class="ctl-h"><b>检查题</b></div>
+          <div class="ctl-b"><div class="q">求 $\displaystyle\int_{x}^{x^2}(2+t)\,dt$ 对 $x$ 的导数。</div></div>
+          <div class="ctl-f"><button class="btn sec sm" type="button" disabled>提交答案</button></div>
+        </section>
+        <div class="m me" aria-label="学生"><div class="bub">$(2+x^2)\cdot2x-(2+x)\cdot1$。</div></div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <p>对。上限 $x^2$ 的导数给你一个 $2x$，下限 $x$ 的导数给你一个 $1$，下限整项要减掉。</p>
+            <button class="btn sec sm lesson-next" type="button" disabled>完成检查</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <section class="changes">
+    <h3>新版改了什么</h3>
+    <ul>
+      <li><strong>P5</strong> 先补幂函数求导和链式法则，提前认清后面要乘的那一项。</li>
+      <li><strong>P1</strong> 先给公式和口诀，三种题型做过之后再看窄条图。</li>
+      <li><strong>P2、P3</strong> 直接在原式上逐行写代端点、求端点导数、相乘。</li>
+      <li><strong>P6、P8</strong> 每加一种变化就停下来写一步；卡在第 2 步时，只补这一行。</li>
+    </ul>
+  </section>
+</section>
+<section id="scene-B" data-scene aria-labelledby="title-B" hidden>
+  <h2 id="title-B">B · 三条麦克劳林公式</h2>
+  <div class="comparison">
+    <section aria-labelledby="old-B">
+      <h3 id="old-B">旧讲法</h3>
+      <div class="msgs-in" data-excerpt></div>
+      <script type="text/plain" data-source>
+> 说明：第一次回答用了捷径和三种不同办法，还写了考纲外的误差估计；学生回「给我完整的推导过程而不是这样的偷懒写法」。
+
+**学生：**
+
+这些是怎么推的
+
+**夕星：**
+
+这三条都能用泰勒通式推回来。不过考场上更省事的办法是：**正弦求导，倒数乘回去，对数从倒数积分。** 下面都在 $x\to0$ 时看。
+
+先看 $\sin x$。泰勒展开的 $x^k$ 项系数是 $\dfrac{f^{(k)}(0)}{k!}$，所以我们只要看函数值和前三阶导数在 $0$ 处分别是多少。令 $f(x)=\sin x$，逐次求导：
+$$
+f'(x)=\cos x,\qquad f''(x)=-\sin x,\qquad f'''(x)=-\cos x.
+$$
+代入 $0$，函数值和前三阶导数依次是 $0,1,0,-1$。所以常数项和二次项都是零，三次项系数是 $-\dfrac{1}{3!}=-\dfrac16$：
+$$
+\sin x=x-\frac{x^3}{6}+o(x^3).
+$$
+
+再看 $\dfrac1{1+x}$。我们想找个多项式，乘上 $1+x$ 以后，除了常数 $1$，低次项都抵消掉。常数先取 $1$，乘回去多了个 $+x$，就补 $-x$；补完又多了个 $-x^2$，就补 $+x^2$。这样交替下去：
+$$
+(1+x)(1-x+x^2-x^3)=1-x^4.
+$$
+所以这不是靠猜，移项就能写出精确的误差：
+$$
+\frac1{1+x}=1-x+x^2-x^3+\frac{x^4}{1+x}.
+$$
+最后一项除以 $x^3$ 后是 $\dfrac{x}{1+x}\to0$，因此它就是 $o(x^3)$。
+
+最后看 $\ln(1+x)$。它的导数正好是刚才的倒数，且 $\ln(1+0)=0$，所以从 $0$ 积到 $x$ 就能把它找回来。积分会让幂次升一阶，因此想得到对数的三次项，倒数只需要写到二次：
+$$
+\frac1{1+t}=1-t+t^2-\frac{t^3}{1+t}.
+$$
+于是
+$$
+\begin{aligned}
+\ln(1+x)
+&=\int_0^x\frac{1}{1+t}\,dt\\
+&=x-\frac{x^2}{2}+\frac{x^3}{3}-\int_0^x\frac{t^3}{1+t}\,dt.
+\end{aligned}
+$$
+最后那个积分的绝对值，在 $|x|<\frac12$ 时不超过 $2|x|^4$：积分区间长 $|x|$，里面的 $|t|$ 不超过 $|x|$，而 $\dfrac1{1+t}$ 不超过 $2$。所以它除以 $x^3$ 也趋于零，记成 $o(x^3)$。
+
+记的时候只抓住两件事：$\sin x$ 的 $-\dfrac16$ 来自三阶导数 $-1$ 除以 $3!$；$\ln(1+x)$ 的 $-\dfrac12$ 和 $\dfrac13$，来自把倒数里的 $-t$ 和 $t^2$ 分别积分。
+
+**学生：**
+
+给我完整的推导过程而不是这样的偷懒写法
+
+**夕星：**
+
+这次三条都从头用泰勒公式推：逐阶求导、代入 $0$、算出每一项的系数，最后再验证为什么余项是 $o(x^3)$。倒数不借几何级数，对数也不借倒数的展开。
+
+先把我们要找的三次多项式写成
+$$
+P_3(x)=a_0+a_1x+a_2x^2+a_3x^3.
+$$
+为什么泰勒系数要除以阶乘？因为我们要让 $P_3$ 和原函数 $f$ 在 $0$ 处的函数值、一阶导数、二阶导数、三阶导数分别相同。对 $P_3$ 逐次求导：
+$$
+\begin{aligned}
+P_3'(x)&=a_1+2a_2x+3a_3x^2,\\
+P_3''(x)&=2a_2+6a_3x,\\
+P_3'''(x)&=6a_3.
+\end{aligned}
+$$
+代入 $0$，就有 $P_3(0)=a_0$、$P_3'(0)=a_1$、$P_3''(0)=2a_2$、$P_3'''(0)=6a_3$。逐个和 $f$ 对上，得到
+$$
+P_3(x)=f(0)+f'(0)x+\frac{f''(0)}{2!}x^2+\frac{f'''(0)}{3!}x^3.
+$$
+
+**1. 推 $\sin x$。** 令 $f(x)=\sin x$，逐阶求导，并把每一阶在 $0$ 处的值写在右边：
+$$
+\begin{aligned}
+f(x)&=\sin x, & f(0)&=0,\\
+f'(x)&=\cos x, & f'(0)&=1,\\
+f''(x)&=-\sin x, & f''(0)&=0,\\
+f'''(x)&=-\cos x, & f'''(0)&=-1.
+\end{aligned}
+$$
+把右边四个数依次代入 $P_3$：
+$$
+P_3(x)=0+1\cdot x+\frac{0}{2!}x^2+\frac{-1}{3!}x^3
+=x-\frac{x^3}{6}.
+$$
+
+**2. 推 $\ln(1+x)$。** 第一阶用复合函数求导：外层 $\ln u$ 的导数是 $\frac1u$，内层 $u=1+x$ 的导数是 $1$。得到 $(1+x)^{-1}$ 后，接下来每求一次导，就把原指数乘到前面，再把指数减 $1$：
+$$
+\begin{aligned}
+f(x)&=\ln(1+x), & f(0)&=\ln1=0,\\
+f'(x)&=(1+x)^{-1}\cdot1, & f'(0)&=1,\\
+f''(x)&=(-1)(1+x)^{-2}\cdot1, & f''(0)&=-1,\\
+f'''(x)&=(-1)(-2)(1+x)^{-3}\cdot1, & f'''(0)&=2.
+\end{aligned}
+$$
+所以
+$$
+P_3(x)=0+1\cdot x+\frac{-1}{2!}x^2+\frac{2}{3!}x^3
+=x-\frac{x^2}{2}+\frac{x^3}{3}.
+$$
+注意，三阶导数在 $0$ 处是 $2$，但三次项的系数是 $\frac{2}{6}=\frac13$。
+
+**3. 推 $\dfrac1{1+x}$。** 这次函数本身就是 $(1+x)^{-1}$，所以从指数 $-1$ 开始求导：
+$$
+\begin{aligned}
+f(x)&=(1+x)^{-1}, & f(0)&=1,\\
+f'(x)&=(-1)(1+x)^{-2}\cdot1, & f'(0)&=-1,\\
+f''(x)&=(-1)(-2)(1+x)^{-3}\cdot1, & f''(0)&=2,\\
+f'''(x)&=(-1)(-2)(-3)(1+x)^{-4}\cdot1, & f'''(0)&=-6.
+\end{aligned}
+$$
+所以
+$$
+P_3(x)=1+(-1)x+\frac{2}{2!}x^2+\frac{-6}{3!}x^3
+=1-x+x^2-x^3.
+$$
+这里的正负交替，是因为每多求一次导就多乘一个负数；系数的绝对值都是 $1$，是因为求导得到的阶乘正好被泰勒公式里的阶乘约掉了。
+
+最后补上三条共用的一步：**为什么算出 $P_3$ 后，能写成 $f(x)=P_3(x)+o(x^3)$？** 令误差 $R(x)=f(x)-P_3(x)$。刚才是按函数值和各阶导数相等来选系数的，所以
+$$
+R(0)=R'(0)=R''(0)=R'''(0)=0.
+$$
+要验证 $R(x)=o(x^3)$，就是要验证 $\dfrac{R(x)}{x^3}\to0$。这三个函数在 $0$ 附近的前三阶导数都连续，所以下面前三个分式都是 $\dfrac{0}{0}$ 型，可以连续用三次洛必达：
+$$
+\lim_{x\to0}\frac{R(x)}{x^3}
+=\lim_{x\to0}\frac{R'(x)}{3x^2}
+=\lim_{x\to0}\frac{R''(x)}{6x}
+=\lim_{x\to0}\frac{R'''(x)}{6}
+=\frac{R'''(0)}{6}=0.
+$$
+所以三条公式末尾都能加上 $o(x^3)$。前面逐阶求导是在**确定系数**，最后这个极限是在**验证误差确实比三次项小**。
+
+</script>
+    </section>
+    <section aria-labelledby="new-B">
+      <h3 id="new-B">新讲法</h3>
+      <div class="msgs-in">
+        <div class="m me" aria-label="学生"><div class="bub">这些是怎么推的</div></div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <p>这三条你都可以用一个办法推。先看三次项为什么要除以阶乘，再逐阶求导、代 0 算系数。</p>
+            <p>我把三次多项式记成 $P_3(x)$，下标 3 表示保留到三次项。它要和原函数在 $0$ 处对上函数值和前三阶导数值。</p>
+            <p>先把待定系数写出来，$a_0$ 到 $a_3$ 对应常数项到三次项。</p>
+            <ol class="board">
+              <li><div class="mblock">$$P_3(x)=a_0+a_1x+a_2x^2+a_3x^3$$</div><p>写下三次多项式。</p></li>
+              <li><div class="mblock">$$P_3'(x)=a_1+2a_2x+3a_3x^2$$</div><p>求第一阶导数。</p></li>
+              <li><div class="mblock">$$P_3''(x)=2a_2+6a_3x$$</div><p>在上一行基础上再求一次导。</p></li>
+              <li><div class="mblock">$$P_3'''(x)=6a_3$$</div><p>求第三阶导数，三次项的系数留下了三个因子。</p></li>
+              <li><div class="mblock">$$P_3(0)=a_0$$</div><p>在原多项式里代 0。</p></li>
+              <li><div class="mblock">$$P_3'(0)=a_1$$</div><p>在一阶导数里代 0。</p></li>
+              <li><div class="mblock">$$P_3''(0)=2a_2$$</div><p>在二阶导数里代 0。</p></li>
+              <li><div class="mblock">$$P_3'''(0)=6a_3$$</div><p>第三阶导数是常数，代 0 仍是原值。</p></li>
+            </ol>
+            <p>你看最后一行，三次求导带下来的是 $3\cdot2\cdot1=6$。这个乘积写成 $3!$，读作“三的阶乘”。要求三次项系数，就把这 6 除回去。</p>
+          </div>
+        </div>
+        <section class="ctl">
+          <div class="ctl-h"><b>你来一步</b></div>
+          <div class="ctl-b"><div class="q">如果 $P_3'''(0)=12$，三次项系数 $a_3$ 等于多少？</div></div>
+          <div class="ctl-f"><button class="btn sec sm" type="button" disabled>提交答案</button></div>
+        </section>
+        <div class="m me" aria-label="学生"><div class="bub">$2$。</div></div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <p>对，$12$ 除以 $3!$ 就是 $2$。用 $f$ 表示原函数，让刚才四个值逐个和它对上。</p>
+            <ol class="board">
+              <li><div class="mblock">$$a_0=f(0)$$</div><p>函数值直接就是常数项。</p></li>
+              <li><div class="mblock">$$a_1=f'(0)$$</div><p>一阶导数值直接就是一次项系数。</p></li>
+              <li><div class="mblock">$$a_2=\dfrac{f''(0)}{2!}$$</div><p>把二阶导数值除以 2 的阶乘。</p></li>
+              <li><div class="mblock">$$a_3=\dfrac{f'''(0)}{3!}$$</div><p>把三阶导数值除以 3 的阶乘。</p></li>
+            </ol>
+            <p>用 $k$ 表示阶数。第 $k$ 次幂求 $k$ 次导后，带下来的乘积就是 $k!$。第 0 阶直接取函数值，约定 $0!=1$。</p>
+            <p>$f^{(k)}(0)$ 读作“原函数的第 $k$ 阶导数在 0 处的值”。在 0 处展开的泰勒公式叫麦克劳林公式。</p>
+            <ol class="board">
+              <li><div class="mblock">$$a_k=\dfrac{f^{(k)}(0)}{k!}$$</div><p>取第 k 阶导数在 0 处的值，再除以 k 的阶乘。</p></li>
+              <li><div class="mblock">$$P_3(x)=f(0)+f'(0)x+\dfrac{f''(0)}{2!}x^2+\dfrac{f'''(0)}{3!}x^3$$</div><p>把通式算出的四个系数放回三次多项式。</p></li>
+            </ol>
+            <button class="btn sec sm lesson-next" type="button" disabled>推第一条</button>
+          </div>
+        </div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <h4>第一条 · $\sin x$</h4>
+            <p>$o(x^3)$ 读作“小 o”，表示 $x$ 趋近 0 时比 $x^3$ 小得多的误差。</p>
+            <p>先来算 $\sin x$。你从上往下读导数，最后一格留给你。</p>
+            <div class="tbl"><table>
+              <thead><tr><th scope="col">阶数</th><th scope="col">导数</th><th scope="col">在 0 的值</th><th scope="col">系数</th></tr></thead>
+              <tbody>
+                <tr><td>0</td><td>$\sin x$</td><td>$0$</td><td>$0/0!=0$</td></tr>
+                <tr><td>1</td><td>$\cos x$</td><td>$1$</td><td>$1/1!=1$</td></tr>
+                <tr><td>2</td><td>$-\sin x$</td><td>$0$</td><td>$0/2!=0$</td></tr>
+                <tr><td>3</td><td>$-\cos x$</td><td>$-1$</td><td>$-1/3!=\square$</td></tr>
+              </tbody>
+            </table></div>
+          </div>
+        </div>
+        <section class="ctl">
+          <div class="ctl-h"><b>你来一步</b></div>
+          <div class="ctl-b"><div class="q">把正弦的三次项系数填出来。</div></div>
+          <div class="ctl-f"><button class="btn sec sm" type="button" disabled>提交答案</button></div>
+        </section>
+        <div class="m me" aria-label="学生"><div class="bub">$-\frac16$。</div></div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <p>对，负一除以六。</p>
+            <ol class="board">
+              <li><div class="mblock">$$\sin x=x-\dfrac{x^3}{6}+o(x^3)$$</div><p>把一次项、三次项和余项写出来。</p></li>
+            </ol>
+            <h4>第二条 · $\frac{1}{1+x}$</h4>
+            <p>现在你把倒数写成 $(1+x)^{-1}$。每求一阶导，把指数乘到前面，再把指数减一；内层 $1+x$ 的导数是 $1$。</p>
+            <div class="tbl"><table>
+              <thead><tr><th scope="col">阶数</th><th scope="col">导数</th><th scope="col">在 0 的值</th><th scope="col">系数</th></tr></thead>
+              <tbody>
+                <tr><td>0</td><td>$(1+x)^{-1}$</td><td>$1$</td><td>$1/0!=1$</td></tr>
+                <tr><td>1</td><td>$-(1+x)^{-2}$</td><td>$-1$</td><td>$-1/1!=-1$</td></tr>
+                <tr><td>2</td><td>$(-1)(-2)(1+x)^{-3}$</td><td>$2$</td><td>$2/2!=1$</td></tr>
+                <tr><td>3</td><td>$2(-3)(1+x)^{-4}$</td><td>$-6$</td><td>$-6/3!=\square$</td></tr>
+              </tbody>
+            </table></div>
+          </div>
+        </div>
+        <section class="ctl">
+          <div class="ctl-h"><b>你来一步</b></div>
+          <div class="ctl-b"><div class="q">把倒数的三次项系数填出来。</div></div>
+          <div class="ctl-f"><button class="btn sec sm" type="button" disabled>提交答案</button></div>
+        </section>
+        <div class="m me" aria-label="学生"><div class="bub">$-1$。</div></div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <p>对，负六除以六。</p>
+            <ol class="board">
+              <li><div class="mblock">$$\frac{1}{1+x}=1-x+x^2-x^3+o(x^3)$$</div><p>按阶数写回四个系数，再加余项。</p></li>
+            </ol>
+            <h4>第三条 · $\ln(1+x)$</h4>
+            <p>最后算 $\ln(1+x)$。第一阶是 $(1+x)^{-1}$，后两阶继续对这个幂逐次求导。</p>
+            <div class="tbl"><table>
+              <thead><tr><th scope="col">阶数</th><th scope="col">导数</th><th scope="col">在 0 的值</th><th scope="col">系数</th></tr></thead>
+              <tbody>
+                <tr><td>0</td><td>$\ln(1+x)$</td><td>$\ln1=0$</td><td>$0/0!=0$</td></tr>
+                <tr><td>1</td><td>$(1+x)^{-1}$</td><td>$1$</td><td>$1/1!=1$</td></tr>
+                <tr><td>2</td><td>$-(1+x)^{-2}$</td><td>$-1$</td><td>$-1/2!=-\frac12$</td></tr>
+                <tr><td>3</td><td>$(-1)(-2)(1+x)^{-3}$</td><td>$2$</td><td>$2/3!=\square$</td></tr>
+              </tbody>
+            </table></div>
+          </div>
+        </div>
+        <section class="ctl">
+          <div class="ctl-h"><b>你来一步</b></div>
+          <div class="ctl-b"><div class="q">把对数的三次项系数填出来。</div></div>
+          <div class="ctl-f"><button class="btn sec sm" type="button" disabled>提交答案</button></div>
+        </section>
+        <div class="m me" aria-label="学生"><div class="bub">$\frac13$。</div></div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <p>对，二除以六。</p>
+            <ol class="board">
+              <li><div class="mblock">$$\ln(1+x)=x-\dfrac{x^2}{2}+\dfrac{x^3}{3}+o(x^3)$$</div><p>把非零的三项写回，再加余项。</p></li>
+            </ol>
+            <p>你刚才每条都先求导，在 0 处算值，再除以这一阶的阶乘。</p>
+            <button class="btn sec sm lesson-next" type="button" disabled>返回主线</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <section class="changes">
+    <h3>新版改了什么</h3>
+    <ul>
+      <li><strong>P4</strong> 三条都走泰勒通式、逐阶求导、代 0、算系数这条路。</li>
+      <li><strong>P2、P3</strong> 先把三次多项式逐次求导，看清阶乘是怎样乘出来的。</li>
+      <li><strong>P5</strong> 给小 o 一句白话，让学生能接着读公式。</li>
+      <li><strong>P6、P8</strong> 每条公式用一张表，表到最后一格时让学生自己填系数。</li>
+    </ul>
+  </section>
+</section>
+<section id="scene-C" data-scene aria-labelledby="title-C" hidden>
+  <h2 id="title-C">C · 参数方程二阶导</h2>
+  <div class="comparison">
+    <section aria-labelledby="old-C">
+      <h3 id="old-C">旧讲法</h3>
+      <div class="msgs-in" data-excerpt></div>
+      <script type="text/plain" data-source>
+> 说明：讲完问「看懂了吗」，学生选「看懂了，继续」。同一会话里有三次「看懂了，继续」。
+
+**夕星：**
+
+答案是 $\frac23$。这道题的入口是：题目把 $x$ 和 $y$ 都写成了 $t$ 的函数，但要的是**对 $x$ 求导**，不是对 $t$ 求导。我们不必把 $t$ 解出来，只要把两种变化率换算一下。
+
+先看一阶。链式法则告诉我们：$y$ 对 $t$ 的变化率，等于 $y$ 对 $x$ 的变化率乘上 $x$ 对 $t$ 的变化率。所以只要 $\frac{dx}{dt}\ne0$，就有
+$$
+\frac{dy}{dx}=\frac{dy/dt}{dx/dt}.
+$$
+比如 $x=3t$、$y=6t$，$t$ 每增加 $1$，$x$ 增加 $3$、$y$ 增加 $6$，所以 $y$ 对 $x$ 的变化率是 $6/3=2$。
+
+**第 1 步：先求一阶导数，暂时不代 $t=0$。** 对两个参数式分别求导。对 $y$ 用你刚才练过的乘积法则：
+$$
+\frac{dx}{dt}=2\mathrm e^t+1,
+$$
+$$
+\frac{dy}{dt}=4\bigl[\mathrm e^t+(t-1)\mathrm e^t\bigr]+2t
+=4t\mathrm e^t+2t.
+$$
+一相除，正好可以约掉 $2\mathrm e^t+1$：
+$$
+\frac{dy}{dx}=\frac{2t(2\mathrm e^t+1)}{2\mathrm e^t+1}=2t.
+$$
+
+**第 2 步：把一阶导数当成新的函数，再对 $x$ 求导。** 现在 $2t$ 还是用 $t$ 表示的，所以对 $t$ 求导得到 $2$ 后，还要再除一次 $\frac{dx}{dt}$，才是对 $x$ 的导数：
+$$
+\frac{d^2y}{dx^2}
+=\frac{d(2t)/dt}{dx/dt}
+=\frac{2}{2\mathrm e^t+1}.
+$$
+到这里才代入 $t=0$，得到 $\frac23$。
+
+记一句：用参数式算导数，**每对 $x$ 求一次导，就先对 $t$ 求导，再除以 $\frac{dx}{dt}$；求指定点的值放到最后。**
+
+</script>
+    </section>
+    <section aria-labelledby="new-C">
+      <h3 id="new-C">新讲法</h3>
+      <div class="msgs-in">
+        <section class="ctl">
+          <div class="ctl-h"><b>解答题</b></div>
+          <div class="ctl-b"><div class="q">已知 $x=2\mathrm e^t+t+1$、$y=4(t-1)\mathrm e^t+t^2$，求 $t=0$ 处的 $\dfrac{d^2y}{dx^2}$。</div></div>
+          <div class="ctl-f"><button class="btn sec sm" type="button" disabled>提交答案</button><button class="btn sec sm" type="button" disabled>不会</button></div>
+        </section>
+        <div class="m me" aria-label="学生"><div class="bub">不会</div></div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+<p><strong>目标</strong> 你要算的是 $t=0$ 时 $y$ 对 $x$ 的二阶导数。</p>
+<p><strong>题眼</strong> 题里 $x$ 和 $y$ 都用 $t$ 写。链式法则告诉你，对 $t$ 的变化率要除以 $dx/dt$，才换成对 $x$ 的变化率。</p>
+<p><strong>路线图</strong> 先算出 $\frac{dy}{dx}$，再对 $x$ 求一次导，最后取 $t=0$。</p>
+            <ol class="board">
+              <li><div class="mblock">$$\frac{dx}{dt}=2\mathrm e^t+1$$</div><p>对 $x$ 的参数式求导，这一项始终大于 0。</p></li>
+              <li><div class="mblock">$$\frac{dy}{dt}=4[\mathrm e^t+(t-1)\mathrm e^t]+2t$$</div><p>对 $y$ 的参数式求导，乘积的两项都写出来。</p></li>
+              <li><div class="mblock">$$\frac{dy}{dt}=4t\mathrm e^t+2t$$</div><p>把含 $\mathrm e^t$ 的两项合并。</p></li>
+              <li><div class="mblock">$$\frac{dy}{dt}=2t(2\mathrm e^t+1)$$</div><p>提取公因子 $2t$。</p></li>
+              <li><div class="mblock">$$\frac{dy}{dx}=\frac{2t(2\mathrm e^t+1)}{2\mathrm e^t+1}$$</div><p>除以 $dx/dt$，把一阶导数换成对 $x$ 的变化率。</p></li>
+              <li><div class="mblock">$$\frac{dy}{dx}=2t$$</div><p>约去非零的 $2\mathrm e^t+1$。</p></li>
+              <li><div class="mblock">$$\frac{d}{dt}(2t)=2$$</div><p>先对 $t$ 求导。</p></li>
+              <li><div class="mblock">$$\frac{d^2y}{dx^2}=\frac{2}{2\mathrm e^t+1}$$</div><p>再除以 $dx/dt$，换成对 $x$ 的二阶导数。</p></li>
+              <li><div class="mblock">$$\left.\frac{d^2y}{dx^2}\right|_{t=0}=\frac{2}{2\mathrm e^0+1}$$</div><p>把指定点的参数值写进二阶导数式。</p></li>
+              <li><div class="mblock">$$\left.\frac{d^2y}{dx^2}\right|_{t=0}=\frac23$$</div><p>用 $\mathrm e^0=1$ 算出分母。</p></li>
+            </ol>
+<p><strong>回头总结</strong> 以后看到 $x$ 和 $y$ 都用同一个参数写，你每对 $x$ 求一次导，就先对参数求导，再除以 $dx/dt$。最后再取指定点。</p>
+          </div>
+        </div>
+        <section class="ctl">
+          <div class="ctl-h"><b>你来一步</b></div>
+          <div class="ctl-b"><div class="q">已知 $\dfrac{dy}{dx}=2t$。只写出对 $x$ 再求一次导的式子，先保留 $t$。</div></div>
+          <div class="ctl-f"><button class="btn sec sm" type="button" disabled>提交答案</button><button class="btn sec sm" type="button" disabled>这一步没懂</button></div>
+        </section>
+        <h4 class="branch-heading">分支 · 求过导，忘了再除</h4>
+        <div class="m me" aria-label="学生"><div class="bub">$\dfrac{d^2y}{dx^2}=2$。</div></div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <p>你把 $2t$ 对 $t$ 求导得到 $2$，这一步对。第一次出错是在把这个 $2$ 当成对 $x$ 的变化率时。</p>
+            <p>从你写出的 $2$ 接着算。$t$ 变一小点时，$x$ 的变化量约是 $t$ 的变化量乘 $dx/dt$。换成每单位 $x$ 的变化率时，你就要把这个因子除回去。</p>
+            <ol class="board">
+              <li><div class="mblock">$$\frac{d^2y}{dx^2}=\frac{2}{dx/dt}$$</div><p>以你已经算对的 $2$ 为分子，除以 $x$ 对 $t$ 的导数。</p></li>
+            </ol>
+          </div>
+        </div>
+        <section class="ctl">
+          <div class="ctl-h"><b>重做这一步</b></div>
+          <div class="ctl-b"><div class="q">把分母写成只含 $t$ 的式子，再写一次二阶导数。</div></div>
+          <div class="ctl-f"><button class="btn sec sm" type="button" disabled>提交答案</button></div>
+        </section>
+        <div class="m me" aria-label="学生"><div class="bub">$\dfrac{2}{2\mathrm e^t+1}$。</div></div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <p>对，这次已经换成对 $x$ 的导数了。取 $t=0$ 时，分母是 3，结果是 $\frac23$。</p>
+            <button class="btn sec sm lesson-next" type="button" disabled>继续复习</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <section class="changes">
+    <h3>新版改了什么</h3>
+    <ul>
+      <li><strong>P3</strong> 按目标、题眼、路线图组织板书，每次换求导变量都写出除数。</li>
+      <li><strong>P5</strong> 明确要除的是 x 对 t 的导数，并检查它非零。</li>
+      <li><strong>P6</strong> 让学生只写二阶导的换算，漏除时从那一行继续。</li>
+      <li><strong>P8</strong> 板书讲完停下来，让学生自己把关键一步写出来。</li>
+    </ul>
+  </section>
+</section>
+<section id="scene-D" data-scene aria-labelledby="title-D" hidden>
+  <h2 id="title-D">D · 倒数展开时把符号写反</h2>
+  <div class="comparison">
+    <section aria-labelledby="old-D">
+      <h3 id="old-D">旧讲法</h3>
+      <div class="msgs-in" data-excerpt></div>
+      <script type="text/plain" data-source>
+> 说明：学生选了 A（-x² 项符号反了）。讲完学生选「看懂了，继续」。
+
+**夕星：**
+
+不对，选 B。你把原式写成 $(1-x^2)^{-1}$，这一步对。选项 A 的问题出在 $x^2$ 项：它写成了 $-x^2$，正确的是 $+x^2$。草稿没写展开，还看不出是公式记反了，还是代入时漏了负号。
+
+把分母看成 $1+u$，这里 $u=-x^2$。要保留到 $x^4$，就把倒数公式写到 $u^2$：
+$$
+\frac{1}{1+u}=1-u+u^2+o(u^2),\qquad u\to0.
+$$
+现在逐项代入。线性项是 $-u=-(-x^2)=+x^2$，平方项是 $u^2=(-x^2)^2=x^4$，所以
+$$
+\frac{1}{1-x^2}=1+x^2+x^4+o(x^4).
+$$
+
+考场上怕弄反，就乘回原分母检查：$(1-x^2)(1+x^2+x^4)=1-x^6$，$x^2$ 和 $x^4$ 项都抵消了，符号就对上了。
+
+</script>
+    </section>
+    <section aria-labelledby="new-D">
+      <h3 id="new-D">新讲法</h3>
+      <div class="msgs-in">
+        <p class="question-note">题卡保留摘录中描述的 A、B 两个选项。</p>
+        <section class="ctl">
+          <div class="ctl-h"><b>选择题</b></div>
+          <div class="ctl-b">
+            <div class="q">将 $\dfrac1{1-x^2}$ 在 $x=0$ 处展开到 $x^4$ 项。</div>
+            <div class="opts answered">
+              <button class="opt pick" type="button" disabled><span class="l">A</span><span>$1-x^2+x^4+o(x^4)$</span></button>
+              <button class="opt" type="button" disabled><span class="l">B</span><span>$1+x^2+x^4+o(x^4)$</span></button>
+            </div>
+          </div>
+        </section>
+        <div class="m me" aria-label="学生"><div class="bub">选 A</div></div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <p>你把原式写成 $(1-x^2)^{-1}$，这一步对。选项里第一处错在 $x^2$ 项，负号写反了。</p>
+            <p>倒数公式里用 $u$ 表示分母中加在 $1$ 后面的小量，这题它就是 $-x^2$。</p>
+            <p>你从草稿那一行往下，先看公式里的 $-u$。末尾的 $o(u^2)$ 表示 $u$ 趋近 0 时比 $u^2$ 小得多的误差。</p>
+            <ol class="board">
+              <li><div class="mblock">$$\frac1{1+u}=1-u+u^2+o(u^2)$$</div><p>先把要用的倒数公式写到二次项。</p></li>
+              <li><div class="mblock">$$-u=-(-x^2)$$</div><p>用括号把整个小量放在公式的负号后面。</p></li>
+              <li><div class="mblock">$$-(-x^2)=+x^2$$</div><p>把这两个负号合成一个正号。</p></li>
+            </ol>
+            <p>括号里原来就有一个负号。只抄 $-x^2$ 的话，容易漏掉公式给的外面那个负号。</p>
+          </div>
+        </div>
+        <section class="ctl">
+          <div class="ctl-h"><b>重做这一步</b></div>
+          <div class="ctl-b"><div class="q">把 $u=-x^2$ 放进 $-u$，写出带括号的一行，再化成一个带符号的项。</div></div>
+          <div class="ctl-f"><button class="btn sec sm" type="button" disabled>提交答案</button><button class="btn sec sm" type="button" disabled>这一步没懂</button></div>
+        </section>
+        <div class="m me" aria-label="学生"><div class="bub">$-u=-(-x^2)$，所以是 $+x^2$。</div></div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <p>对。你已经改好了出错的项，现在把后面两项接上。</p>
+            <ol class="board">
+              <li><div class="mblock">$$u^2=(-x^2)^2$$</div><p>把小量整体放进平方项。</p></li>
+              <li><div class="mblock">$$(-x^2)^2=x^4$$</div><p>算括号的平方。</p></li>
+              <li><div class="mblock">$$o(u^2)=o(x^4)$$</div><p>把余项里的 $u^2$ 换成 $x^4$。</p></li>
+              <li><div class="mblock">$$\frac1{1-x^2}=1+x^2+x^4+o(x^4)$$</div><p>保留常数 1，把后三项写回原式。</p></li>
+            </ol>
+          </div>
+        </div>
+        <section class="ctl">
+          <div class="ctl-h"><b>你来一步</b></div>
+          <div class="ctl-b"><div class="q">把分母换成 $1-2x^2$。还是用同一个倒数公式，只写 $-u$ 换成哪一项。</div></div>
+          <div class="ctl-f"><button class="btn sec sm" type="button" disabled>提交答案</button></div>
+        </section>
+        <div class="m me" aria-label="学生"><div class="bub">$-u=-(-2x^2)=+2x^2$。</div></div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <p>对，公式外面的负号和小量里的负号抵消，平方项之前先写 $+2x^2$。</p>
+            <button class="btn sec sm lesson-next" type="button" disabled>继续复习</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <section class="changes">
+    <h3>新版改了什么</h3>
+    <ul>
+      <li><strong>P3</strong> 把 $-u$ 的两个负号逐行写给学生看。</li>
+      <li><strong>P4</strong> 沿原来的倒数展开公式接着讲，整段只走一条路。</li>
+      <li><strong>P6</strong> 先重写错的那一项，做对后再给只换一个系数的变式。</li>
+    </ul>
+  </section>
+</section>
+<section id="scene-E" data-scene aria-labelledby="title-E" hidden>
+  <h2 id="title-E">E · 测底连续选「不会」</h2>
+  <div class="comparison">
+    <section aria-labelledby="old-E">
+      <h3 id="old-E">旧讲法</h3>
+      <div class="msgs-in" data-excerpt></div>
+      <script type="text/plain" data-source>
+> 说明：测底规则要求 2–4 行，结果是跳步的提示，没有教会也没有说后面会讲。
+
+**夕星：**
+
+答案是 $2(\ln 2-1)$。你草稿里已经写出了关键一步：$(xf'(x))'=f'(x)+xf''(x)$，还没把它用到积分里。  
+把 $f'(x)$ 移到右边，再从 $0$ 到 $1$ 积分，就得到 $\int_0^1 xf''(x)\,dx=f'(1)-f(1)+f(0)$。  
+相切给出 $f'(1)=2\ln 2$，题目给出 $f(1)=2$、$f(0)=0$，代入就行。
+
+**夕星：**
+
+答案是 $\frac{\pi}{4}$。先给根号里的式子配方：$2x-x^2=1-(x-1)^2$。  
+令 $t=x-1$，上下限也要跟着换：$x$ 从 $0$ 到 $1$，$t$ 就从 $-1$ 到 $0$。  
+换完是 $\int_{-1}^0\sqrt{1-t^2}\,dt$。看图上的阴影，它正好是单位圆的四分之一。
+
+**夕星：**
+
+答案是 $1$。你草稿里写出了原积分，等号右边写到了积分号和上下限，还没写出被积式怎么变。  
+这里看到 $\ln x$ 和 $\frac{dx}{x}$ 同时出现，就用 $u=\ln x$。上限先取有限值 $R$，再让它趋于无穷。  
+$$\lim_{R\to+\infty}\int_1^{\ln R}\frac{du}{u^2}=\lim_{R\to+\infty}\left(1-\frac{1}{\ln R}\right)=1.$$
+
+</script>
+    </section>
+    <section aria-labelledby="new-E">
+      <h3 id="new-E">新讲法</h3>
+      <div class="msgs-in">
+        <p class="question-note">题卡按摘录里可确认的条件与算式复原。</p>
+        <section class="ctl">
+          <div class="ctl-h"><b>测底 · 第 1 题</b></div>
+          <div class="ctl-b"><div class="q">已知 $f(0)=0$、$f(1)=2$，且曲线在 $x=1$ 处的切线斜率为 $2\ln 2$。求 $\displaystyle\int_0^1 xf''(x)\,dx$ 的值。</div></div>
+          <div class="ctl-f"><button class="btn sec sm" type="button" disabled>提交答案</button><button class="btn sec sm" type="button" disabled>不会</button></div>
+        </section>
+        <div class="m me" aria-label="学生"><div class="bub">不会</div></div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <p>这个点记下了，后面专门讲</p>
+          </div>
+        </div>
+        <section class="ctl">
+          <div class="ctl-h"><b>测底 · 第 2 题</b></div>
+          <div class="ctl-b"><div class="q">求 $\displaystyle\int_0^1\sqrt{2x-x^2}\,dx$ 的值。</div></div>
+          <div class="ctl-f"><button class="btn sec sm" type="button" disabled>提交答案</button><button class="btn sec sm" type="button" disabled>不会</button></div>
+        </section>
+        <div class="m me" aria-label="学生"><div class="bub">不会</div></div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <p>这个点记下了，后面专门讲</p>
+          </div>
+        </div>
+        <section class="ctl">
+          <div class="ctl-h"><b>测底 · 第 3 题</b></div>
+          <div class="ctl-b"><div class="q">求 $\displaystyle\int_{\mathrm e}^{+\infty}\frac{1}{x(\ln x)^2}\,dx$ 的值。</div></div>
+          <div class="ctl-f"><button class="btn sec sm" type="button" disabled>提交答案</button><button class="btn sec sm" type="button" disabled>不会</button></div>
+        </section>
+        <div class="m me" aria-label="学生"><div class="bub">不会</div></div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <p>这个点记下了，后面专门讲</p>
+          </div>
+        </div>
+        <div class="m ai">
+          <div class="who">夕星</div>
+          <div class="rich">
+            <p>测底到这儿。后面我会带你把草稿里的乘积求导式用进积分，再练配方后认出四分之一圆，最后练反常积分怎么换元和换上下限。先讲第一题，从你已经写出的 $(xf'(x))'$ 接着往下做。</p>
+            <button class="btn sec sm lesson-next" type="button" disabled>开始讲第一题</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <section class="changes">
+    <h3>新版改了什么</h3>
+    <ul>
+      <li><strong>P7</strong> 每次只记下这个点，直接接下一道题。</li>
+      <li><strong>P3</strong> 把需要逐行写出的计算留到后续专讲。</li>
+      <li><strong>P8</strong> 三题测完用一段短话交代后面讲哪三处，先讲哪处。</li>
+    </ul>
+  </section>
+</section>
+</main>
+<script>
+function selectIn(group, onSelect) {
+  group.addEventListener("click", event => {
+    const button = event.target.closest("button[data-value]");
+    if (!button || !group.contains(button)) return;
+    for (const option of group.querySelectorAll("button")) {
+      option.setAttribute("aria-pressed", String(option === button));
+    }
+    onSelect(button.dataset.value);
+  });
+}
+
+selectIn(document.getElementById("scenes"), value => {
+  for (const scene of document.querySelectorAll("[data-scene]")) {
+    scene.hidden = scene.id !== `scene-${value}`;
+  }
+  window.scrollTo(0, 0);
+});
+selectIn(document.getElementById("themes"), value => {
+  document.documentElement.dataset.theme = value;
+});
+
+// 摘录保留原始 Markdown。这里只转段落、加粗、换行和独立公式的外层。
+function excerptHtml(markdown) {
+  const escaped = markdown.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  return escaped.split(/(\$\$[\s\S]*?\$\$)/).map((part, index) => {
+    if (index % 2) return `<div class="mblock">${part}</div>`;
+    return part.trim().split(/\n\n+/).filter(Boolean).map(paragraph => {
+      const text = paragraph.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/ {2}\n/g, "<br>");
+      return `<p>${text}</p>`;
+    }).join("");
+  }).join("");
+}
+
+for (const source of document.querySelectorAll("[data-source]")) {
+  const [note, ...turns] = source.textContent.trim().split(/^\*\*(夕星|学生)：\*\*\n+/m);
+  const target = source.previousElementSibling;
+  target.innerHTML = '<div class="excerpt-note">' + excerptHtml(note.replace(/^> /, "")) + "</div>";
+  for (let index = 0; index < turns.length; index += 2) {
+    const text = excerptHtml(turns[index + 1]);
+    target.insertAdjacentHTML("beforeend", turns[index] === "学生"
+      ? `<div class="m me" aria-label="学生"><div class="bub">${text}</div></div>`
+      : `<div class="m ai"><div class="who">夕星</div><div class="rich">${text}</div></div>`);
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  if (typeof renderMathInElement !== "function") {
+    document.getElementById("math-error").hidden = false;
+    return;
+  }
+  renderMathInElement(document.querySelector("main"), {
+    delimiters: [
+      { left: "$$", right: "$$", display: true },
+      { left: "$", right: "$", display: false },
+    ],
+  });
+});
+</script>
+</body>
+</html>
