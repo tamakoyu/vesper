@@ -10,7 +10,7 @@ export { clockText, durationText, targetText, timerText } from "./study-timer-te
 const REPORT_EVERY = 15_000;
 
 export type TimerAction = (
-  | { action: "pause" | "resume" | "dismiss" | "more" }
+  | { action: "pause" | "resume" | "show" | "dismiss" | "more" }
   | { action: "reclaim"; awayFrom?: number }
   | { action: "extend"; minutes: number }
 ) & { due?: Pick<NonNullable<TimerState["due"]>, "kind" | "targetMinutes"> };
@@ -104,7 +104,9 @@ export function useStudyTimer(sessionId: string | undefined) {
   }, [running]);
 
   if (!snap || snap.state.sessionId !== sessionId) return null;
-  const seconds =
-    snap.state.seconds + (running ? Math.floor((performance.now() - snap.at) / 1000) : 0);
-  return { state: snap.state, seconds };
+  const { seconds, targetMinutes } = snap.state;
+  const elapsed = running ? Math.floor((performance.now() - snap.at) / 1000) : 0;
+  // 两次服务端推送之间只把显示补到目标；旧会话已经记下的超时秒数保留。
+  const remaining = targetMinutes === null ? Infinity : Math.max(0, targetMinutes * 60 - seconds);
+  return { state: snap.state, seconds: seconds + Math.min(elapsed, remaining) };
 }

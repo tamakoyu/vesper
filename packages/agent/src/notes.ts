@@ -371,6 +371,7 @@ export async function draftNotes(input: {
   const usage = { purpose: "notes", slot, sessionId, ...(signal ? { signal } : {}) } as const;
   const s = await database.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
   const title = s?.title ?? "";
+  step("notes-read", "读取对话和笔记规范", "running");
   const transcript = await sessionTranscript(database, sessionId, input.widgetsOf);
   if (transcript.length < 200) throw new Error("这个会话内容太少，还没有可以整理的笔记");
   const marks = await markedExcerpts(database, sessionId);
@@ -379,6 +380,7 @@ export async function draftNotes(input: {
   const { spec, examples } = loadSpec(root);
   const today = localDay(new Date(now));
 
+  step("notes-read", "已读取对话和笔记规范", "done");
   step("notes-plan", "规划要更新哪些笔记", "running");
   const plan = parseJson(
     await complete(

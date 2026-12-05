@@ -1,5 +1,5 @@
 /** 会话顶上的计时按钮，和到时间、提前学完时对话末尾的那张卡（docs/h8-timer-design.md）。 */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "../motion.tsx";
 import {
   clockText,
@@ -12,17 +12,45 @@ import {
 
 type Timer = NonNullable<ReturnType<typeof useStudyTimer>>;
 
-export function TimerButton({ timer, seconds }: { timer: Timer["state"]; seconds: number }) {
+const focusDue = (sessionId: string) =>
+  document.getElementById(`timer-due-${sessionId}`)?.querySelector("button")?.focus();
+
+export function TimerButton({
+  timer,
+  seconds,
+  deferCard,
+}: {
+  timer: Timer["state"];
+  seconds: number;
+  deferCard: boolean;
+}) {
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const running = timer.running;
+  const atTarget = timer.paused === "target";
+  const blocked = atTarget && deferCard;
+  const requestedCard = useRef(false);
+  useEffect(() => {
+    if (requestedCard.current && timer.due) {
+      requestedCard.current = false;
+      focusDue(timer.sessionId);
+    }
+  }, [timer.sessionId, timer.due]);
   async function toggle() {
-    if (pending.current) return;
+    if (pending.current || blocked) return;
+    if (atTarget && timer.due) {
+      focusDue(timer.sessionId);
+      return;
+    }
+    requestedCard.current = atTarget;
     pending.current = true;
     setBusy(true);
     try {
-      await timerAction(timer.sessionId, { action: running ? "pause" : "resume" });
+      await timerAction(timer.sessionId, {
+        action: atTarget ? "show" : running ? "pause" : "resume",
+      });
     } catch (e) {
+      requestedCard.current = false;
       toast((e as Error).message);
     } finally {
       pending.current = false;
@@ -30,20 +58,19 @@ export function TimerButton({ timer, seconds }: { timer: Timer["state"]; seconds
     }
   }
   const text = timerText(timer, seconds);
-  const label = running
-    ? `正在计时，${text}，点一下暂停`
-    : timer.paused === "off"
-      ? `还没开始计时，已学 ${clockText(seconds)}，点一下开始`
-      : `已暂停，已学 ${clockText(seconds)}，点一下继续`;
+  let actionLabel = running ? "暂停计时" : "继续计时";
+  if (atTarget) actionLabel = blocked ? "到时间已暂停" : "查看到时间卡";
+  else if (timer.paused === "off") actionLabel = "开始计时";
+  const status = running ? `正在计时，${text}` : `已学 ${clockText(seconds)}`;
   return (
     <button
       className="study-timer"
       type="button"
-      aria-label={label}
+      aria-label={`${status}，${actionLabel}`}
       aria-pressed={running}
       aria-busy={busy}
-      aria-disabled={busy || undefined}
-      title={running ? "暂停计时" : timer.paused === "off" ? "开始计时" : "继续计时"}
+      aria-disabled={blocked || busy || undefined}
+      title={actionLabel}
       onClick={() => void toggle()}
     >
       <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -124,7 +151,12 @@ export function TimerDueCard({
     </button>
   );
   return (
-    <section className="ctl timer-due" aria-label="时间" aria-busy={busy}>
+    <section
+      id={`timer-due-${timer.sessionId}`}
+      className="ctl timer-due"
+      aria-label="时间"
+      aria-busy={busy}
+    >
       <div className="ctl-h">
         <b>{title}</b>
         <span>{points}</span>

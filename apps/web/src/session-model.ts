@@ -307,6 +307,8 @@ export interface Live {
   plan?: PlanView;
   /** 模型在想（还没开始出字） */
   thinking: boolean;
+  /** 当前笔记整理阶段，以及读取、规划、起草、保存四步中已经完成的步数。 */
+  noteProgress?: { label: string; completed: number };
   error?: string;
   done: boolean;
 }
@@ -330,6 +332,13 @@ export function startLive(
     widgets: {},
     thinking: false,
     done: false,
+  };
+}
+
+export function startNote(requestId: string, sessionId: string, baseSeq: number): Live {
+  return {
+    ...startLive(requestId, sessionId, baseSeq),
+    noteProgress: { completed: 0, label: "准备整理笔记" },
   };
 }
 
@@ -375,6 +384,16 @@ export function applyEvent(live: Live, ev: SessionEvent, phase: Phase | null): L
     case "thinking":
       return live.thinking ? live : { ...live, thinking: true };
     case "tool": {
+      if (ev.name === "notes") {
+        const stages = ["notes-read", "notes-plan", "notes-write"];
+        const index = stages.indexOf(ev.id);
+        if (index >= 0) {
+          const completed = index + Number(ev.status === "done");
+          if (completed < (live.noteProgress?.completed ?? 0)) return live;
+          const label = completed === stages.length ? "保存草稿" : ev.summary;
+          return { ...live, noteProgress: { label, completed }, thinking: false };
+        }
+      }
       if (QUIET_TOOLS.has(ev.name)) return live;
       const at = live.items.findIndex((x) => x.k === "tool" && x.id === ev.id);
       if (at >= 0) {

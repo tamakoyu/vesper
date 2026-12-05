@@ -32,6 +32,7 @@ import {
   type SessionView,
   type SettlePreview,
   startLive,
+  startNote,
   type WidgetView,
 } from "./session-model.ts";
 
@@ -121,7 +122,10 @@ export function useConversation(
       }
       if (m.type === "session.started") {
         if (m.sessionId !== idRef.current) return;
-        const next = startLive(m.requestId, m.sessionId, m.baseSeq, m.text, m.images, m.files);
+        const next =
+          m.command === "note"
+            ? startNote(m.requestId, m.sessionId, m.baseSeq)
+            : startLive(m.requestId, m.sessionId, m.baseSeq, m.text, m.images, m.files);
         liveRef.current = next;
         setLive(next);
         return;
@@ -278,10 +282,14 @@ export function useConversation(
       return false;
     const requestId = newRequestId();
     localRequest.current = requestId;
-    const l = startLive(requestId, id, lastSeq(viewRef.current));
+    const baseSeq = lastSeq(viewRef.current);
+    const l =
+      name === "note" ? startNote(requestId, id, baseSeq) : startLive(requestId, id, baseSeq);
+    if (name === "note" && !socket.isConnected()) l.error = "电脑连接已断开，请重试";
     liveRef.current = l;
     setLive(l);
     optsRef.current.onActivity?.();
+    if (l.error) return true;
     socket.send({ type: "session.command", requestId, sessionId: id, command: name });
     return true;
   }
@@ -417,9 +425,14 @@ export function useConversation(
         })
         .catch((e: Error) => toast(`打不开：${e.message}`));
     },
-    organize: () => {
-      command("note");
-    },
+    ...(!isLanClient && !view?.parentId
+      ? {
+          organize: () => {
+            if (id === idRef.current && !command("note"))
+              toast("当前会话正在处理消息，请稍后再整理");
+          },
+        }
+      : {}),
     settleConfirm: async (w, results) => {
       try {
         const next = await api<WidgetView>(`/api/widgets/${w.id}/settle`, {
@@ -495,6 +508,12 @@ export function useConversation(
     pinRoute,
     command,
     retry,
+    dismissNoteError: () => {
+      if (ownLive?.noteProgress && ownLive.error) {
+        liveRef.current = undefined;
+        setLive(undefined);
+      }
+    },
     isBusy,
     stop,
     act,

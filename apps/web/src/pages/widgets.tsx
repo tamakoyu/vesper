@@ -1545,6 +1545,7 @@ function Settle({ w, act }: { w: WidgetView; act: WidgetActions }) {
   const [busy, setBusy] = useState(false);
   // 确认之后数字才滚到新值（整个应用唯一的「主时刻」）；之前一直显示现在的总分
   const [rolled, setRolled] = useState(settled);
+  const [includeNotes, setIncludeNotes] = useState(false);
   const seq = useRef(0);
   const open = w.status === "open" && act.canAnswer;
 
@@ -1628,7 +1629,19 @@ function Settle({ w, act }: { w: WidgetView; act: WidgetActions }) {
       </div>
       <div className="ctl-f">
         <span className="sp" />
-        {act.organize && (
+        {act.organize && !settled && w.status === "open" && (
+          <label className="settle-include-notes">
+            <input
+              className="chk"
+              type="checkbox"
+              checked={includeNotes}
+              disabled={!open || busy}
+              onChange={(e) => setIncludeNotes(e.target.checked)}
+            />
+            计入笔记
+          </label>
+        )}
+        {act.organize && (settled || w.status !== "open") && (
           <button className="btn txt sm" type="button" onClick={act.organize}>
             整理到笔记
           </button>
@@ -1642,7 +1655,10 @@ function Settle({ w, act }: { w: WidgetView; act: WidgetActions }) {
             ready={open && !busy}
             run={async () => {
               const res = await act.settleConfirm(w, results);
-              if (res === "ok") setRolled(true);
+              if (res === "ok") {
+                setRolled(true);
+                if (includeNotes) act.organize?.();
+              }
               return res;
             }}
           />

@@ -277,7 +277,16 @@ describe("到时间", () => {
     timer.start("s");
     widget("w");
     await pass(31 * M, input);
-    expect(timer.state("s")?.due).toBeNull();
+    expect(timer.state("s")).toMatchObject({
+      paused: "target",
+      running: false,
+      seconds: 1800,
+      due: null,
+    });
+    expect(rows()).toMatchObject([{ seconds: 1800 }]);
+    expect(make().state("s")).toMatchObject({ paused: "target", seconds: 1800 });
+    timer.start("s"); // 提交这道题也不重新走表
+    expect(timer.state("s")?.running).toBe(false);
     database.sqlite.exec("UPDATE widgets SET status='answered'");
     timer.busy("s", true);
     await timer.tick();
@@ -293,12 +302,65 @@ describe("到时间", () => {
     timer.dismiss("s");
     await pass(5 * M, input);
     expect(timer.state("s")?.due).toBeNull();
-    // 已经 36 分钟：从现在起再加 15
-    expect(timer.extend("s", 15)).toBe(51);
+    expect(seconds()).toBe(1800);
+    expect(timer.extend("s", 15)).toBe(45);
+    expect(timer.state("s")).toMatchObject({ seconds: 1800, running: true });
+    at += 7 * S;
+    expect(seconds()).toBe(1807);
     await pass(14 * M, input);
     expect(timer.state("s")?.due).toBeNull();
     await pass(2 * M, input);
-    expect(timer.state("s")?.due).toMatchObject({ kind: "time", targetMinutes: 51 });
+    expect(timer.state("s")?.due).toMatchObject({ kind: "time", targetMinutes: 45 });
+  });
+
+  it("跨过目标的检查按目标秒落库，结算回合和后续操作保持停止", async () => {
+    database.sqlite.exec(`UPDATE sessions SET setup = '{"minutes":1}'`);
+    timer.activity("s", "mac", "view");
+    timer.start("s");
+    at += 67 * S;
+    await timer.tick();
+    expect(timer.state("s")?.due?.kind).toBe("time");
+    expect(database.sqlite.prepare("SELECT ended_at FROM study_time").get()?.ended_at).toBe(T0 + M);
+    timer.dismiss("s");
+    database.sqlite.exec("UPDATE sessions SET phase='settle'");
+    timer.busy("s", true);
+    await pass(2 * M, input);
+    timer.busy("s", false);
+    timer.set("s", "resume");
+    timer.start("s");
+    await pass(M, input);
+    expect(timer.state("s")).toMatchObject({ running: false, seconds: 60, due: null });
+    expect(rows()).toMatchObject([{ seconds: 60 }]);
+  });
+
+  it("不限继续累计；历史会话超出的有效用时保留并从原累计加时", async () => {
+    database.sqlite.exec(`UPDATE sessions SET setup = '{"minutes":null}'`);
+    timer.activity("s", "mac", "view");
+    timer.start("s");
+    await pass(36 * M, input);
+    expect(timer.state("s")).toMatchObject({ running: true, seconds: 2160, due: null });
+    database.sqlite.exec(`UPDATE sessions SET setup = '{"minutes":30}'`);
+    await timer.tick();
+    expect(timer.state("s")).toMatchObject({ paused: "target", seconds: 2160 });
+    expect(timer.extend("s", 15)).toBe(51);
+  });
+
+  it("暂记到点后仍可跨午夜回退，补记也只记到目标", async () => {
+    database.sqlite.exec(`UPDATE sessions SET setup = '{"minutes":2}'`);
+    const midnight = new Date(T0);
+    midnight.setHours(24, 0, 0, 0);
+    at = midnight.getTime() - 90 * S;
+    timer.activity("s", "mac", "view");
+    timer.start("s");
+    await pass(4 * M);
+    expect(timer.state("s")).toMatchObject({ paused: "target", seconds: 120, due: null });
+    await pass(M);
+    expect(timer.state("s")).toMatchObject({ paused: "idle", seconds: 60, due: null });
+    input();
+    timer.set("s", "reclaim");
+    await pass(M, input);
+    expect(timer.state("s")).toMatchObject({ paused: "target", seconds: 120, awaySeconds: 0 });
+    expect(Object.values(studyTimeSummary(database, T0, at).days)).toEqual([90, 30]);
   });
 
   it("暂记的空闲时间不会触发到时；目标调低后仍可提示不同目标", async () => {

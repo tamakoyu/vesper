@@ -1392,5 +1392,44 @@ it("计时：作答开始走，两端同步，时间行随消息存但不给界�
   await vi.waitFor(() => {
     expect(states(mac).at(-1)?.targetMinutes).toBeNull();
     expect(states(ipad).at(-1)?.targetMinutes).toBeNull();
+    expect(states(mac).at(-1)?.busy).toBe(false);
   });
+});
+
+it("桌面与配对 iPad 同时收到目标秒的暂停和再学状态", async () => {
+  const start = Date.now();
+  const now = vi.spyOn(Date, "now").mockReturnValue(start);
+  database.sqlite.exec(`INSERT INTO sessions (id,title,phase,setup,updated_at)
+    VALUES ('deadline','到时间','teach','{"minutes":1}',1)`);
+  const headers = { ...LAN, "x-vesper-token": await pair() };
+  const mac = await inbox(LOCAL);
+  const ipad = await inbox(headers);
+  for (const c of [mac, ipad])
+    c.send({ type: "session.watch", sessionId: "deadline", watching: true });
+  const assertState = async (state: object) =>
+    vi.waitFor(() => {
+      for (const c of [mac, ipad]) {
+        const message = c.messages.findLast((m) => m.type === "timer.state");
+        expect(message?.state).toMatchObject(state);
+      }
+    });
+  await assertState({ paused: "off" });
+  ipad.send({ type: "timer.set", sessionId: "deadline", action: "resume" });
+  await assertState({ running: true });
+  now.mockReturnValue(start + 63_000);
+  mac.send({ type: "timer.activity", sessionId: "deadline", kind: "input" });
+  await assertState({ running: false, paused: "target", seconds: 60 });
+  now.mockReturnValue(start + 100_000);
+  const act = (payload: object) =>
+    app.fastify.inject({
+      method: "POST",
+      url: "/api/sessions/deadline/timer",
+      headers,
+      payload,
+    });
+  expect((await act({ action: "show" })).json().due.kind).toBe("time");
+  const due = { kind: "time", targetMinutes: 1 };
+  expect((await act({ action: "extend", minutes: 15, due })).statusCode).toBe(200);
+  await assertState({ running: true, seconds: 60, targetMinutes: 16, due: null });
+  expect((await act({ action: "extend", minutes: 15, due })).statusCode).toBe(409);
 });

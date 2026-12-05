@@ -78,6 +78,7 @@ export function sessionChannel(
         requestId,
         // 新会话的第一条消息已和会话一起写入，流式视图仍从这条消息开始。
         baseSeq: options.newSession ? -1 : Number(lastSeq.get(sessionId)?.seq ?? -1),
+        ...(options.localOnly ? { command: "note" as const } : {}),
         ...options.input,
       },
       stream: [],
