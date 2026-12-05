@@ -72,3 +72,33 @@ it("双链占位符不会被正文渲染当成公式占位符吞掉", () => {
   const { text } = notePreview("阅读 [[合成结论#例子|这条例子]]。");
   expect([...richHtml(text).html.matchAll(previewMarker)].map((m) => m[1])).toEqual(["0"]);
 });
+
+it("同一篇合成笔记分段阅读和整篇草稿都保留六级标题、行内公式和正文", () => {
+  const source = [
+    "积分手记\n===",
+    "## 换元 $u$",
+    "推导\n---",
+    "### 三个步骤",
+    "#### 检查上限",
+    "##### 特殊情形",
+    "###### 小结",
+    "这是正文。",
+    "```md\n# 围栏里的示例\n```",
+  ].join("\n\n");
+  const blocks = noteBlocks(source);
+  const fragments = blocks.map((block) => {
+    const text = block.heading
+      ? `${"#".repeat(block.heading.level)} ${block.heading.text}`
+      : source.slice(block.from, block.to);
+    return richHtml(notePreview(text).text, false, "note").html;
+  });
+  const draft = richHtml(source, false, "note");
+  expect(draft.html).toBe(fragments.join(""));
+  expect(draft.html).toBe(
+    "<h1>积分手记</h1><h2>换元 \ue000</h2><h2>推导</h2><h3>三个步骤</h3>" +
+      "<h4>检查上限</h4><h5>特殊情形</h5><h6>小结</h6><p>这是正文。</p>" +
+      "<pre><code># 围栏里的示例</code></pre>",
+  );
+  expect(draft.math).toEqual([{ tex: "u", display: false }]);
+  expect(richHtml("# 对话标题").html).toBe("<h3>对话标题</h3>");
+});

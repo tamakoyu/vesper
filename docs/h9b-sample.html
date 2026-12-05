@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="yuzutsu">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>夕星 · 开始学习</title>
+<link rel="stylesheet" href="../packages/ui/src/tokens.css">
+<link rel="stylesheet" href="../apps/web/src/app.css">
+<link rel="stylesheet" href="../apps/web/src/pages/study-setup.css">
+<link rel="stylesheet" href="../apps/web/src/ipad.css">
+<link rel="stylesheet" href="../apps/web/src/ipad-session.css">
+<link rel="stylesheet" href="./h9/sample.css">
+<style>
+.entry { margin-block: 24px; }
+.entry h2 { font-family: var(--font-display); }
+.entry-grid { margin-block-start: 20px; }
+.routes { display: grid; gap: 2px; }
+.route-choice {
+  display: grid; gap: 2px; grid-template-columns: 1fr auto; align-items: baseline;
+  text-align: start; padding: 9px 12px; border: 0; background: none;
+  border-radius: var(--r-sm); color: var(--ink);
+}
+.route-choice small { font-family: var(--num); color: var(--ink3); font-size: 12px; }
+.route-choice[aria-pressed="true"] { background: var(--sel); }
+.route-choice[aria-pressed="true"] b::before { content: "✓ "; }
+.route-choice:hover { background: var(--hover); }
+.entry .study-setup-optionset { border-top: 1px solid var(--rule); padding-block-start: 16px; }
+[data-layout="columns"] .entry-grid { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(0, 2fr); gap: 20px; }
+[data-layout="columns"] .route-choice { grid-template-columns: 1fr; }
+[data-layout="columns"] .entry .study-setup-optionset { margin: 0; border: 0; border-inline-start: 1px solid var(--rule); padding: 0 0 0 20px; }
+.composer label { display: block; max-width: 720px; margin: 0 auto 4px; color: var(--ink2); }
+.composer .box textarea { min-width: 0; }
+@media (max-width: 760px) {
+  [data-layout="columns"] .entry-grid { grid-template-columns: 1fr; gap: 10px; }
+  [data-layout="columns"] .routes { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+  [data-layout="columns"] .entry .study-setup-optionset { padding: 12px 0 0; border: 0; border-block-start: 1px solid var(--rule); }
+}
+</style>
+<script src="./h9/sample.js"></script>
+</head>
+<body>
+<template id="screen">
+  <div class="sess no-side"><div class="conv">
+    <header class="chead"><div class="r1"><h1 id="title">新会话</h1><span class="sp"></span>
+      <button class="btn txt" id="back" hidden>返回学习入口</button></div>
+      <div class="meta" id="metadata">主模型 夕星</div></header>
+    <div class="msgs"><div class="msgs-in">
+      <div id="entry" class="conv-empty entry"><h2>开始一个学习会话</h2>
+        <div class="entry-grid">
+          <fieldset class="study-setup-row"><legend class="study-setup-label">学习内容</legend>
+            <div id="routes" class="routes"></div></fieldset>
+          <div class="study-setup-optionset" id="settings">
+            <div id="hint" class="study-setup-hint" role="status"></div>
+          </div>
+        </div>
+      </div>
+      <div id="sent" class="m me" hidden><div class="bub"></div></div>
+    </div></div>
+    <form class="composer"><label for="message">这次想学什么</label>
+      <div class="box"><textarea id="message" rows="1" required></textarea>
+        <button class="btn pri" id="send" type="submit">开始学习 ↵</button></div></form>
+  </div></div>
+</template>
+<script>
+sample({ stack:"上下排列", columns:"左右分栏" }, () => {
+  const byId = id => document.getElementById(id);
+  const routes = [
+    {name:"从头开始", detail:"新会话", kind:0, depth:2, time:2},
+    {name:"变上限积分", detail:"已会 4 / 9 · 还要约 1 小时", kind:3, depth:2, time:0},
+    {name:"二叉树的遍历", detail:"已会 6 / 11 · 还要约 40 分钟", kind:4, depth:3, time:0}
+  ];
+  const smart = "智能判断";
+  const labels = {
+    kind:[smart, "小项", "讲题", "整章学习", "整章复习"],
+    depth:[smart, "入门", "扎实", "深入", "拔高"],
+    time:[smart, "30 分钟", "1 小时", "2 小时", "半天（约 4 小时）", "不限"]
+  };
+  const questionDepth = [smart, "只讲这道", "讲透同类", "再加变式", "延伸到难题"];
+  const estimates = [[], [20,40,60,90], [10,20,30,45], [120,240,360,600], [60,120,180,300]];
+  const minutes = [null,30,60,120,240,null];
+  const drafts = routes.map((r,i) => ({kind:r.kind,depth:r.depth,time:r.time, text:i ? "接着学"+r.name : ""}));
+  let active = 0;
+  const state = () => drafts[active];
+  const field = byId("message");
+  const form = document.querySelector(".composer");
+  function label(key,index) {
+    return key === "depth" && state().kind === 2 ? questionDepth[index] : labels[key][index];
+  }
+  for (const [i,route] of routes.entries()) {
+    const b = document.createElement("button");
+    b.className = "route-choice";
+    b.innerHTML = `<b>${route.name}</b><small>${route.detail}</small>`;
+    b.onclick = () => { active = i; update(); };
+    byId("routes").append(b);
+  }
+  for (const [key,group] of [["kind","学什么"],["depth","学到什么程度"],["time","这次多久"]]) {
+    const row = document.createElement("fieldset");
+    row.className = "study-setup-row";
+    row.innerHTML = `<legend class="study-setup-label">${group}</legend><div class="study-setup-options"></div>`;
+    for (const [i] of labels[key].entries()) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "study-setup-option";
+      b.dataset.key = key;
+      b.value = i;
+      b.onclick = () => { state()[key] = state()[key] === i ? 0 : i; update(); };
+      row.lastChild.append(b);
+    }
+    byId("settings").insertBefore(row, byId("hint"));
+  }
+  function update() {
+    const s = state();
+    for (const [i,b] of [...byId("routes").children].entries()) b.setAttribute("aria-pressed",i === active);
+    for (const b of document.querySelectorAll("[data-key]")) {
+      const key = b.dataset.key, index = Number(b.value);
+      b.textContent = label(key,index);
+      b.setAttribute("aria-pressed",s[key] === index);
+      const estimate = key === "depth" && estimates[s.kind][index-1];
+      if (estimate) {
+        const small = document.createElement("small");
+        small.textContent = estimate < 60 ? `约 ${estimate} 分钟` : `约 ${estimate/60} 小时`;
+        b.append(small);
+      }
+    }
+    byId("hint").textContent = minutes[s.time] && estimates[s.kind][s.depth-1] > minutes[s.time]
+      ? "这次学不完，夕星会分几次排" : "";
+    field.value = s.text;
+    byId("send").textContent = active ? "接着学 ↵" : "开始学习 ↵";
+    byId("send").disabled = !s.text.trim();
+  }
+  field.oninput = () => { state().text = field.value; byId("send").disabled = !field.value.trim(); };
+  field.onkeydown = e => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+      e.preventDefault();
+      if (!byId("send").disabled) form.requestSubmit();
+    }
+  };
+  form.onsubmit = e => {
+    e.preventDefault();
+    const s = state();
+    if (!s.text.trim()) return;
+    byId("title").textContent = active ? routes[active].name : s.text.trim();
+    const settings = ["kind","depth","time"].filter(k => s[k]).map(k => label(k,s[k]));
+    byId("metadata").textContent = settings.join(" · ") || smart;
+    byId("sent").firstElementChild.textContent = s.text.trim();
+    byId("entry").hidden = form.hidden = true;
+    byId("sent").hidden = byId("back").hidden = false;
+    byId("back").focus();
+  };
+  byId("back").onclick = () => {
+    byId("sent").hidden = byId("back").hidden = true;
+    byId("entry").hidden = form.hidden = false;
+    byId("title").textContent = "新会话";
+    byId("metadata").textContent = "主模型 夕星";
+    byId("routes").children[active].focus();
+  };
+  update();
+});
+</script>
+</body>
+</html>

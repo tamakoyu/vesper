@@ -938,6 +938,14 @@ lint、类型、主题和 LearnHarness 计分核查通过，3 个 LearnHarness �
 - 验证：`study-time.test.ts` 用假时钟覆盖到点停住、再学恢复、结算保持停止、「不限」继续、空闲暂记到点后仍能回退、补记只记到目标；`ipad.test.ts` 覆盖桌面和 iPad 同时收到停住和再学的状态；`note-progress.test.tsx` 覆盖进度推进、进入预览、失败重试。Claude 复跑 `pnpm lint`、`pnpm typecheck`、`pnpm test`（全仓）、`theme:lint` 全过。Codex 做到一半用量到上限，记录由 Claude 补写。
 - 没做：真模型整理笔记时的进度条手感、真 iPad 上的到点停表，留给真机使用时看。
 
+**H9c 实现记录、H9b/H9d 样板**
+
+- H9c 根因：笔记和会话回复共用 `rich.ts` 的 Markdown 渲染，回复里的标题一律压到 h3/h4，笔记样式也只写了 h2/h3，所以笔记标题和正文分不出层级。现在渲染多一个 `note` 场景（`rich-text.tsx` 按所在容器判断），笔记保留 h1–h6 和 Setext 标题；`notes.css` 给笔记页和整理草稿预览按层级设字号、字重和间距，字号只用应用已有的档（24/22/18/16/15px），不新增令牌。测试见 `notes-markdown.test.ts`。
+- H9b 样板：[h9b-sample.html](h9b-sample.html)，现状梳理见 [h9b-notes.md](h9b-notes.md)。把「上次没学完」的专题和三行学习设置放进新会话的同一个入口，候选「上下排列」和「左右分栏」，可切三套主题和三种宽度。
+- H9d 样板：[h9d-sample.html](h9d-sample.html)，现有勘误和划词的调研与待拍板项见 [h9d-notes.md](h9d-notes.md)。划选题面 → 「纠错」→ 题干源码编辑和实时预览 → 提交后题面更新 → 撤销，候选「题下展开」和「底部编辑」。
+- 验证：Claude 复跑 `pnpm lint`、`pnpm typecheck`、`pnpm test`（全仓）、`theme:lint` 全过；两份样板在浏览器里走通（H9d 的脚本要用 module 方式加载，Claude 已改）。
+- 待用户：两份样板各选一个候选；H9d notes 里的四项（编辑位置、划到公式局部时怎么处理、开放哪些字段和 iPad、撤销保留几步）。
+
 #### H10 重设计教学：学知识点、讲题和讲错题（2026-12-04 用户提出，待办）
 
 用户反馈：夕星讲课、讲题时讲得云里雾里，听不懂。重新设计学习会话里的教学内容和对话过程，让学生听得懂为什么这么做，并能自己用出来。第一步用脱敏片段还原学生从哪一句、哪一步开始跟不上，再做新版教学样例供用户确认。

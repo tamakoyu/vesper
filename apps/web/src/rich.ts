@@ -134,7 +134,7 @@ const cells = (row: string) =>
     .map((c) => c.replace(/\\\|/g, "|").trim());
 
 /** Markdown（已经换掉公式的文本）→ HTML。只认常用的几种块，其余按段落处理。 */
-export function blocks(text: string): string {
+export function blocks(text: string, context: "reply" | "note" = "reply"): string {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const out: string[] = [];
   let para: string[] = [];
@@ -157,12 +157,21 @@ export function blocks(text: string): string {
       flush();
       continue;
     }
-    const h = /^(#{1,6})\s+(.*)$/.exec(line);
+    const h = (context === "note" ? /^ {0,3}(#{1,6})(?:[ \t]+(.*)|$)/ : /^(#{1,6})\s+(.*)$/).exec(
+      line,
+    );
     if (h) {
       flush();
-      // 回复里的标题不要比会话标题还大：一律压到 h3 / h4
-      const tag = (h[1] as string).length <= 2 ? "h3" : "h4";
-      out.push(`<${tag}>${inline((h[2] as string).replace(/\s#+\s*$/, ""))}</${tag}>`);
+      const level = (h[1] as string).length;
+      // 会话回复的标题降到 h3 / h4；笔记保留 Markdown 层级。
+      const tag = context === "note" ? `h${level}` : level <= 2 ? "h3" : "h4";
+      out.push(`<${tag}>${inline((h[2] ?? "").replace(/\s#+\s*$/, ""))}</${tag}>`);
+      continue;
+    }
+    if (context === "note" && para.length && /^ {0,3}(?:=+|-+)[ \t]*$/.test(line)) {
+      const tag = line.trimStart().startsWith("=") ? "h1" : "h2";
+      out.push(`<${tag}>${inline(para.join(" "))}</${tag}>`);
+      para = [];
       continue;
     }
     if (/^\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/.test(line)) {
@@ -182,9 +191,9 @@ export function blocks(text: string): string {
         const type = (callout[1] ?? "note").toLowerCase();
         const title = callout[2]?.trim() || CALLOUT_NAME[type] || type;
         out.push(
-          `<blockquote class="callout callout-${esc(type)}"><div class="callout-t">${inline(title)}</div>${blocks(q.slice(1).join("\n"))}</blockquote>`,
+          `<blockquote class="callout callout-${esc(type)}"><div class="callout-t">${inline(title)}</div>${blocks(q.slice(1).join("\n"), context)}</blockquote>`,
         );
-      } else out.push(`<blockquote>${blocks(q.join("\n"))}</blockquote>`);
+      } else out.push(`<blockquote>${blocks(q.join("\n"), context)}</blockquote>`);
       continue;
     }
     if (line.includes("|") && TABLE_SEP.test(lines[i + 1] ?? "")) {
@@ -228,7 +237,11 @@ export function blocks(text: string): string {
 }
 
 /** 整段：抽公式 → 排 Markdown。返回的 HTML 里公式还是占位符，由渲染那一步换成 KaTeX。 */
-export function richHtml(src: string, streaming = false): { html: string; math: MathSeg[] } {
+export function richHtml(
+  src: string,
+  streaming = false,
+  context: "reply" | "note" = "reply",
+): { html: string; math: MathSeg[] } {
   const { text, math } = extractMath(src, streaming);
-  return { html: blocks(text), math };
+  return { html: blocks(text, context), math };
 }

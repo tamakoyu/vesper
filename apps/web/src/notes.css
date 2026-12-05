@@ -175,13 +175,45 @@
   font-size: 15px;
   line-height: 1.85;
 }
-.nin h2 {
-  font-size: 17px;
-  font-weight: 500;
-  margin: 22px 0 6px;
+/* 正文和整理笔记的草稿共用原文层级；字号均取现有档位。 */
+:is(.nin, .note-draft) .rich :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--ink);
+  font-family: var(--font-prose);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
-.nin h3 {
+:is(.nin, .note-draft) .rich h1 {
+  font-size: 24px;
+  font-weight: 700;
+  margin: 24px 0 10px;
+}
+:is(.nin, .note-draft) .rich h2 {
+  font-size: 22px;
+  font-weight: 600;
+  margin: 22px 0 8px;
+}
+:is(.nin, .note-draft) .rich h3 {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 18px 0 6px;
+}
+:is(.nin, .note-draft) .rich h4 {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 16px 0 6px;
+}
+:is(.nin, .note-draft) .rich :is(h5, h6) {
   font-size: 15px;
+  font-weight: 600;
+  margin: 12px 0 4px;
+}
+:is(.nin, .note-draft) .rich h6 {
+  font-weight: 500;
+  font-style: italic;
+}
+.note-draft .rich > :first-child,
+.nin > .nb-blk:first-of-type .rich > :first-child {
+  margin-top: 0;
 }
 /* 一块 = 一段 Markdown；点进去就地变成源码，离开再渲染（CodeMirror 实时预览的样子） */
 .nb-blk {
@@ -451,7 +483,7 @@
 .notes .nin .nb-blk {
   position: relative;
 }
-.notes .nb-blk .rich > :last-child {
+.notes .nb-blk .rich > :last-child:where(:not(h1, h2, h3, h4, h5, h6)) {
   margin-bottom: 0;
 }
 .notes .nend {
