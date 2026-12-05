@@ -2721,6 +2721,51 @@ tr.rjrow .rj {
   }
 }
 
+.settle-include-notes {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  font-size: 13px;
+  color: var(--ink2);
+}
+
+@media (pointer: coarse) {
+  .settle-include-notes {
+    min-height: 44px;
+  }
+}
+
+.note-progress {
+  display: grid;
+  gap: 6px;
+  width: min(100%, 20rem);
+  font-size: 13px;
+  color: var(--ink2);
+}
+
+.note-progress progress {
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  border: 0;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  background: var(--rule2);
+}
+
+.note-progress progress::-webkit-progress-bar {
+  background: var(--rule2);
+}
+
+.note-progress progress::-webkit-progress-value {
+  background: var(--signal);
+}
+
+.note-progress progress::-moz-progress-bar {
+  background: var(--signal);
+}
+
 /* ───────────── 整理到笔记：草稿，确认后才写进笔记库 ───────────── */
 .note-one + .note-one {
   border-top: 1px solid var(--rule);

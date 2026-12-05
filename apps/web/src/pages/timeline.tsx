@@ -66,9 +66,22 @@ export function useStickToBottom(conv: Conversation) {
 }
 
 /** 读出来的内容 + 这一回合的流式内容 + 等待光标 + 错误 */
-export function Thread({ conv, extras }: { conv: Conversation; extras: ThreadExtras }) {
+type ThreadConversation = Pick<
+  Conversation,
+  | "live"
+  | "busy"
+  | "phase"
+  | "history"
+  | "widgets"
+  | "act"
+  | "readOnly"
+  | "command"
+  | "retry"
+  | "dismissNoteError"
+>;
+export function Thread({ conv, extras }: { conv: ThreadConversation; extras: ThreadExtras }) {
   const { live, busy, phase } = conv;
-  const waiting = busy && (live?.items.at(-1)?.k !== "ai" || live.thinking);
+  const waiting = busy && !live?.noteProgress && (live?.items.at(-1)?.k !== "ai" || live.thinking);
   const drewFigure = live?.items.some((item) => item.k === "figure");
   const history = useMemo(() => threadItems(conv.history), [conv.history]);
   const streamed = threadItems(live?.items ?? []);
@@ -104,6 +117,19 @@ export function Thread({ conv, extras }: { conv: Conversation; extras: ThreadExt
         </div>
       )}
       {streamed.map((it, i) => body(it, busy && i === streamed.length - 1))}
+      {live?.noteProgress &&
+        busy &&
+        !Object.values(live.widgets).some((w) => w.kind === "note") && (
+          <div className="note-progress">
+            <span role="status">{live.noteProgress.label}</span>
+            <progress
+              max={4}
+              value={live.noteProgress.completed}
+              aria-label="整理笔记"
+              aria-valuetext={live.noteProgress.label}
+            />
+          </div>
+        )}
       {waiting && streamed.at(-1)?.k !== "reply" && (
         <div className="m ai">
           {!drewFigure && <div className="who">夕星{phase ? ` · ${PHASE_NAMES[phase]}` : ""}</div>}
@@ -121,13 +147,26 @@ export function Thread({ conv, extras }: { conv: Conversation; extras: ThreadExt
               </button>
             </>
           )}
-          {canRetry(live.error) && !conv.readOnly && (
+          {live.noteProgress ? (
             <>
               {" "}
-              <button type="button" className="link" onClick={() => conv.retry()}>
+              <button type="button" className="btn txt sm" onClick={() => conv.command("note")}>
                 重试
               </button>
+              <button type="button" className="btn txt sm" onClick={conv.dismissNoteError}>
+                关闭
+              </button>
             </>
+          ) : (
+            canRetry(live.error) &&
+            !conv.readOnly && (
+              <>
+                {" "}
+                <button type="button" className="link" onClick={() => conv.retry()}>
+                  重试
+                </button>
+              </>
+            )
           )}
         </p>
       )}

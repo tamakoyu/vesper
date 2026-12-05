@@ -54,6 +54,7 @@ export type ServerMessage =
       requestId: string;
       sessionId: string;
       baseSeq: number;
+      command?: "note";
       text?: string;
       images?: ImageRef[];
       files?: { path: string; mime: string; name: string }[];

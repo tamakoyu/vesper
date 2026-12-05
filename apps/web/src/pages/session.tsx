@@ -448,6 +448,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
                   key={timer.state.sessionId}
                   timer={timer.state}
                   seconds={timer.seconds}
+                  deferCard={waiting || conv.busy || timer.state.busy || phase === "settle"}
                 />
               )}
             </div>

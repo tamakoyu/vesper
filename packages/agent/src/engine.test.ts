@@ -1273,9 +1273,14 @@ describe("学习会话引擎（假模型）", () => {
         },
       ]);
       const ev = await drain(engine.command({ sessionId: sid, name: "note" }));
-      expect(
-        ev.filter((e) => e.type === "tool").map((e) => (e as { status: string }).status),
-      ).toEqual(["running", "done", "running", "done"]);
+      expect(ev.flatMap((e) => (e.type === "tool" ? [[e.id, e.status]] : []))).toEqual([
+        ["notes-read", "running"],
+        ["notes-read", "done"],
+        ["notes-plan", "running"],
+        ["notes-plan", "done"],
+        ["notes-write", "running"],
+        ["notes-write", "done"],
+      ]);
       expect(ev.at(-1)?.type).toBe("done");
       const w = (ev.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
       expect(w.kind).toBe("note");

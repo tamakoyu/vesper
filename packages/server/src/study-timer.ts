@@ -128,6 +128,12 @@ export function studyTimerRoutes(
       case "reclaim":
         timer.set(id, action);
         break;
+      case "show":
+        if (before.paused !== "target") return reply.code(409).send({ error: "还未到时间" });
+        await timer.checkDue(id, true);
+        if (!timer.state(id)?.due)
+          return reply.code(409).send({ error: "当前阶段没有可处理的到时间卡" });
+        break;
       case "dismiss":
         timer.dismiss(id);
         break;
