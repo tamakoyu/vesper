@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="yuzutsu">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>夕星 · 题面纠错</title>
+<link rel="stylesheet" href="../packages/ui/src/tokens.css">
+<link rel="stylesheet" href="../apps/web/src/app.css">
+<link rel="stylesheet" href="../apps/web/src/pages.css">
+<link rel="stylesheet" href="../apps/web/src/question-card.css">
+<link rel="stylesheet" href="../apps/web/src/ipad.css">
+<link rel="stylesheet" href="../apps/web/src/ipad-session.css">
+<link rel="stylesheet" href="../apps/web/node_modules/katex/dist/katex.min.css">
+<link rel="stylesheet" href="./h9/sample.css">
+<style>
+#stem, #preview { white-space: pre-wrap; overflow-wrap: anywhere; }
+#stem { user-select: text; -webkit-user-select: text; }
+#editor { margin-block: 14px; padding-block: 12px; border-block: 1px solid var(--rule); }
+#editor label { display: block; margin-bottom: 6px; font-weight: 600; }
+#source { display: block; width: 100%; height: auto; padding: 8px 10px; resize: vertical; font-family: var(--mono); }
+.edit-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+#preview { padding-block: 12px; }
+#preview .katex, #stem .katex { max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+#edit-error { color: var(--bad); }
+[data-layout="bottom"] #editor {
+  position: fixed; inset: auto 0 0 auto; z-index: 12;
+  width: min(100%, 720px); max-height: 52dvh; overflow: auto;
+  padding: 14px 20px; margin: 0; background: var(--raised); border: 1px solid var(--rule2);
+  border-radius: var(--r-lg) var(--r-lg) 0 0; box-shadow: var(--pop-shadow);
+}
+[data-layout="bottom"] .msgs:has(#editor:not([hidden])) { padding-bottom: 52dvh; }
+.details #card { border: 0; box-shadow: none; background: var(--bg); }
+.details .ctl-b { padding-inline: 0; }
+#stem:focus-visible { outline-offset: 2px; }
+</style>
+<script src="./h9/sample.js"></script>
+</head>
+<body>
+<template id="screen">
+  <div class="sess no-side"><div class="conv">
+    <header class="chead"><div class="r1"><h1 id="title">变上限积分</h1></div>
+      <div class="meta" id="meta">数学一 · 讲题</div></header>
+    <div class="msgs"><div class="msgs-in">
+      <div class="qcard"><section class="ctl" id="card">
+        <header class="ctl-h"><b id="card-title">解答题</b><span>合成练习 · 第 1 题</span></header>
+        <div class="ctl-b"><div class="q" id="stem" tabindex="-1" aria-label="题干"></div></div>
+        <footer class="ctl-f"><button class="btn txt sm" id="select">选取题干</button>
+          <span class="sp"></span><button class="btn sec sm" id="open">题库详情</button></footer>
+      </section></div>
+      <form id="editor" hidden>
+        <label for="source">纠错 · 题干源码</label>
+        <textarea class="input" id="source" rows="3" spellcheck="false"></textarea>
+        <div id="preview" aria-label="题面预览"></div>
+        <div id="edit-error" role="status"></div>
+        <div class="edit-actions"><button type="button" class="btn txt" id="cancel">取消</button>
+          <button class="btn pri" id="save" type="submit">提交修正</button></div>
+      </form>
+      <div class="edit-actions"><span role="status" id="status"></span>
+        <button class="btn txt sm" id="undo" hidden>撤销上次编辑</button></div>
+    </div></div>
+  </div></div>
+  <div class="ask" role="toolbar" aria-label="选中的题面文字" id="tools" hidden>
+    <button class="btn txt sm" id="correct">纠错</button><button class="btn txt sm" id="copy">复制</button>
+  </div>
+</template>
+<script type="module" src="./h9/correction.js"></script>
+</body>
+</html>

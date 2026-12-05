@@ -17,7 +17,9 @@ function renderMath(m: MathSeg) {
  * 用负的 animation-delay 接着上一帧的进度，重绘时旧字不会闪。
  */
 function paint(el: HTMLElement, src: string, streaming: boolean, born: number[]) {
-  const { html, math } = richHtml(src, streaming);
+  // 笔记正文按段编辑，草稿整篇预览。两处均保留原文标题。
+  const context = el.closest(".nin, .note-draft") ? "note" : "reply";
+  const { html, math } = richHtml(src, streaming, context);
   el.innerHTML = html;
   const now = performance.now();
   const fade = streaming && !reduced();
