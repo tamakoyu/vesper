@@ -114,6 +114,7 @@ export function QuestionBody({
   expandMaterial = false,
 }: {
   q: Pick<QuestionDetail, "material" | "stem" | "options" | "figureMissing"> & {
+    id?: string | undefined;
     figures: { path: string }[];
   };
   expandMaterial?: boolean;
@@ -132,14 +133,14 @@ export function QuestionBody({
         </details>
       )}
       <div className="stem">
-        <RichText text={q.stem} />
+        <RichText questionId={q.id} field="stem" text={q.stem} />
       </div>
       {q.options?.length ? (
         <div className="opts-s">
           {q.options.map((o) => (
             <span key={o.key}>
               <b>{o.key}</b>
-              <InlineRich text={o.text} />
+              <InlineRich questionId={q.id} field={`options.${o.key}`} text={o.text} />
             </span>
           ))}
         </div>
@@ -176,14 +177,31 @@ function SheetBody({ q }: { q: QuestionDetail }) {
           <div className="body">
             <p>
               答案：
-              <InlineRich text={q.answer ?? "（题库里没有答案）"} />
+              <InlineRich
+                questionId={q.answer ? q.id : null}
+                field="answer"
+                text={q.answer ?? "（题库里没有答案）"}
+              />
             </p>
-            {q.analysis && <RichText text={q.analysis} />}
+            {q.analysis && <RichText questionId={q.id} field="analysis" text={q.analysis} />}
             {(q.answerSource === "AI" || q.analysisSource === "AI") && (
               <p className="faint small">解析为 AI 按标准答案补写 · 非官方</p>
             )}
           </div>
         </details>
+        {isLanClient && q.typo?.state?.fixId && (
+          <button
+            className="btn txt"
+            type="button"
+            onClick={() =>
+              undoTypo(q.id, q.typo?.state?.fixId)
+                .then(refresh)
+                .catch((e: Error) => toast(e.message))
+            }
+          >
+            撤销上次纠错
+          </button>
+        )}
         {!isLanClient && <TypoBox q={q} onDone={refresh} />}
         <Labels q={q} onDone={refresh} />
         {q.history.length > 0 && (
@@ -454,7 +472,7 @@ function TypoBox({ q, onDone }: { q: QuestionDetail; onDone: () => void }) {
               className="btn txt sm"
               type="button"
               onClick={() =>
-                undoTypo(q.id)
+                undoTypo(q.id, typo.state?.fixId)
                   .then(onDone)
                   .catch((e: Error) => toast(e.message))
               }

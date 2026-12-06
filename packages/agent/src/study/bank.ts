@@ -63,6 +63,7 @@ export interface TypoItem {
 export interface TypoState {
   status: "fixed" | "dismissed";
   at: number;
+  fixId?: string;
   before?: {
     stem: string;
     answer: string | null;
@@ -489,6 +490,7 @@ export function fixTypo(
   id: string,
   patch: QuestionEdit,
   now = Date.now(),
+  ai?: { source: "ai"; reason: string; fixId: string },
 ): TypoState {
   const q = sqlite
     .prepare("SELECT stem, answer, analysis, options, score FROM questions WHERE id = ?")
@@ -528,10 +530,10 @@ export function fixTypo(
     mkdirSync(dir, { recursive: true });
     appendFileSync(
       join(dir, "typo-fixes.jsonl"),
-      `${JSON.stringify({ at: now, questionId: id, before: q, after: next })}\n`,
+      `${JSON.stringify({ at: now, questionId: id, before: q, after: next, ...ai })}\n`,
     );
   }
-  return { status: "fixed", at: now, before: q };
+  return { status: "fixed", at: now, before: q, ...(ai && { fixId: ai.fixId }) };
 }
 
 /** 撤销勘误：恢复原文 */

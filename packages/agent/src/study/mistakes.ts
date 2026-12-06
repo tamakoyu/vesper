@@ -31,6 +31,7 @@ const json = <T>(v: unknown, d: T): T => {
 export interface MistakeItem {
   id: string;
   questionId: string;
+  redoVariant?: boolean;
   subject: string;
   type: string;
   stem: string;
@@ -76,6 +77,7 @@ export function listMistakes(sqlite: DatabaseSync, opts: { archived?: boolean } 
     return {
       id: String(r.id),
       questionId: String(r.question_id),
+      ...(variant && { redoVariant: true }),
       subject: String(r.subject),
       type: variant ? "单选" : String(r.type),
       stem: variant?.stem ?? String(r.stem),

@@ -5,19 +5,25 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   bankIndex,
+  checkTypoSelection,
   exportPack,
   fixTypo,
+  generateTypoFix,
   importPack,
   previewPack,
   type QuestionEdit,
   questionDetail,
+  readSolutionQuestion,
   readTypos,
   removeImported,
   restoreText,
   reviewLabel,
   subjectPoints,
   TYPO_SETTING,
+  TypoConflict,
+  type TypoSelection,
   type TypoState,
+  typoPatch,
   undoReview,
 } from "@vesper/agent";
 import type { Decision, LabelRow } from "@vesper/db";
@@ -137,16 +143,70 @@ export function bankRoutes(ctx: Ctx) {
       return reply.code(400).send({ error: (err as Error).message });
     }
   });
-  app.delete<{ Params: { id: string } }>("/api/questions/:id/typo", async (req) => {
-    const id = req.params.id;
-    updateTypoState((all) => {
-      const st = all[id];
-      if (st?.before) restoreText(sqlite, id, st.before);
-      delete all[id];
-    });
-    ctx.changed("bank", "practice", "mistakes");
-    return { ok: true };
-  });
+  const shutdown = new AbortController();
+  app.addHook("preClose", async () => shutdown.abort());
+  app.post<{ Params: { id: string }; Body: TypoSelection }>(
+    "/api/questions/:id/ai-fix",
+    async (req, reply) => {
+      const { id } = req.params;
+      const q = readSolutionQuestion(sqlite, id);
+      if (!q) return reply.code(404).send({ error: "找不到这道题" });
+      try {
+        checkTypoSelection(q, req.body);
+        const result = await generateTypoFix(ctx, sqlite, q, req.body, shutdown.signal);
+        if (!result.changed) {
+          const current = readSolutionQuestion(sqlite, id);
+          if (!current) throw new TypoConflict();
+          checkTypoSelection(current, req.body);
+          return result;
+        }
+        const fixId = randomUUID();
+        updateTypoState((all) => {
+          const current = readSolutionQuestion(sqlite, id);
+          if (!current) throw new TypoConflict();
+          checkTypoSelection(current, req.body);
+          all[id] = fixTypo(
+            sqlite,
+            dataDir,
+            id,
+            typoPatch(current, req.body.field, result.fixed),
+            Date.now(),
+            { source: "ai", reason: result.reason, fixId },
+          );
+        });
+        ctx.changed("bank", "practice", "mistakes");
+        return { ...result, fixId };
+      } catch (err) {
+        return reply
+          .code(err instanceof TypoConflict ? 409 : 400)
+          .send({ error: (err as Error).message });
+      }
+    },
+  );
+  app.delete<{ Params: { id: string }; Querystring: { fixId?: string } }>(
+    "/api/questions/:id/typo",
+    async (req, reply) => {
+      const id = req.params.id;
+      try {
+        updateTypoState((all) => {
+          const st = all[id];
+          if (
+            (req.ipadDeviceId && !st?.fixId) ||
+            (req.query.fixId !== undefined && req.query.fixId !== st?.fixId)
+          )
+            throw new TypoConflict();
+          if (st?.before) restoreText(sqlite, id, st.before);
+          delete all[id];
+        });
+      } catch (err) {
+        if (err instanceof TypoConflict)
+          return reply.code(409).send({ error: "这次纠错已不是最近一次修改" });
+        throw err;
+      }
+      ctx.changed("bank", "practice", "mistakes");
+      return { ok: true };
+    },
+  );
 
   // 题库包：导出直接下载；导入先预览，再确认
   app.get<{ Querystring: { subjects?: string; labels?: string; adapted?: string } }>(

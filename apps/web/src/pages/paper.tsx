@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useQuestion } from "../data.ts";
 import { fileUrl } from "../images.ts";
 import { PEN_WIDTHS, type PenWidth, type Stroke } from "../ink.ts";
 import { Toasts } from "../motion.tsx";
@@ -22,6 +23,7 @@ export const SuspendPaper = createContext(false);
 export { paperSize } from "../paper-geometry.ts";
 
 interface PaperQuestion {
+  questionId?: string | null | undefined;
   id: string;
   stem: string;
   figures: string[];
@@ -116,8 +118,14 @@ function PaperFrame({
     const listeners = new AbortController();
     const capture = { capture: true, signal: listeners.signal };
     const preventDefault = (event: Event) => event.preventDefault();
-    dialog.addEventListener("selectstart", preventDefault, capture);
-    dialog.addEventListener("contextmenu", preventDefault, capture);
+    const allowField = (event: Event) => {
+      const node = event.target;
+      const element =
+        node instanceof Element ? node : node instanceof Node ? node.parentElement : null;
+      if (!element?.closest("[data-typo-field]")) event.preventDefault();
+    };
+    dialog.addEventListener("selectstart", allowField, capture);
+    dialog.addEventListener("contextmenu", allowField, capture);
     dialog.addEventListener("dragstart", preventDefault, capture);
     dialog.addEventListener(
       "pointerdown",
@@ -243,6 +251,7 @@ export function Paper({
   session?: boolean;
 }) {
   const [{ tool }, setTools] = useState<ToolSelection>({ tool: "pen", pen: "pen" });
+  const { data: currentQuestion } = useQuestion(session ? (question.questionId ?? null) : null);
   const [options, setOptions] = useState<PaperTool | null>(null);
   const [penWidths, setPenWidths] = useState(() => ({
     pen: readPenWidth("pen"),
@@ -373,7 +382,11 @@ export function Paper({
             </div>
           )}
           <div className="stem">
-            <RichText text={question.stem} />
+            <RichText
+              questionId={question.questionId}
+              field="stem"
+              text={currentQuestion?.stem ?? question.stem}
+            />
           </div>
           {question.figures.map((path, i) => (
             <img
@@ -386,10 +399,14 @@ export function Paper({
           ))}
           {!!question.options?.length && (
             <div className="paper-options">
-              {question.options.map(({ key, text }) => (
+              {(currentQuestion?.options ?? question.options).map(({ key, text }) => (
                 <div key={key}>
                   <b className="n">{key}</b>
-                  <InlineRich text={text} />
+                  <InlineRich
+                    questionId={question.questionId}
+                    field={`options.${key}`}
+                    text={text}
+                  />
                 </div>
               ))}
             </div>

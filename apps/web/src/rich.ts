@@ -1,3 +1,4 @@
+import { questionMath } from "@vesper/core";
 /**
  * AI 回复的排版：Markdown 的常用部分（段落、标题、列表、引用、代码、表格、粗体 / 斜体）+ LaTeX 公式。
  * 纯函数，不碰 DOM，方便测试；渲染和流式淡入在 rich-text.tsx。
@@ -125,115 +126,154 @@ const CALLOUT_NAME: Record<string, string> = {
 
 const LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
-/** 一行表格拆成单元格。\| 是单元格里的竖线（Obsidian 在表格里写 [[路径\|别名]] 就这样转义），不拆 */
-const cells = (row: string) =>
-  row
-    .trim()
-    .replace(/^\||(?<!\\)\|$/g, "")
-    .split(/(?<!\\)\|/)
-    .map((c) => c.replace(/\\\|/g, "|").trim());
+type Line = { text: string; at: number };
+const subline = (line: Line, start: number, end?: number): Line => ({
+  text: line.text.slice(start, end),
+  at: line.at + start,
+});
+type LineRenderer = (line: Line, code?: boolean, cell?: boolean) => string;
 
-/** Markdown（已经换掉公式的文本）→ HTML。只认常用的几种块，其余按段落处理。 */
-export function blocks(text: string, context: "reply" | "note" = "reply"): string {
-  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+/** 解析块时带上每行的起点。引用前缀、表格分隔线等只影响显示，不占可选文本。 */
+function renderBlocks(lines: Line[], context: "reply" | "note", render: LineRenderer): string {
   const out: string[] = [];
-  let para: string[] = [];
+  let para: Line[] = [];
   const flush = () => {
-    if (para.length) out.push(`<p>${para.map(inline).join("<br>")}</p>`);
+    if (para.length) out.push(`<p>${para.map((l) => render(l)).join("<br>")}</p>`);
     para = [];
   };
+  const renderCells = (line: Line) => {
+    const trimmed = line.text.trim();
+    const text = trimmed.replace(/^\||(?<!\\)\|$/g, "");
+    let at =
+      line.at + line.text.length - line.text.trimStart().length + Number(trimmed.startsWith("|"));
+    return text.split(/(?<!\\)\|/).map((cell) => {
+      const html = render(
+        { text: cell.trim(), at: at + cell.length - cell.trimStart().length },
+        false,
+        true,
+      );
+      at += cell.length + 1;
+      return html;
+    });
+  };
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] as string;
-    // 代码块
-    if (/^\s*```/.test(line)) {
+    const line = lines[i] as Line;
+    const t = line.text;
+    if (/^\s*```/.test(t)) {
       flush();
       const body: string[] = [];
-      for (i++; i < lines.length && !/^\s*```/.test(lines[i] as string); i++)
-        body.push(lines[i] as string);
-      out.push(`<pre><code>${esc(body.join("\n"))}</code></pre>`);
+      for (i++; i < lines.length && !/^\s*```/.test((lines[i] as Line).text); i++)
+        body.push(render(lines[i] as Line, true));
+      out.push(`<pre><code>${body.join("\n")}</code></pre>`);
       continue;
     }
-    if (!line.trim()) {
+    if (!t.trim()) {
       flush();
       continue;
     }
     const h = (context === "note" ? /^ {0,3}(#{1,6})(?:[ \t]+(.*)|$)/ : /^(#{1,6})\s+(.*)$/).exec(
-      line,
+      t,
     );
     if (h) {
       flush();
       const level = (h[1] as string).length;
-      // 会话回复的标题降到 h3 / h4；笔记保留 Markdown 层级。
       const tag = context === "note" ? `h${level}` : level <= 2 ? "h3" : "h4";
-      out.push(`<${tag}>${inline((h[2] ?? "").replace(/\s#+\s*$/, ""))}</${tag}>`);
+      const body = h[2] ?? "";
+      out.push(
+        `<${tag}>${render({ text: body.replace(/\s#+\s*$/, ""), at: line.at + t.length - body.length })}</${tag}>`,
+      );
       continue;
     }
-    if (context === "note" && para.length && /^ {0,3}(?:=+|-+)[ \t]*$/.test(line)) {
-      const tag = line.trimStart().startsWith("=") ? "h1" : "h2";
-      out.push(`<${tag}>${inline(para.join(" "))}</${tag}>`);
+    if (context === "note" && para.length && /^ {0,3}(?:=+|-+)[ \t]*$/.test(t)) {
+      const tag = t.trimStart().startsWith("=") ? "h1" : "h2";
+      out.push(`<${tag}>${inline(para.map((l) => l.text).join(" "))}</${tag}>`);
       para = [];
       continue;
     }
-    if (/^\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/.test(line)) {
+    if (/^\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/.test(t)) {
       flush();
       out.push("<hr>");
       continue;
     }
-    if (/^\s*>/.test(line)) {
+    if (/^\s*>/.test(t)) {
       flush();
-      const q: string[] = [];
-      for (; i < lines.length && /^\s*>/.test(lines[i] as string); i++)
-        q.push((lines[i] as string).replace(/^\s*>\s?/, ""));
+      const q: Line[] = [];
+      for (; i < lines.length; i++) {
+        const l = lines[i] as Line;
+        const prefix = /^\s*>\s?/.exec(l.text);
+        if (!prefix) break;
+        q.push(subline(l, prefix[0].length));
+      }
       i--;
-      // Obsidian 的色块：> [!example] 标题
-      const callout = /^\[!(\w+)\][+-]?\s*(.*)$/.exec(q[0] ?? "");
+      const callout = /^\[!(\w+)\][+-]?\s*(.*)$/.exec(q[0]?.text ?? "");
       if (callout) {
         const type = (callout[1] ?? "note").toLowerCase();
-        const title = callout[2]?.trim() || CALLOUT_NAME[type] || type;
+        const title = callout[2]?.trim();
+        const label = title
+          ? render({
+              text: title,
+              at: (q[0] as Line).at + (q[0] as Line).text.trimEnd().length - title.length,
+            })
+          : esc(CALLOUT_NAME[type] || type);
         out.push(
-          `<blockquote class="callout callout-${esc(type)}"><div class="callout-t">${inline(title)}</div>${blocks(q.slice(1).join("\n"), context)}</blockquote>`,
+          `<blockquote class="callout callout-${esc(type)}"><div class="callout-t">${label}</div>${renderBlocks(q.slice(1), context, render)}</blockquote>`,
         );
-      } else out.push(`<blockquote>${blocks(q.join("\n"), context)}</blockquote>`);
+      } else out.push(`<blockquote>${renderBlocks(q, context, render)}</blockquote>`);
       continue;
     }
-    if (line.includes("|") && TABLE_SEP.test(lines[i + 1] ?? "")) {
+    if (t.includes("|") && TABLE_SEP.test(lines[i + 1]?.text ?? "")) {
       flush();
-      const head = cells(line);
+      const head = renderCells(line);
       const rows: string[][] = [];
-      for (i += 2; i < lines.length && (lines[i] as string).includes("|"); i++)
-        rows.push(cells(lines[i] as string));
+      for (i += 2; i < lines.length && (lines[i] as Line).text.includes("|"); i++)
+        rows.push(renderCells(lines[i] as Line));
       i--;
       out.push(
-        `<div class="tbl"><table><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>${rows
-          .map((r) => `<tr>${head.map((_, k) => `<td>${inline(r[k] ?? "")}</td>`).join("")}</tr>`)
-          .join("")}</tbody></table></div>`,
+        `<div class="tbl"><table><thead><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${head.map((_, k) => `<td>${row[k] ?? ""}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`,
       );
       continue;
     }
-    const li = LIST.exec(line);
+    const li = LIST.exec(t);
     if (li) {
       flush();
-      const ordered = /\d/.test(li[2] as string);
+      const ordered = /\d/.test(li[2] ?? "");
       const items: string[] = [];
       for (; i < lines.length; i++) {
-        const l = lines[i] as string;
-        const m = LIST.exec(l);
-        if (m && /\d/.test(m[2] as string) === ordered) items.push(m[3] as string);
-        else if (l.trim() && /^\s{2,}/.test(l) && items.length)
-          items[items.length - 1] += `\n${l.trim()}`;
+        const l = lines[i] as Line;
+        const m = LIST.exec(l.text);
+        if (m && /\d/.test(m[2] ?? "") === ordered)
+          items.push(render(subline(l, l.text.length - (m[3] ?? "").length)));
+        else if (l.text.trim() && /^\s{2,}/.test(l.text) && items.length)
+          items[items.length - 1] +=
+            `<br>${render({ text: l.text.trim(), at: l.at + l.text.length - l.text.trimStart().length })}`;
         else break;
       }
       i--;
       const tag = ordered ? "ol" : "ul";
-      out.push(
-        `<${tag}>${items.map((t) => `<li>${t.split("\n").map(inline).join("<br>")}</li>`).join("")}</${tag}>`,
-      );
+      out.push(`<${tag}>${items.map((t) => `<li>${t}</li>`).join("")}</${tag}>`);
       continue;
     }
     para.push(line);
   }
   flush();
   return out.join("");
+}
+
+function sourceLines(text: string): Line[] {
+  const lines: Line[] = [];
+  let at = 0;
+  for (const m of text.matchAll(/\r\n|[\r\n]/g)) {
+    lines.push({ text: text.slice(at, m.index), at });
+    at = m.index + m[0].length;
+  }
+  lines.push({ text: text.slice(at), at });
+  return lines;
+}
+
+export function blocks(text: string, context: "reply" | "note" = "reply"): string {
+  return renderBlocks(sourceLines(text), context, (l, code, cell) =>
+    code ? esc(l.text) : inline(cell ? l.text.replace(/\\\|/g, "|") : l.text),
+  );
 }
 
 /** 整段：抽公式 → 排 Markdown。返回的 HTML 里公式还是占位符，由渲染那一步换成 KaTeX。 */
@@ -244,4 +284,96 @@ export function richHtml(
 ): { html: string; math: MathSeg[] } {
   const { text, math } = extractMath(src, streaming);
   return { html: blocks(text, context), math };
+}
+
+/** 只在题库字段上标记 DOM。offsets 将抽过公式的 UTF-16 偏移映射回原始字段。 */
+export function questionHtml(src: string) {
+  const offsets: number[] = [];
+  const math: MathSeg[] = [];
+  let text = "";
+  let cursor = 0;
+  function copy(to: number) {
+    for (; cursor < to; cursor++) {
+      offsets.push(cursor);
+      text += src[cursor];
+    }
+  }
+  for (const part of questionMath(src).pieces) {
+    copy(part.start);
+    offsets.push(part.start);
+    if (part.kind === "dollar") text += "$";
+    else {
+      const width = part.delimiter.length;
+      const tex = src.slice(part.start + width, part.end - width);
+      text += String.fromCharCode(PH0 + math.length);
+      math.push({
+        tex: unescapeTex(tex.trim()),
+        display: part.delimiter === "$$" || part.delimiter === "\\[",
+      });
+    }
+    cursor = part.end;
+  }
+  copy(src.length);
+  offsets.push(src.length);
+  function piece(value: string, from: number, to: number, atomic = false) {
+    return `<span data-from="${offsets[from]}" data-to="${offsets[to]}"${atomic ? ' data-atomic=""' : ""}>${esc(value)}</span>`;
+  }
+  function literal(line: Line, cell = false) {
+    let html = "";
+    let start = 0;
+    const { text, at } = line;
+    for (let i = 0; i < text.length; i++) {
+      const bar = cell && text.startsWith("\\|", i);
+      if (
+        !bar &&
+        !isPlaceholder(text.charAt(i)) &&
+        Number(offsets[at + i + 1]) - Number(offsets[at + i]) === 1
+      )
+        continue;
+      if (start < i) html += piece(text.slice(start, i), at + start, at + i);
+      const width = bar ? 2 : 1;
+      html += piece(bar ? "|" : text.charAt(i), at + i, at + i + width, true);
+      start = i + width;
+      i = start - 1;
+    }
+    if (start < text.length) html += piece(text.slice(start), at + start, at + text.length);
+    return html;
+  }
+  function mapped(line: Line, code = false, cell = false): string {
+    if (code) return literal(line, cell);
+    // d 标志保留每个捕获组的确切起点，同名链接、重复粗体也不用搜索原文。
+    const format =
+      /`([^`\n]+)`|\[\[([^\]|]+?)(?:\\?\|([^\]]+))?\]\]|==([^=\n]+)==|\*\*([^*\n]+?)\*\*|__([^_\n]+?)__|(?<![\w*])\*([^*\s][^*\n]*?)\*(?!\*)|(?<![\w_])_([^_\s][^_\n]*?)_(?![\w_])/dg;
+    let html = "";
+    let end = 0;
+    for (const match of line.text.matchAll(format)) {
+      const wiki = match[2] !== undefined;
+      const group = wiki ? (match[3] ? 3 : 2) : match.findIndex((v, i) => i > 0 && v !== undefined);
+      const span = match.indices?.[group];
+      if (!span) continue;
+      html += literal(subline(line, end, match.index), cell);
+      let body = subline(line, span[0], span[1]);
+      if (wiki && !match[3]) {
+        const tail = body.text.lastIndexOf("/") + 1;
+        body = subline(
+          body,
+          tail,
+          body.text.indexOf("#", tail) === -1 ? undefined : body.text.indexOf("#", tail),
+        );
+      }
+      const tag = wiki
+        ? "span"
+        : group === 1
+          ? "code"
+          : group === 4
+            ? "mark"
+            : group <= 6
+              ? "strong"
+              : "em";
+      html += `<${tag}${wiki ? ' class="wikilink"' : ""}>${group === 1 ? literal(body, cell) : mapped(body, false, cell)}</${tag}>`;
+      end = match.index + match[0].length;
+    }
+    return html + literal(subline(line, end), cell);
+  }
+  return { html: renderBlocks(sourceLines(text), "reply", mapped), math };
 }

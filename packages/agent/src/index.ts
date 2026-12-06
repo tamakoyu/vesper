@@ -37,6 +37,7 @@ export * from "./study/sky.ts";
 export * from "./study/solution.ts";
 export * from "./study/specialty.ts";
 export * from "./study/today.ts";
+export * from "./study/typo-fix.ts";
 export {
   paceFactor,
   StudyTimer,

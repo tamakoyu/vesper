@@ -2094,7 +2094,7 @@ details.material summary {
   display: flex;
   gap: 6px;
 }
-.redo-keys span {
+.redo-keys > span {
   min-width: 28px;
   padding: 4px 7px;
   border-radius: var(--r-sm);

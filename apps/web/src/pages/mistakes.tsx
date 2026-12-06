@@ -3,6 +3,7 @@
  * 讲题记录（会话里的批改表）、拍照录入纸质书上的错题。
  */
 
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { MistakeItem } from "@vesper/agent";
 import { type ComponentProps, useEffect, useMemo, useRef, useState } from "react";
@@ -367,8 +368,14 @@ function RedoCard({
   const resultTitle = useRef<HTMLHeadingElement>(null);
   const fixButton = useRef<HTMLButtonElement>(null);
   const fixForm = useRef<HTMLFieldSetElement>(null);
-  const reference = res ?? peek;
-  const graded = !!reference;
+  const graded = !!(res || peek);
+  const { data: latestReference } = useQuery({
+    queryKey: ["mistakes", "answer", m.id],
+    queryFn: () => revealRedo(m.id),
+    enabled: graded,
+  });
+  const reference = graded ? (latestReference ?? res ?? peek) : null;
+  const questionId = m.redoVariant ? null : m.questionId;
   const editing = fixing !== null;
   useEffect(() => {
     if (!graded) return;
@@ -472,8 +479,8 @@ function RedoCard({
     }
   }
   const correct = reference?.correctChoices ?? "";
-  const answer = reference?.answer?.trim();
-  const analysis = reference?.analysis?.trim();
+  const answer = reference?.answer ?? undefined;
+  const analysis = reference?.analysis;
   const explanation = [
     correct && answer && answer.toUpperCase() !== correct && answer !== analysis ? answer : null,
     analysis && (correct || analysis !== answer) ? analysis : null,
@@ -489,7 +496,7 @@ function RedoCard({
     return (
       <Paper
         title="错题重做"
-        question={{ ...m, source: m.where ?? m.source }}
+        question={{ ...m, questionId, source: m.where ?? m.source }}
         strokes={ink}
         onInk={(strokes) => {
           setInk(strokes);
@@ -544,7 +551,7 @@ function RedoCard({
       </div>
       <div className="redo-b">
         <div className="stem">
-          <RichText text={m.stem} />
+          <RichText questionId={questionId} field="stem" text={m.stem} />
         </div>
         {m.figures.length > 0 && (
           <div className="figs">
@@ -587,7 +594,7 @@ function RedoCard({
                   }}
                 >
                   <span className="l">{o.key}</span>
-                  <InlineRich text={o.text} />
+                  <InlineRich questionId={questionId} field={`options.${o.key}`} text={o.text} />
                   <span className="r">
                     {right
                       ? "✓ 正确选项"
@@ -732,12 +739,16 @@ function RedoCard({
                       <h3>{correct ? "正确选项" : "参考答案"}</h3>
                       {correct ? (
                         <div className="redo-keys">
-                          {[...correct].map((key) => (
-                            <span key={key}>{key}</span>
-                          ))}
+                          {answer?.trim().toUpperCase() === correct ? (
+                            <span>
+                              <InlineRich questionId={questionId} field="answer" text={answer} />
+                            </span>
+                          ) : (
+                            [...correct].map((key) => <span key={key}>{key}</span>)
+                          )}
                         </div>
                       ) : (
-                        <RichText text={answer} />
+                        <RichText questionId={questionId} field="answer" text={answer} />
                       )}
                     </>
                   )}
@@ -745,7 +756,12 @@ function RedoCard({
                     <div className="redo-explanation">
                       <h3>解析</h3>
                       {explanation.map((value) => (
-                        <RichText key={value} text={value} />
+                        <RichText
+                          key={value === analysis ? "analysis" : "answer"}
+                          questionId={questionId}
+                          field={value === analysis ? "analysis" : "answer"}
+                          text={value}
+                        />
                       ))}
                     </div>
                   )}
@@ -1069,8 +1085,9 @@ function MistakeQuestionCard({ item, onClose }: { item: MistakeItem; onClose: ()
           <div className="ctl-b">
             <QuestionBody
               q={{
-                stem: item.stem,
-                options: item.options,
+                id: item.redoVariant ? undefined : item.questionId,
+                stem: item.redoVariant ? item.stem : (q?.stem ?? item.stem),
+                options: item.redoVariant ? item.options : (q?.options ?? item.options),
                 figures: q?.figures ?? item.figures.map((path) => ({ path })),
                 material: q?.material ?? null,
                 figureMissing: q?.figureMissing ?? false,

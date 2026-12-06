@@ -34,6 +34,7 @@ import { SkyPage } from "./pages/sky.tsx";
 import { SpecialPage } from "./pages/special.tsx";
 import { TodayPage } from "./pages/today.tsx";
 import { cachedAppearance, onboardingQuery, queryClient, useAppearance } from "./queries.ts";
+import { QuestionFix } from "./question-fix.tsx";
 import { isSettingsTab, openSettings, useSettingsTab } from "./settings-dialog.tsx";
 import { Shell } from "./shell.tsx";
 import { StartupWhatsNew } from "./whats-new-dialog.tsx";
@@ -177,6 +178,7 @@ createRoot(el).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
+      <QuestionFix />
     </QueryClientProvider>
   </StrictMode>,
 );

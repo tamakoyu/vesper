@@ -958,6 +958,16 @@ lint、类型、主题和 LearnHarness 计分核查通过，3 个 LearnHarness �
 - `apps/web/src/new-study-entry.test.tsx` 覆盖续学与切回新开时的设置、输入框和首条消息，以及自动开场和最近设置尚未读完时手动发送。`pnpm lint`、`pnpm typecheck`、`pnpm --filter @vesper/tools theme:lint` 和 Web 构建通过。`pnpm test` 有 5 项服务端测试因沙箱禁止监听 `127.0.0.1` 失败（墨墨启动同步 3 项、新版本提示 2 项），另有 1 项真实局域网测试跳过。单独运行 Web 98 项和桌面 3 项全部通过。
 - Claude 用正式库副本在浏览器点验：桌面、720px（不横向滚动）、iPad 宽度和三套主题下布局正常，选专题带出类型和程度、按钮变「接着学」；LearnHarness 导入的旧会话和新会话页都正常、控制台无报错。Claude 补了一处：没有未完成专题时「学习内容」整行不显示（只剩「从头开始」没有意义，和原来一致）。
 
+**H9d 实现记录**
+
+- 会话题目卡、练习、错题重做和题库详情里的原题字段支持「划选 → 纠错 → 已纠正 / 撤销」。选中局部公式会扩为完整源码。操作期间在选区旁显示进度，模型判定无错或调用失败时显示结果。配对 iPad 的纸面支持手指选字，Pencil 保留书写功能。旧重做变式、学生作答和另行生成的 H6 标准解答各有自己的来源，只有原题字段可写回。
+- 前端改在 `apps/web/src/rich.ts`、`rich-text.tsx`、`question-selection.ts`、`question-fix.tsx/.css`、`data.ts`、`main.tsx`、`pages.css`，以及 `pages/` 下的 `widgets`、`question-sheet`、`practice`、`mistakes`、`paper`、`paper-canvas`、`settings`。显示片段带原始 UTF-16 范围；会话题目卡按题库 ID 读取现行题面，保留原控件的作答状态。
+- 后端新增 `packages/agent/prompts/typo-fix.md` 和 `src/study/typo-fix.ts`，更新提示词打包产物、导出和模型用途。前后端共用 `packages/core/src/question-math.ts`；`study/solution.ts` 共用读图逻辑，纠错可带原卷页。`study/bank.ts`、服务端 `routes/bank.ts` 复用勘误事务、日志和广播；基线在调用模型前和写入前各检查一次。纸面题目 ID 与 iPad 权限改在 `hub.ts`、`routes/paper.ts`、`ipad.ts`，变式标记在 `study/mistakes.ts`。接口和撤销标识见 [schema.md 第 14 节](schema.md#14-h9d-题面-ai-纠错)。
+- 验证使用内存库、临时目录、合成题和假模型。`routes/typo-fix.test.ts`、`ipad.test.ts` 覆盖写回、日志、原图、用量、撤销、无修改、越界、定界符、前后两次基线检查、配对权限和广播。`question-selection.test.ts` 覆盖相同公式的第二次出现、局部公式、跨片段和 Markdown 偏移。对照分支起点的渲染器，7,840 组合成会话回复和笔记的 HTML 与公式结果逐字一致。
+- `pnpm lint`、`pnpm typecheck`、`pnpm --filter @vesper/tools theme:lint` 和 Web 构建通过。全仓 `pnpm test` 中，墨墨启动同步 3 项和版本查询 2 项因沙箱拒绝监听本机端口（`listen EPERM`）失败。单独复跑 Web 和桌面测试通过。
+- 浏览器宿主不可用，本机无头浏览器在沙箱中启动失败，未取得页面截图。桌面三套主题、720px、真实 iPad Safari 划选和 Pencil 手势、真模型纠错以及正式库副本中的旧会话仍待验收。改动留在 `codex/h9d`，由 Claude 审查后提交。
+- Claude 审查：模型输出改用仓库共用的 `parseJson`（真模型常把 JSON 包在 ```json 代码块里，原来直接 `JSON.parse` 会判失败），补了对应测试。用正式库副本和假模型在浏览器里走通：错题本划选公式 → 纠错 → 题面更新、显示「已纠正 · 撤销」→ 撤销恢复原文；LearnHarness 导入的旧会话和新会话渲染正常、无新报错。真模型的纠错质量和真 iPad 划选还没试。
+
 #### H10 重设计教学：学知识点、讲题和讲错题（2026-12-04 用户提出，待办）
 
 用户反馈：夕星讲课、讲题时讲得云里雾里，听不懂。重新设计学习会话里的教学内容和对话过程，让学生听得懂为什么这么做，并能自己用出来。第一步用脱敏片段还原学生从哪一句、哪一步开始跟不上，再做新版教学样例供用户确认。

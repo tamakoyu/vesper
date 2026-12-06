@@ -9,6 +9,7 @@ import { type AnswerResult, DRAW_LABEL, LEVELS } from "@vesper/core";
 import { useEffect, useRef, useState } from "react";
 import { inkInput, loadDraft, usePasteImages, useSaveDraft } from "../answer-input.ts";
 import { api, isLanClient } from "../api.ts";
+import { useQuestion } from "../data.ts";
 import { Dialog } from "../dialog.tsx";
 import { KeyboardIcon, PenIcon, ReturnIcon } from "../icons.tsx";
 import { fileUrl, type ImageRef, imagesFrom, uploadImage } from "../images.ts";
@@ -89,15 +90,29 @@ const KIND_NAME: Record<WidgetView["kind"], string> = {
   scope: "测底范围",
 };
 
-export function Widget({
-  w,
-  act,
-  onViewAnswer,
-}: {
+interface WidgetProps {
   w: WidgetView;
   act: WidgetActions;
   onViewAnswer: () => void;
-}) {
+}
+
+export function Widget(props: WidgetProps) {
+  return props.w.questionId && ["choice", "multi", "blank", "essay"].includes(props.w.kind) ? (
+    <BankWidget {...props} />
+  ) : (
+    <WidgetBody {...props} />
+  );
+}
+
+function BankWidget({ w, ...actions }: WidgetProps) {
+  const { data: q } = useQuestion(w.questionId);
+  const current = q
+    ? { ...w, payload: { ...w.payload, stem: q.stem, ...(q.options && { options: q.options }) } }
+    : w;
+  return <WidgetBody w={current} {...actions} />;
+}
+
+function WidgetBody({ w, act, onViewAnswer }: WidgetProps) {
   const label = w.payload.step ? "你来一步" : KIND_NAME[w.kind];
   const level = w.payload.difficulty ? LEVELS[w.payload.difficulty - 1]?.name : undefined;
   const side =
@@ -124,7 +139,7 @@ export function Widget({
   const body = w.state?.skipped ? (
     <>
       <div className="ctl-b">
-        <InlineRich className="q" text={w.payload.stem} />
+        <InlineRich className="q" questionId={w.questionId} field="stem" text={w.payload.stem} />
       </div>
       <div className="ctl-f">
         <span>已经会了，跳过</span>
@@ -229,7 +244,7 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
   return (
     <>
       <div className="ctl-b">
-        <InlineRich className="q" text={w.payload.stem} />
+        <InlineRich className="q" questionId={w.questionId} field="stem" text={w.payload.stem} />
         <fieldset className={`opts${answered || !open ? " answered" : ""}`} aria-label="选项">
           {/* 最后一项「不会」：选了就不猜，记成没做出来 */}
           {(answered && !st.unknown ? options : [...options, UNKNOWN_OPTION]).map((o) => {
@@ -275,7 +290,11 @@ function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetAct
                 }
               >
                 <span className="l">{o.key === UNKNOWN ? "" : o.key}</span>
-                <InlineRich text={o.text} />
+                <InlineRich
+                  questionId={o.key === UNKNOWN ? null : w.questionId}
+                  field={`options.${o.key}`}
+                  text={o.text}
+                />
                 <span className="r">{mark}</span>
               </button>
             );
@@ -702,7 +721,7 @@ function Blank({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
   return (
     <>
       <div className="ctl-b">
-        <InlineRich className="q" text={w.payload.stem} />
+        <InlineRich className="q" questionId={w.questionId} field="stem" text={w.payload.stem} />
         {answered ? (
           <>
             {st?.text && (
@@ -1026,7 +1045,7 @@ function IpadEssay({ w, open, act }: { w: WidgetView; open: boolean; act: Widget
   return (
     <>
       <div className="ctl-b">
-        <InlineRich className="q" text={w.payload.stem} />
+        <InlineRich className="q" questionId={w.questionId} field="stem" text={w.payload.stem} />
         {answered ? (
           <>
             {state?.text && <RichText className="ans-done" text={state.text} />}
@@ -1189,7 +1208,7 @@ function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActi
   return (
     <>
       <div className="ctl-b" ref={boxRef}>
-        <InlineRich className="q" text={w.payload.stem} />
+        <InlineRich className="q" questionId={w.questionId} field="stem" text={w.payload.stem} />
         {answered ? (
           <>
             {st?.text && <RichText className="ans-done" text={st.text} />}

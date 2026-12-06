@@ -92,6 +92,7 @@ export function paperRoutes(
       close("recalled");
       current = {
         id: randomUUID(),
+        questionId: row.question_id,
         sessionId,
         widgetId,
         source: row.title,
