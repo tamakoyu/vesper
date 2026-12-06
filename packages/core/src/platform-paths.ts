@@ -2,14 +2,18 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 /** 桌面应用的配置目录。单独导出这个 Node 入口，网页端的 core 入口无需加载它。 */
+export function appDataPath(platform = process.platform, home = homedir(), env = process.env) {
+  const paths = platform === "win32" ? path.win32 : path.posix;
+  return platform === "win32"
+    ? env.APPDATA || paths.join(home, "AppData", "Roaming")
+    : platform === "darwin"
+      ? paths.join(home, "Library", "Application Support")
+      : env.XDG_CONFIG_HOME || paths.join(home, ".config");
+}
+
 export function systemPaths(platform = process.platform, home = homedir(), env = process.env) {
   const paths = platform === "win32" ? path.win32 : path.posix;
-  const appData =
-    platform === "win32"
-      ? env.APPDATA || paths.join(home, "AppData", "Roaming")
-      : platform === "darwin"
-        ? paths.join(home, "Library", "Application Support")
-        : env.XDG_CONFIG_HOME || paths.join(home, ".config");
+  const appData = appDataPath(platform, home, env);
   return {
     obsidianConfig: paths.join(appData, "obsidian", "obsidian.json"),
     learnHarnessData: paths.join(appData, "LearnHarness", "data"),

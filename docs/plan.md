@@ -1005,6 +1005,13 @@ lint、类型、主题和 LearnHarness 计分核查通过，3 个 LearnHarness �
 | I2 | 勘误清单加「AI 改过的」 | 是 | 题库「待处理」第三个分页，读 `relabel/typo-fixes.jsonl` 里 `source: "ai"` 的记录，新的在前：题目、字段、理由、改前改后片段（公式照常渲染）、现在的状态（生效中 / 已撤销 / 之后又被改过，按当前题目字段和记录比对得出）。点开是题目详情。样式照现有两个分页的行。 | 合成记录的接口测试覆盖三种状态；浏览器里三套主题、720px 看过。 |
 | I3 | 拆大文件、清 lint 警告 | 是（I1、I2 合并后再做） | `apps/web/src/pages/widgets.tsx` 按控件拆成多个文件，`apps/web/src/app.css` 按页面和部件拆开；只搬代码不改行为、不改样式结果。顺手把 `pnpm lint` 的警告清零（不放宽规则，不加 ignore 糊过去）。 | 全仓测试、主题检查通过；拆分前后各页面计算样式一致（Claude 浏览器抽查会话、题目卡、结算、笔记、题库）。 |
 
+**I1 实现记录（2026-12-06）**
+
+- `pnpm demo` 默认使用临时空库并跳过首次向导。`--real-copy` 从正式 SQLite 库和 `files/` 生成临时拷贝，清掉原笔记库设置。`--vault-copy <路径>` 把笔记库另拷到演示数据目录里，可用 `--data <目录>` 继续使用已有拷贝。
+- 准备时校验解析后的路径。正式 SQLite 库的主文件和日志先暂存，再在暂存目录运行 `VACUUM INTO`，避免 SQLite 在源目录创建辅助文件。复制时跳过链接，演示服务只接受数据目录里的笔记库，密钥只保存在进程内存里。
+- `--faux` 设置主模型，普通请求继续回声，AI 纠错按选区改题面。自定义服务端口或令牌时，Vite 分别读取 `VESPER_PORT` 和 `VITE_VESPER_TOKEN`。
+- 两个命令入口的 `--help` 均通过。新增 7 项测试通过，包括合成库拷贝与复用、路径校验、回声和注入请求纠错。`pnpm lint` 有既有警告，`pnpm typecheck` 通过。全仓测试的 5 项失败均为沙箱禁止监听 `127.0.0.1`（墨墨同步 3 项、新版本提示 2 项），其余已执行测试通过。监听端口和浏览器点验留给 Claude。
+
 #### A 切换期收尾
 
 | 编号 | 任务 | 交给 GPT | 做法和要点 | 完成标准 |
@@ -1110,6 +1117,7 @@ lint、类型、主题和 LearnHarness 计分核查通过，3 个 LearnHarness �
 - 改到计分或标注读取时，还要跑 `pnpm --filter @vesper/tools lh:verify`，必须全部一致。
 - `tools` 下的脚本用 tsx 跑（Node 22 的类型剥离不支持参数属性）。要写顶层 await 的脚本，用 `.mts`。
 - 浏览器里开发用 `pnpm dev`（服务 4321 + 前端 5173，数据在 `data/dev/`，带假模型）。端口被占用时，用 `.claude/launch.json` 里的 5174 / 5175。
+- 浏览器点验用 `pnpm demo --real-copy --faux`，另开 `pnpm --filter @vesper/web dev`；要接着用上次的拷贝时，加 `--data <目录>`。
 - 构建并启动桌面版：`pnpm --filter @vesper/desktop start`。打 mac 包：`cd apps/desktop && pnpm -s build && npx electron-builder --mac dir --arm64`。
 
 **分支和提交**
@@ -1119,11 +1127,7 @@ lint、类型、主题和 LearnHarness 计分核查通过，3 个 LearnHarness �
 
 **数据安全（必须遵守）**
 
-- 正式数据目录 `~/Library/Application Support/Vesper/` 只能读。测试先拷一份：
-  ```bash
-  sqlite3 -readonly ~/Library/Application\ Support/Vesper/vesper.db "VACUUM INTO '<临时目录>/real.db'"
-  ```
-  演示服务用 `DEMO_DB` 指向拷贝，并删掉拷贝里的 `notes.vaultPath` 设置。
+- 正式数据目录 `~/Library/Application Support/Vesper/` 只能读。用 `pnpm demo --real-copy` 生成演示拷贝，命令会清掉拷贝里的 `notes.vaultPath` 设置。
 - 用户的 Obsidian 笔记库不许写。要测「整理到笔记」或笔记页，先用 `cp -R` 拷一份，再指向拷贝。
 - 要用真模型测时，拷一份数据目录（`vesper.db`、`secrets.json`、`files/`），用 `VESPER_DATA_DIR=<拷贝>` 起第二个实例。测完删掉拷贝里的 `secrets.json`。
 - 用户于 2026-11-25 授权后续夕星改动直接装到本机。验证通过后自行退出夕星，备份现有应用和正式数据库，安装到 `/Applications/夕星.app` 后重新启动检查。手动改写正式数据按具体任务的授权执行。

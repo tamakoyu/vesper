@@ -31,6 +31,7 @@ import { expandHomePath, isWindowsPathName } from "@vesper/core/platform-paths";
 import { NotesIndex } from "../notes-index.ts";
 import { detectObsidianVaults } from "../obsidian.ts";
 import type { Ctx } from "./ctx.ts";
+import type { SetupPaths } from "./setup.ts";
 
 export interface NoteTree {
   id: string;
@@ -202,7 +203,7 @@ function isObsidianVault(root: string) {
 export function notesRoutes(
   ctx: Ctx,
   openExternal?: (url: string) => void,
-  paths: { documentsDir?: string; obsidianConfig?: string } = {},
+  paths: SetupPaths = {},
 ) {
   const defaultVaultParent = paths.documentsDir ?? join(homedir(), "Documents");
   const defaultVaultPath = join(defaultVaultParent, defaultVaultName);
@@ -225,6 +226,7 @@ export function notesRoutes(
     try {
       if (configured) {
         root = checkVault(configured);
+        paths.checkVaultPath?.(root);
         const location = resolve(expandHomePath(configured));
         name = basename(location) || location;
       } else if (dataDir) {
@@ -326,6 +328,7 @@ export function notesRoutes(
   function previewVault(selection: VaultSelection | undefined): VaultPreview {
     const vaultPath = vaultTarget(selection);
     if (!vaultPath) throw new NoteFileError(400, "请选择笔记库文件夹");
+    paths.checkVaultPath?.(vaultPath);
     if (selection?.create === true && !lstatSync(vaultPath, { throwIfNoEntry: false }))
       return { vaultPath, exists: false, obsidian: false };
     const root = checkVault(vaultPath);
@@ -356,7 +359,10 @@ export function notesRoutes(
         }
       } else {
         path = vaultTarget(body);
-        if (path) checkVault(path);
+        if (path) {
+          const root = checkVault(path);
+          paths.checkVaultPath?.(root);
+        }
       }
     } catch (error) {
       return reply.code(400).send({ error: (error as Error).message });

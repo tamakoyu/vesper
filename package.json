@@ -10,6 +10,7 @@
   },
   "scripts": {
     "dev": "pnpm --parallel --filter @vesper/server --filter @vesper/web dev",
+    "demo": "pnpm --filter @vesper/tools demo",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "lint": "biome check .",

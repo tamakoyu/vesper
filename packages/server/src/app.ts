@@ -28,6 +28,7 @@ import {
   discoverModels,
   type ModelRef,
   type ModelService,
+  type ModelServiceOptions,
   type SecretStore,
   SLOTS,
   type SlotConfig,
@@ -76,6 +77,7 @@ export interface AppOptions {
   openExternal?: (url: string) => void;
   /** 开发模式：带上不联网的假模型 */
   dev?: boolean;
+  fauxReply?: ModelServiceOptions["fauxReply"];
   /** 桌面应用冷启动后在后台同步墨墨 */
   syncMomoOnStart?: boolean;
   /** 数据目录下的 files/：学生发来的图片存这里（不传就不能发图片） */
@@ -110,6 +112,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     secrets: opts.secrets,
     compatible: await settings.get<CompatibleProviderConfig[]>("models.compatible", []),
     withFaux: opts.dev ?? false,
+    ...(opts.fauxReply ? { fauxReply: opts.fauxReply } : {}),
     onUsage: async (record) => {
       try {
         await writeModelUsage(opts.database, record);
