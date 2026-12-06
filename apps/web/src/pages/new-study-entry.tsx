@@ -127,7 +127,6 @@ export function NewStudyEntry({
           onSend={submit}
           label="这次想学什么"
           textareaId={messageId}
-          sendLabel={route ? "接着学" : "开始学习"}
           attach={attach}
         />
       </div>

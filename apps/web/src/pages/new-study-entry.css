@@ -75,18 +75,13 @@
   min-inline-size: 0;
 }
 
-.study-entry-composer .box .pri {
-  flex: none;
-  min-inline-size: 112px;
-}
-
 @media (any-pointer: coarse) {
   .study-entry-route,
-  .study-entry-composer .box :is(textarea, button) {
+  .study-entry-composer .box :is(textarea, .add-btn) {
     min-block-size: 44px;
   }
 
-  .study-entry-composer .box button {
+  .study-entry-composer .box .add-btn {
     min-inline-size: 44px;
   }
 }
