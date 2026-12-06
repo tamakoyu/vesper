@@ -1,15 +1,7 @@
 /**
  * 会话的消息流（主线和支线共用）：AI 回复、学生气泡、阶段切换、工具调用、控件、并入的支线结论。
  */
-import {
-  Component,
-  type ReactNode,
-  type RefObject,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { Component, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isLanClient } from "../api.ts";
 import type { Conversation } from "../conversation.ts";
 import { Figure } from "../figure.tsx";
@@ -42,7 +34,7 @@ export interface ThreadExtras {
 }
 
 /** 在底部时跟着新内容走；往上翻了就不拽回来 */
-export function useStickToBottom(conv: Conversation) {
+export function useStickToBottom(conv: Conversation, enabled = true) {
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const last = conv.live?.items.at(-1);
@@ -50,10 +42,10 @@ export function useStickToBottom(conv: Conversation) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: growth / widgets 是滚动的触发条件
   useLayoutEffect(() => {
     const el = ref.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [growth, conv.widgets]);
+    if (enabled && el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [enabled, growth, conv.widgets]);
   return {
-    ref: ref as RefObject<HTMLDivElement>,
+    ref,
     stick,
     pause: () => {
       stick.current = false;
@@ -398,12 +390,13 @@ export function Composer({
   draft,
   setDraft,
   onSend,
+  sendLabel,
   placeholder,
   label,
+  textareaId,
   autoFocus,
   note,
   attach,
-  textareaRef,
   onEscape,
   onBlur,
 }: {
@@ -411,8 +404,10 @@ export function Composer({
   draft: string;
   setDraft: (s: string) => void;
   onSend: () => void;
+  sendLabel?: string;
   placeholder?: string;
   label: string;
+  textareaId?: string;
   autoFocus?: boolean;
   note?: React.ReactNode;
   /** 输入框里按 Esc（会话里的「补充一句」用来收起） */
@@ -421,7 +416,6 @@ export function Composer({
   onBlur?: (e: React.FocusEvent) => void;
   /** 可以带附件（主线：卷子照片进入讲题，或者 txt / md / csv） */
   attach?: Attachments;
-  textareaRef?: React.Ref<HTMLTextAreaElement>;
 }) {
   const pick = useRef<HTMLInputElement>(null);
   const canSend = !!draft.trim() || !!attach?.items.length;
@@ -510,7 +504,7 @@ export function Composer({
           </>
         )}
         <textarea
-          ref={textareaRef}
+          id={textareaId}
           rows={1}
           placeholder={placeholder ?? ""}
           aria-label={label}
@@ -544,14 +538,16 @@ export function Composer({
           </button>
         ) : (
           <button
-            className={`ret${canSend ? " on" : ""}`}
+            className={sendLabel ? "btn pri" : `ret${canSend ? " on" : ""}`}
             type="button"
-            onClick={onSend}
-            disabled={!canSend}
+            onClick={canSend ? onSend : undefined}
+            disabled={sendLabel ? undefined : !canSend}
+            aria-disabled={sendLabel && (!canSend || attach?.uploading) ? true : undefined}
             aria-busy={attach?.uploading || undefined}
-            aria-label={attach?.uploading ? "上传中" : "发送（回车）"}
-            title={attach?.uploading ? "上传中" : "发送（回车）"}
+            aria-label={attach?.uploading ? "上传中" : `${sendLabel ?? "发送"}（回车）`}
+            title={attach?.uploading ? "上传中" : `${sendLabel ?? "发送"}（回车）`}
           >
+            {sendLabel}
             <ReturnIcon />
           </button>
         )}

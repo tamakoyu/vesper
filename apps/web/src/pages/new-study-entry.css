@@ -1,0 +1,92 @@
+.new-study-entry {
+  margin-block-start: clamp(12px, 5vh, 56px);
+}
+
+.new-study-entry h2 {
+  margin-block-end: 20px;
+  font-family: var(--font-display);
+}
+
+.study-entry-routes {
+  display: grid;
+  gap: 2px;
+}
+
+.study-entry-route {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 8px;
+  min-inline-size: 0;
+  min-block-size: 24px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.study-entry-route b {
+  position: relative;
+  padding-inline-start: 16px;
+}
+
+.study-entry-route small {
+  color: var(--ink2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.study-entry-route[aria-pressed="true"] {
+  background: var(--sel);
+}
+
+.study-entry-route[aria-pressed="true"] b::before {
+  content: "";
+  position: absolute;
+  inset: 0.32em auto auto 2px;
+  width: 4px;
+  height: 9px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+.study-entry-route:hover {
+  background: var(--hover);
+}
+
+.new-study-entry .study-setup-optionset {
+  margin-block-start: 16px;
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--rule);
+}
+
+.study-entry-composer label {
+  display: block;
+  max-inline-size: 720px;
+  margin: 0 auto 4px;
+  color: var(--ink2);
+}
+
+.study-entry-composer .box textarea {
+  min-inline-size: 0;
+}
+
+.study-entry-composer .box .pri {
+  flex: none;
+  min-inline-size: 112px;
+}
+
+@media (any-pointer: coarse) {
+  .study-entry-route,
+  .study-entry-composer .box :is(textarea, button) {
+    min-block-size: 44px;
+  }
+
+  .study-entry-composer .box button {
+    min-inline-size: 44px;
+  }
+}
