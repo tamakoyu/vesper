@@ -22,12 +22,7 @@ function paint(el: HTMLElement, src: string, streaming: boolean, born: number[],
   const context = el.closest(".nin, .note-draft") ? "note" : "reply";
   if (mapped) {
     fieldSources.set(el, src);
-    if (!el.closest("button")) el.tabIndex = 0;
-    el.setAttribute("aria-keyshortcuts", "Shift+F10");
-  } else if (fieldSources.delete(el)) {
-    el.removeAttribute("tabindex");
-    el.removeAttribute("aria-keyshortcuts");
-  }
+  } else fieldSources.delete(el);
   const { html, math } = mapped ? questionHtml(src) : richHtml(src, streaming, context);
   el.innerHTML = html;
   const now = performance.now();

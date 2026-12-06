@@ -392,7 +392,6 @@ export function Composer({
   onSend,
   placeholder,
   label,
-  textareaId,
   autoFocus,
   note,
   attach,
@@ -405,7 +404,6 @@ export function Composer({
   onSend: () => void;
   placeholder?: string;
   label: string;
-  textareaId?: string;
   autoFocus?: boolean;
   note?: React.ReactNode;
   /** 输入框里按 Esc（会话里的「补充一句」用来收起） */
@@ -502,7 +500,6 @@ export function Composer({
           </>
         )}
         <textarea
-          id={textareaId}
           rows={1}
           placeholder={placeholder ?? ""}
           aria-label={label}

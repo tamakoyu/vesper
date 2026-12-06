@@ -962,6 +962,17 @@ lint、类型、主题和 LearnHarness 计分核查通过，3 个 LearnHarness �
   `pnpm lint`、`pnpm typecheck` 和 `pnpm --filter @vesper/tools theme:lint` 通过。全仓 `pnpm test` 有 5 项服务端测试因沙箱拒绝监听本机端口失败（墨墨启动同步 3 项、版本查询 2 项）。单独运行 Web 105 项、桌面 3 项和工具 34 项均通过。Playwright 能发现更新后的冒烟测试，本 worktree 缺少 Electron 二进制。前端开发服务也因监听权限未能启动，浏览器点验、LearnHarness 旧会话和截图待 Claude 验收。
   Claude 审查：把 `onClick` 恢复成 H9b 之前的写法；复跑全仓 `pnpm test` 全过；用正式库副本和假模型在浏览器点验，新会话和续学的发送键都是框内回车图标、无文字，续学预填照旧，720px 不横向滚动，发送正常，LearnHarness 旧会话正常、控制台无报错。根因是 Claude 写 H9b 提示词时把样板里的按钮文字当成用户确认的需求，规则补在 14.1「样板确认的范围」。
 
+- **J3 修正**。
+
+  1. `new-study-entry.tsx` 和 `.css` 去掉新会话输入框上方可见的「这次想学什么」，保留同名 `aria-label`。`timeline.tsx` 清理仅供原标签关联的输入框 ID。`new-study-entry.test.tsx` 与桌面 `smoke.e2e.ts` 检查可见文字和文本框读屏名称。
+  2. `new-study-entry.tsx` 按会话 ID 判断当前选项，重复点「从头开始」或同一续学专题时保留已编辑的开场白、程度和时长。切换时沿用原来的预填和重置规则。`new-study-entry.test.tsx` 覆盖两种重复点击以及切换和发送。
+  3. `question-fix.css` 恢复粗指针下「纠错」和「撤销」的 44 × 44 px 最小点击区，沿用追问菜单样式。检查了主题规则和生产 CSS 中的粗指针规则。
+  4. `question-fix.tsx` 恢复浏览器原生 Tab 顺序，去掉 Shift+F10 选整字段，保留 Esc 收起。`rich-text.tsx` 去掉为该快捷键加的焦点和读屏属性。`question-fix.test.tsx` 覆盖 Tab、Shift+Tab、Shift+F10 和 Esc。
+  5. `mistakes.tsx` 把错题重做的多选正确答案恢复为逐项显示。原答案能与字母对应时，每枚字母都定位到同一份未裁剪答案的源码范围，沿用现有纠错接口和模型输入。`redo-choice-keys.test.tsx` 用合成答案验证逐项显示、单枚和跨枚划选、原文偏移，以及无原题 ID 时只显示字母。
+  6. `bank.tsx` 恢复「需复核」「笔误」原来的题名拼法，`bank-title.ts` 的回退规则继续供「AI 改过的」使用。`bank.test.tsx` 分别检查两个旧分页的缺题号、缺书名和全空题名。
+
+  `pnpm lint`、`pnpm typecheck`、`pnpm --filter @vesper/tools theme:lint` 和 Web 构建通过。全仓 `pnpm test` 中，墨墨启动同步 3 项和新版本提示 2 项因沙箱拒绝监听本机端口失败，另有 1 项真实局域网测试跳过。单独运行 Web 116 项、桌面 3 项、工具 34 项全部通过。Playwright 能发现更新后的冒烟测试，本 worktree 缺 Electron 二进制。`pnpm demo --faux` 和 Web 开发服务均因监听权限未能启动，三套主题与 720px、触屏点击和错题纠错写回、LearnHarness 旧会话及截图留待 Claude 点验。改动留在 `codex/j3`，由 Claude 审查后提交。
+
 **H9d 实现记录**
 
 - 会话题目卡、练习、错题重做和题库详情里的原题字段支持「划选 → 纠错 → 已纠正 / 撤销」。选中局部公式会扩为完整源码。操作期间在选区旁显示进度，模型判定无错或调用失败时显示结果。配对 iPad 的纸面支持手指选字，Pencil 保留书写功能。旧重做变式、学生作答和另行生成的 H6 标准解答各有自己的来源，只有原题字段可写回。

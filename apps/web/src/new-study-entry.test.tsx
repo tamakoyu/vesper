@@ -23,7 +23,6 @@ const hooks = vi.hoisted(() => ({
 // 只用 Node 跑组件事件，不需要浏览器或监听端口。每次操作后用同一份状态重新渲染。
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
-  useId: () => "message",
   useState: (initial: unknown) => {
     const index = hooks.cursor++;
     if (index === hooks.state.length) hooks.state.push(initial);
@@ -143,9 +142,13 @@ beforeEach(() => {
 it("选择未完成专题，带出类型和程度，可改时间并带科目发送首条消息", async () => {
   const ui = entry();
   const startHtml = renderToStaticMarkup(ui.render());
-  const fields = ["学习内容", "学什么", "学到什么程度", "这次多久", "这次想学什么"];
+  const fields = ["学习内容", "学什么", "学到什么程度", "这次多久"];
   const positions = fields.map((field) => startHtml.indexOf(`>${field}<`));
   expect(positions.every((at, index) => at > (positions[index - 1] ?? -1))).toBe(true);
+  expect(startHtml).not.toContain(">这次想学什么<");
+  expect(
+    startHtml.indexOf('<textarea rows="1" placeholder="" aria-label="这次想学什么"'),
+  ).toBeGreaterThan(positions.at(-1) ?? -1);
   expect(startHtml).toContain("已会 4 / 9 · 还要约 1 小时");
   expect(startHtml).not.toContain("数据链路层");
 
@@ -164,6 +167,32 @@ it("选择未完成专题，带出类型和程度，可改时间并带科目发�
     { kind: "chapter-review", depth: "solid", minutes: 30 },
     "数学",
   );
+});
+
+it.each([
+  { name: "从头开始", text: "学习泰勒公式", kind: undefined, subject: undefined },
+  {
+    name: "变上限积分复习",
+    text: "接着学变上限积分，先复习求导",
+    kind: "chapter-review",
+    subject: "数学",
+  },
+])("再次选择$name，保留编辑的开场白、程度和时长", async ({ name, text, kind, subject }) => {
+  const ui = entry();
+  if (!ui.option(name)["aria-pressed"]) ui.option(name).onClick?.();
+  composer(ui.render()).setDraft(text);
+  ui.option("入门").onClick?.();
+  ui.option("30 分钟").onClick?.();
+
+  ui.option(name).onClick?.();
+
+  expect(ui.option(name)["aria-pressed"]).toBe(true);
+  expect(ui.option("入门")["aria-pressed"]).toBe(true);
+  expect(ui.option("30 分钟")["aria-pressed"]).toBe(true);
+  expect(composer(ui.render()).draft).toBe(text);
+  await composer(ui.render()).onSend();
+  const setup = { depth: "intro", minutes: 30, ...(kind ? { kind } : {}) };
+  expect(ui.onSend).toHaveBeenCalledExactlyOnceWith(text, setup, subject);
 });
 
 it("从续学切回从头开始，恢复最近的程度和不限时长，类型和科目重新判断", async () => {

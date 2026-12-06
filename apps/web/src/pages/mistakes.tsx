@@ -41,6 +41,7 @@ import { type Stroke, strokesToBlob } from "../ink.ts";
 import { openImages } from "../lightbox.tsx";
 import { Tabs, toast } from "../motion.tsx";
 import { queryClient } from "../queries.ts";
+import { fieldSources } from "../question-selection.ts";
 import { InlineRich, RichText } from "../rich-text.tsx";
 import { scoreText } from "../session-model.ts";
 import { InkBoard } from "./ink-board.tsx";
@@ -293,6 +294,56 @@ interface RedoDraft {
 }
 
 const redoKey = (m: MistakeItem) => `vesper-redo-${m.id}`;
+
+export function RedoChoiceKeys({
+  correct,
+  answer,
+  questionId,
+}: {
+  correct: string;
+  answer: string | undefined;
+  questionId: string | null;
+}) {
+  const keys = [...correct];
+  const trimmed = answer?.trim();
+  const matches = trimmed?.toUpperCase() === correct;
+  const source = questionId && matches && trimmed.length === correct.length ? answer : undefined;
+  let offset = source ? source.length - source.trimStart().length : 0;
+
+  return (
+    <div
+      className="redo-keys"
+      data-question-id={source ? questionId : undefined}
+      data-typo-field={source ? "answer" : undefined}
+      ref={
+        source
+          ? (host) => {
+              if (!host) return;
+              // 各枚字母共用完整的答案基线，可以单独划选，也可以跨字母划选。
+              fieldSources.set(host, source);
+              return () => {
+                fieldSources.delete(host);
+              };
+            }
+          : null
+      }
+    >
+      {keys.map((key) => {
+        const start = offset;
+        offset += key.length;
+        return (
+          <span
+            key={key}
+            data-from={source ? start : undefined}
+            data-to={source ? offset : undefined}
+          >
+            {keys.length === 1 && matches ? trimmed : key}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
 
 function RedoCard({
   m,
@@ -738,15 +789,7 @@ function RedoCard({
                     <>
                       <h3>{correct ? "正确选项" : "参考答案"}</h3>
                       {correct ? (
-                        <div className="redo-keys">
-                          {answer?.trim().toUpperCase() === correct ? (
-                            <span>
-                              <InlineRich questionId={questionId} field="answer" text={answer} />
-                            </span>
-                          ) : (
-                            [...correct].map((key) => <span key={key}>{key}</span>)
-                          )}
-                        </div>
+                        <RedoChoiceKeys correct={correct} answer={answer} questionId={questionId} />
                       ) : (
                         <RichText questionId={questionId} field="answer" text={answer} />
                       )}
