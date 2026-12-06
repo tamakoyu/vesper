@@ -390,7 +390,6 @@ export function Composer({
   draft,
   setDraft,
   onSend,
-  sendLabel,
   placeholder,
   label,
   textareaId,
@@ -404,7 +403,6 @@ export function Composer({
   draft: string;
   setDraft: (s: string) => void;
   onSend: () => void;
-  sendLabel?: string;
   placeholder?: string;
   label: string;
   textareaId?: string;
@@ -538,16 +536,14 @@ export function Composer({
           </button>
         ) : (
           <button
-            className={sendLabel ? "btn pri" : `ret${canSend ? " on" : ""}`}
+            className={`ret${canSend ? " on" : ""}`}
             type="button"
-            onClick={canSend ? onSend : undefined}
-            disabled={sendLabel ? undefined : !canSend}
-            aria-disabled={sendLabel && (!canSend || attach?.uploading) ? true : undefined}
+            onClick={onSend}
+            disabled={!canSend}
             aria-busy={attach?.uploading || undefined}
-            aria-label={attach?.uploading ? "上传中" : `${sendLabel ?? "发送"}（回车）`}
-            title={attach?.uploading ? "上传中" : `${sendLabel ?? "发送"}（回车）`}
+            aria-label={attach?.uploading ? "上传中" : "发送（回车）"}
+            title={attach?.uploading ? "上传中" : "发送（回车）"}
           >
-            {sendLabel}
             <ReturnIcon />
           </button>
         )}

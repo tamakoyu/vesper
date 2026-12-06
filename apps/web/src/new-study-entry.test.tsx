@@ -10,6 +10,7 @@ import {
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { Conversation } from "./conversation.ts";
+import { ReturnIcon } from "./icons.tsx";
 import { NewStudyEntry } from "./pages/new-study-entry.tsx";
 import { Composer } from "./pages/timeline.tsx";
 
@@ -86,6 +87,15 @@ function composer(tree: ReactNode) {
   return (node as unknown as ReactElement<ComponentProps<typeof Composer>>).props;
 }
 
+function expectReturnButton(html: string, enabled: boolean) {
+  const className = enabled ? "ret on" : "ret";
+  const disabled = enabled ? "" : ' disabled=""';
+  const icon = renderToStaticMarkup(<ReturnIcon />);
+  expect(html).toContain(
+    `<button class="${className}" type="button"${disabled} aria-label="发送（回车）" title="发送（回车）">${icon}</button>`,
+  );
+}
+
 function entry() {
   let draft = "";
   const send = vi.fn(() => true);
@@ -143,7 +153,7 @@ it("选择未完成专题，带出类型和程度，可改时间并带科目发�
   expect(ui.option("变上限积分复习")["aria-pressed"]).toBe(true);
   const resumed = renderToStaticMarkup(ui.render());
   expect(resumed).toContain(">接着学变上限积分</textarea>");
-  expect(resumed).toContain('aria-label="接着学（回车）"');
+  expectReturnButton(resumed, true);
   expect(resumed).toMatch(
     /<legend[^>]*>这次多久<\/legend><div[^>]*><button[^>]*aria-pressed="true">智能判断/,
   );
@@ -163,9 +173,10 @@ it("从续学切回从头开始，恢复最近的程度和不限时长，类型�
   ui.option("30 分钟").onClick?.();
   ui.option("从头开始").onClick?.();
   expect(ui.option("从头开始")["aria-pressed"]).toBe(true);
-  const fresh = composer(ui.render());
+  const freshTree = ui.render();
+  const fresh = composer(freshTree);
   expect(fresh.draft).toBe("");
-  expect(fresh.sendLabel).toBe("开始学习");
+  expectReturnButton(renderToStaticMarkup(freshTree), false);
   expect(ui.option("深入")["aria-pressed"]).toBe(true);
   expect(ui.option("不限")["aria-pressed"]).toBe(true);
   fresh.setDraft("学习泰勒公式");

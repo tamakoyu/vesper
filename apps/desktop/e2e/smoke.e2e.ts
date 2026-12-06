@@ -69,8 +69,15 @@ test("从左栏打开所有页面，并通过本地假模型完成一轮会话",
     await nav.getByRole("button", { name: /^新会话/ }).click();
     await expect(main.getByRole("heading", { name: "开始一个学习会话" })).toBeVisible();
     await expectNoPageError(page);
+    const send = main
+      .locator(".composer .box")
+      .getByRole("button", { name: "发送（回车）", exact: true });
+    await expect(send).toBeDisabled();
+    await expect(send.locator("svg")).toBeVisible();
+    await expect(send).toHaveText("");
     await main.getByRole("textbox", { name: "这次想学什么", exact: true }).fill("界面冒烟会话");
-    await main.getByRole("button", { name: "开始学习（回车）", exact: true }).click();
+    await expect(send).toHaveClass("ret on");
+    await send.click();
     await expect(page).toHaveURL(/\/session\/[^/]+$/);
     const reply = main.getByText("（假模型，不联网）收到：「界面冒烟会话」。", { exact: true });
     await expect(reply).toBeVisible();
