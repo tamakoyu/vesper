@@ -164,20 +164,26 @@ export function QuestionFix() {
     }
   }
   return createPortal(
-    <div ref={box} className="question-fix" onPointerDown={(e) => e.preventDefault()}>
+    <div
+      ref={box}
+      className="ask question-fix"
+      role="toolbar"
+      aria-label="题面纠错"
+      onPointerDown={(e) => e.preventDefault()}
+    >
       {status ? (
         <>
           <span role="status" aria-busy={status.busy}>
             {status.text}
           </span>
           {status.fixId && (
-            <button type="button" onClick={() => void submit(status.fixId)}>
+            <button className="btn txt sm" type="button" onClick={() => void submit(status.fixId)}>
               撤销
             </button>
           )}
         </>
       ) : (
-        <button type="button" onClick={() => void submit()}>
+        <button className="btn txt sm" type="button" onClick={() => void submit()}>
           纠错
         </button>
       )}

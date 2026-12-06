@@ -1,39 +1,21 @@
+/* 外观沿用划词追问的 .ask 菜单，这里只补层级和状态文字 */
 .question-fix {
-  position: fixed;
   z-index: 70;
-  display: flex;
   align-items: center;
-  gap: 6px;
-  max-width: calc(100vw - 12px);
-  border: 1px solid var(--rule);
-  border-radius: var(--r-md);
-  background: var(--surface);
-  color: var(--ink);
-  font-size: 14px;
 }
 .question-fix[hidden] {
   display: none;
 }
 .question-fix [role="status"] {
-  padding: 4px 8px;
+  padding: 0 8px;
+  font-size: 13px;
+  color: var(--ink2);
   overflow-wrap: anywhere;
-}
-.question-fix button {
-  min-width: 32px;
-  min-height: 28px;
-  padding: 2px 10px;
-  color: var(--signal);
 }
 [data-typo-field],
 [data-typo-field] * {
   -webkit-user-select: text;
   user-select: text;
-}
-@media (pointer: coarse) {
-  .question-fix button {
-    min-width: 44px;
-    min-height: 44px;
-  }
 }
 [data-device="ipad"] .paper-frame [data-typo-field],
 [data-device="ipad"] .paper-frame [data-typo-field] * {
