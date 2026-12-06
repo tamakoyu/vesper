@@ -9,6 +9,8 @@ export interface StartOptions extends Omit<AppOptions, "database"> {
   dataDir: string;
   /** 0 = 让系统挑一个空闲端口 */
   port?: number;
+  /** 是否恢复库里记录的 iPad 局域网监听。 */
+  restoreIpad?: boolean;
   secrets: SecretStore;
 }
 
@@ -24,7 +26,7 @@ export async function startServer(opts: StartOptions) {
     });
     try {
       await fastify.listen({ port: opts.port ?? 0, host: "127.0.0.1" });
-      await ipad.restore();
+      if (opts.restoreIpad !== false) await ipad.restore();
     } catch (err) {
       await fastify.close();
       throw err;

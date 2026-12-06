@@ -36,7 +36,7 @@ export const token: string = isLanClient
   ? readDeviceToken()
   : (window.vesper?.token ??
     (import.meta.env.DEV
-      ? "dev"
+      ? (import.meta.env.VITE_VESPER_TOKEN ?? "dev")
       : (new URLSearchParams(location.hash.slice(1)).get("token") ?? "")));
 
 let useCookie = false;

@@ -245,6 +245,9 @@ importers:
       '@vesper/models':
         specifier: workspace:*
         version: link:../packages/models
+      '@vesper/server':
+        specifier: workspace:*
+        version: link:../packages/server
       ajv:
         specifier: 8.20.0
         version: 8.20.0

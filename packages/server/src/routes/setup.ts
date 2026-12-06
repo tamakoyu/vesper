@@ -1,5 +1,6 @@
 import { statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import { MOMO_TOKEN } from "@vesper/agent";
 import { expandHomePath, learnHarnessPluginData, systemPaths } from "@vesper/core/platform-paths";
 import { SCORE_SETTING_KEYS } from "@vesper/db";
@@ -11,6 +12,7 @@ export interface SetupPaths {
   documentsDir?: string;
   obsidianConfig?: string;
   learnHarnessDir?: string;
+  checkVaultPath?: (path: string) => void;
 }
 
 export const ONBOARDING_KEY = "onboarding.status";
@@ -45,6 +47,19 @@ function validDate(value: unknown): value is string {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
+export function hasExistingStudyData(sqlite: DatabaseSync): boolean {
+  const existing = sqlite
+    .prepare(
+      `SELECT EXISTS(SELECT 1 FROM answer_events)
+           OR EXISTS(SELECT 1 FROM sessions)
+           OR EXISTS(SELECT 1 FROM practice_sets)
+           OR EXISTS(SELECT 1 FROM imported_grading_reports)
+           OR EXISTS(SELECT 1 FROM import_runs WHERE source = 'learnharness') AS present`,
+    )
+    .get() as { present: number };
+  return existing.present !== 0;
+}
+
 export function setupRoutes(
   { app, database, settings, filesDir, changed, backup, secrets }: Ctx,
   paths: SetupPaths,
@@ -52,23 +67,10 @@ export function setupRoutes(
   markCurrentReleaseSeen: () => Promise<string | null>,
 ) {
   const sqlite = database.sqlite;
-  function hasExistingStudyData() {
-    const existing = sqlite
-      .prepare(
-        `SELECT EXISTS(SELECT 1 FROM answer_events)
-             OR EXISTS(SELECT 1 FROM sessions)
-             OR EXISTS(SELECT 1 FROM practice_sets)
-             OR EXISTS(SELECT 1 FROM imported_grading_reports)
-             OR EXISTS(SELECT 1 FROM import_runs WHERE source = 'learnharness') AS present`,
-      )
-      .get() as { present: number };
-    return existing.present !== 0;
-  }
-
   app.get("/api/onboarding", async () => {
     const status = await settings.get<OnboardingStatus>(ONBOARDING_KEY);
     if (status) return { status };
-    if (!hasExistingStudyData()) return { status: null };
+    if (!hasExistingStudyData(sqlite)) return { status: null };
     await settings.set(ONBOARDING_KEY, "existing");
     return { status: "existing" };
   });
@@ -77,7 +79,7 @@ export function setupRoutes(
     if (status !== "completed" && status !== "skipped")
       return reply.code(400).send({ error: "未知的向导状态" });
     // 首次完成向导前先记当前版本，刷新页面也不会弹出这次更新介绍。
-    if (!(await settings.get(ONBOARDING_KEY)) && !hasExistingStudyData())
+    if (!(await settings.get(ONBOARDING_KEY)) && !hasExistingStudyData(sqlite))
       await markCurrentReleaseSeen();
     await settings.set(ONBOARDING_KEY, status);
     return { status };

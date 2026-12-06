@@ -101,6 +101,8 @@ export interface ModelServiceOptions {
   compatible?: CompatibleProviderConfig[];
   /** 加一个不联网的假模型，开发和测试用。测试里可以把输出速度调到不限速（tokensPerSecond: 0） */
   withFaux?: boolean | { tokensPerSecond?: number };
+  /** 开发用。返回 undefined 时沿用内置回声。已排队的剧本优先。 */
+  fauxReply?: (context: Context, purpose: ModelPurpose | undefined) => string | undefined;
   onUsage?: (record: ModelUsageRecord) => void | Promise<void>;
   /** 订阅额度有更新（从回复的响应头或查询接口读到） */
   onQuota?: (quota: Quota) => void;
@@ -399,7 +401,7 @@ export class ModelService {
         stopReason = "error";
         terminal = { type: "error", message: `找不到模型 ${ref.provider} / ${ref.model}` };
       } else {
-        if (ref.provider === FAUX_PROVIDER) this.queueFauxReply(context);
+        if (ref.provider === FAUX_PROVIDER) this.queueFauxReply(context, opts.purpose);
         const api = model.api;
         tracksRawUsage =
           api === "openai-completions" ||
@@ -544,8 +546,13 @@ export class ModelService {
   }
 
   /** 假模型每次都按最后一句用户消息回一段固定格式的话，方便看流式效果。 */
-  private queueFauxReply(context: Context) {
+  private queueFauxReply(context: Context, purpose?: ModelPurpose) {
     if (!this.faux || this.faux.getPendingResponseCount() > 0) return;
+    const custom = this.opts.fauxReply?.(context, purpose);
+    if (custom !== undefined) {
+      this.faux.appendResponses([fauxAssistantMessage(custom)]);
+      return;
+    }
     const last = [...context.messages].reverse().find((m) => m.role === "user");
     const said =
       typeof last?.content === "string"

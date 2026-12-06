@@ -13,6 +13,7 @@ export type {
 } from "./hub.ts";
 export type { IpadDevice, IpadStatus } from "./ipad.ts";
 export type { NoteMatch } from "./notes-index.ts";
+export { detectObsidianVaults } from "./obsidian.ts";
 export type { ReleaseAsset, ReleaseNotice } from "./releases.ts";
 export type {
   NoteDocument,
@@ -24,5 +25,6 @@ export type {
 } from "./routes/notes.ts";
 export type { PracticeDraft } from "./routes/practice.ts";
 export type { OnboardingStatus, StudySetup, SubjectCombination } from "./routes/setup.ts";
+export { hasExistingStudyData, ONBOARDING_KEY } from "./routes/setup.ts";
 export type { Price, SessionUsageSummary, UsageDetail, UsageGroup } from "./routes/usage.ts";
 export { type StartOptions, startServer } from "./start.ts";
