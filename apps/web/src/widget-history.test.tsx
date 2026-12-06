@@ -1,0 +1,108 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, expect, it, vi } from "vitest";
+import type { WidgetActions } from "./pages/widgets/types.ts";
+import { Widget } from "./pages/widgets/widget.tsx";
+import type { WidgetView } from "./session-model.ts";
+
+const mocks = vi.hoisted(() => ({ ipad: false, useQuestion: vi.fn() }));
+vi.mock("./api.ts", () => ({
+  get isLanClient() {
+    return mocks.ipad;
+  },
+  socket: { on: vi.fn(), onConnection: vi.fn() },
+}));
+vi.mock("./data.ts", () => ({ useQuestion: mocks.useQuestion }));
+vi.mock("./paper-channel.ts", () => ({ useWidgetPaper: () => undefined }));
+vi.mock("./rich-text.tsx", () => ({
+  InlineRich: ({
+    text,
+    questionId,
+    field,
+  }: {
+    text?: string;
+    questionId?: string;
+    field?: string;
+  }) => (
+    <span data-question-id={questionId} data-typo-field={field}>
+      {text}
+    </span>
+  ),
+}));
+
+const question: WidgetView = {
+  id: "w",
+  messageId: "m",
+  kind: "choice",
+  questionId: "bank-q",
+  status: "open",
+  eventId: null,
+  state: null,
+  payload: {
+    stem: "出题时题干",
+    options: [
+      { key: "A", text: "出题时选项 A" },
+      { key: "B", text: "出题时选项 B" },
+    ],
+  },
+};
+
+function render(w: WidgetView, settings: Partial<WidgetActions> = {}) {
+  const act = { canAnswer: true, canExplainWithFigure: true, ...settings } as WidgetActions;
+  return renderToStaticMarkup(<Widget w={w} act={act} onViewAnswer={vi.fn()} />);
+}
+
+beforeEach(() => {
+  mocks.ipad = false;
+  mocks.useQuestion.mockReset();
+  mocks.useQuestion.mockImplementation((id) => ({
+    data: id ? { stem: "纠错后的题干", options: [{ key: "A", text: "纠错后的选项" }] } : undefined,
+  }));
+});
+
+it("未交的题随题库更新，交过的题始终显示题面快照与原来的对错", () => {
+  expect(render(question)).toContain("纠错后的选项");
+  const answered: WidgetView = {
+    ...question,
+    status: "answered",
+    eventId: "event",
+    state: { choice: ["B"], correct: ["A"], result: "wrong" },
+  };
+  const html = render(answered);
+  expect(html).toContain("出题时题干");
+  expect(html).toContain('data-question-id="bank-q" data-typo-field="options.B">出题时选项 B');
+  expect(html).toContain("✗ 你的答案");
+  expect(html).toContain("✓ 正确答案");
+  expect(html).not.toContain("纠错后");
+  expect(mocks.useQuestion).toHaveBeenLastCalledWith(null);
+});
+
+it("已跳过、待判分、旧会话已判分和过期题都沿用快照", () => {
+  for (const override of [
+    { status: "answered", state: { skipped: true } },
+    { status: "open", state: { pending: true } },
+    { status: "open", state: { result: "correct" } },
+    { status: "expired", state: null },
+  ] as const) {
+    const html = render({ ...question, ...override }, { canAnswer: false });
+    expect(html).toContain('data-question-id="bank-q" data-typo-field="stem">出题时题干');
+    expect(html).not.toContain("纠错后");
+    expect(mocks.useQuestion).toHaveBeenLastCalledWith(null);
+  }
+});
+
+it.each([false, true])(
+  "两端的单步卡有次要补讲按钮，存档和已回答卡不显示按钮（iPad %s）",
+  (ipad) => {
+    mocks.ipad = ipad;
+    const step = { ...question, payload: { ...question.payload, step: true as const } };
+    const html = render(step);
+    expect(html).toMatch(/class="btn sec sm"[^>]*>这一步没懂<\/button>/);
+    expect(html).toMatch(/class="btn sec sm"[^>]*>画图讲一下<\/button>/);
+    expect(render(step, { canExplainWithFigure: false })).not.toContain("画图讲一下");
+    expect(render(step, { canAnswer: false })).not.toContain("这一步没懂");
+    const answered = render({ ...step, status: "answered", state: { stepAction: "explain" } });
+    expect(answered).toContain("<span>这一步没懂</span>");
+    expect(answered).not.toContain("这一步没懂</button>");
+    expect(answered).not.toContain("画图讲一下");
+  },
+);

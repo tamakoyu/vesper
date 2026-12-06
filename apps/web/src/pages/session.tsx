@@ -16,6 +16,7 @@ import { useModels, useSessions } from "../queries.ts";
 import { lastContentAt, PHASE_NAMES, phaseTrack, visitedPhases } from "../session-model.ts";
 import { openSettings } from "../settings-dialog.tsx";
 import { useStudyTimer } from "../study-timer.ts";
+import { useReloadBlock } from "../use-reload-block.ts";
 import { AskPopup, BranchPane, type BranchTarget } from "./branches.tsx";
 import { CtxRing } from "./ctx-ring.tsx";
 import { NewStudyEntry } from "./new-study-entry.tsx";
@@ -47,6 +48,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const [sayOpen, setSayOpen] = useState(false);
   const dockRef = useRef<HTMLDivElement>(null);
   const [uploading, setUploading] = useState(false);
+  useReloadBlock(!!draft || !!items.length || uploading);
   const [sideOpen, setSideOpen] = useState(false);
   // 宽窗口时右栏可以收起，记住上次的状态；窄窗口时右栏是抽屉，用 sideOpen
   const [sideOff, setSideOff] = useStoredFlag("vesper-side-off");

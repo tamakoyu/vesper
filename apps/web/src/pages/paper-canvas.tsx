@@ -1,5 +1,7 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { lanReload } from "../api.ts";
 import { drawStrokes, erasePaper, type PenWidth, type Stroke } from "../ink.ts";
+import { watchActiveStroke } from "../paper-channel.ts";
 import {
   clampPaperView,
   initialPaperView,
@@ -53,6 +55,7 @@ export function PaperCanvas({
   onChange,
   onInteract,
   busy,
+  session,
 }: {
   children: ReactNode;
   brush: PaperBrush;
@@ -60,6 +63,7 @@ export function PaperCanvas({
   onChange: (next: Stroke[], before: Stroke[]) => void;
   onInteract: () => void;
   busy: boolean;
+  session: boolean;
 }) {
   const surface = useRef<HTMLDivElement>(null);
   const leaf = useRef<HTMLDivElement>(null);
@@ -88,6 +92,12 @@ export function PaperCanvas({
     let frame = 0;
     const touches = new Map<number, Point>();
     let drawing: Drawing | null = null;
+    const releaseReload = session
+      ? watchActiveStroke(() => {
+          if (drawing)
+            return drawing.stroke.length ? [...drawing.original, drawing.stroke] : drawing.erased;
+        })
+      : undefined;
     let pinch: Pinch | null = null;
     let gesture: { view: PaperView; point: Point } | null = null;
     let paintedInk: Stroke[] | undefined;
@@ -308,6 +318,7 @@ export function PaperCanvas({
         latest.current.strokes = next;
         latest.current.onChange(next, active.original);
       }
+      if (releaseReload) lanReload.changed();
       schedulePaint();
     }
 
@@ -380,8 +391,9 @@ export function PaperCanvas({
       themeObserver.disconnect();
       overlay?.removeAttribute("data-pen-active");
       cancelAnimationFrame(frame);
+      releaseReload?.();
     };
-  }, []);
+  }, [session]);
 
   useLayoutEffect(() => {
     void strokes;

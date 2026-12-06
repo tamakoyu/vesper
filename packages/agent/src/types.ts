@@ -128,6 +128,8 @@ export interface WidgetPayload {
   settle?: { items: SettleItem[]; coversUpTo: number; studySeconds?: number };
   /** 笔记草稿 */
   notes?: NoteDraft[];
+  /** 从哪张结算卡发起的笔记草稿 */
+  settleWidgetId?: string;
   /** 测底范围（思维导图）：按考点分组的细知识点；tool 是别的考点里、这里做题要用到的工具知识点 */
   scope?: ScopeGroup[];
 }
@@ -212,6 +214,8 @@ export interface ScopeReason {
 
 export interface WidgetState {
   draw?: boolean;
+  /** 引导练习请求补讲或画图，已经回答但不判分。 */
+  stepAction?: "explain" | "draw";
   /** 学生点了「已经会了，下一个」，这道题没作答 */
   skipped?: boolean;
   /** 学生点了「不会」：没作答，直接记成没做出来 */

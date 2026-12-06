@@ -962,6 +962,15 @@ lint、类型、主题和 LearnHarness 计分核查通过，3 个 LearnHarness �
   `pnpm lint`、`pnpm typecheck` 和 `pnpm --filter @vesper/tools theme:lint` 通过。全仓 `pnpm test` 有 5 项服务端测试因沙箱拒绝监听本机端口失败（墨墨启动同步 3 项、版本查询 2 项）。单独运行 Web 105 项、桌面 3 项和工具 34 项均通过。Playwright 能发现更新后的冒烟测试，本 worktree 缺少 Electron 二进制。前端开发服务也因监听权限未能启动，浏览器点验、LearnHarness 旧会话和截图待 Claude 验收。
   Claude 审查：把 `onClick` 恢复成 H9b 之前的写法；复跑全仓 `pnpm test` 全过；用正式库副本和假模型在浏览器点验，新会话和续学的发送键都是框内回车图标、无文字，续学预填照旧，720px 不横向滚动，发送正常，LearnHarness 旧会话正常、控制台无报错。根因是 Claude 写 H9b 提示词时把样板里的按钮文字当成用户确认的需求，规则补在 14.1「样板确认的范围」。
 
+- **J2 修正**。
+  1. 桌面和 iPad 的「你来一步」恢复次要按钮「这一步没懂」，数学、408 和未定科目同时恢复「画图讲一下」。`apps/web/src/pages/widgets/` 的题卡和 `packages/server/src/{hub,session-channel}.ts` 共用控件作答通道。`packages/agent/src/{widgets,types,engine}.ts` 将卡片记为已回答，不判分、不写作答事件或错题。模型收到以 `【没懂】` 或 `【画图】` 开头的消息，带控件 ID 和题干要点，要求只重讲这一步，再出「你来一步」。画图消息要求先用 `draw_figure`，沿用 H1 的漏画重试。`engine.test.ts` 用假模型验证消息、画图和作答状态，`widget-history.test.tsx` 检查两端、已回答和只读卡的按钮。
+  2. `apps/web/src/pages/widgets/widget.tsx` 只在待作答时读取现行题干和选项，已交、已判、已跳过和过期的卡用原控件快照。`pages/question-card.tsx` 在答案解析页重印原题时也用同一快照。保留原题库 ID 和划选字段。`widget-history.test.tsx` 用合成题验证题库变化、历史对错和纠错字段，并覆盖旧会话的过期卡格式。
+  3. `apps/web/src/pages/session-timer.tsx` 和 `session-diagnosis.css` 将到时间和提前学完卡的「先不管」移回右上角「收起」图标，底部保留原有学习动作和「结算」。沿用原来两端同步的 `dismiss`，图标点击区域桌面为 28px，触屏为 44px。
+  4. `apps/web/src/pages/widgets/settle.tsx` 恢复和「确认结算」并排的「整理到笔记」。可直接起草，也可勾选「计入笔记」后随确认结算起草。`conversation.ts`、`session-model.ts`、`pages/timeline.tsx` 共用 H9e 的四步进度和重试。会话通道和引擎将草稿关联到发起的结算卡，重复请求复用同一份草稿。引擎测试覆盖先起草、后确认及去重，既有前端测试覆盖进度、错误和预览。
+  5. `apps/web/src/api.ts`、`reload-gate.ts` 和 `use-reload-block.ts` 延迟局域网版本刷新。会话、支线、题卡、图片上传和会话纸面提供草稿状态，最后一项清空后刷新，无草稿立即刷新。`paper-channel.ts` 和会话纸面在重连丢失服务端纸面任务时把本地笔迹留在原题卡。`reload-gate.test.ts`、`paper-reload.test.ts` 覆盖立即刷新、各类草稿延迟、退出纸面时交接草稿和重连后保留笔迹。
+
+  验证使用合成数据、假模型和临时笔记库。`pnpm lint`、`pnpm typecheck`、`pnpm --filter @vesper/tools theme:lint` 和 Web 构建通过。全仓 `pnpm test` 在服务端有 5 项因沙箱拒绝监听 `127.0.0.1` 失败（墨墨启动同步 3 项、版本检查 2 项），1 项跳过。Agent 164 项、单独复跑的 Web 113 项、桌面 3 项和工具 34 项均通过。`pnpm demo --faux` 和前端开发服务都无法监听，浏览器三套主题、720px、LearnHarness 旧会话逐页点验、截图和 iPad 真机联测待 Claude 验收。Claude 调整提示词时需区分普通确认控件和单步卡的 `【画图】` 请求，单步重讲后应接 `ask_question`（`step: true`）。改动留在 `codex/j2`，由 Claude 审查后提交。
+
 **H9d 实现记录**
 
 - 会话题目卡、练习、错题重做和题库详情里的原题字段支持「划选 → 纠错 → 已纠正 / 撤销」。选中局部公式会扩为完整源码。操作期间在选区旁显示进度，模型判定无错或调用失败时显示结果。配对 iPad 的纸面支持手指选字，Pencil 保留书写功能。旧重做变式、学生作答和另行生成的 H6 标准解答各有自己的来源，只有原题字段可写回。

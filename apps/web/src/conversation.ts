@@ -124,7 +124,7 @@ export function useConversation(
         if (m.sessionId !== idRef.current) return;
         const next =
           m.command === "note"
-            ? startNote(m.requestId, m.sessionId, m.baseSeq)
+            ? startNote(m.requestId, m.sessionId, m.baseSeq, m.settleWidgetId)
             : startLive(m.requestId, m.sessionId, m.baseSeq, m.text, m.images, m.files);
         liveRef.current = next;
         setLive(next);
@@ -277,20 +277,28 @@ export function useConversation(
    * 点了会话页上的按钮（「结算」「整理到笔记」）：和发消息一样走一回合，但不显示学生气泡。
    * 存档会话不能结算，但可以整理到笔记（整理的是对话，不改会话）。
    */
-  function command(name: "settle" | "note"): boolean {
+  function command(name: "settle" | "note", settleWidgetId?: string): boolean {
     if (!id || isBusy() || (readOnly && name !== "note") || (isLanClient && name === "note"))
       return false;
     const requestId = newRequestId();
     localRequest.current = requestId;
     const baseSeq = lastSeq(viewRef.current);
     const l =
-      name === "note" ? startNote(requestId, id, baseSeq) : startLive(requestId, id, baseSeq);
+      name === "note"
+        ? startNote(requestId, id, baseSeq, settleWidgetId)
+        : startLive(requestId, id, baseSeq);
     if (name === "note" && !socket.isConnected()) l.error = "电脑连接已断开，请重试";
     liveRef.current = l;
     setLive(l);
     optsRef.current.onActivity?.();
     if (l.error) return true;
-    socket.send({ type: "session.command", requestId, sessionId: id, command: name });
+    socket.send({
+      type: "session.command",
+      requestId,
+      sessionId: id,
+      command: name,
+      ...(settleWidgetId ? { settleWidgetId } : {}),
+    });
     return true;
   }
 
@@ -427,8 +435,14 @@ export function useConversation(
     },
     ...(!isLanClient && !view?.parentId
       ? {
-          organize: () => {
-            if (id === idRef.current && !command("note"))
+          hasSettleNote: (widgetId: string) =>
+            [...widgets.values()].some(
+              (w) => w.kind === "note" && w.payload.settleWidgetId === widgetId,
+            ),
+          organize: (w: WidgetView) => {
+            const current = liveRef.current;
+            if (current?.noteSettleId === w.id && !current.error) return;
+            if (id === idRef.current && !command("note", w.id))
               toast("当前会话正在处理消息，请稍后再整理");
           },
         }

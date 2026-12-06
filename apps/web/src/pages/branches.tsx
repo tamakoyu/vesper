@@ -20,6 +20,7 @@ import { toast } from "../motion.tsx";
 import { queryClient } from "../queries.ts";
 import { InlineRich } from "../rich-text.tsx";
 import { type BranchSummary, lastContentAt, type SessionMark } from "../session-model.ts";
+import { useReloadBlock } from "../use-reload-block.ts";
 import { Composer, clipTex, Quote, Thread, useStickToBottom } from "./timeline.tsx";
 
 /** 右栏支线那一页在看什么：支线列表 / 刚选了一段、还没发出去的新支线 / 某条支线 */
@@ -399,6 +400,7 @@ function BranchThread({
   hasOthers: boolean;
 }) {
   const [draft, setDraft] = useState("");
+  useReloadBlock(!!draft);
   const [merging, setMerging] = useState(false);
   const stickRef = useRef<() => void>(() => {});
   const conv = useConversation(target.kind === "open" ? target.id : undefined, {

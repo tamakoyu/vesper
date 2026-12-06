@@ -288,6 +288,7 @@ async function recordWidgetAnswer(
 export interface WidgetAnswer {
   /** 确认控件上的次要操作，与预设选项及输入框里的文字区分开。 */
   draw?: boolean;
+  stepAction?: WidgetState["stepAction"];
   /** 选择 / 多选选的选项，确认问题选的那一项；批改表「讲这道」是题号 */
   choice?: string[];
   text?: string;
@@ -351,6 +352,30 @@ export async function answerWidget(
       .where(eq(widgets.id, widgetId))
       .get()
   )?.s as string;
+
+  if (answer.stepAction) {
+    const action = answer.stepAction;
+    const s = await database.db.select().from(sessions).where(eq(sessions.id, session)).get();
+    if (!step || !["choice", "multi", "blank", "essay"].includes(w.kind) || !s || s.archivedFrom)
+      throw new Error("这个控件不能请求补讲");
+    if (action === "draw" && !allowsFigureRequest(s.subject))
+      throw new Error("这个控件不能请求画图");
+    const widget = await saveState(
+      database,
+      w,
+      { stepAction: action },
+      { status: "answered", at: now },
+    );
+    const stem = w.payload.stem.replace(/\s+/g, " ").slice(0, 60);
+    const context = `他在这道「你来一步」（控件 ${w.id}：${stem}）上点了`;
+    return {
+      widget,
+      note:
+        action === "draw"
+          ? `${DRAW_REQUEST}${context}「${DRAW_LABEL}」：用 draw_figure 把刚才讲的这一步画出来（需要的话先构造一个具体的函数或数据当模型再画），对着图重讲这一步，再出一个「你来一步」。`
+          : `【没懂】${context}「这一步没懂」：换个讲法，只重讲这一步，再出一个「你来一步」。`,
+    };
+  }
 
   if (answer.skip === true) {
     if (step || !["choice", "multi", "blank", "essay"].includes(w.kind))

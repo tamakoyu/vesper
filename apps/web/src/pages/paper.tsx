@@ -358,6 +358,7 @@ export function Paper({
           if (grid) closeGrid();
         }}
         busy={busy}
+        session={session}
       >
         <PaperPrint>
           {(navigation || question.type || question.source) && (

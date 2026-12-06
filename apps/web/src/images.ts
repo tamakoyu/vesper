@@ -2,7 +2,7 @@
  * 图片：上传前在浏览器里缩到长边 2400 像素以内、转成 JPEG（手机照片动辄几 MB，模型也用不到那么大），
  * 再原样字节 POST /api/files，拿回存放路径。显示用 fileUrl。
  */
-import { authHeaders, readApiResponse, resourceToken } from "./api.ts";
+import { authHeaders, isLanClient, lanReload, readApiResponse, resourceToken } from "./api.ts";
 
 export interface ImageRef {
   path: string;
@@ -43,13 +43,18 @@ export async function prepareImage(file: Blob): Promise<Blob> {
 }
 
 export async function uploadImage(file: Blob): Promise<ImageRef> {
-  const blob = await prepareImage(file);
-  const res = await fetch("/api/files", {
-    method: "POST",
-    headers: { ...authHeaders(), "content-type": blob.type || "image/jpeg" },
-    body: blob,
-  });
-  return readApiResponse<ImageRef>(res, "上传");
+  const release = isLanClient ? lanReload.blockWhile(() => true) : undefined;
+  try {
+    const blob = await prepareImage(file);
+    const res = await fetch("/api/files", {
+      method: "POST",
+      headers: { ...authHeaders(), "content-type": blob.type || "image/jpeg" },
+      body: blob,
+    });
+    return await readApiResponse<ImageRef>(res, "上传");
+  } finally {
+    release?.();
+  }
 }
 
 /** 从粘贴 / 拖进来的东西里挑出图片文件 */

@@ -41,6 +41,8 @@ export function Settle({ w, act }: { w: WidgetView; act: WidgetActions }) {
   const [includeNotes, setIncludeNotes] = useState(false);
   const seq = useRef(0);
   const open = w.status === "open" && act.canAnswer;
+  const hasNote = act.hasSettleNote?.(w.id) ?? false;
+  const canOrganize = !hasNote && (w.status !== "open" || open);
 
   // 服务端推来的状态（确认、刷新）比本地新
   useEffect(() => {
@@ -128,14 +130,19 @@ export function Settle({ w, act }: { w: WidgetView; act: WidgetActions }) {
               className="chk"
               type="checkbox"
               checked={includeNotes}
-              disabled={!open || busy}
+              disabled={!open || busy || hasNote}
               onChange={(e) => setIncludeNotes(e.target.checked)}
             />
             计入笔记
           </label>
         )}
-        {act.organize && (settled || w.status !== "open") && (
-          <button className="btn txt sm" type="button" onClick={act.organize}>
+        {act.organize && (
+          <button
+            className="btn txt sm"
+            type="button"
+            aria-disabled={!canOrganize || undefined}
+            onClick={() => canOrganize && act.organize?.(w)}
+          >
             整理到笔记
           </button>
         )}
@@ -150,7 +157,7 @@ export function Settle({ w, act }: { w: WidgetView; act: WidgetActions }) {
               const res = await act.settleConfirm(w, results);
               if (res === "ok") {
                 setRolled(true);
-                if (includeNotes) act.organize?.();
+                if (includeNotes && !hasNote) act.organize?.(w);
               }
               return res;
             }}

@@ -1,4 +1,5 @@
 import type { ClientMessage, ServerMessage } from "@vesper/server";
+import { createReloadGate } from "./reload-gate.ts";
 
 declare global {
   interface Window {
@@ -144,6 +145,15 @@ type Listener = (m: ServerMessage) => void;
 /** 和本地服务之间唯一的 WebSocket，断了自动重连。 */
 const ENTRY_SCRIPT = 'script[type="module"][src]';
 const RELOADED_FOR_KEY = "vesper-reloaded-for";
+export const lanReload = createReloadGate((entry) => {
+  try {
+    // 刷新后还是旧页面（被缓存挡住）就不再刷，免得每次重连都刷。
+    if (sessionStorage.getItem(RELOADED_FOR_KEY) === entry) return;
+    sessionStorage.setItem(RELOADED_FOR_KEY, entry);
+    location.reload();
+  } catch {}
+});
+let versionCheck = 0;
 
 /**
  * 电脑上的夕星更新、重启后，iPad 上一直开着的页面（尤其是主屏幕网页应用）还跑着旧代码，
@@ -152,18 +162,17 @@ const RELOADED_FOR_KEY = "vesper-reloaded-for";
 async function reloadIfUpdated() {
   const mine = document.querySelector(ENTRY_SCRIPT)?.getAttribute("src");
   if (!mine) return;
+  const check = ++versionCheck;
   try {
     const html = await (await fetch("/", { cache: "no-store" })).text();
     const latest = new DOMParser()
       .parseFromString(html, "text/html")
       .querySelector(ENTRY_SCRIPT)
       ?.getAttribute("src");
-    if (!latest || latest === mine) return;
-    // 刷新后还是旧页面（被缓存挡住）就不再刷，免得每次重连都刷
-    if (sessionStorage.getItem(RELOADED_FOR_KEY) === latest) return;
-    sessionStorage.setItem(RELOADED_FOR_KEY, latest);
-    location.reload();
-  } catch {}
+    if (check === versionCheck && latest) lanReload.request(latest === mine ? undefined : latest);
+  } catch {
+    if (check === versionCheck) lanReload.changed();
+  }
 }
 
 class Socket {
@@ -190,9 +199,9 @@ class Socket {
     this.ws = ws;
     ws.onopen = () => {
       this.retry = 0;
-      if (isLanClient) void reloadIfUpdated();
       for (const notify of this.connectionListeners) notify();
       for (const m of this.queue.splice(0)) ws.send(JSON.stringify(m));
+      if (isLanClient) void reloadIfUpdated();
     };
     ws.onmessage = (e) => {
       const msg = JSON.parse(e.data as string) as ServerMessage;
@@ -238,6 +247,7 @@ class Socket {
 }
 
 export const socket = new Socket();
+if (isLanClient) lanReload.blockWhile(() => !socket.isConnected());
 
 const sessionViewers = new Map<string, number>();
 socket.on((message) => {

@@ -309,6 +309,7 @@ export interface Live {
   thinking: boolean;
   /** 当前笔记整理阶段，以及读取、规划、起草、保存四步中已经完成的步数。 */
   noteProgress?: { label: string; completed: number };
+  noteSettleId?: string;
   error?: string;
   done: boolean;
 }
@@ -335,10 +336,16 @@ export function startLive(
   };
 }
 
-export function startNote(requestId: string, sessionId: string, baseSeq: number): Live {
+export function startNote(
+  requestId: string,
+  sessionId: string,
+  baseSeq: number,
+  settleWidgetId?: string,
+): Live {
   return {
     ...startLive(requestId, sessionId, baseSeq),
     noteProgress: { completed: 0, label: "准备整理笔记" },
+    ...(settleWidgetId ? { noteSettleId: settleWidgetId } : {}),
   };
 }
 

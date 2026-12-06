@@ -1,23 +1,67 @@
+import { DRAW_LABEL } from "@vesper/core";
 import { useState } from "react";
 import type { Outcome } from "../../motion.tsx";
 import type { WidgetView } from "../../session-model.ts";
 import type { WidgetActions } from "./types.ts";
 
-/** 题目卡片上的「已经会了，下一个」：不作答，让夕星直接讲下一个 */
-export function SkipButton({ w, open, act }: { w: WidgetView; open: boolean; act: WidgetActions }) {
+const STEP_EXPLAIN_LABEL = "这一步没懂";
+
+export function StepActionResult({ w }: { w: WidgetView }) {
+  const action = w.state?.stepAction;
+  return action ? <span>{action === "draw" ? DRAW_LABEL : STEP_EXPLAIN_LABEL}</span> : null;
+}
+
+export function QuestionActions({
+  w,
+  open,
+  act,
+}: {
+  w: WidgetView;
+  open: boolean;
+  act: WidgetActions;
+}) {
   const [busy, setBusy] = useState(false);
-  if (w.payload.step) return null;
+  async function answer(a: Parameters<WidgetActions["answer"]>[1]) {
+    if (!open || busy) return;
+    setBusy(true);
+    try {
+      await act.answer(w, a);
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (w.payload.step) {
+    if (!open || w.status !== "open" || w.state?.result || w.state?.skipped || w.state?.pending)
+      return null;
+    return (
+      <>
+        <button
+          className="btn sec sm"
+          type="button"
+          aria-disabled={busy || undefined}
+          onClick={() => void answer({ stepAction: "explain" })}
+        >
+          {STEP_EXPLAIN_LABEL}
+        </button>
+        {act.canExplainWithFigure && (
+          <button
+            className="btn sec sm"
+            type="button"
+            aria-disabled={busy || undefined}
+            onClick={() => void answer({ stepAction: "draw" })}
+          >
+            {DRAW_LABEL}
+          </button>
+        )}
+      </>
+    );
+  }
   return (
     <button
       className="btn txt sm"
       type="button"
       aria-disabled={!open || busy || undefined}
-      onClick={async () => {
-        if (!open || busy) return;
-        setBusy(true);
-        await act.answer(w, { skip: true });
-        setBusy(false);
-      }}
+      onClick={() => void answer({ skip: true })}
     >
       已经会了，下一个
     </button>

@@ -5,8 +5,9 @@ import { Thumbs } from "../../lightbox.tsx";
 import { type Outcome, SubmitButton, Tabs, toast } from "../../motion.tsx";
 import { InlineRich, RichText } from "../../rich-text.tsx";
 import type { WidgetView } from "../../session-model.ts";
+import { useReloadBlock } from "../../use-reload-block.ts";
 import { ViewAnswerButton } from "../question-card.tsx";
-import { SkipButton, UnknownButton } from "./answer-buttons.tsx";
+import { QuestionActions, StepActionResult, UnknownButton } from "./answer-buttons.tsx";
 import { InkPad, inkData, inkToBlob, type Pt } from "./ink-pad.tsx";
 import { PaperButton, PaperPanel, usePaper } from "./paper.tsx";
 import { PickedPhotos, usePhotos } from "./photos.tsx";
@@ -28,6 +29,7 @@ export function IpadEssay({ w, open, act }: { w: WidgetView; open: boolean; act:
   const { photos, setPhotos, uploading, add } = usePhotos(
     w.status === "open" ? (loadDraft<{ photos?: ImageRef[] }>(draftKey)?.photos ?? []) : [],
   );
+  useReloadBlock(w.status === "open" && (photos.length > 0 || uploading > 0));
   useSaveDraft(draftKey, w.status === "open" && photos.length ? { photos } : null);
   const camera = useRef<HTMLInputElement>(null);
   const album = useRef<HTMLInputElement>(null);
@@ -60,7 +62,9 @@ export function IpadEssay({ w, open, act }: { w: WidgetView; open: boolean; act:
       ) : (
         <div className="ctl-f">
           {answered ? (
-            state?.pending || !w.questionId ? (
+            state?.stepAction ? (
+              <StepActionResult w={w} />
+            ) : state?.pending || !w.questionId ? (
               <JudgingNote />
             ) : null
           ) : w.status === "expired" ? (
@@ -81,7 +85,7 @@ export function IpadEssay({ w, open, act }: { w: WidgetView; open: boolean; act:
                   paper.submit({ unknown: true, ...(photos.length ? { images: photos } : {}) })
                 }
               />
-              <SkipButton w={w} open={open} act={act} />
+              <QuestionActions w={w} open={open} act={act} />
               <span className="sp" />
               <button
                 className="btn sec sm"
@@ -289,6 +293,11 @@ export function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: Wid
         <div className="ctl-f">
           <span>这道题没有作答</span>
         </div>
+      ) : st?.stepAction ? (
+        <div className="ctl-f">
+          <StepActionResult w={w} />
+          <ViewAnswerButton />
+        </div>
       ) : (
         // 交了以后提交按钮留着播完对勾、换成「已提交」，左边换成判分中
         <div className="ctl-f">
@@ -316,7 +325,7 @@ export function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: Wid
                 给点提示
               </button>
               <UnknownButton open={open && !uploading} run={() => submit(true)} />
-              <SkipButton w={w} open={open} act={act} />
+              <QuestionActions w={w} open={open} act={act} />
             </>
           )}
           {answered && <span className="sp" />}
