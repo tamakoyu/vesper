@@ -1,17 +1,31 @@
 import type { PaperJob, ServerMessage, SessionPaper } from "@vesper/server";
 import { useSyncExternalStore } from "react";
-import { api, isLanClient, socket } from "./api.ts";
+import { api, isLanClient, lanReload, socket } from "./api.ts";
+import type { Stroke } from "./ink.ts";
 import { toast } from "./motion.tsx";
+import { toPaperInk } from "./paper-ink.ts";
 
 type InkMessage = Extract<ServerMessage, { type: "paper.ink" }>;
-type WidgetPaper = { job: PaperJob; active: boolean };
+type WidgetPaper = { job: PaperJob; active: boolean; local?: boolean };
+type PaperStrokes = Pick<PaperJob["ink"], "strokes" | "redStrokes">;
 
 let current: WidgetPaper | undefined;
 let connected = false;
 let lastInk: InkMessage | undefined;
+let localInk: { id: string; ink: PaperStrokes; choice: string[] } | undefined;
+let readActiveStroke: (() => Stroke[] | undefined) | undefined;
 let lifecycle = 0;
 const retained = new Map<string, WidgetPaper>();
 const listeners = new Set<() => void>();
+const hasDraft = (job: PaperJob) => job.ink.strokes.length > 0 || job.choice.length > 0;
+if (isLanClient)
+  lanReload.blockWhile(
+    () =>
+      !!(current && hasDraft(current.job)) ||
+      [...retained.values()].some(
+        ({ job }) => current?.job.widgetId !== job.widgetId && hasDraft(job),
+      ),
+  );
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
@@ -20,6 +34,7 @@ function subscribe(listener: () => void) {
 
 function notify() {
   for (const listener of listeners) listener();
+  if (isLanClient) lanReload.changed();
 }
 
 function withRecentInk(job: PaperJob): PaperJob {
@@ -28,16 +43,55 @@ function withRecentInk(job: PaperJob): PaperJob {
   return { ...job, revision, choice, ink: { ...job.ink, strokes, redStrokes } };
 }
 
+/** 服务重连时纸面任务可能已被清空，把 iPad 已有的笔迹留在题卡上。 */
+function retainCurrent(local = false) {
+  if (!current) return;
+  const job = current.job;
+  const edited = local && localInk?.id === job.id ? localInk : undefined;
+  const strokes = local ? readActiveStroke?.() : undefined;
+  const ink = strokes ? toPaperInk(strokes) : edited?.ink;
+  const draft = ink
+    ? { ...job, choice: edited?.choice ?? job.choice, ink: { ...job.ink, ...ink } }
+    : job;
+  if (!isLanClient || hasDraft(draft))
+    retained.set(job.widgetId, { job: draft, active: false, local });
+  else retained.delete(job.widgetId);
+  localInk = undefined;
+}
+
 function restoreCurrent(job: PaperJob | null) {
+  if (current && current.job.id !== job?.id && isLanClient) retainCurrent(true);
   if (job) {
     const recent = withRecentInk(job);
     if (current?.job.id !== recent.id || current.job.revision < recent.revision)
       current = { job: recent, active: true };
-    retained.delete(job.widgetId);
+    if (!retained.get(job.widgetId)?.local) retained.delete(job.widgetId);
   } else {
     current = undefined;
   }
   notify();
+}
+
+export function rememberPaperInk(id: string, ink: PaperStrokes, choice: string[]) {
+  localInk = { id, ink, choice };
+}
+
+export function watchActiveStroke(read: () => Stroke[] | undefined) {
+  readActiveStroke = read;
+  const release = lanReload.blockWhile(() => !!read());
+  return () => {
+    if (readActiveStroke === read) readActiveStroke = undefined;
+    release();
+  };
+}
+
+export function recoveredPaperDraft(widgetId: string) {
+  const draft = retained.get(widgetId);
+  return draft?.local ? draft.job : undefined;
+}
+
+export function clearPaperDraft(widgetId: string) {
+  if (retained.delete(widgetId)) notify();
 }
 
 export async function refreshPaper(sessionId?: string) {
@@ -49,9 +103,19 @@ export async function refreshPaper(sessionId?: string) {
       );
       if (version !== lifecycle) continue;
       for (const [widgetId, saved] of retained) {
-        if (saved.job.sessionId === sessionId) retained.delete(widgetId);
+        if (saved.job.sessionId !== sessionId || saved.local) continue;
+        if (
+          isLanClient &&
+          hasDraft(saved.job) &&
+          job?.widgetId !== widgetId &&
+          !drafts.some((draft) => draft.widgetId === widgetId)
+        )
+          retained.set(widgetId, { ...saved, local: true });
+        else retained.delete(widgetId);
       }
-      for (const draft of drafts) retained.set(draft.widgetId, { job: draft, active: false });
+      for (const draft of drafts)
+        if (!retained.get(draft.widgetId)?.local)
+          retained.set(draft.widgetId, { job: draft, active: false });
       restoreCurrent(job);
       return;
     }
@@ -110,12 +174,19 @@ socket.on((message) => {
       if (isLanClient) {
         if (message.reason === "recalled") toast("电脑收回了这道题");
         if (message.reason === "submitted") toast("答案已提交");
-      } else if (message.reason !== "submitted") {
-        retained.set(current.job.widgetId, { ...current, active: false });
       }
+      if (message.reason === "submitted") {
+        retained.delete(current.job.widgetId);
+        localInk = undefined;
+      } else retainCurrent();
+      current = undefined;
       restoreCurrent(null);
-      // iPad 自己不存草稿：退出或被收回后向服务端取，题目卡片上接着显示
+      // 退出或被收回后向服务端取，题目卡片上接着显示
       if (isLanClient && message.reason !== "submitted") refreshViewers();
+      break;
+    case "session.event":
+      if (isLanClient && message.event.type === "widget" && message.event.widget.status !== "open")
+        clearPaperDraft(message.event.widget.id);
       break;
   }
 });

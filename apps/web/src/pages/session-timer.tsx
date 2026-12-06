@@ -13,7 +13,10 @@ import {
 type Timer = NonNullable<ReturnType<typeof useStudyTimer>>;
 
 const focusDue = (sessionId: string) =>
-  document.getElementById(`timer-due-${sessionId}`)?.querySelector("button")?.focus();
+  document
+    .getElementById(`timer-due-${sessionId}`)
+    ?.querySelector<HTMLButtonElement>(".ctl-f button")
+    ?.focus();
 
 export function TimerButton({
   timer,
@@ -160,6 +163,24 @@ export function TimerDueCard({
       <div className="ctl-h">
         <b>{title}</b>
         <span>{points}</span>
+        <button
+          className="icon-btn timer-due-dismiss"
+          type="button"
+          aria-label="收起"
+          aria-disabled={busy || undefined}
+          onClick={() => void act({ action: "dismiss" })}
+        >
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path
+              d="m4 10 4-4 4 4"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
       </div>
       <div className="ctl-f">
         {due.kind === "time" ? (
@@ -195,14 +216,6 @@ export function TimerDueCard({
           </>
         )}
         <span className="sp" />
-        <button
-          className="btn txt sm"
-          type="button"
-          aria-disabled={busy || undefined}
-          onClick={() => void act({ action: "dismiss" })}
-        >
-          先不管
-        </button>
         <button
           className="btn pri sm"
           type="button"

@@ -48,10 +48,13 @@ export function Widget(props: WidgetProps) {
 }
 
 function BankWidget({ w, ...actions }: WidgetProps) {
-  const { data: q } = useQuestion(w.questionId);
-  const current = q
-    ? { ...w, payload: { ...w.payload, stem: q.stem, ...(q.options && { options: q.options }) } }
-    : w;
+  const pending =
+    w.status === "open" && !w.eventId && !w.state?.pending && !w.state?.result && !w.state?.skipped;
+  const { data: q } = useQuestion(pending ? w.questionId : null);
+  const current =
+    pending && q
+      ? { ...w, payload: { ...w.payload, stem: q.stem, ...(q.options && { options: q.options }) } }
+      : w;
   return <WidgetBody w={current} {...actions} />;
 }
 
@@ -114,6 +117,7 @@ function WidgetBody({ w, act, onViewAnswer }: WidgetProps) {
     return (
       <QuestionCard
         questionId={solutionQuestionId(w)}
+        snapshot={w.status === "answered" ? w.payload : undefined}
         label={label}
         header={header}
         onNavigate={onViewAnswer}

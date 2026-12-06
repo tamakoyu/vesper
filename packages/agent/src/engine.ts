@@ -237,6 +237,7 @@ const NOT_RIGHT = new Set(["wrong", "partial", "careless"]);
  */
 export function needsExplanation(w: WidgetView, answer: WidgetAnswer): string | undefined {
   if (w.state?.skipped) return undefined;
+  if (w.state?.stepAction) return "他说这一步没懂";
   if (w.state?.unknown) return "他说这道题不会";
   if (w.kind === "choice" || w.kind === "multi")
     return w.state?.result === "correct" ? undefined : "他这道选择题答错了";
@@ -661,10 +662,11 @@ export class SessionEngine {
    * 再让模型回看整段会话、调用 settle 出结算表。
    */
   async *command(
-    input: { sessionId: string; name: string },
+    input: { sessionId: string; name: string; settleWidgetId?: string },
     opts: RunOptions = {},
   ): AsyncGenerator<SessionEvent> {
-    if (input.name === "note") return yield* this.noteCommand(input.sessionId, opts);
+    if (input.name === "note")
+      return yield* this.noteCommand(input.sessionId, opts, input.settleWidgetId);
     if (input.name !== "settle")
       return yield { type: "error", message: `不认识的操作：${input.name}` };
     const s = await this.db.select().from(sessions).where(eq(sessions.id, input.sessionId)).get();
@@ -714,10 +716,21 @@ export class SessionEngine {
    * 「整理到笔记」：按笔记库里的规范起草（规划写哪几篇 → 写出来），进度显示成工具调用那样的行，
    * 最后给一张笔记草稿控件。存档会话也能整理（只读的是对话，不是笔记）。不进模型的对话上下文。
    */
-  private async *noteCommand(sessionId: string, opts: RunOptions): AsyncGenerator<SessionEvent> {
+  private async *noteCommand(
+    sessionId: string,
+    opts: RunOptions,
+    settleWidgetId?: string,
+  ): AsyncGenerator<SessionEvent> {
     const s = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
     if (!s) return yield { type: "error", message: "会话不存在" };
     if (s.parentId) return yield { type: "error", message: "支线不单独整理，在主线里整理" };
+    if (settleWidgetId) {
+      const cards = await listWidgets(this.deps.database, sessionId);
+      if (!cards.some((w) => w.id === settleWidgetId && w.kind === "settle"))
+        return yield { type: "error", message: "找不到这张结算卡" };
+      if (cards.some((w) => w.kind === "note" && w.payload.settleWidgetId === settleWidgetId))
+        return yield { type: "done", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+    }
     let root: string;
     try {
       root = checkVault(await this.deps.settings.get<string>("notes.vaultPath"));
@@ -789,7 +802,7 @@ export class SessionEngine {
         messageId,
         kind: "note",
         questionId: null,
-        payload: { stem: s.title, notes },
+        payload: { stem: s.title, notes, ...(settleWidgetId ? { settleWidgetId } : {}) },
       },
       this.now(),
     );

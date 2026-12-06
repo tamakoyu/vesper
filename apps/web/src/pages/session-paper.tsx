@@ -1,12 +1,22 @@
 import type { PaperJob } from "@vesper/server";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, socket } from "../api.ts";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { api, lanReload, socket } from "../api.ts";
 import { uploadImage } from "../images.ts";
 import { drawStrokes, inkBounds, type Stroke, strokesToBlob } from "../ink.ts";
 import { toast } from "../motion.tsx";
 import {
   getWidgetPaper,
+  recoveredPaperDraft,
   refreshPaper,
+  rememberPaperInk,
   useCurrentPaper,
   usePaperPresence,
 } from "../paper-channel.ts";
@@ -139,11 +149,18 @@ const SAVE_INTERVAL_MS = 300;
 const paperDraft = (job: PaperJob) => ({ strokes: fromPaperInk(job.ink), choice: job.choice });
 
 function IpadPaperJob({ job }: { job: PaperJob }) {
-  const [draft, setDraft] = useState(() => paperDraft(job));
+  const [draft, setDraft] = useState(() => {
+    const recovered = recoveredPaperDraft(job.widgetId);
+    return paperDraft(
+      recovered
+        ? { ...job, ink: recovered.ink, choice: job.choice.length ? job.choice : recovered.choice }
+        : job,
+    );
+  });
   const { strokes, choice } = draft;
   const choosing = job.kind === "choice" || job.kind === "multi";
   const latest = useRef(draft);
-  const saved = useRef(draft);
+  const saved = useRef(recoveredPaperDraft(job.widgetId) ? paperDraft(job) : draft);
   const revision = useRef(job.revision);
   const lastSend = useRef(-Infinity);
   const inFlight = useRef<Promise<void> | null>(null);
@@ -154,6 +171,18 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
   const [unsure, setUnsure] = useState(false);
   const [error, setError] = useState("");
   const path = `/api/paper/${job.id}`;
+
+  useLayoutEffect(
+    () =>
+      lanReload.blockWhile(
+        () =>
+          latest.current.strokes.length > 0 ||
+          latest.current.choice.length > 0 ||
+          latest.current !== saved.current ||
+          operation.current !== null,
+      ),
+    [],
+  );
 
   const persist = useCallback((): Promise<void> => {
     if (inFlight.current) return inFlight.current;
@@ -174,6 +203,7 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
     };
     inFlight.current = save().finally(() => {
       inFlight.current = null;
+      lanReload.changed();
     });
     return inFlight.current;
   }, [path]);
@@ -183,6 +213,7 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
     operation.current = null;
     setBusy(false);
     setError(message);
+    lanReload.changed();
   }, []);
 
   useEffect(() => {
@@ -192,9 +223,16 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
     latest.current = next;
     saved.current = next;
     setDraft(next);
+    lanReload.changed();
   }, [job]);
   useEffect(() => {
     alive.current = true;
+    if (latest.current !== saved.current) {
+      rememberPaperInk(job.id, toPaperInk(latest.current.strokes), latest.current.choice);
+      void persist().catch((err: Error) => {
+        if (alive.current && !operation.current) setError(err.message);
+      });
+    }
     const unsubscribe = socket.on((message) => {
       if (
         message.type === "paper.submit.failed" &&
@@ -256,6 +294,7 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
   function change(next: Partial<typeof draft>) {
     setUnsure(false);
     latest.current = { ...latest.current, ...next };
+    rememberPaperInk(job.id, toPaperInk(latest.current.strokes), latest.current.choice);
     setDraft(latest.current);
     setError("");
     void persist().catch((error: Error) => {

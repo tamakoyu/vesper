@@ -67,6 +67,7 @@ export function sessionChannel(
     options: {
       input?: Pick<Start, "text" | "images" | "files">;
       localOnly?: boolean;
+      settleWidgetId?: string;
       paperWidgetId?: string | undefined;
       newSession?: boolean;
     } = {},
@@ -79,6 +80,7 @@ export function sessionChannel(
         // 新会话的第一条消息已和会话一起写入，流式视图仍从这条消息开始。
         baseSeq: options.newSession ? -1 : Number(lastSeq.get(sessionId)?.seq ?? -1),
         ...(options.localOnly ? { command: "note" as const } : {}),
+        ...(options.settleWidgetId ? { settleWidgetId: options.settleWidgetId } : {}),
         ...options.input,
       },
       stream: [],
@@ -347,6 +349,10 @@ export function sessionChannel(
         );
         running.set(requestId, abort);
         const localOnly = msg.type === "session.command" && msg.command === "note";
+        const settleWidgetId =
+          msg.type === "session.command" && localOnly && typeof msg.settleWidgetId === "string"
+            ? msg.settleWidgetId
+            : "";
         const input =
           msg.type === "chat.send"
             ? {
@@ -365,6 +371,7 @@ export function sessionChannel(
             ? begin(sessionId, requestId, abort, socket, {
                 ...(input ? { input } : {}),
                 localOnly,
+                ...(settleWidgetId ? { settleWidgetId } : {}),
                 paperWidgetId,
               })
             : undefined;
@@ -375,7 +382,14 @@ export function sessionChannel(
           msg.type === "session.resume"
             ? engine.resume(msg.sessionId, opts)
             : msg.type === "session.command"
-              ? engine.command({ sessionId: msg.sessionId, name: msg.command }, opts)
+              ? engine.command(
+                  {
+                    sessionId: msg.sessionId,
+                    name: msg.command,
+                    ...(settleWidgetId ? { settleWidgetId } : {}),
+                  },
+                  opts,
+                )
               : msg.type === "chat.send"
                 ? engine.send(
                     {
@@ -397,6 +411,9 @@ export function sessionChannel(
                     msg.widgetId,
                     {
                       ...(msg.draw === true ? { draw: true } : {}),
+                      ...(msg.stepAction === "explain" || msg.stepAction === "draw"
+                        ? { stepAction: msg.stepAction }
+                        : {}),
                       ...(msg.skip === true ? { skip: true } : {}),
                       ...(msg.unknown === true ? { unknown: true } : {}),
                       ...(msg.choice ? { choice: msg.choice } : {}),

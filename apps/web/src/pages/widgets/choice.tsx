@@ -6,8 +6,9 @@ import { Thumbs } from "../../lightbox.tsx";
 import { type Outcome, SubmitButton, toast } from "../../motion.tsx";
 import { InlineRich } from "../../rich-text.tsx";
 import { solutionQuestionId, type WidgetView } from "../../session-model.ts";
+import { useReloadBlock } from "../../use-reload-block.ts";
 import { ViewAnswerButton } from "../question-card.tsx";
-import { SkipButton } from "./answer-buttons.tsx";
+import { QuestionActions, StepActionResult } from "./answer-buttons.tsx";
 import { InkPad, inkData, inkToBlob, type Pt } from "./ink-pad.tsx";
 import { PaperButton, PaperPanel, usePaper } from "./paper.tsx";
 import type { InkData, WidgetActions } from "./types.ts";
@@ -31,6 +32,7 @@ export function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: Wi
   const [strokes, setStrokes] = useState<Pt[][]>([]);
   const st = w.state;
   const answered = w.status === "answered" && !!st;
+  useReloadBlock(w.status === "open" && (!!thinking || (multi && picked.length > 0)));
   const mine = answered ? (st.unknown ? [UNKNOWN] : (st.choice ?? [])) : picked;
   const options = w.payload.options ?? [];
   const right = st?.correct ?? [];
@@ -186,6 +188,7 @@ export function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: Wi
         <div className="ctl-f">
           {answered ? (
             <>
+              <StepActionResult w={w} />
               {st.result && <Verdict result={st.result} plain unknown={st.unknown} />}
               {/* 从 LearnHarness 导入的题没挂作答记录，不说「已记」 */}
               {w.eventId && (
@@ -205,7 +208,7 @@ export function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: Wi
                   清空草稿
                 </button>
               )}
-              <SkipButton w={w} open={open} act={act} />
+              <QuestionActions w={w} open={open} act={act} />
               <span className="sp" />
               <PaperButton
                 paper={paper}
@@ -215,18 +218,21 @@ export function Choice({ w, open, act }: { w: WidgetView; open: boolean; act: Wi
               />
             </>
           )}
-          {multi && w.status !== "expired" && (!isLanClient || answered || picked.length > 0) && (
-            <>
-              {answered && <span className="sp" />}
-              <SubmitButton
-                label="提交答案"
-                doneLabel="已提交"
-                done={answered}
-                ready={open && picked.length > 0}
-                run={() => submit(picked)}
-              />
-            </>
-          )}
+          {multi &&
+            !st?.stepAction &&
+            w.status !== "expired" &&
+            (!isLanClient || answered || picked.length > 0) && (
+              <>
+                {answered && <span className="sp" />}
+                <SubmitButton
+                  label="提交答案"
+                  doneLabel="已提交"
+                  done={answered}
+                  ready={open && picked.length > 0}
+                  run={() => submit(picked)}
+                />
+              </>
+            )}
           <ViewAnswerButton />
         </div>
       )}

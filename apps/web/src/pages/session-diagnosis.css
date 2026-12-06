@@ -205,6 +205,26 @@
   border-top: 0;
 }
 
+.timer-due .ctl-h {
+  align-items: center;
+}
+
+.timer-due .ctl-h > span {
+  margin-inline-start: auto;
+}
+
+.timer-due-dismiss:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 3px;
+}
+
+@media (any-pointer: coarse) {
+  .timer-due .timer-due-dismiss {
+    width: 44px;
+    height: 44px;
+  }
+}
+
 @media (pointer: coarse) {
   .study-timer {
     min-height: 44px;

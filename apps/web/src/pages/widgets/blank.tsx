@@ -6,8 +6,9 @@ import { Thumbs } from "../../lightbox.tsx";
 import { type Outcome, SubmitButton, toast } from "../../motion.tsx";
 import { InlineRich } from "../../rich-text.tsx";
 import { solutionQuestionId, type WidgetView } from "../../session-model.ts";
+import { useReloadBlock } from "../../use-reload-block.ts";
 import { ViewAnswerButton } from "../question-card.tsx";
-import { SkipButton, UnknownButton } from "./answer-buttons.tsx";
+import { QuestionActions, StepActionResult, UnknownButton } from "./answer-buttons.tsx";
 import { InkPad, inkData, inkToBlob, type Pt } from "./ink-pad.tsx";
 import { PaperButton, PaperPanel, usePaper } from "./paper.tsx";
 import type { WidgetActions } from "./types.ts";
@@ -24,6 +25,7 @@ export function Blank({ w, open, act }: { w: WidgetView; open: boolean; act: Wid
   const [strokes, setStrokes] = useState<Pt[][]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const paper = usePaper(w, open, act);
+  useReloadBlock(w.status === "open" && !!text);
   // 纸面上写了也能交：电脑上直接提交，iPad 上在纸面里提交
   const onPaper = !isLanClient && !!paper.job?.ink.strokes.length;
   const ready = open && (onPaper || (ink ? strokes.length > 0 : !!text.trim()));
@@ -119,8 +121,10 @@ export function Blank({ w, open, act }: { w: WidgetView; open: boolean; act: Wid
         <div className="ctl-f">
           <span>这道题没有作答</span>
         </div>
-      ) : solutionQuestionId(w) ? (
+      ) : st?.stepAction || solutionQuestionId(w) ? (
         <div className="ctl-f">
+          <StepActionResult w={w} />
+          {w.payload.step && <QuestionActions w={w} open={open} act={act} />}
           <ViewAnswerButton />
         </div>
       ) : (
@@ -140,7 +144,7 @@ export function Blank({ w, open, act }: { w: WidgetView; open: boolean; act: Wid
             给点提示
           </button>
           <UnknownButton open={open} run={() => submit(true)} />
-          <SkipButton w={w} open={open} act={act} />
+          <QuestionActions w={w} open={open} act={act} />
           <PaperButton paper={paper} open={open} primary={!ready} onSend={() => paper.send()} />
           {(!isLanClient || ready || answered) && (
             <SubmitButton

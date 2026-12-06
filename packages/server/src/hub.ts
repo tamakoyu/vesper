@@ -56,6 +56,7 @@ export type ServerMessage =
       sessionId: string;
       baseSeq: number;
       command?: "note";
+      settleWidgetId?: string;
       text?: string;
       images?: ImageRef[];
       files?: { path: string; mime: string; name: string }[];
@@ -119,13 +120,20 @@ export type ClientMessage =
   /** 上一回合中途出错（接口或连接断了）：点「重试」让模型从断开的地方接着回，不重发学生的话 */
   | { type: "session.resume"; requestId: string; sessionId: string }
   /** 点了会话页上的按钮：「结算」「整理到笔记」 */
-  | { type: "session.command"; requestId: string; sessionId: string; command: "settle" | "note" }
+  | {
+      type: "session.command";
+      requestId: string;
+      sessionId: string;
+      command: "settle" | "note";
+      settleWidgetId?: string;
+    }
   /** 在控件里作答（选择题选项 / 确认问题选的那一项放 choice，填空和解答放 text） */
   | {
       type: "widget.answer";
       requestId: string;
       widgetId: string;
       draw?: boolean;
+      stepAction?: "explain" | "draw";
       skip?: boolean;
       /** 选了「不会」 */
       unknown?: boolean;

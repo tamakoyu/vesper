@@ -1,6 +1,6 @@
 import "../question-card.css";
 import { useMutation } from "@tanstack/react-query";
-import type { SolutionContent } from "@vesper/agent";
+import type { SolutionContent, WidgetView } from "@vesper/agent";
 import {
   createContext,
   type ReactNode,
@@ -23,6 +23,7 @@ const PAGES = [
 ] as const;
 
 type Page = (typeof PAGES)[number]["id"];
+type QuestionSnapshot = Pick<WidgetView["payload"], "stem" | "options">;
 const AnswerAction = createContext<(() => void) | null>(null);
 
 export function ViewAnswerButton() {
@@ -37,6 +38,7 @@ export function ViewAnswerButton() {
 
 export function QuestionCard({
   questionId,
+  snapshot,
   label,
   header,
   onNavigate,
@@ -44,6 +46,7 @@ export function QuestionCard({
   children,
 }: {
   questionId: string | null;
+  snapshot?: QuestionSnapshot | undefined;
   label: string;
   header?: ReactNode;
   onNavigate?: (() => void) | undefined;
@@ -148,14 +151,30 @@ export function QuestionCard({
           </AnswerAction.Provider>
         </section>
         {showTabs && questionId && (
-          <SolutionPages key={questionId} questionId={questionId} page={activePage} id={id} />
+          <SolutionPages
+            key={questionId}
+            questionId={questionId}
+            snapshot={snapshot}
+            page={activePage}
+            id={id}
+          />
         )}
       </section>
     </div>
   );
 }
 
-function SolutionPages({ questionId, page, id }: { questionId: string; page: Page; id: string }) {
+function SolutionPages({
+  questionId,
+  snapshot,
+  page,
+  id,
+}: {
+  questionId: string;
+  snapshot: QuestionSnapshot | undefined;
+  page: Page;
+  id: string;
+}) {
   const visible = page !== "question";
   const { data, error, refetch } = useSolution(questionId, visible);
   const {
@@ -243,7 +262,7 @@ function SolutionPages({ questionId, page, id }: { questionId: string; page: Pag
       >
         {page === "answer" && (
           <div className="qc-page">
-            <AnswerQuestion questionId={questionId} />
+            <AnswerQuestion questionId={questionId} snapshot={snapshot} />
             {content && <StandardAnswer content={content} />}
             {status}
           </div>
@@ -269,12 +288,21 @@ function SolutionPages({ questionId, page, id }: { questionId: string; page: Pag
   );
 }
 
-function AnswerQuestion({ questionId }: { questionId: string }) {
+function AnswerQuestion({
+  questionId,
+  snapshot,
+}: {
+  questionId: string;
+  snapshot: QuestionSnapshot | undefined;
+}) {
   const { data, error, refetch } = useQuestion(questionId);
   return (
     <div className="sol-q">
       {data ? (
-        <QuestionBody q={data} expandMaterial />
+        <QuestionBody
+          q={snapshot ? { ...data, stem: snapshot.stem, options: snapshot.options ?? null } : data}
+          expandMaterial
+        />
       ) : error ? (
         <div className="qc-actions">
           <span className="err" role="alert">

@@ -142,7 +142,11 @@ export function Thread({ conv, extras }: { conv: ThreadConversation; extras: Thr
           {live.noteProgress ? (
             <>
               {" "}
-              <button type="button" className="btn txt sm" onClick={() => conv.command("note")}>
+              <button
+                type="button"
+                className="btn txt sm"
+                onClick={() => conv.command("note", live.noteSettleId)}
+              >
                 重试
               </button>
               <button type="button" className="btn txt sm" onClick={conv.dismissNoteError}>

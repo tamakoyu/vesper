@@ -42,6 +42,7 @@ import { leafCoverage } from "./study/sky.ts";
 import { StudyTimer } from "./study-time.ts";
 import { loadPlan } from "./tools.ts";
 import type { SessionEvent, WidgetView } from "./types.ts";
+import { createWidget } from "./widgets.ts";
 
 let d: Database;
 let open = false;
@@ -277,6 +278,56 @@ describe("画图讲解", () => {
     expect(events.filter((e) => e.type === "figure")).toHaveLength(1);
     expect(events.at(-1)?.type).toBe("done");
   });
+
+  it.each([
+    ["explain", "【没懂】", "数学"],
+    ["draw", "【画图】", "408"],
+    ["draw", "【画图】", null],
+  ] as const)(
+    "单步请求 %s 让模型重讲，只记控件状态（消息 %s，科目 %s）",
+    async (stepAction, prefix, subject) => {
+      const { engine, models } = await setup();
+      models.scriptFaux([fauxAssistantMessage("先把关键量画出来。")]);
+      const session = sessionOf(
+        await drain(engine.send({ text: "讲例题", ...(subject ? { subject } : {}) })),
+      );
+      const view = await engine.getSession(session);
+      const messageId = view?.messages.at(-1)?.id as string;
+      if (!subject)
+        d.sqlite.prepare("UPDATE sessions SET subject = NULL WHERE id = ?").run(session);
+      const widget = await createWidget(d, {
+        sessionId: session,
+        messageId,
+        kind: "choice",
+        questionId: "q-polar",
+        payload: { stem: "圈出变化的量\n再写这一行", step: true },
+      });
+      models.scriptFaux([
+        (ctx) => {
+          const input = String(ctx.messages.at(-1)?.content);
+          expect(input.startsWith(prefix)).toBe(true);
+          expect(input).toContain(`控件 ${widget.id}：圈出变化的量 再写这一行`);
+          expect(input).toContain("再出一个「你来一步」");
+          if (stepAction === "draw") {
+            expect(input).toContain("用 draw_figure 把刚才讲的这一步画出来");
+            return call(fauxText("看图中的变化。"), draw());
+          }
+          return fauxAssistantMessage("我们只重新看这一行。");
+        },
+        fauxAssistantMessage("接下来练一次。"),
+      ]);
+      const events = await drain(engine.answer(widget.id, { stepAction }));
+      expect(events.at(-1)?.type).toBe("done");
+      expect(events.find((e) => e.type === "widget")?.widget).toMatchObject({
+        status: "answered",
+        state: { stepAction },
+        eventId: null,
+      });
+      expect(events.some((e) => e.type === "figure")).toBe(stepAction === "draw");
+      expect(d.sqlite.prepare("SELECT count(*) AS n FROM answer_events").get()).toEqual({ n: 0 });
+      expect(d.sqlite.prepare("SELECT count(*) AS n FROM mistakes").get()).toEqual({ n: 0 });
+    },
+  );
 
   it("先出确认控件也会退回，第二次仍漏画时正常结束", async () => {
     const { engine, models } = await setup();
@@ -1234,6 +1285,14 @@ describe("学习会话引擎（假模型）", () => {
       ]);
       const ev0 = await drain(engine.send({ text: "讲讲二重积分的极坐标换元" }));
       const sid = (ev0[0] as { sessionId: string }).sessionId;
+      const view = await engine.getSession(sid);
+      const settle = await createWidget(d, {
+        sessionId: sid,
+        messageId: view?.messages.at(-1)?.id as string,
+        kind: "settle",
+        questionId: null,
+        payload: { stem: "结算表" },
+      });
       expect(await drain(engine.command({ sessionId: sid, name: "note" }))).toEqual([
         { type: "error", message: "还没设置笔记库位置。去「设置 → 笔记库」选你的 Obsidian 仓库。" },
       ]);
@@ -1272,7 +1331,8 @@ describe("学习会话引擎（假模型）", () => {
           ]);
         },
       ]);
-      const ev = await drain(engine.command({ sessionId: sid, name: "note" }));
+      const noteCommand = { sessionId: sid, name: "note", settleWidgetId: settle.id };
+      const ev = await drain(engine.command(noteCommand));
       expect(ev.flatMap((e) => (e.type === "tool" ? [[e.id, e.status]] : []))).toEqual([
         ["notes-read", "running"],
         ["notes-read", "done"],
@@ -1284,6 +1344,15 @@ describe("学习会话引擎（假模型）", () => {
       expect(ev.at(-1)?.type).toBe("done");
       const w = (ev.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
       expect(w.kind).toBe("note");
+      expect(w.payload.settleWidgetId).toBe(settle.id);
+      expect((await engine.getSession(sid))?.widgets.find((x) => x.id === settle.id)?.status).toBe(
+        "open",
+      );
+      await engine.confirmSettle(settle.id, []);
+      expect((await drain(engine.command(noteCommand))).map((e) => e.type)).toEqual(["done"]);
+      expect(
+        (await engine.getSession(sid))?.widgets.filter((x) => x.kind === "note").map((x) => x.id),
+      ).toEqual([w.id]);
       expect(w.payload.notes?.map((n) => [n.path, n.action])).toEqual([
         ["数学/高数/09-二重积分.md", "update"],
         ["数学/高数/题型/极坐标换元.md", "create"],

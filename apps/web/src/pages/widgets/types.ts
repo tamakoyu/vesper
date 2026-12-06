@@ -17,6 +17,7 @@ export interface WidgetActions {
     a: {
       choice?: string[];
       draw?: boolean;
+      stepAction?: "explain" | "draw";
       /** 「已经会了，下一个」：不判分、不记作答 */
       skip?: boolean;
       /** 「不会」：没作答，记成没做出来 */
@@ -46,5 +47,6 @@ export interface WidgetActions {
   /** 在 Obsidian 里打开一篇笔记 */
   openNote: (path: string) => void;
   /** 「整理到笔记」（结算表下面也有这个按钮） */
-  organize?: () => void;
+  organize?: (w: WidgetView) => void;
+  hasSettleNote?: (widgetId: string) => boolean;
 }
