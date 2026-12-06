@@ -18,12 +18,12 @@ import type {
   TodaySummary,
   UnitReview,
 } from "@vesper/agent";
-import type { DataTopic, PracticeDraft } from "@vesper/server";
+import type { AiFixEntry, DataTopic, PracticeDraft } from "@vesper/server";
 import { api, socket, token } from "./api.ts";
 import { queryClient } from "./queries.ts";
 
 const TOPIC_KEYS: Record<DataTopic, string[]> = {
-  bank: ["bank", "question", "review-queue", "specialty", "solution"],
+  bank: ["bank", "question", "review-queue", "specialty", "solution", "ai-fixes"],
   mistakes: ["mistakes", "bank", "question", "today"],
   score: ["score", "today", "sky", "specialty"],
   practice: ["practice", "bank", "today", "english"],
@@ -37,6 +37,7 @@ socket.on((m) => {
   if (m.type === "hello") {
     void queryClient.invalidateQueries({ queryKey: ["practice", "list"] });
     void queryClient.invalidateQueries({ queryKey: ["solution"] });
+    void queryClient.invalidateQueries({ queryKey: ["ai-fixes"] });
     return;
   }
   if (m.type !== "data.changed") return;
@@ -57,6 +58,12 @@ export const useBank = (subject: string) =>
     queryKey: ["bank", subject],
     queryFn: () => api<BankIndex>(`/api/bank?subject=${encodeURIComponent(subject)}`),
     staleTime: 60_000,
+  });
+
+export const useAiFixes = () =>
+  useQuery({
+    queryKey: ["ai-fixes"],
+    queryFn: ({ signal }) => api<AiFixEntry[]>("/api/questions/ai-fixes", { signal }),
   });
 
 export const useQuestion = (id: string | null) =>

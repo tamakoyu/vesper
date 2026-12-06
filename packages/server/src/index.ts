@@ -15,6 +15,7 @@ export type { IpadDevice, IpadStatus } from "./ipad.ts";
 export type { NoteMatch } from "./notes-index.ts";
 export { detectObsidianVaults } from "./obsidian.ts";
 export type { ReleaseAsset, ReleaseNotice } from "./releases.ts";
+export type { AiFixEntry } from "./routes/ai-fixes.ts";
 export type {
   NoteDocument,
   NoteRename,

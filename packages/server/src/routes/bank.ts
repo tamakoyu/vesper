@@ -27,6 +27,7 @@ import {
   undoReview,
 } from "@vesper/agent";
 import type { Decision, LabelRow } from "@vesper/db";
+import { readAiFixes } from "./ai-fixes.ts";
 import type { Ctx } from "./ctx.ts";
 
 const WORK_FILES: Record<string, string> = { 数学: "relabel.db", 408: "relabel-408.db" };
@@ -76,6 +77,10 @@ export function bankRoutes(ctx: Ctx) {
 
   app.get<{ Querystring: { subject?: string } }>("/api/bank/points", async (req) =>
     subjectPoints(req.query.subject || "数学"),
+  );
+
+  app.get("/api/questions/ai-fixes", { exposeHeadRoute: false }, () =>
+    readAiFixes(sqlite, dataDir),
   );
 
   app.get<{ Params: { id: string } }>("/api/questions/:id", async (req, reply) => {
