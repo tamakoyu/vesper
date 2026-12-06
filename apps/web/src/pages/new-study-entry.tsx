@@ -1,6 +1,6 @@
 import type { UnfinishedRoute } from "@vesper/agent";
 import { routeMinutesText, type StudySetup } from "@vesper/core";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { Conversation } from "../conversation.ts";
 import { useRecentStudySetup, useUnfinishedRoutes } from "../queries.ts";
 import { takeStart } from "../start-session.ts";
@@ -34,7 +34,6 @@ export function NewStudyEntry({
   scroll: Pick<ReturnType<typeof useStickToBottom>, "ref" | "onScroll">;
   children: ReactNode;
 }) {
-  const messageId = useId();
   const recent = useRecentStudySetup();
   const unfinished = useUnfinishedRoutes();
   const [route, setRoute] = useState<UnfinishedRoute>();
@@ -56,6 +55,7 @@ export function NewStudyEntry({
   }, [opening, recent.isFetching, busy, send, setup]);
 
   function select(entry?: UnfinishedRoute) {
+    if (route?.sessionId === entry?.sessionId) return;
     setOpening(undefined);
     setRoute(entry);
     setSetupDraft(entry && { kind: entry.kind, depth: entry.depth });
@@ -119,14 +119,12 @@ export function NewStudyEntry({
         </div>
       </div>
       <div className="composer study-entry-composer">
-        <label htmlFor={messageId}>这次想学什么</label>
         <Composer
           conv={conv}
           draft={draft}
           setDraft={setDraft}
           onSend={submit}
           label="这次想学什么"
-          textareaId={messageId}
           attach={attach}
         />
       </div>

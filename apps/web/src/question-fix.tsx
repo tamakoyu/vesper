@@ -36,25 +36,6 @@ export function QuestionFix() {
           e.stopPropagation();
           setPicked(null);
           setStatus(null);
-        } else if (picked && e.key === "Tab" && !box.current?.contains(document.activeElement)) {
-          const button = box.current?.querySelector("button");
-          if (button) {
-            e.preventDefault();
-            button.focus({ preventScroll: true });
-          }
-        } else if (e.shiftKey && e.key === "F10" && e.target instanceof Element) {
-          const host =
-            e.target.closest("[data-typo-field]") ??
-            e.target.closest("button.opt")?.querySelector("[data-typo-field]");
-          if (!host || running.current) return;
-          e.preventDefault();
-          const r = document.createRange();
-          r.selectNodeContents(host);
-          const hit = selectedQuestion(r);
-          if (hit) {
-            setStatus(null);
-            setPicked({ ...hit, range: r });
-          }
         }
       },
       { ...opts, capture: true },
@@ -89,7 +70,7 @@ export function QuestionFix() {
       { ...opts, capture: true },
     );
     return () => controller.abort();
-  }, [picked, status]);
+  }, [status]);
 
   useLayoutEffect(() => {
     if (!picked) return;

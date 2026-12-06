@@ -1,4 +1,4 @@
-/** 题库待处理列表用的题目名。 */
+/** 题库「AI 改过的」列表用的题目名。 */
 export function bankQuestionTitle(q: {
   id: string;
   source: string;

@@ -3,7 +3,6 @@
  * 待处理（需复核、笔误、AI 改过的）、题库包导入导出。
  */
 import type { BankIndex, BankQuestionRow } from "@vesper/agent";
-import { bankQuestionTitle } from "@vesper/core";
 import { useMemo, useState } from "react";
 import { SUBJECTS, useAiFixes, useBank } from "../data.ts";
 import { Tabs } from "../motion.tsx";
@@ -554,7 +553,11 @@ function Todo({ data }: { data: BankIndex }) {
         <div className="todo-list">
           {list.map((q) => (
             <button className="it" type="button" key={q.id} onClick={() => openQuestion(q.id)}>
-              <b>{bankQuestionTitle(q)}</b>
+              <b>
+                {q.source === "真题"
+                  ? `${q.paper} 第 ${q.number} 题`
+                  : `${q.book ?? ""} ${q.number ?? ""}`}
+              </b>
               <span>
                 {q.type}
                 {q.tested.length
