@@ -997,6 +997,14 @@ lint、类型、主题和 LearnHarness 计分核查通过，3 个 LearnHarness �
 - H10b-3 回放：`pnpm --filter @vesper/desktop h10:replay --case <名字>`，结果写到 `docs/h10-replay/`。按用户要求只跑了数学：`math-concept-ok`（2 回合）和 `math-concept-stuck`（8 回合，「你来一步」选不会、检查题答错）。模型照新规则先给题和结论、举最简单的例子再出「你来一步」；选不会时只用一个代入数字的例子重讲那一步；答错时指出错在哪、从那一步接着讲再让他重做。数学讲题和 408 两个场景没跑，留给真机使用时看。
 - `pnpm lint`、`pnpm typecheck`、`pnpm test`（全仓）、`lh:verify` 通过。
 
+#### I 工程改进（2026-12-06 用户定，按 Claude 建议）
+
+| 编号 | 任务 | 交给 GPT | 做法和要点 | 完成标准 |
+|---|---|---|---|---|
+| I1 | 固定的演示命令 | 是 | `pnpm demo`（tools 包）：`--real-copy` 用 `VACUUM INTO` 拷正式库和 `files/` 到临时目录、删掉 `notes.vaultPath`；`--vault-copy` 拷一份笔记库并指过去；`--faux` 把主模型换成假模型（默认回声，AI 纠错按选区给一个可见的改动）；`--data` 复用已有拷贝；空库自动跳过首次向导。绝不写正式数据目录和 Obsidian 库（路径相同直接报错），不拷 secrets。 | 拷贝和设置逻辑有单元测试；Claude 用它起服务点验一次；plan.md 第 14 节和 AGENTS.md 写上用法。 |
+| I2 | 勘误清单加「AI 改过的」 | 是 | 题库「待处理」第三个分页，读 `relabel/typo-fixes.jsonl` 里 `source: "ai"` 的记录，新的在前：题目、字段、理由、改前改后片段（公式照常渲染）、现在的状态（生效中 / 已撤销 / 之后又被改过，按当前题目字段和记录比对得出）。点开是题目详情。样式照现有两个分页的行。 | 合成记录的接口测试覆盖三种状态；浏览器里三套主题、720px 看过。 |
+| I3 | 拆大文件、清 lint 警告 | 是（I1、I2 合并后再做） | `apps/web/src/pages/widgets.tsx` 按控件拆成多个文件，`apps/web/src/app.css` 按页面和部件拆开；只搬代码不改行为、不改样式结果。顺手把 `pnpm lint` 的警告清零（不放宽规则，不加 ignore 糊过去）。 | 全仓测试、主题检查通过；拆分前后各页面计算样式一致（Claude 浏览器抽查会话、题目卡、结算、笔记、题库）。 |
+
 #### A 切换期收尾
 
 | 编号 | 任务 | 交给 GPT | 做法和要点 | 完成标准 |
