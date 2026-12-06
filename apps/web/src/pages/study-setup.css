@@ -1,15 +1,7 @@
-.conv-empty:has(.study-setup-optionset) {
-  margin-top: clamp(12px, 5vh, 56px);
-}
-
 .study-setup-optionset {
   display: grid;
   gap: 12px;
   min-width: 0;
-}
-
-.conv-empty .study-setup-optionset {
-  margin-top: 18px;
 }
 
 .study-setup-row {

@@ -4,8 +4,7 @@
  * 划词追问在 branches.tsx。
  */
 import { useNavigate } from "@tanstack/react-router";
-import type { UnfinishedRoute } from "@vesper/agent";
-import { routeMinutesText, type StudySetup } from "@vesper/core";
+import type { StudySetup } from "@vesper/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isLanClient } from "../api.ts";
 import { useConversation } from "../conversation.ts";
@@ -13,19 +12,19 @@ import { NoteIcon, PanelIcon, SayIcon, StarIcon, StopIcon } from "../icons.tsx";
 import { type FileRef, type ImageRef, uploadImage, uploadTextFile } from "../images.ts";
 import { prefersReduced, Tabs, toast } from "../motion.tsx";
 import { useStoredFlag } from "../prefs.ts";
-import { useModels, useRecentStudySetup, useSessions, useUnfinishedRoutes } from "../queries.ts";
+import { useModels, useSessions } from "../queries.ts";
 import { lastContentAt, PHASE_NAMES, phaseTrack, visitedPhases } from "../session-model.ts";
 import { openSettings } from "../settings-dialog.tsx";
-import { takeStart } from "../start-session.ts";
 import { useStudyTimer } from "../study-timer.ts";
 import { AskPopup, BranchPane, type BranchTarget } from "./branches.tsx";
 import { CtxRing } from "./ctx-ring.tsx";
+import { NewStudyEntry } from "./new-study-entry.tsx";
 import { PlanGraph } from "./plan-graph.tsx";
 import { RouteTree } from "./route-tree.tsx";
 import { ScopeActionsContext, ScopeLegend, ScopeMap } from "./scope-map.tsx";
 import "./session-diagnosis.css";
 import { TimerButton, TimerDueCard } from "./session-timer.tsx";
-import { StudySetupBar, StudySetupOptions } from "./study-setup.tsx";
+import { StudySetupBar } from "./study-setup.tsx";
 import {
   type Attachment,
   type Attachments,
@@ -43,17 +42,6 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const navigate = useNavigate();
   const { data: sessions = [] } = useSessions();
   const { data: models } = useModels(!isLanClient);
-  const recentSetup = useRecentStudySetup(!id);
-  const { data: unfinished = [] } = useUnfinishedRoutes(!id);
-  const draftField = useRef<HTMLTextAreaElement>(null);
-  const [selectedRoute, setSelectedRoute] = useState<UnfinishedRoute>();
-  const [setupDraft, setSetupDraft] = useState<StudySetup | null>();
-  // 没选过也没有最近一次设置时，三行都是「智能判断」（空设置，交给夕星定）
-  // 上次的程度和时间带上；类型每次看他这回说的是学还是复习，不沿用
-  const recent = recentSetup.data?.setup;
-  const { kind: _lastKind, ...kept } = recent ?? {};
-  const setup = setupDraft === undefined ? (Object.keys(kept).length ? kept : null) : setupDraft;
-  const [opening, setOpening] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [items, setItems] = useState<Attachment[]>([]);
   const [sayOpen, setSayOpen] = useState(false);
@@ -73,7 +61,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     onCreated: (sid) => navigate({ to: "/session/{-$id}", params: { id: sid }, replace: true }),
     onActivity: () => stickRef.current(),
   });
-  const scroll = useStickToBottom(conv);
+  const scroll = useStickToBottom(conv, !!id || !!conv.live);
   const scopeActions = conv.readOnly
     ? undefined
     : { retest: conv.retestScope, move: conv.pinRoute };
@@ -130,22 +118,9 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     });
   }, [id]);
 
-  // 从别的页面带着开场白来的新会话：等最近一次设置读出来再发。
-  useEffect(() => {
-    setSetupDraft(undefined);
-    setSelectedRoute(undefined);
-    setOpening(id ? null : takeStart());
-  }, [id]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 自动发送跟随开场白、设置读取和会话状态
-  useEffect(() => {
-    if (!id && opening && !recentSetup.isFetching && conv.send(opening, undefined, [], [], setup))
-      setOpening(null);
-  }, [id, opening, recentSetup.isFetching, setup, conv.busy]);
-
-  async function send() {
+  async function send(text: string, setup?: StudySetup | null, subject?: string) {
     if (uploading || conv.isBusy()) return;
-    if (!draft.trim() && !items.length) return;
+    if (!text.trim() && !items.length) return;
     let images: ImageRef[] = [];
     let files: FileRef[] = [];
     if (items.length) {
@@ -162,15 +137,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
         setUploading(false);
       }
     }
-    const firstSetup =
-      !id && setupDraft === undefined && recentSetup.isFetching
-        ? ((await recentSetup.refetch({ cancelRefetch: false })).data?.setup ?? null)
-        : setup;
-    const subject =
-      !id && selectedRoute && draft.trim().startsWith(`接着学${selectedRoute.topic}`)
-        ? selectedRoute.subject
-        : undefined;
-    if (conv.send(draft, undefined, images, files, id ? undefined : firstSetup, subject)) {
+    if (conv.send(text, undefined, images, files, setup, subject)) {
       setDraft("");
       setSayOpen(false);
       for (const x of items) if (x.url) URL.revokeObjectURL(x.url);
@@ -265,12 +232,36 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const pendingSettle = !!view?.widgets.some((w) => w.kind === "settle" && w.status === "open");
   const canSettle = !!id && !!view && !readOnly && !view.parentId && view.messages.length > 0;
 
-  const empty = !id && (!live || !!live.error);
   const notFound = !!id && !!conv.loadError;
   const editableSetup = !!id && !!view && !view.parentId && !readOnly;
   const showPhases = !!id || !!live;
   const track = useMemo(() => phaseTrack(conv.items, phase), [conv.items, phase]);
   const curStep = phase && track ? track.steps.indexOf(phase) : -1;
+  const messages = (
+    <>
+      {notFound && <p className="err">{conv.loadError?.message}</p>}
+      {conv.isLoading && id && !live && <div className="faint">加载中…</div>}
+      <ScopeActionsContext.Provider value={scopeActions}>
+        <Thread
+          conv={conv}
+          extras={{
+            branchesFrom,
+            openBranch: (bid) => openBranch({ kind: "open", id: bid }),
+            onViewAnswer: scroll.pause,
+          }}
+        />
+      </ScopeActionsContext.Provider>
+      {timer?.state.due && (
+        <TimerDueCard
+          key={timer.state.sessionId}
+          timer={timer.state}
+          disabled={conv.busy || timer.state.busy}
+          onSend={(text) => conv.send(text)}
+          onSettle={() => conv.command("settle")}
+        />
+      )}
+    </>
+  );
 
   return (
     <div className={`sess${id ? "" : " no-side"}${sideOff ? " side-off" : ""}`}>
@@ -455,62 +446,22 @@ export function SessionPage({ id }: { id?: string | undefined }) {
           )}
         </header>
 
-        <div className="msgs" ref={scroll.ref} onScroll={scroll.onScroll}>
-          <div className="msgs-in">
-            {empty && (
-              <div className="conv-empty">
-                <h2>开始一个学习会话</h2>
-                {unfinished.length > 0 && (
-                  <ul className="unfinished-routes" aria-label="没学完的专题">
-                    {unfinished.map((entry) => (
-                      <li key={entry.sessionId}>
-                        <button
-                          className="route-item scope-retest"
-                          type="button"
-                          onClick={() => {
-                            setOpening(null);
-                            setSelectedRoute(entry);
-                            setDraft(`接着学${entry.topic}`);
-                            setSetupDraft({ kind: entry.kind, depth: entry.depth });
-                            draftField.current?.focus();
-                          }}
-                        >
-                          <span>{entry.title}</span>
-                          <small>
-                            已会 {entry.known} / {entry.total} · 还要约{" "}
-                            {routeMinutesText(entry.remainingMinutes)}
-                          </small>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <StudySetupOptions setup={setup} onChange={setSetupDraft} />
-              </div>
-            )}
-            {notFound && <p className="err">{conv.loadError?.message}</p>}
-            {conv.isLoading && id && !live && <div className="faint">加载中…</div>}
-            <ScopeActionsContext.Provider value={scopeActions}>
-              <Thread
-                conv={conv}
-                extras={{
-                  branchesFrom,
-                  openBranch: (bid) => openBranch({ kind: "open", id: bid }),
-                  onViewAnswer: scroll.pause,
-                }}
-              />
-            </ScopeActionsContext.Provider>
-            {timer?.state.due && (
-              <TimerDueCard
-                key={timer.state.sessionId}
-                timer={timer.state}
-                disabled={conv.busy || timer.state.busy}
-                onSend={(text) => conv.send(text)}
-                onSettle={() => conv.command("settle")}
-              />
-            )}
+        {id ? (
+          <div className="msgs" ref={scroll.ref} onScroll={scroll.onScroll}>
+            <div className="msgs-in">{messages}</div>
           </div>
-        </div>
+        ) : (
+          <NewStudyEntry
+            conv={conv}
+            draft={draft}
+            setDraft={setDraft}
+            onSend={send}
+            attach={attach}
+            scroll={scroll}
+          >
+            {messages}
+          </NewStudyEntry>
+        )}
 
         {readOnly ? (
           !isLanClient && (
@@ -518,19 +469,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
               <div className="note">这是从 LearnHarness 导入的存档，只能看，不能接着聊。</div>
             </div>
           )
-        ) : !id ? (
-          <div className="composer">
-            <Composer
-              conv={conv}
-              draft={draft}
-              setDraft={setDraft}
-              onSend={send}
-              label="消息"
-              attach={attach}
-              textareaRef={draftField}
-            />
-          </div>
-        ) : (
+        ) : id ? (
           // 会话里没有常驻输入框：作答、提问都在题目卡片里。没有题在等作答时，底部正中浮一个「补充一句」，
           // 点开就地变成输入框；生成中换成「停止」
           <div className={`dock${sayOpen ? " open" : ""}`} ref={dockRef}>
@@ -540,7 +479,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
                   conv={conv}
                   draft={draft}
                   setDraft={setDraft}
-                  onSend={send}
+                  onSend={() => send(draft)}
                   label="补充一句"
                   attach={attach}
                   autoFocus
@@ -566,7 +505,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
               )
             )}
           </div>
-        )}
+        ) : null}
       </div>
 
       {id && (

@@ -99,19 +99,17 @@ export const useTimerSetting = () =>
     queryFn: () => api<{ enabled: boolean }>("/api/study-timer"),
   });
 
-export const useUnfinishedRoutes = (enabled: boolean) =>
+export const useUnfinishedRoutes = () =>
   useQuery({
     queryKey: ["routes"],
     queryFn: () => api<UnfinishedRoute[]>("/api/routes"),
-    enabled,
     refetchOnMount: "always",
   });
 
-export const useRecentStudySetup = (enabled: boolean) =>
+export const useRecentStudySetup = () =>
   useQuery({
     queryKey: ["study-setup"],
     queryFn: () => api<{ setup?: StudySetup | null }>("/api/study-setup"),
-    enabled,
   });
 
 export const useMessages = (id: string | undefined) =>
