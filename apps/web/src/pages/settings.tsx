@@ -547,6 +547,7 @@ const PURPOSE_LABELS: Record<ModelPurpose | "unknown", string> = {
   compaction: "会话摘要",
   notes: "整理笔记",
   solution: "生成答案解析",
+  "typo-fix": "题面纠错",
   grade: "判分",
   diagnose: "选择题错因",
   mistake_diagnose: "录入错题分析",

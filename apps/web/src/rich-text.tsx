@@ -1,7 +1,8 @@
 import "katex/dist/katex.min.css";
 import katex from "katex";
 import { useLayoutEffect, useRef } from "react";
-import { isPlaceholder, type MathSeg, richHtml } from "./rich.ts";
+import { type FieldProps, fieldSources } from "./question-selection.ts";
+import { isPlaceholder, type MathSeg, questionHtml, richHtml } from "./rich.ts";
 
 /** 新出来的字淡入多久（docs/motion.md「流式输出」） */
 const FADE_MS = 180;
@@ -16,10 +17,18 @@ function renderMath(m: MathSeg) {
  * `born[i]` 是第 i 个可见字（一个公式算一个字）第一次出现的时间：不到 180ms 的包一层 .fr 淡入，
  * 用负的 animation-delay 接着上一帧的进度，重绘时旧字不会闪。
  */
-function paint(el: HTMLElement, src: string, streaming: boolean, born: number[]) {
+function paint(el: HTMLElement, src: string, streaming: boolean, born: number[], mapped = false) {
   // 笔记正文按段编辑，草稿整篇预览。两处均保留原文标题。
   const context = el.closest(".nin, .note-draft") ? "note" : "reply";
-  const { html, math } = richHtml(src, streaming, context);
+  if (mapped) {
+    fieldSources.set(el, src);
+    if (!el.closest("button")) el.tabIndex = 0;
+    el.setAttribute("aria-keyshortcuts", "Shift+F10");
+  } else if (fieldSources.delete(el)) {
+    el.removeAttribute("tabindex");
+    el.removeAttribute("aria-keyshortcuts");
+  }
+  const { html, math } = mapped ? questionHtml(src) : richHtml(src, streaming, context);
   el.innerHTML = html;
   const now = performance.now();
   const fade = streaming && !reduced();
@@ -89,8 +98,10 @@ export function RichText({
   text,
   streaming = false,
   className,
+  field,
+  questionId,
   decorate,
-}: {
+}: FieldProps & {
   /** 旧数据里可能没有：当空字符串 */
   text: string | undefined;
   streaming?: boolean;
@@ -102,18 +113,27 @@ export function RichText({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    paint(el, text ?? "", streaming, born.current);
+    paint(el, text ?? "", streaming, born.current, !!field && !!questionId);
     decorate?.(el);
     if (streaming) appendCaret(el);
-  }, [text, streaming, decorate]);
-  return <div ref={ref} className={className ? `rich ${className}` : "rich"} />;
+  }, [text, streaming, decorate, field, questionId]);
+  return (
+    <div
+      ref={ref}
+      data-question-id={questionId || undefined}
+      data-typo-field={questionId ? field : undefined}
+      className={className ? `rich ${className}` : "rich"}
+    />
+  );
 }
 
 /** 一行里的短文字（题干、选项、判分说明）：只渲染公式和行内格式，不分段。 */
 export function InlineRich({
   text,
   className,
-}: {
+  field,
+  questionId,
+}: FieldProps & {
   /** 旧数据里可能没有：当空字符串 */
   text: string | undefined;
   className?: string;
@@ -122,10 +142,17 @@ export function InlineRich({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    paint(el, text ?? "", false, []);
+    paint(el, text ?? "", false, [], !!field && !!questionId);
     // 只有一段时去掉 <p>，免得撑出段落间距
     const only = el.firstElementChild;
     if (el.childElementCount === 1 && only?.tagName === "P") only.replaceWith(...only.childNodes);
-  }, [text]);
-  return <span ref={ref} className={className} />;
+  }, [text, field, questionId]);
+  return (
+    <span
+      ref={ref}
+      data-question-id={questionId || undefined}
+      data-typo-field={questionId ? field : undefined}
+      className={className}
+    />
+  );
 }

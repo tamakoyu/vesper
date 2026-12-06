@@ -87,6 +87,7 @@ export type ModelPurpose =
   | "compaction"
   | "notes"
   | "solution"
+  | "typo-fix"
   | "grade"
   | "diagnose"
   | "mistake_diagnose"

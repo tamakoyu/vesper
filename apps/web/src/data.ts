@@ -112,7 +112,11 @@ export const undoReview = (id: string, before: ReviewBefore) =>
 
 export const fixTypo = (id: string, body: QuestionEdit & { dismiss?: boolean }) =>
   api(`/api/questions/${id}/typo`, { method: "POST", body });
-export const undoTypo = (id: string) => api(`/api/questions/${id}/typo`, { method: "DELETE" });
+export const undoTypo = (id: string, fixId?: string) =>
+  api(
+    `/api/questions/${encodeURIComponent(id)}/typo${fixId ? `?fixId=${encodeURIComponent(fixId)}` : ""}`,
+    { method: "DELETE" },
+  );
 
 export const packUrl = (subjects: string[], labels: boolean, adapted: boolean) =>
   `/api/bank/pack?subjects=${encodeURIComponent(subjects.join(","))}&labels=${labels ? 1 : 0}&adapted=${adapted ? 1 : 0}&token=${encodeURIComponent(token)}`;
@@ -465,3 +469,19 @@ export const CONTEXT_TEXT: Record<string, string> = {
   redo: "错题重做",
   review: "讲题",
 };
+
+export async function aiFixQuestion(id: string, body: import("@vesper/agent").TypoSelection) {
+  const result = await api<
+    { changed: false } | { changed: true; fixed: string; reason: string; fixId: string }
+  >(`/api/questions/${encodeURIComponent(id)}/ai-fix`, { method: "POST", body });
+  if (result.changed) await refreshQuestion(id);
+  return result;
+}
+
+export async function refreshQuestion(id: string) {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["question", id] }),
+    queryClient.invalidateQueries({ queryKey: ["practice"] }),
+    queryClient.invalidateQueries({ queryKey: ["mistakes"] }),
+  ]);
+}

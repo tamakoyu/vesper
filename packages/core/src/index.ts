@@ -10,6 +10,7 @@ export * from "./knowledge/question-knowledge.ts";
 export * from "./knowledge/topic.ts";
 export * from "./note-links.ts";
 export * from "./progress.ts";
+export * from "./question-math.ts";
 export * from "./score/answers.ts";
 export * from "./score/difficulty.ts";
 export * from "./score/engine.ts";

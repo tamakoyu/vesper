@@ -166,3 +166,13 @@ Completions 的 `completion_tokens_details.reasoning_tokens` 与 Responses 的 `
 `widgets.event_id` 留空，出题时不写 `question_difficulty` 或 `question_points`，答题、模型评判及学生纠正均不写 `answer_events` 或 `mistakes`。因此以作答事件汇总的覆盖、掌握度、能力和拾星沿用原有查询。测底进度还会直接数控件，这条查询明确排除 `step = true`；旧控件没有该字段时照常处理。
 
 已有的控件 JSON 足以保存引导练习及评判，因此无需新增表、字段或迁移。
+
+## 14. H9d 题面 AI 纠错
+
+无需迁移。原题仍在 `questions`，最近一次勘误的撤销快照仍在 `settings["bank.typos"]`。
+
+- `POST /api/questions/:id/ai-fix` 接收 `{ field, start, end, selected, baseline }`。字段为 `stem`、`answer`、`analysis` 或 `options.<原选项编号>`。选项基线是该项的完整正文。偏移按原始 Markdown/LaTeX 的 UTF-16 代码单元计，左闭右开，`selected` 必须等于 `baseline.slice(start, end)`。划选碰到公式时，客户端带上整式及定界符。
+- 主模型用量记为 `slot = main`、`purpose = typo-fix`。无修改返回 `{ changed: false }`。成功返回 `{ changed: true, fixed, reason, fixId }`，`fixed` 是完整字段正文。找不到题返回 404，基线冲突返回 409，非法选区、模型失败和校验失败返回错误信息。
+- 调模型前和落库事务内都核对基线。选区外必要的相邻文字最多各带两个字，碰到公式时严格按选区边界校验；前后缀逐字保留，公式定界符配对。普通文字的实际差异限于同一个段落、最多 128 个 UTF-16 代码单元。只替换命中选项的正文。写入原题和单步快照后广播 `bank`、`practice`、`mistakes`。
+- `relabel/typo-fixes.jsonl` 每行原有 `at`、`questionId`、`before`、`after`。AI 修改额外记录 `source: "ai"`、`reason`（模型的一句话说明）、`fixId`（本次修改的唯一标识）。对应的 `bank.typos[id]` 带同一 `fixId`；旧记录和手工勘误沿用原格式。
+- `DELETE /api/questions/:id/typo?fixId=…` 恢复最近一次快照。提供的标识已失效时返回 409。配对 iPad 可调用 AI 纠错并撤销最近一次 AI 修改，手工编辑和略过仍限桌面。

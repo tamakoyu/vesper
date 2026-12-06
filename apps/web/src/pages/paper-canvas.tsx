@@ -220,6 +220,8 @@ export function PaperCanvas({
 
     function down(e: PointerEvent) {
       if (latest.current.busy || !viewport.width) return;
+      const onText = e.target instanceof Element && !!e.target.closest("[data-typo-field]");
+      if (onText && e.pointerType === "mouse") return;
       const p = local(e);
       if (e.pointerType === "touch") {
         if (drawing || touches.size === 2) return;
@@ -228,7 +230,8 @@ export function PaperCanvas({
         touches.set(e.pointerId, p);
         const pair = touchPair(touches);
         if (pair) pinch = { ...pair, view };
-        capture(e.pointerId);
+        // 手指长按题面时保留原生选区；双指仍缩放，笔仍由纸面捕获。
+        if (!onText || pair) capture(e.pointerId);
         return;
       }
       if (drawing || e.button !== 0 || (e.pointerType !== "pen" && e.pointerType !== "mouse"))
@@ -263,6 +266,13 @@ export function PaperCanvas({
       }
       const before = touches.get(e.pointerId);
       if (drawing || !before) return;
+      if (
+        touches.size === 1 &&
+        getSelection()?.isCollapsed === false &&
+        e.target instanceof Element &&
+        e.target.closest("[data-typo-field]")
+      )
+        return;
       const point = local(e);
       touches.set(e.pointerId, point);
       const pair = touchPair(touches);

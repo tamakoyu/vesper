@@ -951,6 +951,16 @@ lint、类型、主题和 LearnHarness 计分核查通过，3 个 LearnHarness �
 - H9b 选「上下排列」：先选上次没学完的专题或从头开始，下面依次是学什么、学到什么程度、这次多久，输入框在最下面。
 - H9d 改成 **AI 纠错**，不让人手改源码：划选题面出错的地方 → 点「纠错」→ 模型对照整道题（题干、选项、答案、解析，有原图就带原图）找出并改正选中处的错误 → 直接写回原题，题面立刻更新，旁边给「撤销」。能撤销所以不弹确认框。模型认为没有错时不写，只提示没找到要改的地方。写回沿用现有勘误接口和快照，撤销恢复上一次。样板里的两个编辑框候选不再采用。
 
+**H9d 实现记录**
+
+- 会话题目卡、练习、错题重做和题库详情里的原题字段支持「划选 → 纠错 → 已纠正 / 撤销」。选中局部公式会扩为完整源码。操作期间在选区旁显示进度，模型判定无错或调用失败时显示结果。配对 iPad 的纸面支持手指选字，Pencil 保留书写功能。旧重做变式、学生作答和另行生成的 H6 标准解答各有自己的来源，只有原题字段可写回。
+- 前端改在 `apps/web/src/rich.ts`、`rich-text.tsx`、`question-selection.ts`、`question-fix.tsx/.css`、`data.ts`、`main.tsx`、`pages.css`，以及 `pages/` 下的 `widgets`、`question-sheet`、`practice`、`mistakes`、`paper`、`paper-canvas`、`settings`。显示片段带原始 UTF-16 范围；会话题目卡按题库 ID 读取现行题面，保留原控件的作答状态。
+- 后端新增 `packages/agent/prompts/typo-fix.md` 和 `src/study/typo-fix.ts`，更新提示词打包产物、导出和模型用途。前后端共用 `packages/core/src/question-math.ts`；`study/solution.ts` 共用读图逻辑，纠错可带原卷页。`study/bank.ts`、服务端 `routes/bank.ts` 复用勘误事务、日志和广播；基线在调用模型前和写入前各检查一次。纸面题目 ID 与 iPad 权限改在 `hub.ts`、`routes/paper.ts`、`ipad.ts`，变式标记在 `study/mistakes.ts`。接口和撤销标识见 [schema.md 第 14 节](schema.md#14-h9d-题面-ai-纠错)。
+- 验证使用内存库、临时目录、合成题和假模型。`routes/typo-fix.test.ts`、`ipad.test.ts` 覆盖写回、日志、原图、用量、撤销、无修改、越界、定界符、前后两次基线检查、配对权限和广播。`question-selection.test.ts` 覆盖相同公式的第二次出现、局部公式、跨片段和 Markdown 偏移。对照分支起点的渲染器，7,840 组合成会话回复和笔记的 HTML 与公式结果逐字一致。
+- `pnpm lint`、`pnpm typecheck`、`pnpm --filter @vesper/tools theme:lint` 和 Web 构建通过。全仓 `pnpm test` 中，墨墨启动同步 3 项和版本查询 2 项因沙箱拒绝监听本机端口（`listen EPERM`）失败。单独复跑 Web 和桌面测试通过。
+- 浏览器宿主不可用，本机无头浏览器在沙箱中启动失败，未取得页面截图。桌面三套主题、720px、真实 iPad Safari 划选和 Pencil 手势、真模型纠错以及正式库副本中的旧会话仍待验收。改动留在 `codex/h9d`，由 Claude 审查后提交。
+- Claude 审查：模型输出改用仓库共用的 `parseJson`（真模型常把 JSON 包在 ```json 代码块里，原来直接 `JSON.parse` 会判失败），补了对应测试。用正式库副本和假模型在浏览器里走通：错题本划选公式 → 纠错 → 题面更新、显示「已纠正 · 撤销」→ 撤销恢复原文；LearnHarness 导入的旧会话和新会话渲染正常、无新报错。真模型的纠错质量和真 iPad 划选还没试。
+
 #### H10 重设计教学：学知识点、讲题和讲错题（2026-12-04 用户提出，待办）
 
 用户反馈：夕星讲课、讲题时讲得云里雾里，听不懂。重新设计学习会话里的教学内容和对话过程，让学生听得懂为什么这么做，并能自己用出来。第一步用脱敏片段还原学生从哪一句、哪一步开始跟不上，再做新版教学样例供用户确认。

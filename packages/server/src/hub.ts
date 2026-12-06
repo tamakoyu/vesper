@@ -21,6 +21,7 @@ export type PaperInk = InkData & { redStrokes: number[] };
 export type PaperKind = "choice" | "multi" | "blank" | "essay";
 export interface PaperJob {
   id: string;
+  questionId?: string | null;
   sessionId: string;
   widgetId: string;
   kind: PaperKind;

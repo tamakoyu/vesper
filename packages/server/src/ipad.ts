@@ -94,6 +94,7 @@ const IPAD_ROUTES = new Map<string, ReadonlySet<string>>([
       "/api/mistakes/:id/rate",
       "/api/mistakes/:id/rate/undo",
       "/api/questions/:id/solution",
+      "/api/questions/:id/ai-fix",
       "/api/specialty/:kind/start",
       "/api/specialty/:kind/answer",
       "/api/english/review/:setId",
@@ -106,6 +107,7 @@ const IPAD_ROUTES = new Map<string, ReadonlySet<string>>([
   [
     "DELETE",
     new Set([
+      "/api/questions/:id/typo",
       "/api/specialty/mistakes/:eventId",
       "/api/paper/:id",
       "/api/merges/:messageId",

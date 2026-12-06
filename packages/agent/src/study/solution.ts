@@ -315,20 +315,21 @@ type UserBlocks = Exclude<
   string
 >;
 
-function solutionInput(
+export function questionImages(
   sqlite: DatabaseSync,
-  q: SolutionQuestion,
+  id: string,
   filesDir: string | undefined,
   vision: boolean,
-): UserBlocks {
+  includePages = false,
+) {
   // 题库的整页扫描图可能包含别的题。拍照录入的上传图就是题面，虽然也记成 page。
   const photos = sqlite
     .prepare(
       `SELECT path FROM question_assets
-        WHERE question_id = ? AND (kind != 'page' OR path GLOB 'uploads/*')
+        WHERE question_id = ? AND (? OR kind != 'page' OR path GLOB 'uploads/*')
         GROUP BY path ORDER BY MIN(ord), path`,
     )
-    .all(q.id) as { path: string }[];
+    .all(id, Number(includePages)) as { path: string }[];
   const images: UserBlocks = [];
   if (vision) {
     for (const { path } of photos) {
@@ -342,8 +343,18 @@ function solutionInput(
       }
     }
   }
+  return { images, total: photos.length };
+}
+
+function solutionInput(
+  sqlite: DatabaseSync,
+  q: SolutionQuestion,
+  filesDir: string | undefined,
+  vision: boolean,
+): UserBlocks {
+  const { images, total } = questionImages(sqlite, q.id, filesDir, vision);
   const labels = labelText(sqlite, q);
-  const missingFigure = q.figure_missing || (q.has_figure && !photos.length);
+  const missingFigure = q.figure_missing || (q.has_figure && !total);
   const text = [
     `科目：${q.subject}\n题型：${q.type}\n分值：${q.score ?? "未提供"}`,
     q.directions ? `材料要求：\n${q.directions}` : "",
@@ -356,8 +367,8 @@ function solutionInput(
     q.analysis?.trim() ? `题库解析：\n${q.analysis}` : "",
     labels ? `教学标注：\n${labels}` : "",
     images.length ? `随题附有 ${images.length} 张图片。` : "",
-    missingFigure || images.length < photos.length
-      ? `题目有图片看不到（${!vision && photos.length ? "主模型不支持看图" : "部分或全部图片缺失"}）。`
+    missingFigure || images.length < total
+      ? `题目有图片看不到（${!vision && total ? "主模型不支持看图" : "部分或全部图片缺失"}）。`
       : "",
   ]
     .filter(Boolean)

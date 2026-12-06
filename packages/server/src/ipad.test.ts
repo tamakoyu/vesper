@@ -1433,3 +1433,35 @@ it("桌面与配对 iPad 同时收到目标秒的暂停和再学状态", async (
   await assertState({ running: true, seconds: 60, targetMinutes: 16, due: null });
   expect((await act({ action: "extend", minutes: 15, due })).statusCode).toBe(409);
 });
+
+it("配对 iPad 能纠错、同步和撤销，仍不能手工编辑或撤销桌面手改", async () => {
+  question("typo-ipad");
+  const headers = { ...LAN, "x-vesper-token": await pair() };
+  const ipad = await inbox(headers);
+  const base = "/api/questions/typo-ipad";
+  const payload = { field: "stem", baseline: "合成题", start: 1, end: 2, selected: "成" };
+  await new SettingsRepo(database.db).set("models.slots", {
+    main: { provider: FAUX_PROVIDER, model: "faux-echo" },
+  });
+  app.models.scriptFaux([
+    fauxAssistantMessage(
+      JSON.stringify({ field: "stem", fixed: "合称题", reason: "纠正合成字。", changed: true }),
+    ),
+  ]);
+  const fix = await app.fastify.inject({ url: `${base}/ai-fix`, headers, method: "POST", payload });
+  expect(fix.statusCode).toBe(200);
+  await vi.waitFor(() =>
+    expect(ipad.messages).toContainEqual({
+      type: "data.changed",
+      what: ["bank", "practice", "mistakes"],
+    }),
+  );
+  const undo = () => app.fastify.inject({ url: `${base}/typo`, headers, method: "DELETE" });
+  expect((await undo()).statusCode).toBe(200);
+  expect((await app.fastify.inject({ url: base, headers })).json().stem).toBe("合成题");
+  const manual = { url: `${base}/typo`, method: "POST" as const, payload: { stem: "桌面修正" } };
+  expect((await app.fastify.inject({ ...manual, headers })).statusCode).toBe(403);
+  expect((await app.fastify.inject({ ...manual, headers: LOCAL })).statusCode).toBe(200);
+  expect((await undo()).statusCode).toBe(409);
+  ipad.ws.close();
+});

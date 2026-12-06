@@ -750,6 +750,7 @@ function PaperExam({
       title={set.title}
       question={{
         ...q,
+        questionId: q.id,
         material: q.material?.body,
         source: set.mode === "exam" ? null : q.paper,
       }}
@@ -955,7 +956,7 @@ function Exam({ set, onSubmitted }: { set: LivePracticeSet; onSubmitted: () => P
             )}
           </div>
           <div className="stem">
-            <RichText text={q.stem} />
+            <RichText questionId={q.id} field="stem" text={q.stem} />
           </div>
           {q.figures.length > 0 && (
             <div className="figs">
@@ -1080,7 +1081,7 @@ function AnswerInput({
               }
             >
               <span className="l">{o.key}</span>
-              <InlineRich text={o.text} />
+              <InlineRich questionId={q.id} field={`options.${o.key}`} text={o.text} />
               <span className="r" />
             </button>
           );
