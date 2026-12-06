@@ -1,0 +1,173 @@
+import { type AnswerResult, DRAW_LABEL } from "@vesper/core";
+import { useEffect, useRef, useState } from "react";
+import { CORRECT_TO, RESULT_TEXT, scoreText, type WidgetView } from "../../session-model.ts";
+import { ViewAnswerButton } from "../question-card.tsx";
+import type { WidgetActions } from "./types.ts";
+
+/* ───────── 判分结果和纠正 ───────── */
+
+export function Verdict({
+  result,
+  score,
+  max,
+  corrected,
+  plain,
+  unknown,
+}: {
+  result: AnswerResult;
+  score?: number | null | undefined;
+  max?: number | null | undefined;
+  corrected?: boolean | undefined;
+  /** 选择题：服务端按标准答案判，说「答对 / 答错」 */
+  plain?: boolean;
+  /** 选了「不会」，没作答 */
+  unknown?: boolean | undefined;
+}) {
+  const r = RESULT_TEXT[result];
+  const name =
+    unknown && !corrected ? "不会" : plain ? (r.tone === "ok" ? "答对" : "答错") : r.name;
+  const s = scoreText(score, max);
+  return (
+    <span className={`vd ${r.tone}`}>
+      {r.mark} {name}
+      {s && ` · ${s}`}
+      {corrected && "（已纠正）"}
+    </span>
+  );
+}
+
+/** 「纠正为：对 / 部分对 / 错 · 算了」，当前结果是按下状态；Esc 关掉 */
+export function Rejudge({
+  current,
+  onPick,
+  onClose,
+}: {
+  current: AnswerResult;
+  onPick: (r: AnswerResult) => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLFieldSetElement>(null);
+  useEffect(() => {
+    (ref.current?.querySelector('[aria-pressed="true"]') as HTMLElement | null)?.focus();
+  }, []);
+  return (
+    <fieldset
+      className="rj"
+      ref={ref}
+      aria-label="纠正判分"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") onClose();
+      }}
+    >
+      <span>纠正为</span>
+      {CORRECT_TO.map((r) => (
+        <button
+          key={r}
+          type="button"
+          className="chip"
+          aria-pressed={current === r}
+          onClick={() => {
+            onClose();
+            if (r !== current) onPick(r);
+          }}
+        >
+          {RESULT_TEXT[r].name}
+        </button>
+      ))}
+      <span className="sp" />
+      <button className="btn txt sm" type="button" onClick={onClose}>
+        算了
+      </button>
+    </fieldset>
+  );
+}
+
+/** 判完分的脚注：结果 + 说明 + 「纠正」 */
+export function GradedFoot({
+  w,
+  act,
+  note,
+}: {
+  w: WidgetView;
+  act: WidgetActions;
+  note?: React.ReactNode;
+}) {
+  const [rj, setRj] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
+  const st = w.state;
+  if (!st?.result) return null;
+  // 关掉纠正那一行时焦点回到「纠正」按钮，不丢
+  const close = () => {
+    setRj(false);
+    btn.current?.focus();
+  };
+  return (
+    <>
+      <div className="ctl-f">
+        <Verdict
+          result={st.result}
+          score={st.score}
+          max={st.maxScore}
+          corrected={st.corrected}
+          unknown={st.unknown}
+        />
+        {note}
+        <span className="sp" />
+        {act.drawQuestion && w.status === "answered" && (
+          <button
+            type="button"
+            className="btn txt sm figure-request"
+            aria-disabled={!act.canAnswer || undefined}
+            onClick={() => {
+              if (act.canAnswer) act.drawQuestion?.(w);
+            }}
+          >
+            {DRAW_LABEL}
+          </button>
+        )}
+        {(w.eventId || w.payload.step) && (
+          <button
+            ref={btn}
+            className="btn txt sm"
+            type="button"
+            aria-expanded={rj}
+            onClick={() => setRj((v) => !v)}
+          >
+            纠正
+          </button>
+        )}
+        <ViewAnswerButton />
+      </div>
+      {rj && <Rejudge current={st.result} onPick={(r) => act.correct(w, r)} onClose={close} />}
+    </>
+  );
+}
+
+/** 「已交上去，夕星在判分」：交了填空 / 解答、模型还没 grade_answer 时 */
+export function JudgingNote() {
+  return (
+    <span className="judging" role="status">
+      <svg className="spin" viewBox="0 0 16 16" aria-hidden="true">
+        <circle
+          cx="8"
+          cy="8"
+          r="6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeDasharray="2.2 4"
+          strokeLinecap="round"
+        />
+      </svg>
+      已交上去，夕星在判分
+    </span>
+  );
+}
+
+export function Judging() {
+  return (
+    <div className="ctl-f">
+      <JudgingNote />
+    </div>
+  );
+}

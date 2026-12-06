@@ -1,0 +1,132 @@
+/* ───────────── 图片：气泡里的缩略图、待发的照片、看大图 ───────────── */
+.shot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.bub .shot {
+  margin: 2px 0 6px;
+}
+.bub .shot:last-child {
+  margin-bottom: 2px;
+}
+.shot > button,
+.shot > span {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  padding: 0;
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  background: var(--surface);
+  flex: none;
+}
+.shot > button {
+  cursor: zoom-in;
+  transition: border-color var(--t-fast) var(--ease);
+}
+.shot > button:hover {
+  border-color: var(--rule3);
+}
+.shot img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.shot .x {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--rule2);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--ink2);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color var(--t-fast) var(--ease);
+}
+.shot .x:hover {
+  color: var(--ink);
+}
+.pick-shot,
+.ans-shot {
+  justify-content: flex-start;
+}
+.ans-shot {
+  margin-top: 10px;
+}
+.composer .tray {
+  max-width: 720px;
+  margin: 0 auto 8px;
+}
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+}
+.lb-scrim {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: rgba(0, 0, 0, 0.5);
+  animation: fade-in 180ms var(--e-enter) both;
+  cursor: zoom-out;
+}
+.lb-panel {
+  position: relative;
+  max-width: 92vw;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-lg);
+  box-shadow: var(--pop-shadow);
+  animation: lb-in var(--t-enter) var(--e-enter) both;
+}
+.lb-panel img {
+  display: block;
+  max-width: min(90vw, 1400px);
+  max-height: calc(88vh - 60px);
+  object-fit: contain;
+  border-radius: var(--r-sm);
+}
+.lb-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.lb-bar .sp {
+  flex: 1;
+}
+.lightbox[data-closing] .lb-scrim {
+  animation: fade-out 150ms var(--e-exit) both;
+}
+.lightbox[data-closing] .lb-panel {
+  animation: lb-out 150ms var(--e-exit) both;
+}
+@keyframes lb-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+@keyframes lb-out {
+  to {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}

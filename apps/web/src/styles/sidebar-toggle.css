@@ -1,0 +1,98 @@
+/* ───────────── 侧栏收起：左栏（⌘\）和右栏都能收；图标按钮只变亮，不位移 ───────────── */
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--ink3);
+  cursor: pointer;
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+.icon-btn:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.icon-btn:active {
+  background: var(--press);
+}
+.brand .icon-btn {
+  margin-left: 4px;
+  margin-right: -6px;
+}
+.app.nav-off {
+  grid-template-columns: minmax(0, 1fr);
+}
+.nav[hidden] {
+  display: none;
+}
+.nav-show {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 10;
+}
+@media (max-width: 760px) {
+  .brand .icon-btn {
+    margin: 0;
+  }
+  /* 窄屏导航在顶部，收起后只在第一行留展开按钮，内容区占满第二行。 */
+  .nav-show {
+    position: static;
+    margin: 6px 12px;
+  }
+}
+@media (max-width: 760px) and (any-pointer: coarse) {
+  .brand .icon-btn,
+  .nav-show {
+    width: 44px;
+    height: 44px;
+  }
+}
+[data-platform="darwin"] .nav-show {
+  left: 80px;
+  top: 10px;
+}
+[data-platform="darwin"] .brand .icon-btn,
+[data-platform="darwin"] .nav-show {
+  -webkit-app-region: no-drag;
+}
+@media (width > 760px) {
+  .app.nav-off .chead {
+    padding-left: 56px;
+  }
+  [data-platform="darwin"] .app.nav-off .chead {
+    padding-left: 120px;
+  }
+}
+@media (max-width: 760px) {
+  [data-platform="darwin"] .nav-show {
+    margin-left: 80px;
+  }
+}
+/* 右栏收起后，标题栏右边的按钮可以再展开（窄窗口时它一直在，开抽屉） */
+.side-toggle {
+  display: none;
+  gap: 6px;
+}
+.sess.side-off {
+  grid-template-columns: minmax(0, 1fr);
+}
+.sess.side-off .side-toggle {
+  display: inline-flex;
+}
+@media (min-width: 1181px) {
+  .sess.side-off .rside {
+    display: none;
+  }
+}
+@media (max-width: 1180px) {
+  .side-toggle {
+    display: inline-flex;
+  }
+}

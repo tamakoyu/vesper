@@ -1,4 +1,3 @@
-import { Link } from "@tanstack/react-router";
 import type { PaperJob } from "@vesper/server";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, socket } from "../api.ts";

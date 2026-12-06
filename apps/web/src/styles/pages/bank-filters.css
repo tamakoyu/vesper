@@ -1,0 +1,113 @@
+/* ───────────── 筛选 ───────────── */
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding-bottom: 14px;
+}
+.filters .input,
+.filters .select {
+  height: 32px;
+}
+.fsum {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: 10px 0;
+  border-top: 1px solid var(--rule);
+  font-size: 13px;
+  color: var(--ink2);
+}
+.fsum b {
+  font: 300 20px var(--num);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  margin-right: 2px;
+}
+.fsum .sp {
+  flex: 1;
+}
+.chip-f {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-md);
+  font-size: 12px;
+  background: var(--sel);
+  max-width: 280px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chip-f button {
+  flex: none;
+  border: 0;
+  background: none;
+  color: var(--ink3);
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+}
+.chip-f button:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.sugg {
+  position: relative;
+}
+.sugg .input {
+  width: 100%;
+}
+.sugg-list {
+  position: absolute;
+  z-index: 10;
+  left: 0;
+  top: calc(100% + 4px);
+  min-width: 260px;
+  max-width: 420px;
+  max-height: 280px;
+  overflow: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-md);
+  box-shadow: var(--pop-shadow);
+  animation: sugg-in var(--t-enter) var(--e-enter);
+}
+@keyframes sugg-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+.sugg-list > div {
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  font-size: 13px;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sugg-list small {
+  flex: none;
+  color: var(--ink3);
+  font: 12px var(--num);
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sugg-list > .on {
+  background: var(--sel);
+}

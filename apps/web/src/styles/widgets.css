@@ -1,0 +1,260 @@
+/* 控件：会话里唯一带框的东西，1px 细线，不用阴影 */
+.ctl {
+  border: 1px solid var(--card-edge);
+  border-radius: var(--r-lg);
+  margin: 0 0 22px;
+  overflow: hidden;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
+}
+.ctl-h {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 12px;
+  color: var(--ink3);
+}
+.ctl-h b {
+  font-weight: 500;
+  color: var(--ink2);
+}
+.ctl-b {
+  padding: 14px 16px 16px;
+}
+.ctl-b .q {
+  display: block;
+  margin: 0 0 12px;
+  font-size: 14.5px;
+  line-height: 1.8;
+}
+.ctl-b.judge {
+  border-top: 1px solid var(--rule);
+  font-size: 13.5px;
+  line-height: 1.75;
+  padding-top: 12px;
+  padding-bottom: 6px;
+}
+fieldset.opts,
+fieldset.chips,
+fieldset.rj {
+  margin: 0;
+  min-width: 0;
+  border: 0;
+}
+fieldset.opts,
+fieldset.chips {
+  padding: 0;
+}
+.opts {
+  display: grid;
+  gap: 6px;
+}
+.opt {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 12px 6px 10px;
+  border: 1px solid var(--field-edge);
+  border-radius: var(--r-md);
+  background: var(--field-bg);
+  cursor: pointer;
+  transition:
+    border-color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease),
+    transform 140ms var(--ease);
+}
+.opts:not(.answered) .opt:hover {
+  border-color: var(--rule3);
+  box-shadow: inset 0 0 0 100px var(--hover);
+}
+.opts:not(.answered) .opt:active {
+  transform: translateY(1px);
+  transition-duration: 40ms;
+}
+.opt .l {
+  font: 500 13px var(--num);
+  color: var(--ink2);
+}
+.opt .r {
+  font-size: 12px;
+}
+/* 多选时选中、单选时正在提交：作答完以后改用对错的样子 */
+.opts:not(.answered) .opt[aria-pressed="true"] {
+  border-color: var(--option-selected-edge, var(--ink2));
+  background: var(--option-selected-bg, var(--sel));
+}
+.opts.answered .opt {
+  cursor: default;
+  pointer-events: none;
+}
+.opts.answered .opt:not(.pick):not(.right) {
+  color: var(--ink3);
+}
+.opt.right {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+}
+.opt.right .r {
+  color: var(--ok);
+}
+.opt.wrong {
+  border-color: var(--bad);
+  background: var(--bad-soft);
+}
+.opt.wrong .r {
+  color: var(--bad);
+}
+.ctl-f {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 46px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--rule);
+  font-size: 12px;
+  color: var(--ink3);
+}
+.ctl-f .sp,
+.rj .sp {
+  flex: 1;
+}
+.ctl-f .fb {
+  color: var(--ink2);
+}
+.vd.ok {
+  color: var(--ok);
+}
+.vd.half {
+  color: var(--warn);
+}
+.vd.bad {
+  color: var(--bad);
+}
+.judging {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.judging .spin {
+  width: 14px;
+  height: 14px;
+  animation: spin 900ms linear infinite;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-md);
+  background: none;
+  cursor: pointer;
+  font-size: 13px;
+  transition:
+    border-color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease);
+}
+.chip:hover {
+  border-color: var(--rule3);
+  background: var(--hover);
+}
+.chip[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--sel);
+}
+.chips.answered .chip:not([aria-pressed="true"]) {
+  color: var(--ink3);
+  border-style: dashed;
+  pointer-events: none;
+}
+.chips.answered .chip[aria-pressed="true"] {
+  pointer-events: none;
+}
+.other {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.other .input {
+  flex: 1;
+}
+.ans-text {
+  display: block;
+  width: 100%;
+  min-height: 96px;
+  resize: vertical;
+  border: 1px solid var(--field-edge);
+  border-radius: var(--r-md);
+  background: var(--field-bg);
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 1.7;
+  transition: border-color var(--t-fast) var(--ease);
+}
+.ans-text:hover {
+  border-color: var(--rule3);
+}
+.ans-text:focus-visible {
+  outline: none;
+  border-color: var(--ink2);
+}
+.ans-done {
+  border-left: 1.5px solid var(--rule2);
+  padding: 2px 0 2px 12px;
+  font-size: 14px;
+  color: var(--ink2);
+}
+.ans-done p:last-child {
+  margin-bottom: 0;
+}
+/* 填空题：一个输入框 + 公式实时预览 */
+.fill {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+.fill .input {
+  height: 38px;
+  padding: 0 12px;
+  font: 14px var(--mono);
+}
+.fill-pre {
+  min-height: 26px;
+  margin-top: 8px;
+  font-size: 14px;
+  color: var(--ink2);
+}
+.fill-pre .lb {
+  font-size: 12px;
+  color: var(--ink3);
+  margin-right: 8px;
+}
+/* 纠正：AI 判的分可以改 */
+.rj {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--rule);
+  font-size: 12px;
+  color: var(--ink3);
+  animation: fade-in var(--t-enter) var(--e-enter) both;
+}
+.rj .chip {
+  min-height: 28px;
+  font-size: 12.5px;
+  color: var(--ink);
+}

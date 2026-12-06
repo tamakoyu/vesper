@@ -1,0 +1,49 @@
+.composer {
+  border-top: 1px solid var(--rule);
+  padding: 12px 28px 16px;
+  flex: none;
+}
+.composer .box {
+  max-width: 720px;
+  margin: 0 auto;
+  border: 1px solid var(--field-edge);
+  border-radius: var(--r-pill);
+  background: var(--field-bg);
+  box-shadow: var(--card-shadow);
+  padding: 6px 6px 6px 14px;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  transition: border-color var(--t-fast) var(--ease);
+}
+.composer .box:focus-within {
+  border-color: var(--rule3);
+}
+.composer textarea {
+  flex: 1;
+  border: 0;
+  background: none;
+  resize: none;
+  min-height: 24px;
+  max-height: 160px;
+  padding: 5px 0;
+  font-size: 14px;
+  line-height: 1.6;
+  outline: none;
+  field-sizing: content;
+}
+.composer textarea::placeholder {
+  color: var(--ink3);
+}
+.composer .note {
+  max-width: 720px;
+  margin: 6px auto 0;
+  font-size: 12px;
+  color: var(--ink3);
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.composer.ro .note {
+  margin-top: 0;
+}

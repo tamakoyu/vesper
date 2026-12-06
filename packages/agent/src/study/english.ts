@@ -221,7 +221,7 @@ export async function reviewSet(
   const s = sqlite.prepare("SELECT * FROM practice_sets WHERE id = ?").get(setId) as
     | Row
     | undefined;
-  if (!s || s.status !== "submitted") throw new Error("这套题还没交卷");
+  if (s?.status !== "submitted") throw new Error("这套题还没交卷");
   const result = json<SetResult & { review?: Record<string, UnitReview> }>(
     s.result,
     {} as SetResult,

@@ -117,7 +117,7 @@ export function englishRoutes(ctx: Ctx, syncOnStart: boolean, learnHarnessDir?: 
   app.get("/api/vocab", async () => listVocab(sqlite));
   app.post<{ Body: { words?: { word: string }[]; source?: string; push?: boolean } }>(
     "/api/vocab",
-    async (req, reply) => {
+    async (req) => {
       const words = Array.isArray(req.body?.words) ? req.body.words.slice(0, 200) : [];
       const r = addWords(sqlite, words, String(req.body?.source ?? ""));
       ctx.changed("vocab");

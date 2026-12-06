@@ -79,7 +79,7 @@ function Hero({ t }: { t: TodaySummary }) {
   const cur = t.stages.findIndex((s) => t.date >= s.from && t.date <= s.to);
   return (
     <div className="hero">
-      <div className="days n">{t.daysLeft > 0 ? t.daysLeft : 0}</div>
+      <div className="days n">{Math.max(0, t.daysLeft) || 0}</div>
       <div>
         <div className="t1">{t.daysLeft > 0 ? "天后初试" : "初试已过"}</div>
         <div className="t2">

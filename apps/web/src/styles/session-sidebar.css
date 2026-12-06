@@ -1,0 +1,400 @@
+/* 右栏：计划图 */
+.rside {
+  border-left: 1px solid var(--rule);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.rside .tabs {
+  margin: 0;
+  padding: 10px 12px 0;
+  align-items: center;
+  flex: none;
+}
+.rside .tabs .sp {
+  flex: 1;
+}
+.rside .tabs .btn {
+  padding: 0 8px;
+  margin-bottom: 4px;
+}
+.tabs .count {
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--ink3);
+}
+/* 标签页：一条下划线滑到选中项（motion.md），所以去掉每个标签自己的下划线 */
+.tabs.has-ind {
+  position: relative;
+}
+.tabs.has-ind [role="tab"][aria-selected="true"]::after {
+  display: none;
+}
+.tabs .ind {
+  position: absolute;
+  bottom: -1px;
+  height: 1.5px;
+  background: var(--ink);
+  pointer-events: none;
+  transition:
+    left var(--t-move) var(--e-move),
+    width var(--t-move) var(--e-move);
+}
+.rside .body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 18px 20px;
+}
+.side-empty {
+  font-size: 13px;
+  color: var(--ink2);
+  line-height: 1.8;
+  margin: 0;
+}
+.side-hint {
+  font-size: 12px;
+  color: var(--ink3);
+  line-height: 1.7;
+  margin: 12px 0 0;
+}
+
+/* 支线追问：上面滚动，输入框钉在底部 */
+.rside .body.branch-body {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.branch {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.branch-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px 18px 16px;
+}
+.branch-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: -4px 0 10px;
+  font-size: 12px;
+}
+.branch-top .back {
+  margin-left: -8px;
+}
+.quote {
+  border-left: 1.5px solid var(--rule3);
+  padding: 2px 0 2px 12px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ink2);
+  margin: 0 0 14px;
+  white-space: pre-wrap;
+}
+.branch .m.ai {
+  font-size: 13.5px;
+  line-height: 1.75;
+}
+.branch .m.me .bub {
+  max-width: 90%;
+  font-size: 13.5px;
+}
+.branch .ctl-b,
+.branch .ctl-h,
+.branch .ctl-f,
+.branch .rj {
+  padding-left: 12px;
+  padding-right: 12px;
+}
+.branch-acts {
+  display: flex;
+  gap: 8px;
+  margin-top: -6px;
+}
+.composer.branch-composer {
+  padding: 10px 12px 12px;
+}
+.branch-composer .box {
+  padding: 6px 6px 6px 12px;
+}
+.branch-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.branch-list li + li {
+  border-top: 1px solid var(--rule);
+}
+.branch-list button {
+  display: grid;
+  gap: 2px;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
+}
+.branch-list button:hover {
+  background: var(--hover);
+}
+.branch-list .q {
+  font-size: 12.5px;
+  color: var(--ink2);
+  border-left: 1.5px solid var(--rule2);
+  padding-left: 8px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.branch-list .t {
+  font-size: 13px;
+  margin-top: 2px;
+}
+.branch-list .m {
+  font-size: 12px;
+  color: var(--ink3);
+}
+
+/* 主线里：回复下面的支线入口、并入的支线结论 */
+.branch-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: -4px;
+}
+.branch-link {
+  border: 0;
+  background: none;
+  padding: 2px 0;
+  font-size: 12px;
+  color: var(--ink2);
+  cursor: pointer;
+  text-align: left;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--rule3);
+  transition: color var(--t-fast) var(--ease);
+}
+.branch-link:hover {
+  color: var(--ink);
+}
+.branch-link .lb {
+  color: var(--ink3);
+  margin-right: 6px;
+}
+.branch-link .lb + .lb,
+.branch-link .lb:last-child {
+  margin: 0;
+}
+.merged {
+  margin: 0 0 22px;
+  padding-left: 14px;
+  border-left: 1.5px solid var(--rule2);
+  font-size: 14px;
+  line-height: 1.75;
+}
+.merged .who {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink3);
+  margin-bottom: 4px;
+}
+.merged .quote {
+  font-size: 12.5px;
+  margin-bottom: 8px;
+}
+.merged .rich p:last-child {
+  margin-bottom: 0;
+}
+/* 支线结论默认只露前几行，底部淡出 */
+.merged .fold:not(.open) {
+  max-height: 11.5em;
+  overflow: hidden;
+}
+.merged .fold.long:not(.open) {
+  mask-image: linear-gradient(to bottom, #000 70%, transparent);
+}
+.merged .fold-btn {
+  margin: 2px 0 0 -8px;
+}
+
+/* 划词追问和标注共用的浮条 */
+.ask {
+  position: fixed;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  max-inline-size: calc(100vw - 16px);
+  background: var(--surface);
+  border: 1px solid var(--card-edge);
+  border-radius: var(--r-md);
+  padding: 3px;
+  box-shadow: var(--pop-shadow);
+  animation: pop var(--t-enter) var(--e-enter) both;
+}
+/* 和笔记页的 ==高亮== 同一档底色 */
+.rich::highlight(vesper-weak) {
+  background-color: color-mix(in srgb, var(--signal-fill) 22%, transparent);
+}
+.rich::highlight(vesper-key) {
+  text-decoration: underline 2px var(--signal);
+  text-underline-offset: 3px;
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+.plan-title {
+  font-size: 12px;
+  color: var(--ink3);
+  margin-bottom: 14px;
+}
+.plan {
+  position: relative;
+}
+.plan svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.plan svg path {
+  fill: none;
+  stroke: var(--rule3);
+  stroke-width: 1;
+}
+.plan svg path.todo {
+  stroke: var(--rule2);
+  stroke-dasharray: 3 3;
+}
+.layer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 26px;
+  position: relative;
+}
+.node {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-md);
+  background: var(--bg);
+  font-size: 12.5px;
+  cursor: pointer;
+  max-width: 100%;
+  text-align: left;
+  transition:
+    border-color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease);
+}
+.node:hover {
+  border-color: var(--rule3);
+  background: color-mix(in srgb, var(--ink) 3%, var(--bg));
+}
+.node .mk {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+  border: 1px solid var(--ink2);
+}
+.node.done .mk {
+  background: var(--ink2);
+}
+.node.cur {
+  border-color: var(--signal-fill);
+}
+.node.cur .mk {
+  border-color: var(--signal-fill);
+  background: linear-gradient(90deg, var(--signal-fill) 50%, transparent 50%);
+}
+.node.weak .mk {
+  border-style: dashed;
+  border-color: var(--ink);
+}
+.node.todo {
+  color: var(--ink2);
+}
+.node.todo .mk {
+  border-color: var(--ink3);
+}
+.legend {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 12px;
+  padding-top: 14px;
+  margin-top: 4px;
+  border-top: 1px solid var(--rule);
+  font-size: 12px;
+  color: var(--ink2);
+}
+.legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.legend .node {
+  padding: 0;
+  border: 0;
+  background: none;
+  pointer-events: none;
+  font-size: 12px;
+}
+
+/* 窄窗口：计划图收成右侧抽屉 */
+.only-narrow {
+  display: none;
+}
+@media (max-width: 1180px) {
+  .sess {
+    grid-template-columns: minmax(0, 1fr);
+    overflow: clip;
+  }
+  .rside {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: min(300px, 100%);
+    background: var(--surface);
+    box-shadow: var(--pop-shadow);
+    transform: translateX(100%);
+    visibility: hidden;
+    transition:
+      transform var(--t-exit) var(--e-exit),
+      visibility 0s linear var(--t-exit);
+    z-index: 5;
+  }
+  .rside.open {
+    transform: none;
+    visibility: visible;
+    transition: transform var(--t-enter) var(--e-enter);
+  }
+  .only-narrow {
+    display: inline-flex;
+  }
+}

@@ -1,14 +1,13 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import type { SessionSummary } from "@vesper/server";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { api, isLanClient, socket } from "./api.ts";
+import { isLanClient, socket } from "./api.ts";
 import { PanelIcon } from "./icons.tsx";
 import { Lightbox } from "./lightbox.tsx";
-import { Toasts, toast } from "./motion.tsx";
+import { Toasts } from "./motion.tsx";
 import { closeQuestion, QuestionSheet } from "./pages/question-sheet.tsx";
 import { useStoredFlag } from "./prefs.ts";
-import { queryClient, useSessions } from "./queries.ts";
+import { useSessions } from "./queries.ts";
 import { SessionActions, type SessionMenu } from "./session-actions.tsx";
 import { openSettings, SettingsDialog, useSettingsTab } from "./settings-dialog.tsx";
 import { durationText } from "./study-timer.ts";

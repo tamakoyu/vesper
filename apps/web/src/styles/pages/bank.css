@@ -1,0 +1,407 @@
+/* ───────────── 题库：完成情况格子 ───────────── */
+.grid {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+}
+.grow {
+  display: grid;
+  grid-template-columns: 54px 1fr auto;
+  align-items: start;
+  gap: 10px;
+}
+.grow .y {
+  font: 13px var(--num);
+  color: var(--ink2);
+  background: none;
+  border: 0;
+  text-align: left;
+  padding: 0;
+  cursor: pointer;
+  height: 26px;
+}
+.grow .y:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.grow .rs {
+  font: 12px var(--num);
+  color: var(--ink3);
+  width: 44px;
+  text-align: right;
+  line-height: 26px;
+}
+.cells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.cells .gap {
+  width: 8px;
+}
+.cells .q,
+.bank-legend .q {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule);
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  font: 12px var(--num);
+  color: var(--ink3);
+  font-variant-numeric: tabular-nums;
+  transition:
+    border-color var(--t-fast) var(--ease),
+    opacity var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease);
+}
+.cells .q {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  line-height: 1;
+}
+.cells .q-number,
+.cells .q-subnumber {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cells .q-subpart {
+  gap: 1px;
+  font-size: 10px;
+}
+.cells .q-subnumber {
+  font-size: 9px;
+}
+.cells .q:hover {
+  border-color: var(--ink2);
+  color: var(--ink);
+}
+.q.ok {
+  background: color-mix(in srgb, var(--ink) 16%, transparent);
+  border-color: transparent;
+  color: var(--ink);
+}
+.q.half {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--ink) 16%, transparent) 50%,
+    transparent 50%
+  );
+  color: var(--ink);
+}
+.q.bad {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+.q.due::after {
+  content: "";
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--signal-fill);
+}
+.q.rev {
+  border-style: dashed;
+  border-color: var(--ink2);
+}
+.q.dim {
+  opacity: 0.22;
+}
+.q.pick {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 1px;
+}
+.bank-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+  font-size: 12px;
+  color: var(--ink2);
+}
+.bank-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.bank-legend .q {
+  width: 16px;
+  height: 16px;
+  border-radius: var(--r-sm);
+  pointer-events: none;
+}
+.selbar {
+  position: sticky;
+  bottom: 16px;
+  margin-top: 18px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 16px;
+  background: var(--surface);
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-lg);
+  box-shadow: var(--pop-shadow);
+  font-size: 13px;
+  animation: sel-in var(--t-enter) var(--e-enter);
+  z-index: 3;
+}
+.selbar .sp {
+  flex: 1;
+}
+@keyframes sel-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.qlist {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.qlist th {
+  text-align: left;
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--ink3);
+  padding: 6px 10px 6px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.qlist td {
+  padding: 9px 10px 9px 0;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+.qlist tr.r {
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
+}
+.qlist tr.r:hover,
+.qlist tr.pick {
+  background: var(--hover);
+}
+.qlist tr.pick td:first-child {
+  box-shadow: inset 2px 0 0 var(--ink);
+}
+.qlist td:nth-child(1),
+.qlist td:nth-child(2) {
+  white-space: nowrap;
+}
+.qlist td:nth-child(1) {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.qlist .rowbtn {
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  color: var(--ink2);
+  text-align: left;
+  font: inherit;
+}
+.qlist .st {
+  white-space: nowrap;
+  color: var(--ink2);
+}
+.mk {
+  display: inline-block;
+  width: 1.1em;
+  font-family: var(--num);
+}
+.mk.ok {
+  color: var(--ok);
+}
+.mk.bad {
+  color: var(--bad);
+}
+.mk.half {
+  color: var(--warn);
+}
+.todo-list {
+  display: grid;
+}
+.todo-list .it {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 14px;
+  padding: 12px 8px;
+  margin: 0 -8px;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  background: none;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  transition: background var(--t-fast) var(--ease);
+}
+.todo-list .it:where(button):hover {
+  background: var(--hover);
+}
+.todo-list .it > b {
+  font-weight: 500;
+  font-size: 14px;
+}
+.todo-list .it > span {
+  font-size: 12.5px;
+  color: var(--ink2);
+}
+.todo-list .it > em {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  font-style: normal;
+  font-size: 12px;
+  color: var(--ink3);
+}
+.todo-seg {
+  margin-bottom: 10px;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.todo-list .ai-fix {
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.todo-list :where(div).ai-fix {
+  cursor: auto;
+}
+/* 改前 → 改后紧挨着读，放不下再换行 */
+.ai-fix-diff {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin-top: 4px;
+}
+.ai-fix-excerpt {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+@media (any-pointer: coarse) {
+  .todo-seg button {
+    min-height: 44px;
+  }
+}
+.pack {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid var(--rule);
+}
+.pack > section {
+  padding: 22px 0;
+  min-width: 0;
+}
+.pack > section + section {
+  padding-left: 28px;
+  margin-left: 28px;
+  border-left: 1px solid var(--rule);
+}
+.pack h3 {
+  font-size: 15px;
+  font-weight: 500;
+  margin: 0 0 14px;
+}
+.opt-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+.opt-sep {
+  border-top: 1px solid var(--rule);
+  margin: 8px 0 4px;
+}
+.drop {
+  width: 100%;
+  margin: 4px 0 14px;
+  height: 118px;
+  border: 1px dashed var(--rule2);
+  border-radius: var(--r-lg);
+  background: none;
+  display: grid;
+  place-items: center;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink2);
+  cursor: pointer;
+  transition:
+    border-color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease);
+}
+.drop:hover {
+  border-color: var(--rule3);
+  background: var(--hover);
+}
+.kv {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 18px;
+  font-size: 13px;
+  margin: 4px 0 16px;
+}
+.kv dt {
+  color: var(--ink2);
+}
+.kv dd {
+  margin: 0;
+  text-align: right;
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+}
+.kv dd.t {
+  font-family: var(--sans);
+}
+.chk {
+  appearance: none;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: 1px solid var(--rule3);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  transition:
+    background var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease);
+}
+.chk:hover {
+  border-color: var(--ink2);
+}
+.chk:checked {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+.chk:checked::after {
+  content: "";
+  width: 8px;
+  height: 4px;
+  border: 1.5px solid var(--bg);
+  border-top: 0;
+  border-right: 0;
+  transform: translateY(-1px) rotate(-45deg);
+}

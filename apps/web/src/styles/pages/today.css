@@ -1,0 +1,346 @@
+/* ───────────── 今日（docs/ui-sample.html） ───────────── */
+.hero {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 28px;
+  align-items: end;
+  padding-bottom: 26px;
+  border-bottom: 1px solid var(--rule);
+}
+.hero .days {
+  font: var(--num-display-w) 64px / 0.9 var(--num-display);
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.hero .t1 {
+  font-size: 17px;
+  font-weight: 500;
+}
+.hero .t2 {
+  font-size: 13px;
+  color: var(--ink2);
+  margin-top: 2px;
+}
+.stages {
+  grid-column: 1 / -1;
+  margin-top: 26px;
+  position: relative;
+  display: grid;
+  border-top: 1px solid var(--rule2);
+}
+.stages div {
+  padding: 7px 0 0;
+  font-size: 12px;
+  color: var(--ink3);
+  position: relative;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stages div + div {
+  padding-left: 8px;
+}
+.stages div + div::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: -1px;
+  width: 1px;
+  height: 5px;
+  background: var(--rule3);
+}
+.stages div.done {
+  color: var(--ink2);
+}
+.stages div.cur {
+  color: var(--ink);
+}
+.stages .fill {
+  position: absolute;
+  left: 0;
+  top: -1px;
+  height: 1px;
+  background: var(--ink);
+}
+.stages .now {
+  position: absolute;
+  top: -7px;
+  width: 1px;
+  height: 13px;
+  background: var(--ink);
+}
+.stages .now span {
+  position: absolute;
+  left: 6px;
+  top: -16px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.strip {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr;
+  border-bottom: 1px solid var(--rule);
+}
+.cell {
+  padding: 20px 0 22px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.cell + .cell {
+  padding-left: 24px;
+  margin-left: 24px;
+  border-left: 1px solid var(--rule);
+}
+.cell .k {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 28px;
+  margin-bottom: 8px;
+}
+.cell .k .btn {
+  margin-right: -8px;
+}
+.cont {
+  display: grid;
+  gap: 8px;
+}
+.cont .pri {
+  width: 100%;
+  justify-content: space-between;
+  height: 40px;
+}
+.cont .pri span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cont .meta {
+  font-size: 12px;
+  color: var(--ink3);
+}
+.list .row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 0 10px;
+  padding: 6px 0;
+}
+.list .row + .row {
+  border-top: 1px solid var(--rule);
+}
+.list .row .a {
+  font-size: 13.5px;
+}
+.list .row .b {
+  grid-column: 1;
+  font-size: 12px;
+  color: var(--ink3);
+}
+.list .row .btn {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+}
+.mini {
+  display: block;
+  height: 1px;
+  background: var(--rule2);
+  margin: 6px 0 4px;
+  position: relative;
+}
+.mini i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 1px;
+  background: var(--ink);
+}
+.score {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 4px;
+}
+.score b {
+  font: var(--num-display-w) 34px / 1 var(--num-display);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.score small {
+  font: 300 14px var(--num);
+  color: var(--ink3);
+}
+.proj.sig {
+  color: var(--signal);
+  margin-top: 6px;
+}
+.tsec {
+  margin-top: 24px;
+}
+.tsec-h {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--ink2);
+  padding-bottom: 2px;
+}
+.tsec-h b {
+  font-weight: 500;
+}
+.tsec-h .n {
+  margin-left: auto;
+  color: var(--ink3);
+}
+.list .row .a .n {
+  font: 300 17px var(--num);
+  margin-right: 4px;
+}
+.task {
+  display: grid;
+  grid-template-columns: 18px 1fr auto;
+  gap: 2px 12px;
+  align-items: center;
+  padding: 10px 8px;
+  margin: 0 -8px;
+  min-height: 46px;
+  transition: background var(--t-fast) var(--ease);
+}
+.task:hover {
+  background: var(--hover);
+}
+.task + .task {
+  border-top: 1px solid var(--rule);
+}
+.task .tt {
+  font-size: 14px;
+}
+.task .td {
+  font-size: 12.5px;
+  color: var(--ink2);
+}
+.task.done .tt,
+.task.done .td {
+  color: var(--ink3);
+}
+.go {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--ease);
+}
+.task:hover .go,
+.task:focus-within .go,
+.sug:hover .go,
+.sug:focus-within .go {
+  opacity: 1;
+}
+@media (hover: none) {
+  .go {
+    opacity: 1;
+  }
+}
+details.over {
+  margin-top: 16px;
+  font-size: 13px;
+  color: var(--ink2);
+}
+details.over summary {
+  cursor: pointer;
+  list-style: none;
+}
+details.over summary::-webkit-details-marker {
+  display: none;
+}
+.src {
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--ink3);
+  font-family: var(--mono);
+}
+.sug,
+.sug-h {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 200px 56px 150px;
+  gap: 0 14px;
+}
+.sug {
+  min-height: 58px;
+  align-items: center;
+  padding: 10px 8px;
+  margin: 0 -8px;
+  transition: background var(--t-fast) var(--ease);
+}
+.sug:hover {
+  background: var(--hover);
+}
+.sug + .sug {
+  border-top: 1px solid var(--rule);
+}
+.sug-h {
+  font-size: 12px;
+  color: var(--ink3);
+  padding: 0 0 4px;
+  border-bottom: 1px solid var(--rule);
+}
+.sug-h span:nth-child(4) {
+  text-align: right;
+}
+.sug .rk {
+  font-size: 12px;
+  color: var(--ink3);
+}
+.sug .nm {
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sug .nm small {
+  display: block;
+  font-size: 12px;
+  color: var(--ink3);
+}
+.sug .bar {
+  position: relative;
+  height: 7px;
+  margin-top: 4px;
+  align-self: start;
+  top: 14px;
+}
+.sug .bar s {
+  position: absolute;
+  left: 0;
+  top: 3px;
+  height: 1px;
+  background: var(--rule3);
+}
+.sug .bar s::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: -3px;
+  width: 1px;
+  height: 7px;
+  background: var(--rule3);
+}
+.sug .bar i {
+  position: absolute;
+  left: 0;
+  top: 2px;
+  height: 3px;
+  background: var(--ink2);
+}
+.sug .bar small {
+  position: absolute;
+  left: 0;
+  top: 10px;
+  font-size: 12px;
+  color: var(--ink3);
+  white-space: nowrap;
+}
+.sug .gain {
+  text-align: right;
+  font: 300 17px var(--num);
+}
