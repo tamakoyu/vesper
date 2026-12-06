@@ -19,6 +19,10 @@
 [data-device="ipad"] .app.nav-off .main {
   padding-block: 60px 44px;
 }
+/* 会话页的标题区自己给左上角的展开按钮让了位，不用再整块留白，只留系统安全区 */
+[data-device="ipad"] .app.nav-off .main:has(> .sess) {
+  padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+}
 [data-device="ipad"] .main .wrap {
   min-width: 0;
 }
