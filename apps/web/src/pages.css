@@ -801,24 +801,56 @@ details.over summary::-webkit-details-marker {
   font: inherit;
   transition: background var(--t-fast) var(--ease);
 }
-.todo-list .it:hover {
+.todo-list .it:where(button):hover {
   background: var(--hover);
 }
-.todo-list .it b {
+.todo-list .it > b {
   font-weight: 500;
   font-size: 14px;
 }
-.todo-list .it span {
+.todo-list .it > span {
   font-size: 12.5px;
   color: var(--ink2);
 }
-.todo-list .it em {
+.todo-list .it > em {
   grid-column: 2;
   grid-row: 1 / span 2;
   align-self: center;
   font-style: normal;
   font-size: 12px;
   color: var(--ink3);
+}
+.todo-seg {
+  margin-bottom: 10px;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.todo-list .ai-fix {
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.todo-list :where(div).ai-fix {
+  cursor: auto;
+}
+/* 改前 → 改后紧挨着读，放不下再换行 */
+.ai-fix-diff {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin-top: 4px;
+}
+.ai-fix-excerpt {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+@media (any-pointer: coarse) {
+  .todo-seg button {
+    min-height: 44px;
+  }
 }
 .pack {
   display: grid;

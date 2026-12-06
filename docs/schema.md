@@ -176,3 +176,16 @@ Completions 的 `completion_tokens_details.reasoning_tokens` 与 Responses 的 `
 - 调模型前和落库事务内都核对基线。选区外必要的相邻文字最多各带两个字，碰到公式时严格按选区边界校验；前后缀逐字保留，公式定界符配对。普通文字的实际差异限于同一个段落、最多 128 个 UTF-16 代码单元。只替换命中选项的正文。写入原题和单步快照后广播 `bank`、`practice`、`mistakes`。
 - `relabel/typo-fixes.jsonl` 每行原有 `at`、`questionId`、`before`、`after`。AI 修改额外记录 `source: "ai"`、`reason`（模型的一句话说明）、`fixId`（本次修改的唯一标识）。对应的 `bank.typos[id]` 带同一 `fixId`；旧记录和手工勘误沿用原格式。
 - `DELETE /api/questions/:id/typo?fixId=…` 恢复最近一次快照。提供的标识已失效时返回 409。配对 iPad 可调用 AI 纠错并撤销最近一次 AI 修改，手工编辑和略过仍限桌面。
+
+### 14.1 I2 AI 勘误清单
+
+`GET /api/questions/ai-fixes` 返回全科目的 AI 勘误记录数组，按 `at` 从新到旧排列，同一毫秒内后写入的先显示。读取 `relabel/typo-fixes.jsonl` 中 `source` 为 `ai` 的有效记录。文件不存在时返回 `[]`，格式错误或无法识别单个改动字段的行跳过。配对 iPad 可读取此 GET。
+
+每条记录包含 `fixId`、`questionId`、`title`（题目的显示名）、`at`（Unix 毫秒时间戳）、`field`、`reason`、`before`、`after`、`status`。`field` 沿用 AI 纠错的字段名，`before` 和 `after` 是该字段的完整文本或 `null`。选项按编号取正文。题目已删除时用 `questionId` 作为 `title`。
+
+| `status` | 以查询时的题面为准 |
+|---|---|
+| `active` · 生效中 | 当前字段与 `after` 相等 |
+| `undone` · 已撤销 | 当前字段与 `before` 相等 |
+| `changed` · 之后又被改过 | 与两份快照的字段值都不同，或对应选项已不存在 |
+| `deleted` · 题目已删除 | 当前题库找不到该题 |

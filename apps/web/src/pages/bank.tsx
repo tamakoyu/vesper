@@ -1,15 +1,17 @@
 /**
  * 题库页（docs/m4-sample.html）：完成情况格子、按考点 / 考法 / 方法 / 状态筛题、题目详情、
- * 待处理（需复核、笔误）、题库包导入导出。
+ * 待处理（需复核、笔误、AI 改过的）、题库包导入导出。
  */
 import type { BankIndex, BankQuestionRow } from "@vesper/agent";
+import { bankQuestionTitle } from "@vesper/core";
 import { useMemo, useState } from "react";
-import { SUBJECTS, useBank } from "../data.ts";
+import { SUBJECTS, useAiFixes, useBank } from "../data.ts";
 import { Tabs } from "../motion.tsx";
 import { PackExport } from "../pack-export.tsx";
 import { PackImport } from "../pack-import.tsx";
 import { useGoPractice } from "../practice-store.ts";
 import { Suggest } from "../suggest.tsx";
+import { AiFixList } from "./ai-fix-list.tsx";
 import { openQuestion } from "./question-sheet.tsx";
 
 type Tab = "browse" | "todo" | "pack";
@@ -522,39 +524,53 @@ function Status({ q }: { q: BankQuestionRow }) {
 /* ───────── 待处理 ───────── */
 
 function Todo({ data }: { data: BankIndex }) {
-  const [mode, setMode] = useState<"review" | "typo">(data.counts.review ? "review" : "typo");
+  const [mode, setMode] = useState<"review" | "typo" | "ai">(
+    data.counts.review ? "review" : "typo",
+  );
+  const fixes = useAiFixes();
+  const active = fixes.data?.filter((fix) => fix.status === "active").length;
   const list = data.questions.filter((q) => (mode === "review" ? q.review : q.typo));
   return (
     <>
-      <span className="seg" style={{ marginBottom: 10 }}>
+      <span className="seg todo-seg">
         <button type="button" aria-pressed={mode === "review"} onClick={() => setMode("review")}>
           需复核 <span className="n">{data.counts.review}</span>
         </button>
         <button type="button" aria-pressed={mode === "typo"} onClick={() => setMode("typo")}>
           笔误 <span className="n">{data.counts.typo}</span>
         </button>
+        <button type="button" aria-pressed={mode === "ai"} onClick={() => setMode("ai")}>
+          AI 改过的 {active !== undefined && <span className="n">{active}</span>}
+        </button>
       </span>
-      <div className="todo-list">
-        {list.map((q) => (
-          <button className="it" type="button" key={q.id} onClick={() => openQuestion(q.id)}>
-            <b>
-              {q.source === "真题"
-                ? `${q.paper} 第 ${q.number} 题`
-                : `${q.book ?? ""} ${q.number ?? ""}`}
-            </b>
-            <span>
-              {q.type}
-              {q.tested.length ? ` · ${q.tested.map((i) => data.points[i]?.name).join("、")}` : ""}
-            </span>
-            <em>{mode === "review" ? "复核" : "勘误"} ›</em>
-          </button>
-        ))}
-        {!list.length && (
-          <p className="faint empty">
-            {mode === "review" ? "没有需复核的小问了" : "笔误都处理完了"}
-          </p>
-        )}
-      </div>
+      {mode === "ai" ? (
+        <AiFixList
+          fixes={fixes.data}
+          loading={fixes.isPending}
+          error={fixes.error}
+          onOpen={openQuestion}
+        />
+      ) : (
+        <div className="todo-list">
+          {list.map((q) => (
+            <button className="it" type="button" key={q.id} onClick={() => openQuestion(q.id)}>
+              <b>{bankQuestionTitle(q)}</b>
+              <span>
+                {q.type}
+                {q.tested.length
+                  ? ` · ${q.tested.map((i) => data.points[i]?.name).join("、")}`
+                  : ""}
+              </span>
+              <em>{mode === "review" ? "复核" : "勘误"} ›</em>
+            </button>
+          ))}
+          {!list.length && (
+            <p className="faint empty">
+              {mode === "review" ? "没有需复核的小问了" : "笔误都处理完了"}
+            </p>
+          )}
+        </div>
+      )}
     </>
   );
 }

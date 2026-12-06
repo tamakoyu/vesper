@@ -23,6 +23,7 @@ const post = (payload = input) =>
   app.fastify.inject({ method: "POST", headers, url: "/api/questions/q/ai-fix", payload });
 const undo = (fixId: string) =>
   app.fastify.inject({ method: "DELETE", headers, url: `/api/questions/q/typo?fixId=${fixId}` });
+const history = () => app.fastify.inject({ headers, url: "/api/questions/ai-fixes" });
 const question = () =>
   database.sqlite
     .prepare("SELECT stem, answer, analysis, options, score FROM questions WHERE id='q'")
@@ -105,9 +106,13 @@ it("主模型收到整题与原卷页，成功只改所选公式并能按快照�
   expect(database.sqlite.prepare("SELECT purpose,slot FROM model_usage").all()).toEqual([
     { purpose: "typo-fix", slot: "main" },
   ]);
-  expect((await undo(response.json().fixId)).statusCode).toBe(200);
+  const { fixId } = response.json();
+  const entry = { fixId, questionId: "q", field: "stem", before: stem, after: fixed };
+  expect((await history()).json()).toMatchObject([{ ...entry, status: "active" }]);
+  expect((await undo(fixId)).statusCode).toBe(200);
   expect(question()).toEqual(before);
   expect(JSON.parse(String(state()))).toEqual({});
+  expect((await history()).json()).toMatchObject([{ ...entry, status: "undone" }]);
 });
 
 it("模型把 JSON 包在代码块里也能读出", async () => {
