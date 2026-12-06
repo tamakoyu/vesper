@@ -1,0 +1,187 @@
+/* ───────────── 练习：选题 ───────────── */
+.blk {
+  margin-top: 34px;
+}
+.resume {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: -6px 0 18px;
+}
+.resume .btn .faint {
+  font-weight: 400;
+  font-size: 12px;
+}
+.setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 0 36px;
+}
+.row-wrap {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 32px;
+}
+.step {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--card-edge);
+  border-radius: var(--r-md);
+  height: 32px;
+  width: max-content;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
+}
+.step button {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  color: var(--ink2);
+  border-radius: var(--r-md);
+}
+.step button:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.step b {
+  font: 400 14px var(--num);
+  min-width: 30px;
+  text-align: center;
+}
+.order {
+  display: grid;
+  gap: 2px;
+}
+.order label {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 0;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+.order label small {
+  color: var(--ink3);
+  font-size: 12px;
+}
+.order input {
+  accent-color: var(--ink);
+}
+.plan-box {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  padding-top: 10px;
+}
+.plan-box .big {
+  font: var(--num-display-w) 40px / 1 var(--num-display);
+  letter-spacing: -0.02em;
+  margin-top: 8px;
+}
+.plan-box .big small {
+  font: 300 14px var(--sans);
+  color: var(--ink2);
+  margin-left: 6px;
+  letter-spacing: 0;
+}
+.plan-box .mix {
+  margin: 14px 0;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.plan-box .mix div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: 6px;
+}
+.plan-box .mix b {
+  font: 400 13px var(--num);
+}
+.plan-box .mix b.t {
+  font-family: var(--sans);
+  text-align: right;
+}
+.plan-box .mix .warn {
+  color: var(--warn);
+  border: 0;
+}
+.plan-box .pri {
+  width: 100%;
+  height: 40px;
+}
+.papers {
+  display: grid;
+  max-height: 420px;
+  overflow: auto;
+  margin-top: 4px;
+}
+.papers .p {
+  display: grid;
+  grid-template-columns: 1fr auto 70px;
+  gap: 12px;
+  align-items: center;
+  padding: 9px 8px;
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  transition: background var(--t-fast) var(--ease);
+}
+.papers .p b {
+  font-weight: 400;
+}
+.papers .p:hover {
+  background: var(--hover);
+}
+.papers .p[aria-pressed="true"] {
+  background: var(--sel);
+}
+.papers .p span {
+  font-size: 12px;
+  color: var(--ink3);
+  font-family: var(--num);
+  text-align: right;
+}
+.form .fr {
+  display: grid;
+  grid-template-columns: 88px 1fr;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.form .fr.top {
+  align-items: start;
+}
+.form .fr > span,
+.form .fr > label {
+  font-size: 13px;
+  color: var(--ink2);
+}
+.form .fr.top > span {
+  padding-top: 5px;
+}
+.hist.sets .r {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
+}
+.hist.sets .r:hover {
+  background: var(--hover);
+}

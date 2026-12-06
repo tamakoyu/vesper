@@ -1,0 +1,393 @@
+/* ───────────── 占位页 ───────────── */
+.stub {
+  max-width: 560px;
+  margin: 18vh auto 0;
+  padding: 0 24px;
+  flex: none;
+}
+.stub h2 {
+  font-size: 22px;
+  font-weight: 500;
+  margin: 0 0 6px;
+}
+.stub p {
+  color: var(--ink2);
+  margin: 0 0 8px;
+}
+.stub .faint {
+  color: var(--ink3);
+  font-size: 13px;
+}
+
+/* ───────────── 会话（docs/m3-sample.html；交互见 docs/motion.md） ───────────── */
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.sess {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  min-height: 0;
+  position: relative;
+}
+.sess.no-side {
+  grid-template-columns: minmax(0, 1fr);
+}
+.conv {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.chead {
+  padding: 14px 28px 0;
+  flex: none;
+}
+.chead .r1 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.chead .r1 .sp {
+  flex: 1;
+}
+.chead h1 {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: var(--display-w);
+  letter-spacing: var(--display-track);
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-height: 1.6em;
+}
+.chead .meta {
+  font-size: 12px;
+  color: var(--ink3);
+  margin-top: 1px;
+}
+/* 阶段条：一条线上的几个刻度（按会话类型变，见 phaseTrack），当前阶段用强调色；学习中途讲题岔在右边 */
+.phases {
+  display: flex;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--rule);
+  font-size: 12px;
+  position: relative;
+}
+.phases li {
+  flex: 1;
+  padding: 6px 0 8px;
+  color: var(--ink3);
+  position: relative;
+}
+.phases li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: -1px;
+  width: 1px;
+  height: 5px;
+  background: var(--rule3);
+}
+.phases li.done {
+  color: var(--ink2);
+}
+.phases li.done::after,
+.phases li.cur::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -1px;
+  height: 1px;
+  background: var(--ink2);
+}
+.phases li.cur {
+  color: var(--signal);
+}
+.phases li.cur::after {
+  right: 50%;
+  background: var(--signal-fill);
+}
+.phases li.cur::before {
+  background: var(--signal-fill);
+  height: 7px;
+  top: -3px;
+}
+.phases .alt {
+  flex: none;
+  padding-left: 14px;
+}
+.phases .alt::before {
+  display: none;
+}
+.phases .alt.cur::after {
+  display: none;
+}
+.phases .alt.done::after {
+  display: none;
+}
+/* 阶段条第一次出现、或者多出一格（中途进了讲题）时淡入，不跳 */
+.phases li {
+  animation: phase-in var(--t-enter) var(--e-enter) both;
+}
+@keyframes phase-in {
+  from {
+    opacity: 0;
+  }
+}
+/* 没有阶段条时（只读存档）用一条细线和消息流分开 */
+.chead:not(:has(.phases)) {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.msgs {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 22px 28px 28px;
+}
+.msgs-in {
+  max-width: 720px;
+  margin: 0 auto;
+}
+.conv-empty {
+  margin: 12vh 0 0;
+}
+.conv-empty h2 {
+  font-size: 22px;
+  font-weight: 500;
+  margin: 0 0 6px;
+}
+.conv-empty p {
+  color: var(--ink2);
+  margin: 0;
+  max-width: 520px;
+}
+.m {
+  margin: 0 0 22px;
+}
+.m.ai {
+  font-family: var(--font-prose);
+  font-size: 14.5px;
+  line-height: 1.8;
+}
+.m.ai .who {
+  font-size: 12px;
+  color: var(--ink3);
+  margin-bottom: 4px;
+}
+.m.me {
+  display: flex;
+  justify-content: flex-end;
+}
+.m.me .bub {
+  max-width: 80%;
+  background: var(--umsg-bg);
+  box-shadow: var(--umsg-shadow);
+  padding: var(--umsg-pad);
+  border-radius: var(--r-lg) var(--r-lg) var(--r-sm) var(--r-lg);
+  font-size: 14px;
+  white-space: pre-wrap;
+}
+.caret {
+  display: inline-block;
+  width: 7px;
+  height: 1.1em;
+  vertical-align: -0.18em;
+  background: var(--ink2);
+  margin-left: 2px;
+  animation: blink 1s steps(1) infinite;
+}
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+/* 流式输出：新出来的字 180ms 淡入，不位移、不模糊 */
+.fr {
+  animation: fade-in 180ms var(--e-enter) both;
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* AI 回复的排版（rich.ts）：标题不比会话标题大，表格和代码块只用细线 */
+.rich > :first-child {
+  margin-top: 0;
+}
+.rich p {
+  margin: 0 0 10px;
+}
+.rich h3,
+.rich h4 {
+  font-size: 15px;
+  font-weight: 500;
+  margin: 16px 0 4px;
+}
+.rich h4 {
+  font-size: 14.5px;
+  color: var(--ink2);
+}
+.rich ul,
+.rich ol {
+  margin: 0 0 10px;
+  padding-left: 22px;
+}
+.rich li + li {
+  margin-top: 2px;
+}
+.rich strong {
+  font-weight: 600;
+}
+.rich code {
+  font: 0.9em var(--mono);
+  padding: 0 4px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+}
+.rich pre {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border-left: 1px solid var(--rule2);
+  font: 12.5px / 1.6 var(--mono);
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+.rich pre code {
+  border: 0;
+  padding: 0;
+  font: inherit;
+}
+.rich blockquote {
+  margin: 0 0 10px;
+  padding: 2px 0 2px 12px;
+  border-left: 1.5px solid var(--rule3);
+  color: var(--ink2);
+}
+.rich hr {
+  border: 0;
+  border-top: 1px solid var(--rule);
+  margin: 14px 0;
+}
+.rich .tbl {
+  overflow-x: auto;
+  margin: 0 0 10px;
+}
+.rich table {
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+.rich th {
+  text-align: left;
+  font-weight: 400;
+  color: var(--ink3);
+  font-size: 12px;
+}
+.rich th,
+.rich td {
+  padding: 5px 12px 5px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.mblock {
+  display: block;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.mblock .katex-display {
+  margin: 6px 0;
+}
+
+/* 阶段切换：消息流里一条细线 + 一句理由，不打断阅读 */
+.phase-sw {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 22px;
+  font-size: 12px;
+  color: var(--ink3);
+}
+.phase-sw::before,
+.phase-sw::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--rule);
+}
+.phase-sw > span {
+  max-width: 80%;
+  text-align: center;
+}
+.phase-sw b {
+  font-weight: 500;
+  color: var(--signal);
+}
+/* 工具调用：默认收起成一行，点开看参数和结果 */
+.tool {
+  font-size: 12px;
+  color: var(--ink3);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -8px 0 14px;
+}
+div.tool::before,
+details.tool summary::before {
+  content: "";
+  width: 12px;
+  height: 1px;
+  background: var(--rule3);
+  flex: none;
+}
+details.tool {
+  display: block;
+}
+details.tool summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  border-radius: var(--r-sm);
+  padding: 2px 6px 2px 0;
+  transition: color var(--t-fast) var(--ease);
+}
+details.tool summary::-webkit-details-marker {
+  display: none;
+}
+details.tool summary::after {
+  content: "›";
+  font-size: 13px;
+  transition: transform var(--t-fast) var(--ease);
+}
+details.tool[open] summary::after {
+  transform: rotate(90deg);
+}
+details.tool summary:hover {
+  color: var(--ink2);
+}
+details.tool summary:focus-visible {
+  outline: 1.5px solid var(--ink2);
+  outline-offset: 3px;
+}
+details.tool pre {
+  margin: 6px 0 0 20px;
+  padding: 8px 10px;
+  border-left: 1px solid var(--rule2);
+  font: 12px / 1.6 var(--mono);
+  color: var(--ink2);
+  white-space: pre-wrap;
+  word-break: break-all;
+}

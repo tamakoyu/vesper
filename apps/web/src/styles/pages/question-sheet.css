@@ -1,0 +1,337 @@
+/* ───────────── 题目详情（从右边推出来的唯一一块浮面） ───────────── */
+.sheet {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(500px, 100%);
+  background: var(--surface);
+  border-left: 1px solid var(--rule2);
+  box-shadow: var(--pop-shadow);
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  transform: translateX(100%);
+  visibility: hidden;
+  transition:
+    transform var(--t-exit) var(--e-exit),
+    visibility 0s linear var(--t-exit);
+}
+.sheet.on {
+  transform: none;
+  visibility: visible;
+  transition: transform var(--t-enter) var(--e-enter);
+}
+.sheet:focus {
+  outline: none;
+}
+.main > .sheet {
+  flex: none;
+}
+.sh-h {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px 12px 22px;
+  border-bottom: 1px solid var(--rule);
+  flex: none;
+}
+.sh-h b {
+  font-size: 15px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sh-h span {
+  font-size: 12px;
+  color: var(--ink3);
+  white-space: nowrap;
+}
+.sh-h .sp {
+  flex: 1;
+}
+.sheet .x {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  background: none;
+  border-radius: var(--r-md);
+  cursor: pointer;
+  color: var(--ink2);
+  display: grid;
+  place-items: center;
+}
+.sheet .x:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.sh-b {
+  flex: 1;
+  overflow: auto;
+  padding: 18px 22px 28px;
+}
+.sh-f {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 12px 16px 12px 22px;
+  border-top: 1px solid var(--rule);
+}
+.stem {
+  font-size: 14.5px;
+  line-height: 1.85;
+}
+.stem .rich p {
+  margin: 0 0 8px;
+}
+.opts-s {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 18px;
+  margin: 6px 0 0;
+  font-size: 14px;
+}
+.opts-s b {
+  font: 500 13px var(--num);
+  color: var(--ink2);
+  margin-right: 8px;
+}
+.figs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.fig {
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  padding: 4px;
+  background: #fff; /* theme-ok: 题目插图是白底扫描件，放在白纸上才不显脏 */
+  cursor: zoom-in;
+}
+.fig img {
+  display: block;
+  max-width: 200px;
+  max-height: 160px;
+}
+.sheet .sec-h {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 26px 0 8px;
+  font-size: 12px;
+  color: var(--ink2);
+}
+.sheet .sec-h b {
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--ink);
+}
+details.ans summary {
+  cursor: pointer;
+  list-style: none;
+  font-size: 13px;
+  color: var(--ink2);
+  margin-top: 18px;
+  display: inline-flex;
+  gap: 6px;
+}
+details.ans summary::-webkit-details-marker {
+  display: none;
+}
+details.ans summary::before {
+  content: "›";
+  transition: transform var(--t-fast) var(--ease);
+}
+details.ans[open] summary::before {
+  transform: rotate(90deg);
+}
+details.ans .body {
+  font-size: 13.5px;
+  line-height: 1.8;
+  padding: 8px 0 0 12px;
+  border-left: 1px solid var(--rule2);
+  margin-top: 8px;
+}
+details.ans .body p {
+  margin: 0 0 6px;
+}
+details.material {
+  margin: 0 0 12px;
+}
+details.material summary {
+  margin-top: 0;
+}
+.lab {
+  border-top: 1px solid var(--rule);
+  padding: 12px 0;
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  gap: 4px 10px;
+  font-size: 13px;
+}
+.lab:last-of-type {
+  border-bottom: 1px solid var(--rule);
+}
+.lab .pt {
+  font: 13px var(--num);
+  color: var(--ink2);
+  padding-top: 1px;
+}
+.lab dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 34px 1fr;
+  gap: 3px 8px;
+}
+.lab dt {
+  color: var(--ink3);
+  font-size: 12px;
+  padding-top: 2px;
+}
+.lab dd {
+  margin: 0;
+}
+.lab .meta {
+  grid-column: 2;
+  font-size: 12px;
+  color: var(--ink3);
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.lab .st-rev {
+  color: var(--signal);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.lab .st-ok {
+  color: var(--ink2);
+}
+.cand {
+  grid-column: 2;
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+.cand .c {
+  display: grid;
+  grid-template-columns: 58px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 10px;
+  border: 1px solid var(--card-edge);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
+}
+.cand .c > span:first-child {
+  font-size: 12px;
+  color: var(--ink3);
+}
+.cand .c small {
+  display: block;
+  font-size: 12px;
+  color: var(--ink3);
+}
+.cand .why {
+  font-size: 12px;
+  color: var(--ink2);
+  line-height: 1.6;
+}
+.cand .input {
+  height: 32px;
+}
+.typo {
+  margin-top: 22px;
+  padding: 12px 14px;
+  border: 1px solid var(--card-edge);
+  border-radius: var(--r-lg);
+  font-size: 13px;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
+}
+.typo.done {
+  border-style: dashed;
+  padding: 8px 14px;
+}
+.typo .h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink2);
+  font-size: 12px;
+}
+.typo .h .sp,
+.typo .acts .sp {
+  flex: 1;
+}
+.typo blockquote {
+  margin: 8px 0 0;
+  padding: 0 0 0 10px;
+  border-left: 1.5px solid var(--rule3);
+  color: var(--ink2);
+  line-height: 1.7;
+}
+.typo textarea {
+  width: 100%;
+  min-height: 130px;
+  margin-top: 10px;
+  resize: vertical;
+  font: 13px / 1.6 var(--mono);
+  padding: 8px 10px;
+  border: 1px solid var(--field-edge);
+  border-radius: var(--r-md);
+  background: var(--field-bg);
+}
+.typo textarea:focus-visible {
+  outline: none;
+  border-color: var(--ink2);
+}
+.typo .edit-option {
+  display: grid;
+  grid-template-columns: 1.5em minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px;
+}
+.typo .edit-option textarea {
+  min-height: 54px;
+}
+.typo .edit-score {
+  width: 7rem;
+  margin-top: 10px;
+}
+.typo .pv {
+  margin-top: 8px;
+  padding: 8px 10px;
+  background: var(--hover);
+  border-radius: var(--r-md);
+  font-size: 14px;
+  line-height: 1.8;
+  max-height: 260px;
+  overflow: auto;
+}
+.typo .acts {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  align-items: center;
+}
+.hist .r {
+  display: grid;
+  grid-template-columns: 86px 1fr auto;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 13px;
+}
+.hist .r span:first-child {
+  font: 12px var(--num);
+  color: var(--ink3);
+  padding-top: 1px;
+}

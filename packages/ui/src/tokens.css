@@ -547,8 +547,11 @@ textarea {
   *,
   *::before,
   *::after {
+    /* biome-ignore lint/complexity/noImportantStyles: 系统要求减少动态效果时必须压过所有组件自己的动画 */
     animation: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: 系统要求减少动态效果时必须压过所有组件自己的动画 */
     transition: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: 系统要求减少动态效果时必须压过所有组件自己的动画 */
     scroll-behavior: auto !important;
   }
 }

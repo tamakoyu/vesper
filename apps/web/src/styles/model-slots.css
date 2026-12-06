@@ -1,0 +1,10 @@
+/* 设置 · 槽位：模型和思考等级并排 */
+.slot-pick {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.slot-pick .select.think {
+  width: auto;
+}

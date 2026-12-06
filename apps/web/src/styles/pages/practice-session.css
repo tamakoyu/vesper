@@ -1,0 +1,311 @@
+/* ───────────── 练习：做题（左题号、中题目、右整套共用的手写板） ───────────── */
+.exam {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+}
+.ebar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--rule);
+}
+.ebar b {
+  font-size: 15px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ebar .sp {
+  flex: 1;
+}
+.ebar .clock {
+  font: 300 20px var(--num);
+  font-variant-numeric: tabular-nums;
+}
+.ebar .only-narrow {
+  display: none;
+}
+.ebody {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) minmax(300px, 40%);
+  min-height: 0;
+  position: relative;
+}
+.qnav {
+  border-right: 1px solid var(--rule);
+  padding: 14px 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.qnav button {
+  flex: none;
+  width: 34px;
+  height: 30px;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: none;
+  cursor: pointer;
+  font: 13px var(--num);
+  color: var(--ink3);
+  position: relative;
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+.qnav button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.qnav button.done {
+  color: var(--ink);
+}
+.qnav button.done::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 3px;
+  width: 10px;
+  margin-left: -5px;
+  height: 1px;
+  background: var(--ink2);
+}
+.qnav button[aria-current="true"] {
+  border-color: var(--rule3);
+  color: var(--ink);
+}
+.qmain {
+  overflow: auto;
+  padding: 26px 36px 40px;
+}
+.qmain > * {
+  max-width: 680px;
+}
+.qmain .qh {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  font-size: 12px;
+  color: var(--ink3);
+  margin-bottom: 10px;
+}
+.qmain .qh b {
+  font: 400 20px var(--num);
+  color: var(--ink);
+}
+.qmain .opts {
+  margin-top: 14px;
+}
+.material-body {
+  font-size: 14px;
+  line-height: 1.8;
+  padding: 0 0 18px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--rule);
+  max-height: 46vh;
+  overflow: auto;
+}
+.fillin {
+  margin-top: 14px;
+}
+.fillin .input {
+  width: 100%;
+  height: 42px;
+  font-size: 15px;
+}
+.pv-s {
+  font-size: 14px;
+  line-height: 1.8;
+  padding: 6px 2px 0;
+}
+.mode {
+  margin-top: 18px;
+}
+.mode .tabs {
+  margin: 0 0 10px;
+}
+.ans-text {
+  width: 100%;
+  min-height: 140px;
+  resize: vertical;
+  border: 1px solid var(--field-edge);
+  border-radius: var(--r-md);
+  background: var(--field-bg);
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.ans-text:focus-visible {
+  outline: none;
+  border-color: var(--ink2);
+}
+/* 只读的笔迹：iPad 写的或以前写的 */
+.ink-view {
+  margin: 14px 0 0;
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.ink-view figcaption {
+  font-size: 12px;
+  color: var(--ink2);
+}
+.ink-view img {
+  display: block;
+  max-width: 100%;
+  max-height: 240px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+}
+.photos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.photos .shot {
+  position: relative;
+  flex: none;
+  max-width: 100%;
+}
+.photos .shot > button:first-child {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  padding: 0;
+  background: none;
+  cursor: zoom-in;
+  overflow: hidden;
+  display: block;
+}
+.photos .shot img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: 128px;
+}
+.photos .shot .x {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-sm);
+  border: 0;
+  background: var(--surface);
+  color: var(--ink2);
+  cursor: pointer;
+}
+.photo {
+  height: 128px;
+  min-width: 200px;
+  flex: 1;
+  border: 1px dashed var(--rule2);
+  border-radius: var(--r-md);
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  color: var(--ink2);
+  cursor: pointer;
+}
+.photo:hover {
+  border-color: var(--rule3);
+  background: var(--hover);
+}
+.qfoot {
+  display: flex;
+  gap: 8px;
+  margin-top: 26px;
+}
+.qfoot .sp {
+  flex: 1;
+}
+/* 电脑上没有手写板那一栏（A7） */
+.ebody.no-board {
+  grid-template-columns: 64px minmax(0, 1fr);
+}
+.board-wrap {
+  border-left: 1px solid var(--rule);
+  min-height: 0;
+  display: grid;
+}
+.board {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+}
+.btools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--rule);
+}
+.btools .sp {
+  flex: 1;
+}
+.tool-b {
+  height: 28px;
+  min-width: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: none;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--ink2);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tool-b:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.tool-b:disabled {
+  color: var(--ink3);
+  background: none;
+  cursor: default;
+}
+.tool-b[aria-pressed="true"] {
+  border-color: var(--rule2);
+  background: var(--sel);
+  color: var(--ink);
+}
+.tool-b i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+}
+.tool-b i.fillc {
+  background: currentColor;
+}
+.board .canvas {
+  position: relative;
+  touch-action: none;
+  cursor: crosshair;
+  color: var(--ink);
+  min-height: 200px;
+  background: var(--paper-pat), var(--surface);
+}
+.board .canvas canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.board .canvas .pg {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  font-size: 12px;
+  color: var(--ink3);
+  pointer-events: none;
+}

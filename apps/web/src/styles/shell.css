@@ -1,0 +1,388 @@
+/* 应用外壳和各页面。令牌和按钮在 @vesper/ui/tokens.css；布局沿用 docs/ui-sample.html。 */
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+.link {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--rule3);
+}
+.link:hover {
+  text-decoration-color: var(--ink);
+}
+.err {
+  color: var(--bad);
+  font-size: 13px;
+}
+.danger {
+  color: var(--bad);
+}
+.danger:hover {
+  color: var(--bad);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ───────────── 外壳：左栏上面是功能，下面是会话；整页不滚动，只有内容区自己滚 ───────────── */
+.app {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.nav {
+  background: var(--nav-bg);
+  border-right: 1px solid var(--rule);
+  padding: 16px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  margin-bottom: 10px;
+  flex: none;
+}
+.brand b {
+  font: var(--display-w) 17px / 1 var(--font-display);
+  letter-spacing: 0.04em;
+}
+.brand span {
+  font: 12px var(--num);
+  color: var(--ink3);
+  margin-left: auto;
+}
+.brand .mk {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--ink);
+}
+.mk-yz,
+.mk-yb,
+.mk-sp {
+  display: none;
+}
+[data-theme="yuzutsu"] .mk-yz,
+[data-theme="sparkle"] .mk-sp,
+:root:not([data-theme]) .mk-yz {
+  display: block;
+}
+[data-theme="yumebanchi"] .mk-yb {
+  display: grid;
+}
+.brand .mk-yb {
+  width: 1.25em;
+  height: 1.25em;
+  place-items: center;
+  margin: 0;
+  border: 1px solid currentColor;
+  border-radius: calc(var(--r-sm) / 2);
+  font: var(--display-w) 12px / 1 var(--font-display);
+}
+.nmenu {
+  display: grid;
+  gap: 1px;
+  flex: none;
+}
+.ni {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--ink2);
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+.ni:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.ni:active {
+  background: var(--press);
+}
+.ni[aria-current="page"] {
+  color: var(--nav-on-ink);
+  background: var(--nav-on-bg);
+  font-weight: 500;
+}
+.nsess {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
+}
+.nsess-h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 0 8px 10px;
+  flex: none;
+}
+.nsess-h span {
+  font-size: 12px;
+  color: var(--ink3);
+  margin-right: auto;
+}
+/* 新会话：在左栏最顶上、品牌名下面（和 Claude、Codex 一样），和导航项同一种安静的行，不加边框、不加深；
+   左边一个不带框的加号做记号，悬停只是极浅的底色，快捷键悬停时才浮现 */
+.new-sess {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  margin: 0 0 10px;
+  flex: none;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--ink2);
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+.new-sess:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.new-sess:active {
+  background: var(--press);
+}
+.new-sess .plus {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.new-sess .plus::before,
+.new-sess .plus::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  background: currentColor;
+  border-radius: 1px;
+}
+.new-sess .plus::before {
+  width: 11px;
+  height: 1.5px;
+  transform: translate(-50%, -50%);
+}
+.new-sess .plus::after {
+  width: 1.5px;
+  height: 11px;
+  transform: translate(-50%, -50%);
+}
+.new-sess kbd {
+  margin-left: auto;
+  font: 11.5px var(--num);
+  color: var(--ink3);
+  letter-spacing: 0.04em;
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--ease);
+}
+.new-sess:hover kbd,
+.new-sess:focus-visible kbd {
+  opacity: 1;
+}
+.nsess .search {
+  width: 100%;
+  height: 30px;
+  margin: 0 0 6px;
+  flex: none;
+}
+.nsess .scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0 -6px;
+  padding: 0 6px 8px;
+  scrollbar-width: thin;
+}
+.nsess .grp {
+  font-size: 12px;
+  color: var(--ink3);
+  padding: 10px 10px 2px;
+}
+.nsess-empty {
+  font-size: 12px;
+  color: var(--ink3);
+  padding: 10px;
+}
+.si {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: var(--r-md);
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
+}
+.si:hover {
+  background: var(--hover);
+}
+.si[aria-current="true"] {
+  background: var(--sel);
+}
+.si .a {
+  font-size: 13px;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.si .b {
+  font-size: 12px;
+  color: var(--ink3);
+  display: block;
+}
+.session-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 132px;
+  padding: 4px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--pop-shadow);
+}
+.session-menu button {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  text-align: left;
+  font-size: 13px;
+  cursor: pointer;
+}
+.session-menu button:is(:hover, :focus-visible) {
+  background: var(--hover);
+  outline-offset: -1px;
+}
+.session-action {
+  width: min(400px, calc(100vw - 32px));
+  padding: 22px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--pop-shadow);
+}
+.session-action::backdrop {
+  background: color-mix(in srgb, var(--ink) 36%, transparent);
+}
+.session-action h2 {
+  margin: 0 0 14px;
+  font-size: 17px;
+  font-weight: 500;
+}
+.session-action p {
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.session-action .input {
+  width: 100%;
+}
+.session-action .opt-row {
+  margin-top: 4px;
+}
+.session-action .rollback-note {
+  margin: 4px 0 0;
+  color: var(--ink3);
+  font-size: 12px;
+}
+.session-action-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.nb {
+  flex: none;
+  padding-top: 8px;
+  border-top: 1px solid var(--rule);
+  display: grid;
+  gap: 1px;
+}
+/* 左栏底部：「设置」和有新版本时的「更新」放一行 */
+.nb-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.nb-row .ni {
+  flex: 1;
+  min-width: 0;
+}
+.nb-update {
+  flex: none;
+  min-width: 52px;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+}
+.main {
+  /* clip 而不是 hidden：收起的右栏、题目详情侧栏停在右边界外，hidden 仍能被点击 / 聚焦卷动，整页会横移 */
+  overflow: clip;
+  position: relative;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.main > * {
+  flex: 1;
+  min-height: 0;
+}
+
+/* macOS 桌面窗口：隐藏标题栏，左栏顶部给红绿灯留位置；左栏顶部和会话标题栏可以拖动窗口 */
+[data-platform="darwin"] .nav {
+  padding-top: 46px;
+}
+[data-platform="darwin"] .nav::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 240px;
+  height: 46px;
+  -webkit-app-region: drag;
+}
+[data-platform="darwin"] .brand,
+[data-platform="darwin"] .chead {
+  -webkit-app-region: drag;
+}
+[data-platform="darwin"] .chead a,
+[data-platform="darwin"] .chead button {
+  -webkit-app-region: no-drag;
+}

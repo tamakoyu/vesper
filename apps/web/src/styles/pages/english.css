@@ -1,0 +1,168 @@
+/* ───────────── 专项 · 英语 ───────────── */
+.chip-sep {
+  align-self: center;
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--rule2);
+}
+.eng {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 18px;
+  font-size: 12px;
+}
+.eng th {
+  font-weight: 400;
+  color: var(--ink3);
+  padding: 4px 4px 6px;
+  text-align: center;
+  white-space: nowrap;
+}
+.eng tbody th {
+  text-align: left;
+  color: var(--ink2);
+  font-size: 13px;
+  padding-right: 10px;
+}
+.eng td {
+  padding: 2px;
+}
+.ucell {
+  width: 100%;
+  height: 28px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: none;
+  cursor: pointer;
+  font: 12px var(--num);
+  color: var(--ink2);
+  transition:
+    border-color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease);
+}
+.ucell:hover {
+  border-color: var(--ink2);
+}
+.ucell.ok {
+  background: color-mix(in srgb, var(--ink) 16%, transparent);
+  border-color: transparent;
+  color: var(--ink);
+}
+.ucell.half {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--ink) 16%, transparent) 50%,
+    transparent 50%
+  );
+  color: var(--ink);
+}
+.ucell.bad {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+.chips .sp {
+  flex: 1;
+}
+.rv-empty {
+  padding: 4px 0 14px;
+}
+.rv {
+  padding: 4px 0 18px 14px;
+  border-left: 1px solid var(--rule2);
+  margin: 0 0 14px;
+  font-size: 13.5px;
+  line-height: 1.75;
+}
+.rv-h {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+}
+.rv-h b {
+  font-weight: 500;
+}
+.rv p {
+  margin: 6px 0;
+}
+.rv-causes {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+}
+.rv-causes b {
+  font-weight: 500;
+}
+.rv-causes p {
+  margin: 0;
+  color: var(--ink2);
+}
+.rv-t + .rv-t {
+  margin-top: 10px;
+}
+.rv-vocab {
+  margin-top: 14px;
+}
+.rv-vocab .words {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 6px 0 10px;
+}
+.rv-vocab .word {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.rv-next {
+  margin-top: 14px;
+}
+.rv-next .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.eng-page {
+  margin-top: 18px;
+}
+.vb-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+}
+.vb-acts .sp {
+  flex: 1;
+}
+.vb-acts .side {
+  font-size: 12px;
+  color: var(--ink3);
+}
+.vocab {
+  display: grid;
+}
+.vw {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  gap: 0 12px;
+  align-items: baseline;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 13.5px;
+}
+.vw b,
+.rv-vocab .word b {
+  font-weight: 500;
+}
+.vw .mean {
+  color: var(--ink2);
+}
+.vw .ctx {
+  grid-column: 1 / -1;
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--ink3);
+  font-style: italic;
+}

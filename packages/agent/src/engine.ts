@@ -806,7 +806,7 @@ export class SessionEngine {
     a: { action: "move" | "discard" | "restore" | "write"; from?: string; to?: string },
   ): Promise<WidgetView> {
     const r = await this.db.select().from(widgets).where(eq(widgets.id, widgetId)).get();
-    if (!r || r.kind !== "note") throw new Error("找不到这份笔记草稿");
+    if (r?.kind !== "note") throw new Error("找不到这份笔记草稿");
     const w = toView(r);
     const notes = w.payload.notes ?? [];
     const st = w.state?.note ?? {};
@@ -939,7 +939,7 @@ export class SessionEngine {
 
   private async settleWidget(widgetId: string) {
     const r = await this.db.select().from(widgets).where(eq(widgets.id, widgetId)).get();
-    if (!r || r.kind !== "settle") throw new Error("找不到这张结算表");
+    if (r?.kind !== "settle") throw new Error("找不到这张结算表");
     const w = toView(r);
     if (w.status !== "open") throw new Error("这张结算表已经确认过了");
     const s = await this.db.select().from(sessions).where(eq(sessions.id, r.sessionId)).get();

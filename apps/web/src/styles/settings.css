@@ -1,0 +1,316 @@
+/* ───────────── 设置 ───────────── */
+.page-in {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.settings {
+  padding: 32px 40px 80px;
+}
+.settings > * {
+  max-width: 760px;
+  margin-left: auto;
+  margin-right: auto;
+}
+.ptitle {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: var(--display-w);
+  letter-spacing: var(--display-track);
+  margin: 0 auto 8px;
+}
+.sec-block {
+  padding: 24px 0 8px;
+  border-top: 1px solid var(--rule);
+  margin-top: 16px;
+}
+.sec-h h2 {
+  font-size: 17px;
+  font-weight: 500;
+  margin: 0;
+}
+.sec-h p {
+  font-size: 13px;
+  color: var(--ink2);
+  margin: 2px 0 0;
+}
+.ipad-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+.ipad-pairing img {
+  display: block;
+  margin-bottom: 8px;
+}
+.ipad-devices {
+  list-style: none;
+  padding: 0;
+  margin: 4px 0 0;
+}
+.ipad-device {
+  padding: 8px 0;
+  border-top: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+}
+.sub-h {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink3);
+  margin: 22px 0 2px;
+}
+.themes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+/* 主题卡片：缩略图本身套着那套主题，底色、标题字、数字字体、主按钮都是那套的 */
+.th {
+  display: block;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+  text-align: left;
+  border-radius: var(--r-lg);
+  transition: transform 140ms var(--ease);
+}
+.th:active {
+  transform: translateY(1px);
+  transition-duration: 40ms;
+}
+.th .pv {
+  position: relative;
+  height: 132px;
+  padding: 16px;
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--rule);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+  transition: box-shadow var(--t-fast) var(--ease);
+}
+.th:hover .pv {
+  box-shadow: inset 0 0 0 1px var(--rule3);
+}
+.th[aria-pressed="true"] .pv {
+  box-shadow:
+    inset 0 0 0 1px var(--rule),
+    0 0 0 2px var(--bg),
+    0 0 0 3.5px var(--ink);
+}
+.th .pv b {
+  font: var(--display-w) 19px / 1.2 var(--font-display);
+  letter-spacing: var(--display-track);
+}
+.th .pv .n {
+  position: absolute;
+  right: 16px;
+  top: 12px;
+  font: var(--num-display-w) 30px / 1 var(--num-display);
+  font-variant-numeric: tabular-nums;
+}
+.th .pv .bar {
+  display: block;
+  width: 64%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--sunken);
+  overflow: hidden;
+}
+.th .pv .bar i {
+  display: block;
+  width: 62%;
+  height: 100%;
+  background: var(--signal-fill);
+}
+.th .pv .btn {
+  margin-top: auto;
+  align-self: flex-start;
+  pointer-events: none;
+}
+.row-f {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 14px;
+}
+.row-f .lbl {
+  font-size: 13px;
+  color: var(--ink2);
+  min-width: 84px;
+}
+.list .row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 16px;
+  padding: 12px 0;
+}
+.list .row + .row {
+  border-top: 1px solid var(--rule);
+}
+.list .row .a {
+  font-size: 14px;
+}
+.list .row .b {
+  font-size: 12px;
+  color: var(--ink3);
+}
+.list .row .b.ok {
+  color: var(--ok);
+}
+.list .row .select {
+  width: 260px;
+}
+.prow .acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.caps {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 6px;
+}
+.cap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink2);
+}
+.cap-name {
+  margin-right: auto;
+}
+.cap .chip {
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: 12px;
+  color: var(--ink);
+}
+.keyform {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.keyform .input {
+  flex: 1;
+  min-width: 220px;
+}
+.ipad-device .keyform .input {
+  min-width: 0;
+}
+.test {
+  grid-column: 1 / -1;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.test.ok {
+  color: var(--ok);
+}
+.test.bad {
+  color: var(--bad);
+}
+.login-box {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: 10px 12px;
+  border: 1px solid var(--card-edge);
+  border-radius: var(--r-md);
+  font-size: 13px;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
+}
+.login-box p {
+  margin: 0;
+  color: var(--ink2);
+}
+.login-box form {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 8px;
+  align-items: center;
+  width: 100%;
+}
+.login-box form .faint {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  color: var(--ink3);
+}
+.add-compat {
+  margin-top: 10px;
+  padding-left: 0;
+}
+.compat {
+  margin-top: 12px;
+  border: 1px solid var(--card-edge);
+  border-radius: var(--r-lg);
+  padding: 14px 16px;
+  display: grid;
+  gap: 10px;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
+}
+.compat label {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--ink2);
+}
+.compat .chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.compat-models {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  align-items: start;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--ink2);
+}
+.compat-label {
+  padding-top: 7px;
+}
+.compat-models .pick {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.compat-models p {
+  margin: 0;
+  padding-top: 7px;
+}
+.compat-models .chips {
+  max-height: 216px;
+  overflow-y: auto;
+}
+.compat-models .chip {
+  color: var(--ink);
+}
+.compat-models .tag {
+  margin-left: 6px;
+  color: var(--ink3);
+  font-size: 12px;
+}
+.compat .acts {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}

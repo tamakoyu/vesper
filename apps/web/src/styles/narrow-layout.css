@@ -1,0 +1,48 @@
+/* ───────────── 窄窗口 ───────────── */
+@media (max-width: 760px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .nav {
+    flex-direction: row;
+    align-items: center;
+    gap: 2px;
+    border-right: 0;
+    border-bottom: 1px solid var(--rule);
+    padding: 8px 12px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  .nav .brand > :not(.icon-btn),
+  .nav .new-sess,
+  .nav .nsess,
+  .nav .nb .st {
+    display: none;
+  }
+  .brand,
+  .nmenu,
+  .nb {
+    display: contents;
+  }
+  .ni {
+    width: auto;
+    flex: none;
+  }
+  .settings {
+    padding: 24px 16px 64px;
+  }
+  .chead,
+  .msgs,
+  .composer {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .list .row {
+    grid-template-columns: 1fr;
+  }
+  .list .row .select {
+    width: 100%;
+  }
+}

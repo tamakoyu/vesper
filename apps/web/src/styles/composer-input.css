@@ -1,0 +1,197 @@
+/* ───────────── 输入框：左边加号添加附件；待发的图片是缩略图，文本文件是带名字的小块 ───────────── */
+.composer .box .add-btn {
+  align-self: flex-end;
+  margin: 0 2px 0 -6px;
+}
+.composer .box:has(.add-btn) {
+  padding-left: 10px;
+}
+.composer .tray {
+  max-width: 720px;
+  margin: 0 auto 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.tray-img {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  background: var(--surface);
+  flex: none;
+}
+.tray-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.tray-img .x,
+.fchip .x {
+  border: 1px solid var(--rule2);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--ink2);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color var(--t-fast) var(--ease);
+}
+.tray-img .x {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 22px;
+  height: 22px;
+}
+.tray-img .x:hover,
+.fchip .x:hover {
+  color: var(--ink);
+}
+.fchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  height: 32px;
+  padding: 0 6px 0 10px;
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  font-size: 12.5px;
+  color: var(--ink2);
+}
+.fchip svg {
+  flex: none;
+  color: var(--ink3);
+}
+.fchip .nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fchip .x {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border: 0;
+  background: none;
+  color: var(--ink3);
+}
+.bub .bub-files {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin: 2px 0 6px;
+}
+.bub .bub-files:last-child {
+  margin-bottom: 2px;
+}
+.bub .fchip {
+  padding-right: 10px;
+}
+
+/* ───────────── 输入框里的回车键：没有边框，框里有字时变深 ───────────── */
+.ret {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  background: none;
+  border-radius: var(--r-md);
+  color: var(--ink3);
+  cursor: pointer;
+  transition:
+    color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease);
+}
+.ret.on {
+  color: var(--ink);
+}
+.ret:not(:disabled):hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.ret:not(:disabled):active {
+  transform: translateY(1px);
+}
+.ret:disabled {
+  cursor: default;
+}
+.ret:focus-visible {
+  outline: 1.5px solid var(--ink2);
+  outline-offset: 2px;
+}
+
+/* ───────────── 会话里：底部正中的「补充一句」，点开就地变成输入框 ───────────── */
+.conv {
+  position: relative;
+}
+.sess .conv:has(.dock) .msgs-in {
+  padding-bottom: 72px;
+}
+.dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 28px 28px 16px;
+  display: flex;
+  justify-content: center;
+  background: linear-gradient(to bottom, transparent, var(--bg) 45%);
+  pointer-events: none;
+}
+.dock:empty {
+  display: none;
+}
+.dock > * {
+  pointer-events: auto;
+}
+.dock .composer {
+  width: 100%;
+  max-width: 720px;
+  border: 0;
+  padding: 0;
+  animation: dock-in var(--t-enter) var(--e-enter) both;
+}
+@keyframes dock-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scaleX(0.6);
+  }
+}
+.say {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--rule2);
+  background: var(--surface);
+  color: var(--ink2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease);
+}
+.say:hover {
+  color: var(--ink);
+  border-color: var(--rule3);
+}
+.say svg {
+  color: var(--ink3);
+}
+.say:focus-visible {
+  outline: 1.5px solid var(--ink2);
+  outline-offset: 3px;
+}

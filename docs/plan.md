@@ -1022,6 +1022,41 @@ lint、类型、主题和 LearnHarness 计分核查通过，3 个 LearnHarness �
 - 无头 Edge 在沙箱中启动失败，浏览器控制也未获应用访问权限。三套主题、720px 和 iPad 真机待点验，未取得截图。改动留在 `codex/i2` 供 Claude 审查后提交。
 - Claude 点验（2026-12-06）：用 `pnpm demo --faux` 跑测试拷贝，在题面划词让假模型纠错后清单显示「生效中」、计数 1；撤销后显示「已撤销」、计数 0。720px 无横向滚动，三套主题正常。把改前、改后片段改成同一行紧挨着读，放不下再换行。全套测试本机通过。
 
+**I3 实现记录**
+
+**纯拆分**
+
+- `apps/web/src/pages/widgets.tsx` 保留原导入入口，只做重新导出。实现移到 `pages/widgets/`，按选择、多选共用的控件、填空、解答、批改表、结算、笔记草稿、确认、测底范围划分文件。全屏纸面、手写板、照片、判分反馈、作答按钮、类型和时间格式化各自共用。一次性脚本复原原文件结构，确认组件与工具正文逐行一致。
+- `apps/web/src/app.css` 通过有序 `@import` 引入 `styles/` 下的 20 个片段，覆盖外壳、会话、控件、设置、结算等。为消除跨页面的特异性告警，`pages.css` 也沿原有章节拆成 12 段，放在 `styles/pages/`。`main.tsx` 继续在原有位置和次序引入样式。
+- 在修告警前，用一次性脚本按入口顺序拼回两个样式表，所有非空行（含注释）均与 `HEAD` 一致。Vite 生产构建的整份 CSS 也逐字节一致，SHA-256 为 `191db363009b932b97bd04ca0136065ab5832ff2d9b6e1b9b4602eb821b21256`。校验脚本仅放在临时目录。
+
+**清理 lint 告警**
+
+- TypeScript 清理了 `session-paper.tsx`、`shell.tsx` 和 Agent 的 `study/mistakes.ts` 中的未使用导入，在 `practice.tsx`、Agent 的 `engine.ts` 和 `study/english.ts` 中简化空值判断，去掉 `settings-dialog.tsx` 图标里的单子节点 Fragment，以及 Server 的 `routes/english.ts` 中生词接口的未用参数。`today.tsx` 的倒计时用 `Math.max`，继续将负数、零和 `NaN` 显示为 0。
+- CSS 逐文件核对如下，路径相对于 `apps/web/src/`。
+
+| 文件 | 改动和等价依据 |
+|---|---|
+| `styles/shell.css` | 将未设主题时的标志选择器移到同一逗号列表的末尾。各选择器的特异性、规则的位置和 `display` 声明都保持原样。 |
+| `styles/context-meter.css` | 将 `.ctx-ring .n` 移到接近上限的样式之前。数字排版的 `font-variant-numeric` 与跨过的颜色和描边声明互不覆盖。 |
+| `styles/essay-and-grading.css` | 将 `tr.rjrow td` 移到普通单元格之后、末行规则之前。纠正行继续以更高特异性覆盖普通单元格的内边距，末行的 `border-bottom: 0` 仍以更高特异性胜出。跨过的按钮边框写在单元格内的按钮上。 |
+| `styles/pages/today.css` | 将 `.list .row .a .n` 移到 `.tsec-h .n` 后。前者命中今日概况行里的数字，后者命中周计划科目标题里的数字。跨过的其他字体和边距声明命中各自的行、标题和分数元素。 |
+| `styles/pages/practice-setup.css` | 将表单行及其标题规则整体放在试卷列表之后，普通标题先于置顶对齐的标题。表单标题是 `.fr` 的直接子项，排序的 `label` 位于 `.order` 内，试卷的 `span` 位于 `button.p` 内。普通标题设置字号、颜色，置顶标题另设上内边距。 |
+| `styles/pages/practice-session.css` | 将只读笔迹预览移到作答照片前。笔迹图位于 `figure.ink-view`，作答照片位于 `.photos .shot`，两者渲染为独立容器。跨过的底栏与做题网格规则也作用在各自容器上。 |
+| `styles/pages/english.css` | 将英语复盘生词与生词本的词头合用一条 `font-weight: 500` 声明。两个选择器各自的特异性保留，移过的规则在这些词头上没有字体粗细竞争。 |
+| `route-tree.css` | 将点名的悬停下划线移到点名基础及状态样式之后。悬停只设下划线和偏移，点名状态仍各管内边距、颜色和字重。两级列表都是 `RouteTree` 内的 `ul`，给原类选择器加 `ul` 后与 `.route-tree ul` 的重置等特异性。两条缩进规则原本就在重置之后，仍分别以 16px 和 14px 胜出，因此可去掉这两处 `!important`。 |
+
+- 修完后按选择器核对展开的样式。除表中改动外，选择器、条件、声明和次序一致。全仓 lint 从 98 条告警和 1 条提示降到 3 条告警，Web 的告警和提示已清零。
+- 留给 Claude 判断的 3 条均在 `packages/ui/src/tokens.css` 550–552 行。减少动态效果媒体条件下的 `animation`、`transition`、`scroll-behavior` 共用全局覆盖，超出本次 Web CSS 范围。直接移除前两条的 `!important` 会让会话流式内容的动画和控件过渡重新胜出，第三条也随全局规则保留。
+
+**验证及交回**
+
+- `pnpm lint` 退出码为 0，报告上述 3 条告警。`pnpm typecheck`、`pnpm --filter @vesper/tools theme:lint`、`pnpm --filter @vesper/web build` 通过。Web 构建仍有原有的入口分块大小提示。
+- `pnpm test` 有 5 项因沙箱禁止监听 `127.0.0.1` 失败，分别为墨墨启动同步 3 项、新版本检查 2 项。另有 1 项真实局域网测试跳过。补跑 Web、桌面和 tools，分别通过 105、3、34 项测试。
+- 会话、题目卡、结算、笔记、题库的三套主题和 720px 浏览器计算样式对照留给 Claude。本次做了源码与构建产物比对，无浏览器截图。改动留在 `codex/i3` worktree，由 Claude 审查后提交。
+- Claude 点验（2026-12-06）：用同一个演示后端同时开拆分前（main）和拆分后两个前端，逐元素比较计算样式（含 ::before/::after，属性排序后哈希）。今日、题库、练习、错题本、专项、笔记、两个会话（含路线树、题目卡、结算、讲解图）在 1280px 一致；会话页 yumebanchi、sparkle 一致；会话、题库、今日在 720px 一致。拾星页只有动画进度不同。第一次比对里的零星差异是加载、主题切换过渡时机造成的，重测后消失。
+- 剩下的 3 条在 `tokens.css` 减少动态效果的全局覆盖里，`!important` 是这条无障碍规则必须的，Claude 加了带理由的 `biome-ignore`，`pnpm lint` 现在 0 警告。大部分 noDescendingSpecificity 是靠拆文件消失的（biome 只在单个文件内比较），层叠结果本身没变。
+
 #### A 切换期收尾
 
 | 编号 | 任务 | 交给 GPT | 做法和要点 | 完成标准 |

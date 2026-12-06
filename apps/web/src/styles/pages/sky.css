@@ -1,0 +1,10 @@
+/* ───────────── 拾星：星空永远是夜里（外层 data-sky 换成这套主题自己的夜色） ───────────── */
+.sky-wrap {
+  position: relative;
+  min-height: 0;
+  background: var(--bg);
+  color: var(--ink);
+}
+.sky-wrap > .sk {
+  height: 100%;
+}

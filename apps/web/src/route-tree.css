@@ -53,8 +53,8 @@
 }
 
 /* 枝：左边一条主干，每枝一个折线接出去 */
-.rt-branches {
-  padding-inline-start: 16px !important;
+ul.rt-branches {
+  padding-inline-start: 16px;
 }
 .rt-branch {
   position: relative;
@@ -102,8 +102,8 @@
   color: var(--ink3);
   font-variant-numeric: tabular-nums;
 }
-.rt-points {
-  padding-inline-start: 14px !important;
+ul.rt-points {
+  padding-inline-start: 14px;
 }
 .rt-point {
   position: relative;
@@ -147,10 +147,6 @@
 .rt-point > button {
   cursor: pointer;
 }
-.rt-point > button:hover .rt-name {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
 .rt-point > button:focus-visible {
   outline: 1.5px solid var(--ink);
   outline-offset: 3px;
@@ -190,6 +186,10 @@
 }
 .rt-point.cur .rt-name {
   font-weight: 600;
+}
+.rt-point > button:hover .rt-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .rt-point.later .rt-dot {
   border: 1px dashed var(--ink3);

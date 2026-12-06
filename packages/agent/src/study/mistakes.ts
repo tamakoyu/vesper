@@ -4,7 +4,7 @@
  * 每次重做都是一条作答事件（context = redo，mistake_id 指向错题），和题库、练习、会话用同一份标注。
  */
 import type { DatabaseSync } from "node:sqlite";
-import { type AnswerResult, fsrs, newId, POINT_BY_ID } from "@vesper/core";
+import { type AnswerResult, fsrs, newId } from "@vesper/core";
 import { type Database, type ImportedReviewItem, MistakesRepo } from "@vesper/db";
 import type { ImageRef } from "../files.ts";
 import { askJson } from "./llm.ts";

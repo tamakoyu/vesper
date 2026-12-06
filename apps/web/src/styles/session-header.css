@@ -1,0 +1,83 @@
+/* ───────────── 会话顶栏的工具：图标 + 字，同一种安静的按钮 ───────────── */
+.head-acts {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: -8px;
+}
+.hbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px 0 8px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--ink2);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease),
+    transform 140ms var(--ease);
+}
+.hbtn svg {
+  flex: none;
+  color: var(--ink3);
+  transition: color var(--t-fast) var(--ease);
+}
+.hbtn:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.hbtn:hover svg {
+  color: var(--ink2);
+}
+.hbtn:active {
+  transform: translateY(1px);
+  transition-duration: 40ms;
+}
+.hbtn[aria-disabled="true"],
+.hbtn.done {
+  color: var(--ink3);
+  background: none;
+  cursor: default;
+}
+.hbtn[aria-disabled="true"]:active,
+.hbtn.done:active {
+  transform: none;
+}
+.hbtn.done svg {
+  color: var(--signal);
+}
+.head-sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 6px;
+  background: var(--rule2);
+}
+/* 右栏开着（宽窗口）时不需要「计划图」和它前面的竖线 */
+.head-sep.side-toggle {
+  display: none;
+}
+.sess.side-off .head-sep.side-toggle {
+  display: inline-block;
+}
+@media (max-width: 1180px) {
+  .head-sep.side-toggle {
+    display: inline-block;
+  }
+}
+.side-toggle.hbtn {
+  display: none;
+}
+.sess.side-off .side-toggle.hbtn {
+  display: inline-flex;
+}
+@media (max-width: 1180px) {
+  .side-toggle.hbtn {
+    display: inline-flex;
+  }
+}

@@ -1,0 +1,99 @@
+/* ───────────── 卡片里的输入框：和选项一样大（40px 高、8px 圆角、1px 细线） ───────────── */
+.cfield {
+  display: grid;
+  grid-template-columns: 26px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  margin-top: 6px;
+  padding: 4px 5px 4px 10px;
+  border: 1px solid var(--field-edge);
+  border-radius: var(--r-md);
+  background: var(--field-bg);
+  cursor: text;
+  transition: border-color var(--t-fast) var(--ease);
+}
+.cfield:focus-within {
+  border-color: var(--rule3);
+}
+/* 没有左边那一格标签的（填空、直接问）：输入框从左边开始 */
+.cfield:not(:has(> .lb)) {
+  grid-template-columns: 1fr auto;
+  padding-left: 12px;
+}
+.cfield .lb {
+  font-size: 12px;
+  color: var(--ink3);
+}
+.cfield input,
+.cfield textarea {
+  width: 100%;
+  border: 0;
+  background: none;
+  outline: none;
+  resize: none;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+  padding: 3px 0;
+  color: var(--ink);
+  field-sizing: content;
+  min-height: 24px;
+  max-height: 200px;
+}
+.cfield.done {
+  cursor: default;
+  color: var(--ink2);
+}
+.cfield.done .txt {
+  font-size: 14px;
+  line-height: 1.6;
+  padding: 3px 0;
+  white-space: pre-wrap;
+  grid-column: span 2;
+}
+.cfield:not(:has(> .lb)).done .txt {
+  grid-column: 1 / -1;
+}
+.opts + .cfield {
+  margin-top: 6px;
+}
+
+/* 确认类控件：第一个是推荐的主按钮，其余是小块；答过以后没选的变淡 */
+.ask-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+}
+.ask-row.answered > :not([aria-pressed="true"]) {
+  opacity: 0.45;
+}
+.ask-row.answered > * {
+  pointer-events: none;
+}
+.ask-row + .cfield {
+  margin-top: 10px;
+}
+
+/* 填空切到白板：白板占满，右边一个键盘图标切回打字 */
+.fill-ink {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 6px;
+}
+.fill-ink > :first-child {
+  flex: 1;
+}
+.fill-ink .ink {
+  height: 130px;
+}
+/* 选择题的草稿白板：比填空高一些，够列几行算式 */
+.think-ink .ink {
+  height: 200px;
+}

@@ -1318,8 +1318,7 @@ function Result({ set }: { set: PracticeSetView }) {
                         onClick={() => setFixing(q.id)}
                       >
                         {v ? v.text : "没判 · 自己判"}
-                        {it &&
-                        it.max &&
+                        {it?.max &&
                         it.result &&
                         it.result !== "correct" &&
                         it.result !== "wrong" ? (

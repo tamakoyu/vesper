@@ -1,0 +1,136 @@
+/* 提交按钮：文字收起 → 转圈 → 画出对勾 → 换成结果文字；宽度锁死，全程不跳 */
+.mbtn {
+  position: relative;
+  white-space: nowrap;
+}
+/* 对勾的容器不占位：不然按钮的 gap 会在文字右边多留 8px，文字看着偏左 */
+.mbtn .mk {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.mbtn .lbl {
+  display: inline-block;
+  transition:
+    opacity var(--t-exit) var(--e-exit),
+    transform var(--t-exit) var(--e-exit);
+}
+.mbtn:is([data-phase="shrink"], [data-phase="load"], [data-phase="ok"], [data-phase="bad"]) .lbl {
+  opacity: 0;
+  transform: scale(0.86);
+}
+.mbtn .spin,
+.mbtn .mk svg {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 14px;
+  height: 14px;
+  opacity: 0;
+  pointer-events: none;
+}
+.mbtn[data-phase="load"] .spin {
+  opacity: 1;
+  animation: spin 900ms linear infinite;
+}
+.mbtn .mk path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: draw 280ms var(--e-enter) forwards;
+}
+.mbtn:is([data-phase="ok"], [data-phase="bad"]) .mk svg {
+  opacity: 1;
+}
+.mbtn[data-phase="done"] {
+  background: none;
+  box-shadow: none;
+  border-color: transparent;
+  color: var(--ink2);
+  cursor: default;
+}
+.mbtn[data-phase="done"]:active {
+  transform: none;
+}
+.mbtn[data-phase="done"] .lbl {
+  animation: fade-in var(--t-enter) var(--e-enter) both;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mbtn .mk path {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* 提示条：右下角，最多 3 条，槽位固定（一条走了别的不挪） */
+.toasts {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  width: 320px;
+  max-width: calc(100vw - 32px);
+  height: 0;
+  z-index: 30;
+}
+.toast {
+  position: absolute;
+  right: 0;
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 4px 14px;
+  background: var(--surface);
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-lg);
+  box-shadow: var(--pop-shadow);
+  font-size: 13px;
+  animation: toast-in var(--t-enter) var(--e-enter) both;
+}
+.toast .tx {
+  flex: 1;
+  min-width: 0;
+}
+.toast .x {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border: 0;
+  background: none;
+  border-radius: var(--r-sm);
+  color: var(--ink3);
+  font-size: 16px;
+  cursor: pointer;
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+.toast .x:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.toast[data-exiting] {
+  animation: toast-out 190ms var(--e-exit) both;
+  pointer-events: none;
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}

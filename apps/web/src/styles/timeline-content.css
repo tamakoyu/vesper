@@ -1,0 +1,26 @@
+/* 一条消息显示不了（旧数据格式不对）：只占一行，不打断别的 */
+.item-broken {
+  margin: 0 0 22px;
+  font-size: 12px;
+  color: var(--ink3);
+  border-left: 1.5px dashed var(--rule2);
+  padding-left: 10px;
+}
+
+/* KaTeX 给读屏用的隐藏 MathML 是绝对定位的：公式自己不定位的话它会跑出公式的滚动框，把消息区撑出横向滚动条 */
+.katex {
+  position: relative;
+}
+.mblock {
+  position: relative;
+}
+
+/* 没有空格的长串（文件路径、网址）在气泡和回复里断行，不把消息区撑出横向滚动 */
+.m.me .bub,
+.rich p,
+.rich li,
+.rich blockquote,
+.merged,
+.ctl-b .q {
+  overflow-wrap: anywhere;
+}
