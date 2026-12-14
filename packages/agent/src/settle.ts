@@ -10,10 +10,18 @@ import {
   createScoreEngine,
   type FrameLeafInfo,
   newId,
+  POINT_BY_ID,
   type ScoreInputs,
   type SettlementItem,
 } from "@vesper/core";
-import { type Database, loadScoreInputs, messages, sessions, settlements } from "@vesper/db";
+import {
+  type Database,
+  loadScoreInputs,
+  messages,
+  readQuestionKnowledge,
+  sessions,
+  settlements,
+} from "@vesper/db";
 import { desc, eq } from "drizzle-orm";
 import { SETTLE_LEVELS, type SettleItem, type SettleLevel, type SettlePreview } from "./types.ts";
 
@@ -57,6 +65,24 @@ export function resolveLeaf(
   if (exact.length === 1) return exact[0] as FrameLeafInfo;
   const loose = cat.leaves.filter((l) => l.name.includes(p) || p.includes(l.name));
   return loose.length === 1 ? (loose[0] as FrameLeafInfo) : null;
+}
+
+/**
+ * 这次会话里独立做对过计分题的考点（提示后做对、「你来一步」不算）。
+ * 做对的题里有没标考点的，就说不准，返回 null。
+ */
+export function provenLeaves(database: Database, sessionId: string): Set<string> | null {
+  const out = new Set<string>();
+  for (const { q } of database.sqlite
+    .prepare(
+      "SELECT DISTINCT question_id AS q FROM answer_events WHERE session_id = ? AND result = 'correct'",
+    )
+    .all(sessionId) as { q: string }[]) {
+    const tested = readQuestionKnowledge(database.sqlite, { questionId: q })[0]?.tested ?? [];
+    if (!tested.length) return null;
+    for (const p of tested) out.add(POINT_BY_ID.get(p)?.leaf ?? (p.split("#")[0] as string));
+  }
+  return out;
 }
 
 /** 某一行能选的评估档 */

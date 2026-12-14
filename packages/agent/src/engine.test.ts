@@ -1211,6 +1211,22 @@ describe("学习会话引擎（假模型）", () => {
     expect(p0?.deltas[0]).toBeGreaterThan(0);
     expect((await engine.getSession(sid))?.phase).toBe("settle");
 
+    // 只听了讲解、没独立做对过题：模型写「基本会」也降为「勉强」，并告诉模型
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("settle", {
+            summary: "讲了极坐标",
+            items: [{ point: "二重积分", kind: "taught", result: "基本会", note: "听懂了" }],
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+    ]);
+    const evTaught = await drain(engine.command({ sessionId: sid, name: "settle" }));
+    const taught = (evTaught.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
+    expect(taught.state?.settle?.ai).toEqual(["勉强"]);
+
     // ③ 改评估：重算拾星；乱填的拒绝
     const pLow = await engine.previewSettle(w.id, ["没懂"]);
     expect(pLow.after).toBeLessThan(p0?.after as number);
@@ -1790,6 +1806,8 @@ describe("学习会话引擎（假模型）", () => {
     ]);
     const e5 = await drain(engine.command({ sessionId: sid, name: "settle" }));
     const st = (e5.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
+    // 独立做对的题里有没标考点的，说不准就不降
+    expect(st.state?.settle?.ai).toEqual(["基本会"]);
     await engine.confirmSettle(st.id, ["基本会"]);
 
     // 走过的阶段、计划图、作答记录、讲过的考点、结算都在

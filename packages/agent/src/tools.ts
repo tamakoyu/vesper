@@ -54,7 +54,14 @@ import {
   toolDegree,
   toolsOfLeaf,
 } from "./scope.ts";
-import { lastMessageAt, leafCatalog, levelsOf, previewSettlement, resolveLeaf } from "./settle.ts";
+import {
+  lastMessageAt,
+  leafCatalog,
+  levelsOf,
+  previewSettlement,
+  provenLeaves,
+  resolveLeaf,
+} from "./settle.ts";
 import {
   type GradingRow,
   type GradingRowState,
@@ -1489,6 +1496,8 @@ export function buildTools(): ToolDef[] {
         const ai: SettleLevel[] = [];
         const unknown: string[] = [];
         const dup: string[] = [];
+        const proven = provenLeaves(ctx.database, ctx.sessionId);
+        const lowered: string[] = [];
         for (const it of a.items ?? []) {
           const leaf = resolveLeaf(cat, str(it.point));
           if (!leaf) {
@@ -1501,11 +1510,16 @@ export function buildTools(): ToolDef[] {
           }
           const kind = it.kind === "practice" ? "practice" : "taught";
           const levels = levelsOf(kind);
-          const r = levels.includes(it.result as SettleLevel)
+          let r = levels.includes(it.result as SettleLevel)
             ? (it.result as SettleLevel)
             : kind === "taught" && it.result === "熟练"
               ? "基本会"
               : "勉强";
+          // 听懂不等于会：只讲过、这次没独立做对过题的，最高「勉强」（学生自己仍然可以改）
+          if (kind === "taught" && r === "基本会" && proven && !proven.has(leaf.id)) {
+            r = "勉强";
+            lowered.push(leaf.name);
+          }
           items.push({
             leaf: leaf.id,
             name: leaf.name,
@@ -1576,7 +1590,7 @@ export function buildTools(): ToolDef[] {
         );
         ctx.emit({ type: "widget", widget });
         return {
-          output: `结算表已给学生（控件 ${widget.id}）：${items.length} 个考点，确认后拾星 ${preview.before} → ${preview.after}。${dup.length ? `同一个考点写了多条的只保留第一条（${[...new Set(dup)].join("、")}）。` : ""}学生确认前可以改评估，以学生改的为准；等学生确认。`,
+          output: `结算表已给学生（控件 ${widget.id}）：${items.length} 个考点，确认后拾星 ${preview.before} → ${preview.after}。${dup.length ? `同一个考点写了多条的只保留第一条（${[...new Set(dup)].join("、")}）。` : ""}${lowered.length ? `这些考点这次没有独立做对过计分题，评估降为「勉强」：${lowered.join("、")}。` : ""}学生确认前可以改评估，以学生改的为准；等学生确认。`,
           terminal: true,
         };
       },
