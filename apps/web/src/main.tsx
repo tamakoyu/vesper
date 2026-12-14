@@ -27,6 +27,7 @@ import { checkDevice, isLanClient, isPairingPage } from "./api.ts";
 import { BankPage } from "./pages/bank.tsx";
 import { MistakesPage } from "./pages/mistakes.tsx";
 import { PairPage, RePairPage } from "./pages/pair.tsx";
+import { PlanPage, planSearch } from "./pages/plan.tsx";
 import { PracticePage } from "./pages/practice.tsx";
 import { SessionPage } from "./pages/session.tsx";
 import { IpadSessionPaper } from "./pages/session-paper.tsx";
@@ -118,6 +119,13 @@ function SessionRoute() {
 
 const routes = [
   createRoute({ getParentRoute: () => root, path: "/", component: TodayPage }),
+  createRoute({
+    getParentRoute: () => root,
+    path: "/plan",
+    validateSearch: planSearch,
+    component: PlanPage,
+    beforeLoad: desktopOnly,
+  }),
   createRoute({ getParentRoute: () => root, path: "/pair", component: PairPage }),
   createRoute({ getParentRoute: () => root, path: "/re-pair", component: RePairPage }),
   createRoute({

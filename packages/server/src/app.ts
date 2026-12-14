@@ -54,6 +54,7 @@ import { englishRoutes } from "./routes/english.ts";
 import { mistakeRoutes } from "./routes/mistakes.ts";
 import { notesRoutes } from "./routes/notes.ts";
 import { paperRoutes } from "./routes/paper.ts";
+import { planRoutes } from "./routes/plan.ts";
 import { practiceRoutes } from "./routes/practice.ts";
 import { type SetupPaths, setupRoutes } from "./routes/setup.ts";
 import { skyRoutes } from "./routes/sky.ts";
@@ -744,6 +745,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
   specialtyRoutes(ctx);
   mistakeRoutes(ctx);
   todayRoutes(ctx, () => studyTimer.timer.flush());
+  planRoutes(ctx);
   skyRoutes(ctx);
   englishRoutes(ctx, opts.syncMomoOnStart ?? false, opts.setupPaths?.learnHarnessDir);
   usageRoutes(ctx);
