@@ -3,11 +3,11 @@
  * 做到一半关掉，作答和手写都存着，回来接着做。
  */
 
-import { useNavigate } from "@tanstack/react-router";
+import { Navigate, useNavigate } from "@tanstack/react-router";
 import type { Answer, Draft, ExamQuestion, PracticeSetView, QuickRule } from "@vesper/agent";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { inkInput, usePasteImages } from "../answer-input.ts";
-import { ApiError, isLanClient, socket } from "../api.ts";
+import { ApiError, api, isLanClient, socket } from "../api.ts";
 import {
   abandonPractice,
   correctPractice,
@@ -548,6 +548,8 @@ function SetView({ id }: { id: string }) {
     return () => clearInterval(timer);
   }, [waitingForGrading, refetch]);
 
+  if (set?.mode === "weekly" && set.status === "submitted" && set.weekStart && isFetchedAfterMount)
+    return <Navigate to="/review/$week" params={{ week: set.weekStart }} replace />;
   const grading = progress ?? { done: 0, total: set?.questions.length ?? 0, label: "开始判分" };
   if (isLanClient) {
     if (error && !set) {
@@ -579,9 +581,15 @@ function SetView({ id }: { id: string }) {
         <p>{error.message}</p>
       </div>
     );
-  if (!set || !isFetchedAfterMount || set.status === "abandoned") return <div className="page" />;
+  if (!set || !isFetchedAfterMount || set.status === "abandoned")
+    return (
+      <div className="page" role="status">
+        正在读取练习…
+      </div>
+    );
   if (set.status === "submitted") return <Result set={set} />;
   if (waitingForGrading) return <Grading g={grading} />;
+  if (!set.questions.length) return <div className="empty">这套练习没有题目</div>;
   return <Exam set={set} onSubmitted={refresh} />;
 }
 
@@ -639,6 +647,30 @@ async function handInPractice(id: string, flush: () => Promise<void>) {
       if (!(error instanceof ApiError) || error.status !== 409 || attempt > 0) throw error;
     }
   }
+}
+
+export function Confidence({
+  value,
+  onChange,
+}: {
+  value: boolean | undefined;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <fieldset className="quiz-confidence" aria-label="把握">
+      {[true, false].map((v) => (
+        <label key={String(v)}>
+          <input
+            type="radio"
+            name="confidence"
+            checked={v === value}
+            onChange={() => onChange(v)}
+          />
+          {v ? "有把握" : "没把握"}
+        </label>
+      ))}
+    </fieldset>
+  );
 }
 
 function PaperExam({
@@ -750,7 +782,7 @@ function PaperExam({
       title={set.title}
       question={{
         ...q,
-        questionId: q.id,
+        questionId: set.mode === "weekly" ? null : q.id,
         material: q.material?.body,
         source: set.mode === "exam" ? null : q.paper,
       }}
@@ -770,6 +802,14 @@ function PaperExam({
               },
             }
           : undefined
+      }
+      confidence={
+        set.mode === "weekly" && (
+          <Confidence
+            value={draft.answers[q.id]?.confident}
+            onChange={(confident) => setAnswer(q.id, { confident })}
+          />
+        )
       }
       busy={!!busy}
       error={problem || error}
@@ -956,7 +996,7 @@ function Exam({ set, onSubmitted }: { set: LivePracticeSet; onSubmitted: () => P
             )}
           </div>
           <div className="stem">
-            <RichText questionId={q.id} field="stem" text={q.stem} />
+            <RichText questionId={set.mode === "weekly" ? null : q.id} field="stem" text={q.stem} />
           </div>
           {q.figures.length > 0 && (
             <div className="figs">
@@ -978,6 +1018,7 @@ function Exam({ set, onSubmitted }: { set: LivePracticeSet; onSubmitted: () => P
             </div>
           )}
           <AnswerInput
+            weekly={set.mode === "weekly"}
             q={q}
             a={answers[q.id]}
             set={(p) => setAnswer(q.id, p)}
@@ -985,6 +1026,12 @@ function Exam({ set, onSubmitted }: { set: LivePracticeSet; onSubmitted: () => P
           />
           {!inkInput && !isChoice(q) && !!ink[q.id]?.length && (
             <InkView strokes={ink[q.id] ?? []} />
+          )}
+          {set.mode === "weekly" && (
+            <Confidence
+              value={answers[q.id]?.confident}
+              onChange={(confident) => setAnswer(q.id, { confident })}
+            />
           )}
           <div className="qfoot">
             <button
@@ -1020,11 +1067,13 @@ function Exam({ set, onSubmitted }: { set: LivePracticeSet; onSubmitted: () => P
 }
 
 function AnswerInput({
+  weekly,
   q,
   a,
   set,
   hasInk,
 }: {
+  weekly: boolean;
   q: ExamQuestion;
   a: Answer | undefined;
   set: (p: Partial<Answer>) => void;
@@ -1081,7 +1130,11 @@ function AnswerInput({
               }
             >
               <span className="l">{o.key}</span>
-              <InlineRich questionId={q.id} field={`options.${o.key}`} text={o.text} />
+              <InlineRich
+                questionId={weekly ? null : q.id}
+                field={`options.${o.key}`}
+                text={o.text}
+              />
               <span className="r" />
             </button>
           );
@@ -1196,6 +1249,32 @@ const FIX = [
   ["partial", "部分对"],
   ["wrong", "错"],
 ] as const;
+
+export function KickoffButton({ again = false }: { again?: boolean }) {
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      className={again ? "btn pri" : "btn txt sm"}
+      type="button"
+      disabled={busy}
+      onClick={async () => {
+        if (busy) return;
+        setBusy(true);
+        try {
+          const { id } = await api<{ id: string }>("/api/kickoff", { method: "POST", body: {} });
+          await navigate({ to: "/practice/$id", params: { id } });
+        } catch (e) {
+          toast((e as Error).message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      {busy ? "正在出题…" : again ? "再来一道" : "10 分钟起步"}
+    </button>
+  );
+}
 
 function Result({ set }: { set: PracticeSetView }) {
   const navigate = useNavigate();
@@ -1338,41 +1417,63 @@ function Result({ set }: { set: PracticeSetView }) {
         <div className="after">
           <span>{r.added ? `${r.added} 道进了错题本` : wrong.length ? "" : "没有新错题"}</span>
           <span className="sp" />
-          <button className="btn txt" type="button" onClick={() => navigate({ to: "/practice" })}>
-            再来一套
-          </button>
-          {!isLanClient && wrong.length > 0 && (
-            <button
-              className="btn sec"
-              type="button"
-              onClick={() =>
-                startSession(
-                  `【讲题】讲一下我刚才${set.title}里做错的 ${wrong.length} 道：${wrong
-                    .map((q) => `${q.paper ?? ""} 第${q.number ?? "?"}题（题目 id：${q.id}）`)
-                    .join("；")}`,
-                )
-              }
-            >
-              开会话讲错题
-            </button>
-          )}
-          {set.subject === "英语" ? (
-            <button
-              className="btn pri"
-              type="button"
-              onClick={() => {
-                try {
-                  sessionStorage.setItem("vesper-open-review", set.id);
-                } catch {}
-                navigate({ to: "/special" });
-              }}
-            >
-              去复盘
-            </button>
+          {set.mode === "check" || set.mode === "kickoff" ? (
+            <>
+              {set.mode === "check" && (
+                <span>{set.checkStatus === "verified" ? "这段时间已验证" : "这段时间未验证"}</span>
+              )}
+              <button type="button" className="btn txt" onClick={() => navigate({ to: "/" })}>
+                回到今日
+              </button>
+              {set.mode === "kickoff" && <KickoffButton again />}
+            </>
           ) : (
-            <button className="btn pri" type="button" onClick={() => navigate({ to: "/mistakes" })}>
-              去错题本
-            </button>
+            <>
+              <button
+                className="btn txt"
+                type="button"
+                onClick={() => navigate({ to: "/practice" })}
+              >
+                再来一套
+              </button>
+              {!isLanClient && wrong.length > 0 && (
+                <button
+                  className="btn sec"
+                  type="button"
+                  onClick={() =>
+                    startSession(
+                      `【讲题】讲一下我刚才${set.title}里做错的 ${wrong.length} 道：${wrong
+                        .map((q) => `${q.paper ?? ""} 第${q.number ?? "?"}题（题目 id：${q.id}）`)
+                        .join("；")}`,
+                    )
+                  }
+                >
+                  开会话讲错题
+                </button>
+              )}
+              {set.subject === "英语" ? (
+                <button
+                  className="btn pri"
+                  type="button"
+                  onClick={() => {
+                    try {
+                      sessionStorage.setItem("vesper-open-review", set.id);
+                    } catch {}
+                    navigate({ to: "/special" });
+                  }}
+                >
+                  去复盘
+                </button>
+              ) : (
+                <button
+                  className="btn pri"
+                  type="button"
+                  onClick={() => navigate({ to: "/mistakes" })}
+                >
+                  去错题本
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>

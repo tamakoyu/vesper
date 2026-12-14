@@ -38,6 +38,7 @@ export * from "./study/practice.ts";
 export * from "./study/sky.ts";
 export * from "./study/solution.ts";
 export * from "./study/specialty.ts";
+export { atomic, dayOffset } from "./study/study-days.ts";
 export * from "./study/today.ts";
 export * from "./study/typo-fix.ts";
 export * from "./study/weekly.ts";

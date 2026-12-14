@@ -26,7 +26,7 @@ interface Point {
   name: string;
   status: "solid" | "shaky" | "weak" | "untested";
 }
-interface Adjustment {
+export interface Adjustment {
   id: string;
   text: string;
   reason: string;
@@ -257,25 +257,30 @@ export function weeklyReview(sqlite: DatabaseSync, weekStart: string, now = new 
   };
 }
 
-/** K6 在此接入写计划，selected 已按本次复盘核对过，含顺延和逐日任务。 */
+/** 在同一个事务内核对建议、写计划并保存确认记录。 */
 export function applyAdjustments(
   sqlite: DatabaseSync,
   weekStart: string,
   ids: string[],
   now = new Date(),
+  write?: (selected: Adjustment[]) => void,
 ) {
   return atomic(sqlite, () => {
     const review = weeklyReview(sqlite, weekStart, now);
-    const selected = review.adjustments.filter((a) => ids.includes(a.id));
-    if (selected.length !== ids.length) throw new Error("调整建议已变化，请刷新");
     if (review.appliedAt != null) {
       if (ids.length === review.applied.length && ids.every((id) => review.applied.includes(id)))
         return { applied: review.applied };
       throw new Error("这周已确认过调整");
     }
-    sqlite
-      .prepare("UPDATE weekly_reviews SET applied=?,applied_at=? WHERE week_start=?")
+    const selected = review.adjustments.filter((a) => ids.includes(a.id));
+    if (selected.length !== ids.length) throw new Error("调整建议已变化，请刷新");
+    write?.(selected);
+    const saved = sqlite
+      .prepare(
+        "UPDATE weekly_reviews SET applied=?,applied_at=? WHERE week_start=? AND applied_at IS NULL",
+      )
       .run(JSON.stringify(ids), now.getTime(), weekStart);
+    if (!saved.changes) throw new Error("复盘已更新，请刷新");
     return { applied: ids };
   });
 }

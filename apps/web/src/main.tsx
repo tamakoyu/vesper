@@ -29,6 +29,7 @@ import { MistakesPage } from "./pages/mistakes.tsx";
 import { PairPage, RePairPage } from "./pages/pair.tsx";
 import { PlanPage, planSearch } from "./pages/plan.tsx";
 import { PracticePage } from "./pages/practice.tsx";
+import { ReviewPage } from "./pages/review.tsx";
 import { SessionPage } from "./pages/session.tsx";
 import { IpadSessionPaper } from "./pages/session-paper.tsx";
 import { SkyPage } from "./pages/sky.tsx";
@@ -154,9 +155,16 @@ const routes = [
     },
   }),
   createRoute({ getParentRoute: () => root, path: "/bank", component: BankPage }),
+  createRoute({ getParentRoute: () => root, path: "/review/$week", component: ReviewPage }),
   createRoute({ getParentRoute: () => root, path: "/practice", component: () => <PracticePage /> }),
   createRoute({ getParentRoute: () => root, path: "/practice/$id", component: PracticeRoute }),
-  createRoute({ getParentRoute: () => root, path: "/mistakes", component: MistakesPage }),
+  createRoute({
+    getParentRoute: () => root,
+    path: "/mistakes",
+    validateSearch: (s: Record<string, unknown>): { minimum?: boolean } =>
+      s.minimum === true ? { minimum: true } : {},
+    component: MistakesPage,
+  }),
   createRoute({ getParentRoute: () => root, path: "/special", component: SpecialPage }),
   createRoute({
     getParentRoute: () => root,

@@ -1,5 +1,12 @@
 /** 今日页接口：汇总、勾选周计划任务（改笔记库文件）、勾选每日任务（只记在库里）。 */
-import { checkVault, isPlanDate, todaySummary, toggleDaily, toggleTask } from "@vesper/agent";
+import {
+  atomic,
+  checkVault,
+  isPlanDate,
+  todaySummary,
+  toggleDaily,
+  toggleTask,
+} from "@vesper/agent";
 import { SCORE_SETTING_KEYS } from "@vesper/db";
 import type { Ctx } from "./ctx.ts";
 import { planBackup } from "./plan.ts";
@@ -66,7 +73,19 @@ export function todayRoutes(ctx: Ctx, flushStudyTime: () => void) {
         return reply.code(403).send({ error: "只能在电脑上改计划" });
       if (date !== undefined && !isPlanDate(date))
         return reply.code(400).send({ error: "日期不对" });
-      toggleDaily(database.sqlite, req.body.key, !!req.body.done, new Date(), date);
+      const { key, done } = req.body;
+      const now = new Date();
+      atomic(database.sqlite, () => {
+        if (done && (key === "@保底日" || key === "@完整计划"))
+          toggleDaily(
+            database.sqlite,
+            key === "@保底日" ? "@完整计划" : "@保底日",
+            false,
+            now,
+            date,
+          );
+        toggleDaily(database.sqlite, key, !!done, now, date);
+      });
       ctx.changed("today");
       return { ok: true };
     },

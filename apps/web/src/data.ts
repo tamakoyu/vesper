@@ -241,7 +241,9 @@ export const useToday = () =>
   useQuery({
     queryKey: ["today"],
     queryFn: () => api<TodaySummary>("/api/today"),
-    staleTime: 60_000,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    refetchInterval: 60000,
   });
 export const toggleTask = (body: { path: string; line: number; raw: string; done: boolean }) =>
   api<{ raw: string }>("/api/today/task", { method: "POST", body });

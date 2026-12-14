@@ -1,10 +1,11 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as agent from "@vesper/agent";
 import { localDay } from "@vesper/core";
 import { migrate, openDatabase, SCORE_SETTING_KEYS, SettingsRepo } from "@vesper/db";
 import { MemorySecretStore } from "@vesper/models";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { type App, createApp } from "./app.ts";
 import { allowedIpadRoute } from "./ipad.ts";
 
@@ -46,6 +47,8 @@ beforeEach(async () => {
   });
 });
 afterEach(async () => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   await app.fastify.close();
   db.close();
   rmSync(dir, { recursive: true, force: true });
@@ -144,3 +147,252 @@ it("新建不能覆盖，拒绝无效日期和伪造操作", async () => {
     expect((await post("plan/edit", { path, edits: [e] })).statusCode).toBe(400);
   expect(readFileSync(file, "utf8")).toBe(original);
 });
+
+const reviewWeek = "2030-12-23";
+const reviewPath = `weekly/${reviewWeek}`;
+const current =
+  "# 12/23–12/29\n## 本周任务\n### 其他\n- [ ] 12/29 周日小测\n## 本周复盘\n- 📌 下周调整：原有文字";
+const part1 =
+  "# 12/30–12/31\n## 本周任务\n### 数学\n- [ ] 12/30 跨年\n- [x] 12/31 完成\n- [ ] 12/31 看直播\n- [ ] 12/30 19:30 上课\n- [ ] 每日 口算\n- [ ] 无日期\n### 408\n- [ ] 12/30 其他科";
+const part2 = "# 1/1–1/5\n## 本周任务\n### 数学\n- [ ] 1/3 周五\n- [ ] 1/4 周六";
+function setupReview() {
+  writeFileSync(file, current);
+  const { sqlite } = db;
+  const items: Record<string, object> = {};
+  for (const id of ["a", "b", "c"]) {
+    sqlite
+      .prepare(
+        "INSERT INTO questions(id,subject,source,type,stem,answer) VALUES(?,'数学','习题','单选','题目','A')",
+      )
+      .run(id);
+    sqlite
+      .prepare(
+        "INSERT INTO question_points VALUES(?,'数学/线性代数/行列式/行列式的计算与展开','scored',1,'pack')",
+      )
+      .run(id);
+    items[id] = { result: "wrong", score: 0, max: 1 };
+  }
+  const result = { items, answers: {}, elapsedSec: 60, got: 0, total: 3 };
+  sqlite
+    .prepare(
+      "INSERT INTO practice_sets(id,mode,subject,title,status,started_at,result) VALUES('k','weekly','综合','周测','submitted',1,?)",
+    )
+    .run(JSON.stringify(result));
+  for (const [i, id] of ["a", "b", "c"].entries())
+    sqlite
+      .prepare("INSERT INTO practice_set_items(set_id,ord,question_id) VALUES('k',?,?)")
+      .run(i, id);
+  sqlite.prepare("INSERT INTO weekly_reviews(week_start,set_id) VALUES(?,'k')").run(reviewWeek);
+  mkdirSync(join(root, "计划/2031-01"), { recursive: true });
+  return {
+    left: join(root, "计划/2030-12/前周计划.md"),
+    right: join(root, "计划/2031-01/后周计划.md"),
+    state: () => sqlite.prepare("SELECT applied,applied_at FROM weekly_reviews").get(),
+    list: async () =>
+      (await app.fastify.inject({ headers, url: "/api/plan?from=2030-12-30&to=2031-01-05" })).json()
+        .weeks as import("@vesper/agent").WeekPlan[],
+    apply: async () => {
+      const r = await app.fastify.inject({ headers, url: `/api/${reviewPath}/review` });
+      const a = r.json().adjustments[0];
+      expect(a.shift).toEqual({ subject: "数学", days: 2 });
+      return post(`${reviewPath}/apply`, { ids: [a.id] });
+    },
+  };
+}
+
+it("跨年顺延、固定时间和溢出，重复写入只执行一次，撤销先核对全部文件", async () => {
+  const { left, right, apply, state } = setupReview();
+  writeFileSync(left, `${part1}\n### 数学\n- [x] 12/30 补弱：行列式的计算与展开（同考法 5 题）`);
+  const before = readFileSync(left, "utf8");
+  writeFileSync(right, part2);
+  const [one, two] = await Promise.all([apply(), apply()]);
+  expect(one.statusCode, one.body).toBe(200);
+  const { undo } = one.json();
+  expect(undo).toBeTruthy();
+  expect(two.json()).toEqual({ undo });
+  expect(readFileSync(backup, "utf8")).toBe(current);
+  expect(readFileSync(file, "utf8")).toContain("  - 原有文字\n  - 数学进度顺延 2 天");
+  const after = readFileSync(left, "utf8");
+  expect(after).not.toContain("跨年");
+  expect(after.match(/12\/30 补弱/g)).toHaveLength(1);
+  expect(after).toContain("12/31 补弱");
+  for (const line of part1.split("\n").slice(4)) expect(after).toContain(line);
+  const later = readFileSync(right, "utf8");
+  expect(later).toContain("1/1 跨年");
+  expect(later).toContain("- [ ] 周五\n- [ ] 周六");
+  writeFileSync(right, `${later}外部`);
+  expect((await post("plan/undo", { undo })).statusCode).toBe(409);
+  expect(readFileSync(left, "utf8")).toBe(after);
+  expect(state()?.applied_at).toBeTruthy();
+  writeFileSync(right, later);
+  expect((await post("plan/undo", { undo })).statusCode).toBe(200);
+  expect(readFileSync(file, "utf8")).toBe(current);
+  expect(readFileSync(left, "utf8")).toBe(before);
+  expect(readFileSync(right, "utf8")).toBe(part2);
+  expect(state()).toEqual({ applied: null, applied_at: null });
+});
+
+it.each(["整周", "前半周", "后半周"])("缺%s会补建，撤销只移除新建的文件", async (missing) => {
+  const { left, right, apply, list } = setupReview();
+  if (missing === "前半周") writeFileSync(right, part2);
+  if (missing === "后半周") writeFileSync(left, part1);
+  const before = await list();
+  const r = await apply();
+  expect(r.statusCode, r.body).toBe(200);
+  const weeks = await list();
+  expect(weeks[0]?.start).toBe("2030-12-30");
+  expect(weeks.at(-1)?.end).toBe("2031-01-05");
+  expect(weeks[0]?.tasks.some((t) => t.text.startsWith("补弱"))).toBe(true);
+  if (missing === "后半周")
+    expect(weeks[1]?.tasks.some((t) => t.text === "跨年" && t.date === "2031-01-01")).toBe(true);
+  expect((await post("plan/undo", r.json())).statusCode).toBe(200);
+  expect(await list()).toEqual(before);
+  expect(readFileSync(file, "utf8")).toBe(current);
+});
+
+it("数据库写入出错时恢复本周、原半周并删除刚补的半周", async () => {
+  const { left, apply, state, list } = setupReview();
+  writeFileSync(left, part1);
+  const before = await list();
+  db.sqlite.exec(
+    "CREATE TRIGGER fail BEFORE UPDATE OF applied ON weekly_reviews BEGIN SELECT RAISE(ABORT,'故障'); END",
+  );
+  const r = await apply();
+  expect(r.json().error).toContain("故障");
+  expect(await list()).toEqual(before);
+  expect(readFileSync(file, "utf8")).toBe(current);
+  expect(state()?.applied).toBeNull();
+});
+
+it.each(["周日", "周一", "外部修改", "移走"])(
+  "%s交卷按开卷时的计划版本勾周日小测",
+  async (mode) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2030, 11, mode === "周一" ? 30 : 29, 12));
+    const next = join(root, "计划/2030-12/下周计划.md");
+    const other = "# 12/30–1/5\n## 本周任务\n### 其他\n- [ ] 1/5 周日小测";
+    const source = current.replace("周日小测", "周日小测：行列式");
+    writeFileSync(file, source);
+    writeFileSync(next, other);
+    const { sqlite } = db;
+    sqlite
+      .prepare(
+        "INSERT INTO questions(id,subject,source,type,stem,answer,options) VALUES('x','数学','习题','单选','题目','A',?)",
+      )
+      .run(
+        JSON.stringify([
+          { key: "A", text: "甲" },
+          { key: "B", text: "乙" },
+        ]),
+      );
+    sqlite.exec(`INSERT INTO question_points VALUES('x','数学/线性代数/行列式/行列式的计算与展开','scored',1,'pack');
+    INSERT INTO question_difficulty VALUES('x',2,1,'user',1)`);
+    const status = async () => (await app.fastify.inject({ headers, url: "/api/weekly" })).json();
+    expect(await status()).toMatchObject({
+      weekStart: reviewWeek,
+      isDue: true,
+      minutes: 5,
+      isMakeup: mode === "周一",
+    });
+    expect(sqlite.prepare("SELECT * FROM weekly_reviews").all()).toHaveLength(0);
+    expect(
+      (await app.fastify.inject({ headers, url: `/api/${reviewPath}/review` })).statusCode,
+    ).toBe(400);
+    const r = await post("weekly/start", {});
+    expect(r.statusCode, r.body).toBe(200);
+    const { id } = r.json();
+    if (mode === "外部修改") writeFileSync(file, `${source}改`);
+    if (mode === "移走") rmSync(file);
+    const apiPath = `practice/${id}`;
+    const read = async () => (await app.fastify.inject({ headers, url: `/api/${apiPath}` })).json();
+    expect((await read()).questions[0]).not.toHaveProperty("answer");
+    expect((await read()).questions[0]).not.toHaveProperty("analysis");
+    expect(
+      (await post(`${apiPath}/submit`, { draft: { answers: { x: { choice: "A" } } } })).statusCode,
+    ).toBe(200);
+    await vi.waitFor(async () => expect((await read()).status).toBe("submitted"));
+    if (mode === "外部修改") expect(readFileSync(file, "utf8")).toBe(`${source}改`);
+    else if (mode === "移走") expect(existsSync(file)).toBe(false);
+    else {
+      expect(readFileSync(file, "utf8")).toContain(`- [x] 12/29 周日小测：行列式 ✅ ${localDay()}`);
+      expect(readFileSync(join(dir, "plan-backups", localDay(), path), "utf8")).toBe(source);
+    }
+    if (mode === "周一")
+      expect(await status()).toMatchObject({ makeup: reviewWeek, makeupWordsDone: true });
+    expect(readFileSync(next, "utf8")).toBe(other);
+    expect(
+      (await app.fastify.inject({ headers, url: "/api/plan?from=2030-12-23&to=2030-12-29" })).json()
+        .submitted,
+    ).toBe(true);
+  },
+);
+
+it("自动保底记到当天，计时后不会自动切回，显式恢复优先，两个键互斥", async () => {
+  const today = async () =>
+    (await app.fastify.inject({ headers, url: "/api/effort/today" })).json();
+  expect((await today()).minimum).toBe(false);
+  db.sqlite
+    .prepare(
+      "INSERT INTO study_logs (id,subject,label,started_at,ended_at,seconds,status) VALUES ('l','数学','复习',?,?,60,'verified')",
+    )
+    .run(Date.now() - 3 * 86400000 - 60000, Date.now() - 3 * 86400000);
+  expect((await today()).minimum).toBe(true);
+  const { id } = (await post("study-logs", { subject: "数学", label: "数学" })).json();
+  expect(await today()).toMatchObject({
+    minimum: true,
+    keys: ["@保底日"],
+    running: { id },
+    quietDays: 0,
+  });
+  await post("today/daily", { key: "@完整计划", done: true });
+  await app.fastify.inject({ headers, method: "DELETE", url: `/api/study-logs/${id}` });
+  expect(await today()).toMatchObject({
+    minimum: false,
+    keys: ["@完整计划"],
+    running: null,
+    quietDays: 3,
+  });
+  await post("today/daily", { key: "@保底日", done: true });
+  expect(await today()).toMatchObject({ minimum: true, keys: ["@保底日"] });
+});
+
+it.each(["写入", "撤销"])(
+  "%s途中第二个文件被外部改动，第一份恢复且保留外部修改",
+  async (action) => {
+    const { left, right, apply, state } = setupReview();
+    writeFileSync(left, part1);
+    writeFileSync(right, part2);
+    const undo = action === "撤销" ? (await apply()).json().undo : null;
+    if (action === "撤销") expect(undo).toBeTruthy();
+    const originalLeft = readFileSync(left, "utf8");
+    const originalRight = readFileSync(right, "utf8");
+    const before = readFileSync(file, "utf8");
+    const record = state();
+    const stage = agent.stageNoteWrite;
+    let published = false;
+    vi.spyOn(agent, "stageNoteWrite").mockImplementation((...args) => {
+      const staged = stage(...args);
+      if (!args[1].endsWith("后周计划.md")) return staged;
+      return {
+        ...staged,
+        commit() {
+          published = readFileSync(left, "utf8") !== originalLeft;
+          writeFileSync(right, `${originalRight}手改`);
+          return staged.commit();
+        },
+      };
+    });
+    const response = undo ? await post("plan/undo", { undo }) : await apply();
+    expect(published).toBe(true);
+    expect(response.statusCode, response.body).toBe(409);
+    expect(state()).toEqual(record);
+    expect(readFileSync(left, "utf8")).toBe(originalLeft);
+    expect(readFileSync(right, "utf8")).toBe(`${originalRight}手改`);
+    expect(readFileSync(file, "utf8")).toBe(before);
+    if (undo) {
+      writeFileSync(right, originalRight);
+      vi.restoreAllMocks();
+      expect((await post("plan/undo", { undo })).statusCode).toBe(200);
+    }
+  },
+);

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { localDay } from "@vesper/core";
 import {
   atomicNoteWrite,
+  type NoteFile,
   NoteFileError,
   readNoteFile,
   vaultFile,
@@ -512,6 +513,8 @@ function transform(doc: Document, edits: PlanEdit[], now: Date) {
   return affected.size ? arrange(parsed, affected) : next;
 }
 
+/** 跨文件调整先在内存里完成所有变换，包含刚补出的半周。 */
+export type PlanBatch = Map<string, { original: NoteFile | null; after: string }>;
 type BeforeWrite = (original: string) => void;
 export function editWeek(
   root: string,
@@ -520,16 +523,21 @@ export function editWeek(
   now = new Date(),
   beforeWrite?: BeforeWrite,
   version?: string,
+  batch?: PlanBatch,
 ) {
   const base = realpathSync(root);
-  const current = currentFile(base, path);
-  if (version !== undefined && version !== current.version.hash) throw changed();
-  const before = current.text;
+  const pending = batch?.get(path);
+  const original = pending ? pending.original : currentFile(base, path);
+  const before = pending?.after ?? original?.text;
+  if (before === undefined) throw changed();
+  if (version !== undefined && version !== createHash("sha256").update(before).digest("hex"))
+    throw changed();
   const after = transform(requirePlan(path, before), edits, now);
   const { week } = requirePlan(path, after);
-  if (before !== after) {
+  if (batch) batch.set(path, { original, after });
+  else if (before !== after) {
     beforeWrite?.(before);
-    atomicNoteWrite(base, path, after, current);
+    atomicNoteWrite(base, path, after, original);
   }
   return { before, after, week };
 }
@@ -539,25 +547,33 @@ export function restoreWeek(
   expected: string,
   content: string,
   beforeWrite?: BeforeWrite,
+  batch?: PlanBatch,
 ): WeekPlan {
   const base = realpathSync(root);
   const current = currentFile(base, path);
   if (current.text !== expected) throw changed();
   const { week } = requirePlan(path, content);
-  beforeWrite?.(current.text);
-  atomicNoteWrite(base, path, content, current);
+  if (batch) batch.set(path, { original: current, after: content });
+  else {
+    beforeWrite?.(current.text);
+    atomicNoteWrite(base, path, content, current);
+  }
   return week;
 }
 
-export function createWeek(root: string, start: string): WeekPlan {
+export function createWeek(root: string, start: string, batch?: PlanBatch): WeekPlan {
   if (!isPlanDate(start) || new Date(start).getUTCDay() !== 1) throw new Error("请选择周一");
   const base = realpathSync(root);
-  const end = plus(start, 6);
+  let end = plus(start, 6);
   const weeks = listWeeks(base, "1000-01-01", "9999-12-31");
   let first = start;
   for (const w of weeks) {
     if (w.end < first || w.start > end) continue;
-    if (w.start > first || w.end >= end) throw new Error("这一周已有计划");
+    if (w.start > first) {
+      end = plus(w.start, -1);
+      break;
+    }
+    if (w.end >= end) throw new Error("这一周已有计划");
     first = plus(w.end, 1);
   }
   const template = weeks.findLast((w) => w.end < first) ?? weeks[0];
@@ -609,6 +625,7 @@ export function createWeek(root: string, start: string): WeekPlan {
   lines.push("", "## 🔁 每周反思（周日晚填写）", "", ...fields.map((f) => `- ${labels[f]}：`), "");
   const content = lines.join("\n");
   const { week } = requirePlan(path, content);
-  atomicNoteWrite(base, path, content, null);
+  if (batch) batch.set(path, { original: null, after: content });
+  else atomicNoteWrite(base, path, content, null);
   return week;
 }

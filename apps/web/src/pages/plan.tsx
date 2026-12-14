@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import type { PlanEdit, WeekPlan, WeekTask } from "@vesper/agent";
 import { localDay } from "@vesper/core";
 import {
@@ -17,7 +17,7 @@ import { queryClient } from "../queries.ts";
 
 type View = "week" | "month";
 type Search = { view?: View; date?: string };
-type Data = { weeks: WeekPlan[]; dailyDone: { date: string; key: string }[] };
+type Data = { submitted?: boolean; weeks: WeekPlan[]; dailyDone: { date: string; key: string }[] };
 type Edit = (w: WeekPlan, e: PlanEdit, version?: string) => Promise<WeekPlan | undefined>;
 const subjects = ["数学", "408", "英语", "其他", "政治"];
 const column = (s: string) => (s === "政治" ? "其他" : s);
@@ -218,7 +218,12 @@ export function PlanPage({ weekFooter }: { weekFooter?: ReactNode }) {
                   }
                 />
               )}
-              {weekFooter}
+              {weekFooter ??
+                (query.data?.submitted && (
+                  <Link className="btn txt" to="/review/$week" params={{ week: from }}>
+                    看这周的复盘
+                  </Link>
+                ))}
             </>
           ) : (
             <MonthGrid

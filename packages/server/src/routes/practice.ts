@@ -2,9 +2,11 @@
 import { isDeepStrictEqual } from "node:util";
 import {
   abandonSet,
+  checkVault,
   correctItem,
   createSet,
   type Draft,
+  editWeek,
   getSet,
   paperList,
   paperQuestions,
@@ -18,6 +20,39 @@ import {
 import { ANSWER_RESULTS, type AnswerResult } from "@vesper/core";
 import type { Hub } from "../hub.ts";
 import type { Ctx } from "./ctx.ts";
+import { planBackup } from "./plan.ts";
+import { quizTask } from "./weekly-plan.ts";
+
+/** 用试卷所属周和开卷时的版本。周一补做也不碰新一周。 */
+async function finishQuizTask(ctx: Ctx, id: string) {
+  try {
+    const row = ctx.database.sqlite
+      .prepare(`SELECT w.week_start, s.rule FROM weekly_reviews w
+      JOIN practice_sets s ON w.set_id=s.id WHERE s.id=? AND s.status='submitted'`)
+      .get(id);
+    if (!row) return;
+    const path = await ctx.settings.get<string>("notes.vaultPath");
+    if (!path) return;
+    const root = checkVault(path);
+    const found = quizTask(root, String(row.week_start));
+    if (!found || found.w.version !== JSON.parse(String(row.rule)).planVersion) return;
+    const {
+      w,
+      task: { line, raw },
+    } = found;
+    const now = new Date();
+    editWeek(
+      root,
+      w.path,
+      [{ op: "update", line, raw, done: true }],
+      now,
+      planBackup(ctx, w.path, now),
+      w.version,
+    );
+  } catch {
+    // 文件变更、找不到或备份失败都不影响成绩。
+  }
+}
 
 const PICKS = ["prefer", "only", "wrong", "random"] as const;
 
@@ -248,7 +283,8 @@ export function practiceRoutes(ctx: Ctx, hub: Hub) {
         progress: (done, total, label) =>
           hub.broadcast({ type: "practice.progress", setId: id, done, total, label }),
       })
-        .then(() => {
+        .then(async () => {
+          await finishQuizTask(ctx, id);
           grading.delete(id);
           hub.broadcast({ type: "practice.done", setId: id });
           ctx.changed("practice", "mistakes", "score", "bank", "today");

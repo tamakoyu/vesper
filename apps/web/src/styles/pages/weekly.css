@@ -1,0 +1,138 @@
+.quiz-confidence,
+.quiz-confidence label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.quiz-confidence {
+  border: 0;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.quiz-confidence label {
+  cursor: pointer;
+  min-height: 28px;
+  padding: 0 4px;
+}
+.quiz-confidence input {
+  margin: 0;
+  accent-color: var(--ink);
+}
+[data-device="ipad"] .quiz-confidence {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 16px;
+  pointer-events: auto;
+  background: var(--surface);
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-pill);
+  padding-inline: 10px;
+}
+[data-device="ipad"] .quiz-confidence label {
+  min-height: 44px;
+}
+.weekly {
+  overflow-wrap: anywhere;
+}
+.weekly .blk {
+  margin-top: 22px;
+}
+.weekly-scores.result-h {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 40px;
+}
+.weekly-scores .big {
+  margin-top: 8px;
+}
+.weekly-line,
+.weekly-adjust,
+.weekly-times {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 6px 0;
+  font-size: 14px;
+}
+.weekly-times {
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.weekly-line b {
+  min-width: 56px;
+  flex-shrink: 0;
+  font-weight: 500;
+}
+label.weekly-adjust {
+  cursor: pointer;
+}
+.weekly-adjust {
+  align-items: center;
+  min-height: 36px;
+}
+.weekly-adjust span + span {
+  margin-left: auto;
+  font-size: 13px;
+  text-align: right;
+}
+.weekly-adjust + .weekly-adjust,
+.word-line {
+  border-top: 1px solid var(--rule);
+}
+.weekly-adjust:hover {
+  background: var(--hover);
+}
+.word-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 24px;
+}
+.word-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) auto;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  font-size: 14px;
+  padding: 4px 0;
+}
+.word-line .input {
+  grid-column: 2 / -1;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+}
+.word-line .muted {
+  font-size: 12px;
+}
+.word-line .verdict {
+  cursor: default;
+  margin: 0;
+}
+.word-line .fix button {
+  min-width: 28px;
+  min-height: 28px;
+}
+@media (pointer: coarse) {
+  .weekly-adjust,
+  .quiz-confidence label,
+  .word-line .fix button,
+  .effort-actions .btn {
+    min-height: 44px;
+  }
+  .word-line .fix button {
+    min-width: 44px;
+  }
+}
+@media (width <= 900px) {
+  .word-list {
+    gap: 0 12px;
+  }
+  .weekly-scores.result-h {
+    gap: 12px 20px;
+  }
+  .weekly-scores.result-h .big {
+    font-size: 36px;
+  }
+}
