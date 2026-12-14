@@ -1,7 +1,7 @@
 import type { WeekPlan, WeekTask } from "@vesper/agent";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
-import { MonthGrid, planDays, planSearch, WeekTable } from "./plan.tsx";
+import { briefTask, MonthGrid, planDays, planSearch, WeekTable, weekTheme } from "./plan.tsx";
 
 vi.mock("../api.ts", () => ({ api: vi.fn() }));
 vi.mock("../data.ts", () => ({ toggleDaily: vi.fn() }));
@@ -72,4 +72,25 @@ it("月历只统计有计划的日期，含每日任务和逐日完成数，不�
   expect(html).toContain(">1/2<");
   expect(html.match(/>0\/1</g)).toHaveLength(6);
   expect(html).not.toContain("整理错题");
+});
+
+it("月视图的文字只留重点，周标题不重复日期", () => {
+  for (const [text, brief] of [
+    ["第一章 行列式（3）（视频 39min）", "行列式（3）"],
+    [
+      "第二章-第一节 矩阵的概念及其运算（2）（3）（视频 22＋41min）",
+      "矩阵的概念及其运算（2）（3）",
+    ],
+    ["第二章 矩阵-习题（T2.1–2.7）", "矩阵-习题（T2.1–2.7）"],
+    ["《线代知识前探》第一章复习（先闭卷写框架再翻书）", "第一章复习（先闭卷写框架再翻书）"],
+    ["数据结构 第 2 章 线性表：顺序表课后题", "线性表：顺序表课后题"],
+    ["每日 150 词（墨墨背单词，周日也背）", "150 词"],
+    ["周日小测：线代行列式＋单词 20 个", "周日小测"],
+    ["（视频 1min）", "（视频 1min）"],
+  ] as const)
+    expect(briefTask(text)).toBe(brief);
+  expect(weekTheme("📅 2030-12 第 3 周（12/16–12/22）｜行列式 · 矩阵运算")).toBe(
+    "行列式 · 矩阵运算",
+  );
+  expect(weekTheme("📅 2031-01 第 1 周（1/6–1/12）")).toBe("");
 });

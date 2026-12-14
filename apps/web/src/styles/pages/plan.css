@@ -150,6 +150,18 @@
   gap: 4px;
   flex-wrap: wrap;
 }
+/* 周日的数学、408 平时空着，要往里加或拖东西时才露出来 */
+@media (hover: hover) {
+  .plan-rest .plan-cell::before {
+    opacity: 0;
+    transition: opacity var(--t-fast) var(--ease);
+  }
+  .plan-rest:focus-within .plan-cell::before,
+  .plan-rest [data-over="true"] .plan-cell::before,
+  tr:hover .plan-rest .plan-cell::before {
+    opacity: 1;
+  }
+}
 .plan-rest .plan-cell::before {
   content: attr(data-subject);
   font-size: 12px;
@@ -161,8 +173,15 @@
   border: 0;
   margin: 4px 0;
 }
-.plan-edit input {
+.plan-edit textarea {
+  display: block;
   width: 100%;
+  height: auto;
+  field-sizing: content;
+  resize: none;
+  padding: 5px 8px;
+  font-size: 13px;
+  line-height: 1.6;
 }
 .plan-edit > div {
   display: flex;
@@ -254,9 +273,13 @@
 }
 .plan-month button > :where(span) {
   width: 100%;
+  line-height: 1.5;
+}
+.plan-month button > span:not(.plan-count) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 .plan-month button[data-out="true"],
 .plan-count span {
@@ -324,6 +347,9 @@
   .plan-table .plan-rest {
     display: block;
   }
+  .plan-table td[data-subject="其他"]:not(:has(.plan-task, .plan-edit)) {
+    display: none;
+  }
   .plan-review > div {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
@@ -347,7 +373,7 @@
   .plan-add {
     opacity: 1;
   }
-  .plan-page :is(button, select, input:not(.chk)),
+  .plan-page :is(button, select, textarea),
   .h2 .plan-link {
     min-width: 44px;
     min-height: 44px;

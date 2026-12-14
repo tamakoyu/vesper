@@ -37,6 +37,26 @@ const dailyId = (t: WeekTask, d: string) => `${d}|${dailyKey(t)}`;
 const title = (a: string, b: string) =>
   `${month(a)} 月 ${day(a)} 日 – ${month(a) === month(b) ? "" : `${month(b)} 月 `}${day(b)} 日`;
 
+/** 月视图一格很窄：去掉章节号、书名号、括号里的补充，只留这天真正学什么 */
+export function briefTask(text: string) {
+  const brief = text
+    .replace(/\*\*/g, "")
+    .replace(/（[^（）]*(?:视频|，|、|分钟)[^（）]*）/g, "")
+    .replace(/^《[^》]*》\s*/, "")
+    .replace(/^数据结构\s+/, "")
+    .replace(
+      /^第\s*[\d一二三四五六七八九十]+\s*章(?:\s*[-—]\s*第[\d一二三四五六七八九十]+节)?\s*(?=[^\s（(：:，,复习错题])/,
+      "",
+    )
+    .replace(/^(?:每日|每天)\s*/, "")
+    .replace(/^周日小测[：:].*$/, "周日小测")
+    .trim();
+  return brief || text;
+}
+/** 「📅 2026-12 第 3 周（12/14–12/20）｜行列式」→ 日期上面已经有了，只留主题 */
+export const weekTheme = (title: string) =>
+  title.includes("｜") ? title.slice(title.indexOf("｜") + 1).trim() : "";
+
 export function planSearch(s: Record<string, unknown>): Search {
   const date = s.date;
   return {
@@ -164,11 +184,14 @@ export function PlanPage({ weekFooter }: { weekFooter?: ReactNode }) {
           <div>
             <h1>{weekly ? title(from, to) : `${date.slice(0, 4)} 年 ${month(date)} 月`}</h1>
             {weekly &&
-              weeks.map((w) => (
-                <div className="small faint" key={w.path}>
-                  {w.title}
-                </div>
-              ))}
+              weeks.map(
+                (w) =>
+                  weekTheme(w.title) && (
+                    <div className="small faint" key={w.path}>
+                      {weekTheme(w.title)}
+                    </div>
+                  ),
+              )}
           </div>
           <div className="plan-actions">
             <div className="seg">
@@ -271,14 +294,12 @@ export function MonthGrid({
               )}
             </span>
             {subjects.map((s) => {
-              const text = tasks
-                .filter((t) => t.subject === s)
-                .map((t) => t.text)
-                .join(" ＋ ");
+              const list = tasks.filter((t) => t.subject === s);
               return (
-                text && (
-                  <span key={s} title={text}>
-                    {s} {text}
+                list.length > 0 && (
+                  <span key={s} title={list.map((t) => t.text).join("\n")}>
+                    {s !== "其他" && <span className="faint">{s} </span>}
+                    {list.map((t) => briefTask(t.text)).join(" ＋ ")}
                   </span>
                 )
               );
@@ -344,7 +365,7 @@ function TaskCell({
       return copy;
     });
   const saving = useRef(false);
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   const add = useRef<HTMLButtonElement>(null);
   const daily = date === "daily";
   const name = daily ? "每天" : date ? `${md(date)} ${subject}` : "没定日期";
@@ -423,9 +444,10 @@ function TaskCell({
         }
       }}
     >
-      <input
+      <textarea
         className="input"
         ref={input}
+        rows={2}
         aria-label="任务文字"
         value={draft.text}
         onChange={(e) => {
