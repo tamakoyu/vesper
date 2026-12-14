@@ -24,6 +24,10 @@ for (const l of SYLLABUS_LEAVES) {
 for (const p of POINTS)
   for (const name of [p.name, ...p.aliases]) if (name.length >= 2) term(name, p.leaf, 2);
 term("循环队列的判空和判满", "408/数据结构/栈、队列和数组/队列", 1);
+// 课表里的节名和考纲叫法不一样，不另外写会落到整章上
+term("矩阵的概念及其运算", "数学/线性代数/矩阵/矩阵运算", 1);
+term("矩阵的概念与运算", "数学/线性代数/矩阵/矩阵运算", 1);
+term("矩阵的初等变换", "数学/线性代数/矩阵/初等变换与初等矩阵", 1);
 term("绪论", "408/数据结构/基本概念与算法分析", 0);
 for (const entries of terms.values())
   entries.sort((a, b) => b.text.length - a.text.length || a.rank - b.rank);

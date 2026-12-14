@@ -184,7 +184,7 @@ function adjustmentsFor(r: NonNullable<ReturnType<typeof summary>>) {
   });
   for (const subject of ["数学", "408"]) {
     const score = r.quiz.subjects[subject];
-    if (!score || score.total < 3 || score.correct / score.total > 0.8) continue;
+    if (!score || score.total < 3 || score.correct / score.total >= 0.8) continue;
     const points = [
       ...new Set(
         [...r.quiz.overconfident, ...r.quiz.wrong]
@@ -203,7 +203,10 @@ function adjustmentsFor(r: NonNullable<ReturnType<typeof summary>>) {
     });
     adjustments.push({
       id: `补弱-${subject}-${count}-${points.slice(0, count).join("|")}`,
-      text: shift ? `${subject}进度顺延 ${count} 天` : `${subject}补弱 ${count} 次`,
+      text: `${subject === "408" ? "408 " : subject}${shift ? `新课顺延 ${count} 天，先补` : `每次 20 分钟补弱 ${count} 次`}：${points
+        .slice(0, count)
+        .map(pointName)
+        .join("、")}`,
       reason: `周测 ${score.total} 题做对 ${score.correct} 题`,
       ...(shift ? { shift: { subject, days: count } } : {}),
       tasks,
@@ -217,7 +220,7 @@ function adjustmentsFor(r: NonNullable<ReturnType<typeof summary>>) {
     const name = pointName(retest);
     adjustments.push({
       id: `复测-${retest}`,
-      text: `复测${name}`,
+      text: `复测：${name}`,
       reason: "本周未做对或有把握却出错",
       tasks: [task(2, retest.split("/")[0] ?? "其他", `复测：${name} 换题 2 道`)],
     });
@@ -240,7 +243,7 @@ function adjustmentsFor(r: NonNullable<ReturnType<typeof summary>>) {
   if (untested)
     adjustments.push({
       id: `先测-${untested.id}`,
-      text: `先测${untested.name}`,
+      text: `先测再学：${untested.name}`,
       reason: "本周没测过",
       tasks: [task(1, untested.subject, `先测再学：${untested.name} 2 题`)],
     });

@@ -444,6 +444,17 @@ it("章之间均分；带没学过内容的题和近年真题排在最后", () =
   expect(ids).not.toContain("混着特征值");
 });
 
+it("课表里的节名对到考点，不落到整章", () => {
+  for (const [text, points] of [
+    ["第二章-第一节 矩阵的概念及其运算（2）（3）（视频 22＋41min）", [`${mat}/矩阵运算`]],
+    ["第二章-第二节 伴随矩阵和逆矩阵（1）（2）（视频 25＋26min）", [`${mat}/逆矩阵与伴随矩阵`]],
+    ["第二章-第三节 分块矩阵（1）（2）（视频 26＋28min）", [`${mat}/分块矩阵`]],
+    ["第二章-第四节 矩阵的初等变换（1）（2）（视频 31＋36min）", [`${mat}/初等变换与初等矩阵`]],
+    ["第二章-第五节 矩阵的秩（1）（2）（视频 16＋36min）", [rank]],
+  ] as const)
+    expect(scopeOf(text, "数学"), text).toMatchObject({ chapters: [], points });
+});
+
 it("有周测之前的那个周日不用补；冒号后面只在这一章里找", () => {
   const monday = new Date("2026-12-21T09:00:00");
   expect(weekStartFor(sqlite, monday)).toBe(week);
@@ -473,7 +484,7 @@ it("不足六成顺延，六成到八成只补弱，下一周能读上周的数�
     undefined,
   ]);
   expect(review().adjustments[0]?.tasks[0]?.text).toBe("补弱：行列式的计算与展开（同考法 5 题）");
-  for (const q of ["m0", "m1", "m2", "c0", "c1", "c2", "c3"])
+  for (const q of ["m0", "m1", "m2", "c0", "c1", "c2"])
     await correctItem(database, id, q, "correct", at + 122000);
   expect(
     review()
@@ -483,6 +494,9 @@ it("不足六成顺延，六成到八成只补弱，下一周能读上周的数�
     [undefined, 4],
     [undefined, 2],
   ]);
+  // 正好 80% 算过关，不再安排补弱
+  await correctItem(database, id, "c3", "correct", at + 123000);
+  expect(review().adjustments.some((a) => a.text.startsWith("408 "))).toBe(false);
   const next = new Date(at + 7 * day);
   const id2 = createWeekly(sqlite, { planTexts: texts, now: next });
   await submitSet(database, deps(), id2, draft(), { now: () => next.getTime() });

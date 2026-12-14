@@ -211,7 +211,7 @@ it("跨年顺延、固定时间和溢出，重复写入只执行一次，撤销�
   expect(undo).toBeTruthy();
   expect(two.json()).toEqual({ undo });
   expect(readFileSync(backup, "utf8")).toBe(current);
-  expect(readFileSync(file, "utf8")).toContain("  - 原有文字\n  - 数学进度顺延 2 天");
+  expect(readFileSync(file, "utf8")).toContain("  - 原有文字\n  - 数学新课顺延 2 天，先补：");
   const after = readFileSync(left, "utf8");
   expect(after).not.toContain("跨年");
   expect(after.match(/12\/30 补弱/g)).toHaveLength(1);

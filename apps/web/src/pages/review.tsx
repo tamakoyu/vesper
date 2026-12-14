@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 import type { weeklyReview, weeklyWords } from "@vesper/agent";
-import { useRef, useState } from "react";
+import { type CSSProperties, useRef, useState } from "react";
 import { api, isLanClient } from "../api.ts";
 import { toast } from "../motion.tsx";
 import { queryClient } from "../queries.ts";
@@ -140,7 +140,7 @@ export function Words({
       </div>
       {error && <p role="alert">{error}</p>}
       {manual && <p role="status">自动判分失败，请自己判</p>}
-      <div className="word-list">
+      <div className="word-list" style={{ "--rows": Math.ceil(list.length / 2) } as CSSProperties}>
         {list.map(({ word, meaning, definition, correct }, i) => (
           <div key={word} className="word-line">
             {marking ? <span>{word}</span> : <label htmlFor={`word-${i}`}>{word}</label>}
@@ -213,6 +213,12 @@ function Report({ week, words }: { week: string; words: () => void }) {
   return <ReportBody review={q.data} words={words} />;
 }
 
+const weekRange = (start: string) => {
+  const from = new Date(`${start}T12:00:00`);
+  const to = new Date(from.getFullYear(), from.getMonth(), from.getDate() + 6, 12);
+  const md = (d: Date) => `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+  return `${md(from)} – ${from.getMonth() === to.getMonth() ? `${to.getDate()} 日` : md(to)}`;
+};
 const levels = [
   ["untested", "没测过"],
   ["weak", "不会"],
@@ -220,12 +226,15 @@ const levels = [
   ["solid", "会了"],
 ] as const;
 export function ReportBody({ review: r, words }: { review: Review; words: () => void }) {
-  const times = Object.entries(r.effort).filter(([, v]) => v.verified || v.unverified);
+  const order = ["数学", "408", "英语", "政治", "其他"];
+  const times = Object.entries(r.effort)
+    .filter(([, v]) => v.verified || v.unverified)
+    .sort(([a], [b]) => order.indexOf(a) - order.indexOf(b));
   return (
     <>
       <header className="ph">
         <h1>本周复盘</h1>
-        <time className="muted n">{r.weekStart}</time>
+        <span className="muted">{weekRange(r.weekStart)}</span>
         <span className="sp" />
         {!!r.words.total && (
           <button className="btn txt" type="button" onClick={words}>
@@ -296,7 +305,8 @@ export function ReportBody({ review: r, words }: { review: Review; words: () => 
 function Adjustments({ review: r }: { review: Review }) {
   const applied = r.appliedAt != null;
   const Row = isLanClient ? "div" : "label";
-  const [selected, setSelected] = useState<string[]>([]);
+  // 默认全选，不想要的去掉
+  const [selected, setSelected] = useState(() => r.adjustments.map((a) => a.id));
   const [busy, setBusy] = useState(false);
   const ids = r.adjustments.filter((a) => selected.includes(a.id)).map((a) => a.id);
   async function write() {
