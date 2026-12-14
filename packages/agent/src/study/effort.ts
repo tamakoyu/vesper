@@ -153,7 +153,13 @@ export function startStudyLog(
   return id;
 }
 
-export function finishStudyLog(sqlite: DatabaseSync, id: string, check: boolean, now = new Date()) {
+export function finishStudyLog(
+  sqlite: DatabaseSync,
+  id: string,
+  check: boolean,
+  now = new Date(),
+  fallback: string[] = [],
+) {
   return atomic(sqlite, () => {
     const log = sqlite
       .prepare(`UPDATE study_logs SET status='unverified',ended_at=?,seconds=max(0,round((?-started_at)/1000.0))
@@ -166,6 +172,7 @@ export function finishStudyLog(sqlite: DatabaseSync, id: string, check: boolean,
             text: String(log.label),
             subject: String(log.subject),
             logId: id,
+            fallback,
             now,
           })
         : null,

@@ -272,8 +272,16 @@ export function createCheck(
     text,
     subject,
     logId,
+    fallback = [],
     now = new Date(),
-  }: { text: string; subject: string; logId: string; now?: Date },
+  }: {
+    text: string;
+    subject: string;
+    logId: string;
+    /** 文字里认不出考点时（当天这科没安排任务），用本周计划的范围 */
+    fallback?: string[];
+    now?: Date;
+  },
 ) {
   return atomic(sqlite, () => {
     const log = sqlite
@@ -282,7 +290,9 @@ export function createCheck(
     if (!log || log.subject !== subject || log.status === "running")
       throw new Error("没有对应的已结束计时");
     if (log.set_id) return String(log.set_id);
-    const scope = textPoints(text, subject);
+    let scope = textPoints(text, subject);
+    if (!scope.size)
+      scope = new Set([...planPoints(fallback).planned].filter((p) => p.startsWith(`${subject}/`)));
     const types = practiceOf(subject, text)?.types ?? [];
     const ids = pool(sqlite, now.getTime())
       .candidates.filter(

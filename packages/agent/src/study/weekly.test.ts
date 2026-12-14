@@ -596,3 +596,16 @@ it("空白词保留释义但始终算错，改判只改该词并同步复盘", a
   );
   expect(ask).toHaveBeenCalledTimes(1);
 });
+
+it("计时内容认不出考点时，出口题退到本周计划的范围", () => {
+  question("x", first);
+  question("y", second);
+  const log = startStudyLog(sqlite, "数学", "数学", new Date(at - 60000));
+  expect(finishStudyLog(sqlite, log, true, now).setId).toBeNull();
+  const again = startStudyLog(sqlite, "数学", "数学", new Date(at));
+  const { setId } = finishStudyLog(sqlite, again, true, new Date(at + 60000), [
+    "数学第一章 行列式（2）",
+    "408数据结构 第 2 章 线性表",
+  ]);
+  expect(getSet(sqlite, setId as string).questions).toHaveLength(2);
+});

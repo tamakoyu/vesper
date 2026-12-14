@@ -8,6 +8,7 @@ import {
   deleteStudyLog,
   effortBetween,
   finishStudyLog,
+  monday,
   planTextsFor,
   startStudyLog,
   submitWords,
@@ -231,9 +232,12 @@ export function weeklyRoutes(ctx: Ctx, flushStudyTime: () => void) {
   app.post<{ Params: { id: string }; Body: { check: boolean } }>(
     "/api/study-logs/:id/finish",
     async (req, reply) =>
-      run(reply, () => {
+      run(reply, async () => {
         if (typeof req.body?.check !== "boolean") throw new Error("请指定是否做出口题");
-        const result = finishStudyLog(sqlite, req.params.id, req.body.check);
+        const now = new Date();
+        // 当天这科没安排任务时，用本周计划的范围出题；计划读不了也不影响停表
+        const week = req.body.check ? await plan(monday(now)).catch(() => []) : [];
+        const result = finishStudyLog(sqlite, req.params.id, req.body.check, now, week);
         ctx.changed("today", "practice");
         return result;
       }),
