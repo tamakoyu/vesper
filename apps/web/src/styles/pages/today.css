@@ -344,3 +344,51 @@ details.over summary::-webkit-details-marker {
   text-align: right;
   font: 300 17px var(--num);
 }
+
+.weekly-start,
+.effort-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.weekly-start {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.wrap .weekly-start .btn {
+  margin-left: auto;
+}
+.task.effort-row {
+  grid-template-columns: 36px auto minmax(0, 1fr) auto;
+  font-size: 13px;
+}
+.effort-row .mini {
+  margin: 0;
+}
+.effort-row .mini span {
+  position: absolute;
+  top: 0;
+  border-top: 1px dashed var(--ink2);
+}
+.effort-actions {
+  justify-content: flex-end;
+  min-height: 28px;
+}
+.effort-row .effort-target {
+  font-size: inherit;
+  padding-inline: 4px;
+  height: 28px;
+  min-width: 28px;
+}
+.effort-row input.effort-target {
+  width: 68px;
+}
+@media (width <= 900px) {
+  .task.effort-row {
+    gap: 4px;
+  }
+  .effort-actions {
+    gap: 2px;
+  }
+}

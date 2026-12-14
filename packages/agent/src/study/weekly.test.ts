@@ -263,7 +263,7 @@ it("复盘按不同日期判独立做对，保留把握，补弱优先，过期�
   expect(() => applyAdjustments(sqlite, week, [], now)).toThrow("已确认");
 });
 
-it("抽查固定 20 词，跳过空白，一次批改，失败后可自判且旧请求不会覆盖", async () => {
+it("抽查固定 20 词，空白也要释义，一次批改，失败后可自判且旧请求不会覆盖", async () => {
   question("a", first);
   const id = start();
   await submit(id, draft());
@@ -283,7 +283,7 @@ it("抽查固定 20 词，跳过空白，一次批改，失败后可自判且旧
   expect(ask).toHaveBeenCalledTimes(1);
   expect(ask.mock.calls[0]?.[1]).toMatchObject({
     slot: "cheap",
-    text: JSON.stringify(words.slice(0, 1)),
+    text: JSON.stringify(words),
   });
   const pending = submitWords(sqlite, week, words, deps());
   await submitWords(
@@ -534,5 +534,51 @@ it("模型返回有效释义只保存一次，两个交卷请求只写一条作�
     words: [{ word: "orange", meaning: "橙", correct: true, definition: "橙子" }],
   });
   expect(await submitWords(sqlite, week, answers, deps())).toEqual(quiz);
+  expect(ask).toHaveBeenCalledTimes(1);
+});
+
+it("空白词保留释义但始终算错，改判只改该词并同步复盘", async () => {
+  question("a", first);
+  await submit(start(), draft());
+  for (const word of ["orange", "pear"])
+    sqlite
+      .prepare("INSERT INTO momo_words(spelling,study_count,last_study) VALUES(?,1,?)")
+      .run(word, at);
+  const answers = weeklyWords(sqlite, week).words.map(({ word }) => ({
+    word,
+    meaning: word === "pear" ? "" : "橙",
+  }));
+  const ask = vi.spyOn(llm, "askJson").mockResolvedValue({
+    items: answers.map(({ word }) => ({
+      word,
+      correct: true,
+      definition: word === "pear" ? "梨" : "橙子",
+    })),
+  });
+  const result = await submitWords(sqlite, week, answers, deps());
+  expect(result.words.find((x) => x.word === "pear")).toMatchObject({
+    definition: "梨",
+    correct: false,
+  });
+  const change = { word: "orange", meaning: "橙", correct: false, definition: "篡改" };
+  const corrected = await submitWords(sqlite, week, [change], deps());
+  expect(corrected.words.find((x) => x.word === "orange")).toMatchObject({
+    definition: "橙子",
+    correct: false,
+  });
+  expect(weeklyReview(sqlite, week, now).words).toEqual({ correct: 0, total: 2 });
+  await submitWords(
+    sqlite,
+    week,
+    [
+      { ...change, correct: true },
+      { word: "pear", meaning: "", correct: true },
+    ],
+    deps(),
+  );
+  expect(weeklyReview(sqlite, week, now).words.correct).toBe(1);
+  await expect(submitWords(sqlite, week, [{ ...change, meaning: "别的" }], deps())).rejects.toThrow(
+    "更新",
+  );
   expect(ask).toHaveBeenCalledTimes(1);
 });

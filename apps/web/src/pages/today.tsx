@@ -13,6 +13,7 @@ import { useGoPractice } from "../practice-store.ts";
 import { queryClient } from "../queries.ts";
 import { useStartSession } from "../start-session.ts";
 import { durationText } from "../study-timer.ts";
+import { type Effort, TodayEffort, useEffort } from "./today-effort.tsx";
 
 const PHASE: Record<string, string> = {
   diagnose: "测底",
@@ -36,20 +37,27 @@ function ago(ts: number) {
 
 export function TodayPage() {
   const { data: t, error } = useToday();
+  const effort = useEffort();
   if (error)
     return (
       <div className="stub">
         <p>{(error as Error).message}</p>
       </div>
     );
-  if (!t) return <div className="page" />;
+  if (!t)
+    return (
+      <div className="page" role="status">
+        正在读取今日任务…
+      </div>
+    );
   return (
     <div className={isLanClient ? "page ipad-today" : "page"}>
       <div className="wrap">
         <Hero t={t} />
         {isLanClient && <ResumePractice />}
         <Strip t={t} />
-        {!isLanClient && <Tasks t={t} />}
+        <TodayEffort query={effort} />
+        {!isLanClient && <Tasks t={t} effort={effort.data} />}
         <Suggest t={t} />
       </div>
     </div>
@@ -239,12 +247,48 @@ function Strip({ t }: { t: TodaySummary }) {
   );
 }
 
-function Tasks({ t }: { t: TodaySummary }) {
+export function minimumTasks(t: TodaySummary, keys: string[]) {
+  const groups = t.plan.subjects ?? [];
+  const english = groups
+    .filter((s) => s.subject === "英语")
+    .flatMap((s) => s.tasks)
+    .find((x) => /词|墨墨/.test(x.text));
+  const math = groups.filter((s) => s.subject === "数学").flatMap((s) => s.tasks)[0];
+  const daily = (text: string, key: string): PlanTask => ({
+    kind: "daily",
+    text,
+    key,
+    done: keys.includes(key),
+  });
+  const rows = [
+    english ?? { ...daily("单词", "@单词"), subject: "英语" },
+    daily("重做 3 道到期错题", "@到期错题"),
+  ];
+  if (math) rows.push(math);
+  return rows;
+}
+
+function Tasks({ t, effort }: { t: TodaySummary; effort: Effort | undefined }) {
   const startSession = useStartSession();
   const goPractice = useGoPractice();
   const [busy, setBusy] = useState(false);
   const plan = t.plan;
-  const all = (plan.subjects ?? []).flatMap((s) => s.tasks);
+  const minimum = effort?.date === t.date && effort.minimum;
+  const all = minimum
+    ? minimumTasks(t, effort.keys)
+    : (plan.subjects ?? []).flatMap((s) => s.tasks);
+  async function switchPlan() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await toggleDaily(minimum ? "@完整计划" : "@保底日", true, t.date);
+      await queryClient.invalidateQueries({ queryKey: ["today"] });
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   const done = all.filter((x) => x.done).length;
   async function toggle(task: PlanTask, on: boolean) {
     if (busy) return;
@@ -276,28 +320,36 @@ function Tasks({ t }: { t: TodaySummary }) {
         )}
       </div>
       <div className="go">
-        <button
-          className="btn txt sm"
-          type="button"
-          onClick={() => startSession(`【学习】${subject}：${task.text.replace(/\*\*/g, "")}`)}
-        >
-          开会话
-        </button>
-        {task.practice && (
-          <button
-            className="btn sec sm"
-            type="button"
-            onClick={() =>
-              goPractice({
-                subject: task.practice?.subject ?? subject,
-                ...(task.practice?.point ? { point: task.practice.point } : {}),
-                ...(task.practice?.types ? { types: task.practice.types } : {}),
-                count: 5,
-              })
-            }
-          >
-            做题
-          </button>
+        {task.key === "@到期错题" ? (
+          <Link className="btn sec sm" to="/mistakes" search={{ minimum: true }}>
+            开始重做
+          </Link>
+        ) : (
+          <>
+            <button
+              className="btn txt sm"
+              type="button"
+              onClick={() => startSession(`【学习】${subject}：${task.text.replace(/\*\*/g, "")}`)}
+            >
+              开会话
+            </button>
+            {task.practice && (
+              <button
+                className="btn sec sm"
+                type="button"
+                onClick={() =>
+                  goPractice({
+                    subject: task.practice?.subject ?? subject,
+                    ...(task.practice?.point ? { point: task.practice.point } : {}),
+                    ...(task.practice?.types ? { types: task.practice.types } : {}),
+                    count: 5,
+                  })
+                }
+              >
+                做题
+              </button>
+            )}
+          </>
         )}
       </div>
     </div>
@@ -311,6 +363,16 @@ function Tasks({ t }: { t: TodaySummary }) {
             本周计划 →
           </Link>
         )}
+        {effort && (
+          <button
+            type="button"
+            className="btn txt sm"
+            disabled={busy}
+            onClick={() => void switchPlan()}
+          >
+            {minimum ? "恢复完整计划" : "今天只做保底"}
+          </button>
+        )}
         {all.length > 0 && (
           <span className="prog">
             <b className="n">{done}</b>
@@ -323,27 +385,34 @@ function Tasks({ t }: { t: TodaySummary }) {
           <i style={{ width: `${(done / all.length) * 100}%` }} />
         </div>
       )}
-      {!plan.found && (
+      {minimum && (
+        <div className="tsec">
+          <div className="tsec-h">约 45 分钟</div>
+          {all.map((task, i) => row(task, task.subject ?? "", `min-${i}`))}
+        </div>
+      )}
+      {!minimum && !plan.found && (
         <p className="faint small">{t.planError || "计划/ 里没有覆盖今天的周计划"}</p>
       )}
-      {(plan.subjects ?? []).map((s) => (
-        <div className="tsec" key={s.group}>
-          <div className="tsec-h">
-            <b>{s.subject}</b>
-            {s.rest ? (
-              <span className="faint">休息</span>
-            ) : (
-              <span className="n">
-                {s.tasks.filter((x) => x.done).length}/{s.tasks.length}
-              </span>
+      {!minimum &&
+        (plan.subjects ?? []).map((s) => (
+          <div className="tsec" key={s.group}>
+            <div className="tsec-h">
+              <b>{s.subject}</b>
+              {s.rest ? (
+                <span className="faint">休息</span>
+              ) : (
+                <span className="n">
+                  {s.tasks.filter((x) => x.done).length}/{s.tasks.length}
+                </span>
+              )}
+            </div>
+            {s.tasks.map((task, i) =>
+              row(task, s.subject, `${s.group}-${task.line ?? task.key ?? i}`),
             )}
           </div>
-          {s.tasks.map((task, i) =>
-            row(task, s.subject, `${s.group}-${task.line ?? task.key ?? i}`),
-          )}
-        </div>
-      ))}
-      {(plan.overdue?.length ?? 0) > 0 && (
+        ))}
+      {!minimum && (plan.overdue?.length ?? 0) > 0 && (
         <details className="over">
           <summary>之前没完成的 {plan.overdue?.length} 项 ›</summary>
           {plan.overdue?.map((task, i) => row(task, task.subject ?? "", `over-${task.line ?? i}`))}

@@ -4,7 +4,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import type { MistakeItem } from "@vesper/agent";
 import { type ComponentProps, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -53,6 +53,7 @@ type Tab = "redo" | "all" | "talk" | "entry";
 const CHOICE = ["单选", "多选", "完形", "阅读", "新题型"];
 
 export function MistakesPage() {
+  const { minimum } = useSearch({ from: "/mistakes" });
   const [tab, setTab] = useState<Tab>("redo");
   const { data, error, refetch } = useMistakes(false);
   const open = data ?? [];
@@ -107,7 +108,7 @@ export function MistakesPage() {
               </p>
             )
           ) : (
-            <Redo list={open} />
+            <Redo key={String(minimum)} list={open} minimum={!!minimum} />
           ))}
         {tab === "all" && <All list={open} />}
         {tab === "talk" && <Reports />}
@@ -215,16 +216,21 @@ function PaperRedo({ list }: { list: MistakeItem[] }) {
   );
 }
 
-function Redo({ list }: { list: MistakeItem[] }) {
+function Redo({ list, minimum }: { list: MistakeItem[]; minimum: boolean }) {
   // 进来时到期的那一批：评过的留在这里不再出现，新到期的下次进来再算
   const [queue, setQueue] = useState<string[] | null>(null);
   const [done, setDone] = useState(0);
   useEffect(() => {
     if (queue === null && list.length) {
       const now = Date.now();
-      setQueue(list.filter((m) => m.due <= now).map((m) => m.id));
+      setQueue(
+        list
+          .filter((m) => m.due <= now)
+          .slice(0, minimum ? 3 : undefined)
+          .map((m) => m.id),
+      );
     }
-  }, [list, queue]);
+  }, [list, queue, minimum]);
   const byId = useMemo(() => new Map(list.map((m) => [m.id, m])), [list]);
   const ids = queue ?? [];
   const total = done + ids.length;
@@ -259,8 +265,14 @@ function Redo({ list }: { list: MistakeItem[] }) {
         />
       ) : (
         <p className="empty muted">
-          今天的错题做完了。
-          {next ? `下一道 ${dayLabel(next.due)}到期。` : ""}
+          {minimum ? (
+            <Link className="btn txt" to="/">
+              回到今日
+            </Link>
+          ) : (
+            "今天的错题做完了。"
+          )}
+          {!minimum && next ? `下一道 ${dayLabel(next.due)}到期。` : ""}
         </p>
       )}
     </>

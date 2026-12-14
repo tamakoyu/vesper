@@ -1,8 +1,9 @@
 import {
-  applyAdjustments,
   checkVault,
   createKickoff,
   createWeekly,
+  dayOffset,
+  dayPlan,
   defaultTargets,
   deleteStudyLog,
   effortBetween,
@@ -12,7 +13,9 @@ import {
   submitWords,
   TARGETS_KEY,
   todayEffort,
+  toggleDaily,
   WEEKLY_SINCE_KEY,
+  weeklyMinutes,
   weeklyReview,
   weeklySet,
   weeklyWords,
@@ -21,6 +24,7 @@ import {
 import { localDay } from "@vesper/core";
 import type { FastifyReply } from "fastify";
 import type { Ctx } from "./ctx.ts";
+import { quizTask } from "./weekly-plan.ts";
 
 function dateOf(s: string) {
   const d = new Date(`${s}T00:00:00`);
@@ -63,15 +67,60 @@ export function weeklyRoutes(ctx: Ctx, flushStudyTime: () => void) {
     const set = weeklySet(sqlite, weekStart) ?? null;
     const wordsDone = set?.status === "submitted" && weeklyWords(sqlite, weekStart).graded;
     const isDue = now.getDay() === 0 || (now.getDay() === 1 && localDay(now) !== weekStart);
-    return { weekStart, set, wordsDone, reviewReady: wordsDone, isDue };
+    // 周一补交后 weekStartFor 已切回新的一周，保留刚交的复盘和没做完的单词入口。
+    const previous = dayOffset(weekStart, -7);
+    const last =
+      now.getDay() === 1 && !isDue && !set
+        ? sqlite
+            .prepare(`SELECT s.submitted_at FROM weekly_reviews w
+       JOIN practice_sets s ON s.id=w.set_id WHERE w.week_start=? AND s.status='submitted'`)
+            .get(previous)
+        : null;
+    const makeup =
+      last &&
+      (localDay(new Date(Number(last.submitted_at))) === localDay(now) ||
+        !weeklyWords(sqlite, previous).graded)
+        ? previous
+        : null;
+    let minutes = set
+      ? Number(sqlite.prepare("SELECT minutes FROM practice_sets WHERE id=?").get(set.id)?.minutes)
+      : null;
+    if (isDue && !set) {
+      try {
+        const texts = await plan(weekStart);
+        minutes = weeklyMinutes(sqlite, weekStart, now, texts);
+      } catch {
+        /* 计划不可读时仍保留入口，由开始小测报告原因。 */
+      }
+    }
+    return {
+      weekStart,
+      set,
+      wordsDone,
+      reviewReady: wordsDone,
+      isDue,
+      minutes,
+      makeup,
+      makeupWordsDone: makeup ? weeklyWords(sqlite, makeup).graded : false,
+      isMakeup: now.getDay() === 1 && isDue,
+    };
   });
   app.post("/api/weekly/start", async (_, reply) =>
     run(reply, async () => {
       const now = new Date(),
         week = weekStartFor(sqlite, now);
       const planTexts = weeklySet(sqlite, week) ? [] : await plan(week);
+      const path = await settings.get<string>("notes.vaultPath");
       if (weekStartFor(sqlite, now) !== week) throw new Error("周测已更新，请刷新");
-      const id = createWeekly(sqlite, { planTexts, now });
+      let planVersion = null;
+      if (path && !weeklySet(sqlite, week)) {
+        try {
+          planVersion = quizTask(checkVault(path), week)?.w.version ?? null;
+        } catch {
+          /* 不影响组卷 */
+        }
+      }
+      const id = createWeekly(sqlite, { planTexts, now, planVersion });
       ctx.changed("today", "practice");
       return { id };
     }),
@@ -96,19 +145,6 @@ export function weeklyRoutes(ctx: Ctx, flushStudyTime: () => void) {
       return weeklyReview(sqlite, submitted(req.params));
     }),
   );
-  app.post<{ Params: Week; Body: { ids: string[] } }>(
-    "/api/weekly/:weekStart/apply",
-    async (req, reply) =>
-      run(reply, () => {
-        const ids = req.body?.ids;
-        if (!Array.isArray(ids) || ids.length > 3 || !ids.every((id) => typeof id === "string"))
-          throw new Error("调整编号不对");
-        const result = applyAdjustments(sqlite, submitted(req.params), ids);
-        ctx.changed("today");
-        return result;
-      }),
-  );
-
   app.get<{ Querystring: { from: string; to: string } }>("/api/effort", async (req, reply) =>
     run(reply, () => {
       const { from, to } = req.query;
@@ -117,9 +153,33 @@ export function weeklyRoutes(ctx: Ctx, flushStudyTime: () => void) {
       return { days: effortBetween(sqlite, from, to) };
     }),
   );
-  app.get("/api/effort/today", async () => {
+  app.get("/api/effort/today", async (req) => {
     flushStudyTime();
-    return todayEffort(sqlite);
+    const now = new Date();
+    const effort = todayEffort(sqlite, now);
+    const keys = sqlite
+      .prepare("SELECT task_key FROM daily_done WHERE date=? AND task_key LIKE '@%'")
+      .all(effort.date)
+      .map((r) => String(r.task_key));
+    const minimum =
+      !keys.includes("@完整计划") && (keys.includes("@保底日") || effort.quietDays >= 2);
+    if (minimum && !keys.includes("@保底日")) {
+      toggleDaily(sqlite, "@保底日", true, now);
+      keys.push("@保底日");
+    }
+    const log = effort.running;
+    return {
+      ...effort,
+      serverTime: now.getTime(),
+      minimum,
+      keys: req.ipadDeviceId ? [] : keys,
+      running: log && {
+        id: log.id,
+        subject: log.subject,
+        startedAt: log.startedAt,
+        ...(req.ipadDeviceId ? {} : { label: log.label, point: log.point }),
+      },
+    };
   });
   app.put<{ Body: Record<string, number> }>("/api/effort/targets", async (req, reply) =>
     run(reply, async () => {
@@ -139,7 +199,7 @@ export function weeklyRoutes(ctx: Ctx, flushStudyTime: () => void) {
     }),
   );
   app.post<{ Body: { subject: string; label: string } }>("/api/study-logs", async (req, reply) =>
-    run(reply, () => {
+    run(reply, async () => {
       const { subject, label } = req.body ?? {};
       if (
         !["数学", "408", "英语", "政治", "其他"].includes(subject) ||
@@ -148,7 +208,22 @@ export function weeklyRoutes(ctx: Ctx, flushStudyTime: () => void) {
         label.length > 1000
       )
         throw new Error("科目或学习内容不对");
-      const id = startStudyLog(sqlite, subject, label.trim());
+      let text = label.trim();
+      if (text === subject) {
+        const path = await settings.get<string>("notes.vaultPath");
+        if (path) {
+          try {
+            const tasks =
+              dayPlan(checkVault(path), new Date())
+                .subjects?.filter((g) => g.subject === subject)
+                .flatMap((g) => g.tasks) ?? [];
+            text = (tasks.find((t) => !t.done) ?? tasks[0])?.text ?? text;
+          } catch {
+            /* 计划不可读也能计时 */
+          }
+        }
+      }
+      const id = startStudyLog(sqlite, subject, text);
       ctx.changed("today");
       return { id };
     }),

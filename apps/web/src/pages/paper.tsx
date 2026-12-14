@@ -138,7 +138,11 @@ function PaperFrame({
       "touchstart",
       (event) => {
         // Safari 取消触摸事件时也可能取消按钮的原生 click。按钮由 CSS 和 pointerdown 防护。
-        if (event.target instanceof Element && event.target.closest("button, a[href]")) return;
+        if (
+          event.target instanceof Element &&
+          event.target.closest("button, a[href], .quiz-confidence")
+        )
+          return;
         for (const touch of Array.from(event.changedTouches) as (Touch & {
           touchType?: string;
         })[]) {
@@ -233,6 +237,7 @@ export function Paper({
   onExit,
   navigation,
   choice,
+  confidence,
   actions,
   busy = false,
   error,
@@ -244,6 +249,7 @@ export function Paper({
   onInk: (next: Stroke[]) => void;
   onExit: () => void;
   navigation?: PaperNavigation;
+  confidence?: ReactNode;
   choice?: { value: string; onChange: (value: string) => void } | undefined;
   actions: ReactNode;
   busy?: boolean;
@@ -458,6 +464,7 @@ export function Paper({
         className="paper-dock"
         data-many-choices={!!choice && (question.options?.length ?? 0) > 4}
       >
+        {confidence}
         {choice && (
           <fieldset className="paper-letters" aria-label="选择答案">
             {question.options?.map(({ key }) => (

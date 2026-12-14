@@ -11,7 +11,7 @@ import { atomic, dayOffset, midnight, monday } from "./study-days.ts";
 import { practiceOf } from "./today.ts";
 import { evidence, knowledge, planPoints, textPoints } from "./weekly-scope.ts";
 
-export { applyAdjustments, weeklyReview } from "./weekly-review.ts";
+export { type Adjustment, applyAdjustments, weeklyReview } from "./weekly-review.ts";
 export { planTextsFor, scopeOf } from "./weekly-scope.ts";
 export { submitWords, weeklyWords } from "./weekly-words.ts";
 
@@ -182,9 +182,56 @@ function subjectQuiz(
   return [...selected];
 }
 
+/** 预估和开卷共用选题过程。查看今日页不建立试卷。 */
+function weeklyPaper(sqlite: DatabaseSync, week: string, now: Date, planTexts: string[]) {
+  const at = now.getTime(),
+    day = localDay(now);
+  const scope = planPoints(planTexts);
+  const recent = evidence(
+    sqlite,
+    midnight(week),
+    Math.min(at + 1, midnight(dayOffset(week, 7))),
+    week,
+  );
+  const current = scope.quiz.size ? scope.quiz : new Set([...scope.planned, ...recent.points]);
+  const past = evidence(sqlite, midnight(dayOffset(day, -28)), midnight(dayOffset(day, -6))).points;
+  const learned = new Set([...current, ...past, ...evidence(sqlite, 0, at + 1).points]);
+  const { candidates, reading } = pool(sqlite, at, true);
+  const pick = (subject: string) =>
+    subjectQuiz(
+      candidates,
+      subject,
+      current,
+      past,
+      learned,
+      recent.answers.filter(
+        (a) =>
+          a.subject === subject &&
+          a.result !== "correct" &&
+          a.result !== "hinted" &&
+          [...a.points].some((p) => current.has(p)),
+      ),
+    );
+  const math = pick("数学"),
+    cs = pick("408");
+  return {
+    minutes: Math.round(math.length * 5 + cs.length * 1.5 + (reading.length ? 18 : 0)),
+    ids: [...math, ...cs, ...reading],
+    points: [...new Set([...scope.planned, ...scope.quiz])],
+  };
+}
+
+export function weeklyMinutes(sqlite: DatabaseSync, week: string, now: Date, planTexts: string[]) {
+  return weeklyPaper(sqlite, week, now, planTexts).minutes;
+}
+
 export function createWeekly(
   sqlite: DatabaseSync,
-  { planTexts, now = new Date() }: { planTexts: string[]; now?: Date },
+  {
+    planTexts,
+    now = new Date(),
+    planVersion,
+  }: { planTexts: string[]; now?: Date; planVersion?: string | null },
 ) {
   return atomic(sqlite, () => {
     const week = weekStartFor(sqlite, now);
@@ -194,49 +241,21 @@ export function createWeekly(
       if (prev.status === "abandoned") resumeSet(sqlite, prev.id);
       return prev.id;
     }
-    const at = now.getTime(),
-      day = localDay(now);
-    const scope = planPoints(planTexts);
-    const recent = evidence(
-      sqlite,
-      midnight(week),
-      Math.min(at + 1, midnight(dayOffset(week, 7))),
-      week,
-    );
-    const current = scope.quiz.size ? scope.quiz : new Set([...scope.planned, ...recent.points]);
-    const past = evidence(
-      sqlite,
-      midnight(dayOffset(day, -28)),
-      midnight(dayOffset(day, -6)),
-    ).points;
-    const learned = new Set([...current, ...past, ...evidence(sqlite, 0, at + 1).points]);
-    const { candidates, reading } = pool(sqlite, at, true);
-    const pick = (subject: string) =>
-      subjectQuiz(
-        candidates,
-        subject,
-        current,
-        past,
-        learned,
-        recent.answers.filter(
-          (a) =>
-            a.subject === subject &&
-            a.result !== "correct" &&
-            a.result !== "hinted" &&
-            [...a.points].some((p) => current.has(p)),
-        ),
-      );
-    const math = pick("数学"),
-      cs = pick("408");
+    const at = now.getTime();
+    const { minutes, ids, points } = weeklyPaper(sqlite, week, now, planTexts);
     const id = createSet(
       sqlite,
       {
         mode: "weekly",
         title: "周测",
         subject: "综合",
-        minutes: Math.round(math.length * 5 + cs.length * 1.5 + (reading.length ? 18 : 0)),
-        ids: [...math, ...cs, ...reading],
-        rule: { weekStart: week, points: [...new Set([...scope.planned, ...scope.quiz])] },
+        minutes,
+        ids,
+        rule: {
+          weekStart: week,
+          planVersion,
+          points,
+        },
       },
       at,
     );

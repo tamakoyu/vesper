@@ -1543,6 +1543,19 @@ it("配对 iPad 可开周测、出口题和起步题，不返回计划原文，�
   expect((await get("/api/effort?from=2026-02-31&to=2027-03-01")).statusCode).toBe(400);
   expect((await get("/api/effort?from=2026-01-01&to=2027-03-01")).statusCode).toBe(200);
   const targets = { 数学: 100, "408": 50, 英语: 20 };
+  expect(
+    (await f.inject({ method: "PUT", headers, url: "/api/effort/targets", payload: targets }))
+      .statusCode,
+  ).toBe(403);
+  const localLog = await f.inject({
+    method: "POST",
+    headers: LOCAL,
+    url: "/api/study-logs",
+    payload: { subject: "数学", label: "私密计划原文" },
+  });
+  const live = await get("/api/effort/today");
+  expect(live.json().running.id).toBe(localLog.json().id);
+  expect(live.body).not.toContain("私密计划原文");
   const put = (payload: object) =>
     f.inject({ method: "PUT", headers: LOCAL, url: "/api/effort/targets", payload });
   expect((await put(targets)).json()).toEqual({ targets });
