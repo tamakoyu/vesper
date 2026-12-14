@@ -189,3 +189,11 @@ Completions 的 `completion_tokens_details.reasoning_tokens` 与 Responses 的 `
 | `undone` · 已撤销 | 当前字段与 `before` 相等 |
 | `changed` · 之后又被改过 | 与两份快照的字段值都不同，或对应选项已不存在 |
 | `deleted` · 题目已删除 | 当前题库找不到该题 |
+
+## 周测和有效时间（0015，2026-12-14）
+
+- `study_logs`：看书、看视频的离线计时。`status` 是 `running / unverified / verified`，同时只能有一个 `running`；`set_id` 指向那一套出口题，两题都对才是 `verified`。
+- `weekly_reviews`：一周一行，`week_start` 是周一。`set_id` 是那套周测，`words` 是单词抽查（题目、作答、对错、释义），`applied` 是用户写进下周计划的调整编号。
+- `momo_days`：墨墨每天的进度和学习秒数，同步时更新当天一行。
+- `practice_sets.mode` 多了 `weekly`（周测）、`check`（出口题）、`kickoff`（起步题）；作答事件的 `context` 仍是 `quick`，用 `source_label` 区分，计分不变。每题的把握记在 `result.answers[题].confident`。
+- 设置键：`study.targets`（每科每天目标分钟）、`weekly.since`（哪天开始有周测）。

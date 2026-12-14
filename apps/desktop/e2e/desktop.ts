@@ -18,13 +18,17 @@ const packageDir = dirname(createRequire(import.meta.url).resolve("electron/pack
 
 export const questionStem = "合成练习题：一张纸再加一张纸，一共几张？";
 
-function seedQuestion(dataDir: string) {
+function seedQuestion(dataDir: string, vault?: string) {
   const database = openDatabase(join(dataDir, "vesper.db"));
   try {
     migrate(database.sqlite);
     database.sqlite.exec(
       `INSERT INTO settings (key, value, updated_at) VALUES ('onboarding.status', '"skipped"', 0)`,
     );
+    if (vault)
+      database.sqlite
+        .prepare("INSERT INTO settings (key, value, updated_at) VALUES ('notes.vaultPath', ?, 0)")
+        .run(JSON.stringify(vault));
     // 快练默认从题库的「习题」和「真题」选题。
     database.sqlite
       .prepare(
@@ -56,10 +60,17 @@ async function requireElectronBinary() {
 const blockedProxy = "http://127.0.0.1:1";
 const localHosts = "127.0.0.1,localhost,::1";
 
-export const test = base.extend<{ desktopPage: Page; freshStart: boolean; seedNotes: boolean }>({
+export const test = base.extend<{
+  desktopPage: Page;
+  freshStart: boolean;
+  seedNotes: boolean;
+  /** 周计划正文：写进临时笔记库的 计划/2030-12/ */
+  seedPlan: string;
+}>({
   freshStart: [false, { option: true }],
   seedNotes: [false, { option: true }],
-  desktopPage: async ({ freshStart, seedNotes }, use, testInfo) => {
+  seedPlan: ["", { option: true }],
+  desktopPage: async ({ freshStart, seedNotes, seedPlan }, use, testInfo) => {
     if (
       !existsSync(join(desktopDir, "dist", "main.mjs")) ||
       !existsSync(join(desktopDir, "web", "index.html"))
@@ -96,7 +107,12 @@ export const test = base.extend<{ desktopPage: Page; freshStart: boolean; seedNo
           }),
         );
       } else {
-        seedQuestion(dataDir);
+        const planVault = join(dataDir, "计划库");
+        seedQuestion(dataDir, seedPlan ? planVault : undefined);
+        if (seedPlan) {
+          await mkdir(join(planVault, "计划", "2030-12"), { recursive: true });
+          await writeFile(join(planVault, "计划", "2030-12", "2030-12-第3周-周计划.md"), seedPlan);
+        }
         if (seedNotes) {
           const vault = join(dataDir, "notes");
           await mkdir(vault);
