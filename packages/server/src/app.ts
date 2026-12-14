@@ -35,6 +35,7 @@ import {
 } from "@vesper/models";
 import Fastify, { type FastifyInstance } from "fastify";
 import { ChatService } from "./chat.ts";
+import { desktopWidget } from "./desktop-widget.ts";
 import { type DataTopic, Hub, type LoginEvent } from "./hub.ts";
 import {
   allowedIpadRoute,
@@ -88,6 +89,8 @@ export interface AppOptions {
   setupPaths?: SetupPaths;
   /** 已安装的版本。开发模式可以传入版本号，仍不查询 GitHub。 */
   release?: { current: string; repo?: string };
+  /** macOS 系统小组件：和它交换数据的文件夹，以及让系统重画的办法 */
+  widget?: { dir: string; reload: () => void };
 }
 
 export interface App {
@@ -748,6 +751,8 @@ export async function createApp(opts: AppOptions): Promise<App> {
   englishRoutes(ctx, opts.syncMomoOnStart ?? false, opts.setupPaths?.learnHarnessDir);
   usageRoutes(ctx);
   notesRoutes(ctx, opts.openExternal, opts.setupPaths ?? {});
+
+  if (opts.widget) desktopWidget(ctx, hub, opts.widget);
 
   // ── 前端静态文件（打包后的应用和 iPad 都从这里拿页面） ──
   if (opts.webRoot && existsSync(join(opts.webRoot, "index.html"))) {

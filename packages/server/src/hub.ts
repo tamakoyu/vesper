@@ -191,6 +191,13 @@ export class Hub {
     { deviceId: string | null; clientId: string; sessions: Set<string> }
   >();
   private onlineDevices = 0;
+  private readonly listeners = new Set<(msg: ServerMessage) => void>();
+
+  /** 服务端自己也要跟着变化做事（桌面小组件）：每次广播都会收到一份 */
+  onBroadcast(listener: (msg: ServerMessage) => void) {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
 
   add(ws: WebSocket, deviceId: string | null = null) {
     const clientId = randomUUID();
@@ -291,6 +298,7 @@ export class Hub {
   }
 
   broadcast(msg: ServerMessage) {
+    for (const listener of this.listeners) listener(msg);
     for (const ws of this.clients.keys()) this.send(ws, msg);
   }
 

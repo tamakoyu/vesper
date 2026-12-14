@@ -19,7 +19,10 @@ files:
 npmRebuild: false
 nodeGypRebuild: false
 asar: true
+# 编译系统小组件并放进 .app（只在 Mac 上）。它带自己的沙箱权限签好名，外层签名时不能重签（signIgnore）
+afterPack: ./scripts/after-pack.mjs
 mac:
+  signIgnore: VesperWidget\.appex
   category: public.app-category.education
   identity: "-" # ad-hoc，见文件开头
   hardenedRuntime: false # 没有正式证书、不做公证，用不上；ad-hoc 签名开着它会因为库校验打不开

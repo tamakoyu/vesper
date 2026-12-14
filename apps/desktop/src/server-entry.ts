@@ -52,6 +52,9 @@ port.on("message", async (e: { data: ToServer }) => {
         dev: msg.dev,
         setupPaths: msg.setupPaths,
         ...(msg.release ? { release: msg.release } : {}),
+        ...(msg.widgetDir
+          ? { widget: { dir: msg.widgetDir, reload: () => post({ type: "widget-reload" }) } }
+          : {}),
         syncMomoOnStart: true,
         secrets,
         openExternal: (url) => post({ type: "open-external", url }),

@@ -2,8 +2,9 @@
  * Electron 主进程：开窗口、菜单、在 utilityProcess 里起本地服务、用系统钥匙串保管密钥、
  * 在系统浏览器里打开外部链接（ChatGPT 登录页）。
  */
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -47,6 +48,10 @@ let server: UtilityProcess | undefined;
 let serverPort: number | undefined;
 let win: BrowserWindow | undefined;
 
+// 系统小组件（widget/VesperWidget.swift）只认正式的数据目录；换了数据目录的测试实例不碰它
+const widgetReload = join(dirname(process.execPath), "vesper-widget-reload");
+const hasWidget = mac && !configuredDataDir && existsSync(widgetReload);
+
 /** 只放行网页和 Obsidian（「整理到笔记」写完后在 Obsidian 里打开） */
 function openExternal(url: string) {
   const obsidian = /^obsidian:\/\/open\?/.test(url);
@@ -72,6 +77,9 @@ function startServer(): Promise<number> {
       else if (m.type === "fatal") reject(new Error(m.message));
       else if (m.type === "open-external") {
         openExternal(m.url);
+      } else if (m.type === "widget-reload") {
+        // 失败也没关系：小组件自己每 15 分钟会重读一次
+        if (hasWidget) execFile(widgetReload, () => undefined);
       } else if (m.type === "secret") {
         const op =
           m.op === "get"
@@ -115,6 +123,7 @@ function startServer(): Promise<number> {
           }
         : { documentsDir: app.getPath("documents") },
       ...(release ? { release } : {}),
+      ...(hasWidget ? { widgetDir: join(dataDir, "widget") } : {}),
     });
   });
 }

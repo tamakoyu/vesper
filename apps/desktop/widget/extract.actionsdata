@@ -1,0 +1,151 @@
+{
+  "version": 1,
+  "generator": {
+    "name": "vesper",
+    "version": "1.0"
+  },
+  "actions": {
+    "ToggleTaskIntent": {
+      "identifier": "ToggleTaskIntent",
+      "openAppWhenRun": false,
+      "effectiveBundleIdentifiers": [],
+      "systemProtocols": [],
+      "outputFlags": 0,
+      "parameters": [
+        {
+          "valueType": {
+            "primitive": {
+              "wrapper": {
+                "typeIdentifier": 0
+              }
+            }
+          },
+          "typeSpecificMetadata": [],
+          "resolvableInputTypes": [
+            {
+              "valueType": {
+                "primitive": {
+                  "wrapper": {
+                    "typeIdentifier": 0
+                  }
+                }
+              },
+              "kindValue": 0
+            }
+          ],
+          "title": {
+            "key": "任务",
+            "alternatives": []
+          },
+          "isOptional": false,
+          "name": "id",
+          "isInput": false,
+          "dynamicOptionsSupport": 0,
+          "capabilities": 0,
+          "inputConnectionBehavior": 0
+        },
+        {
+          "valueType": {
+            "primitive": {
+              "wrapper": {
+                "typeIdentifier": 0
+              }
+            }
+          },
+          "typeSpecificMetadata": [],
+          "resolvableInputTypes": [
+            {
+              "valueType": {
+                "primitive": {
+                  "wrapper": {
+                    "typeIdentifier": 0
+                  }
+                }
+              },
+              "kindValue": 0
+            }
+          ],
+          "title": {
+            "key": "日期",
+            "alternatives": []
+          },
+          "isOptional": false,
+          "name": "date",
+          "isInput": false,
+          "dynamicOptionsSupport": 0,
+          "capabilities": 0,
+          "inputConnectionBehavior": 0
+        },
+        {
+          "valueType": {
+            "primitive": {
+              "wrapper": {
+                "typeIdentifier": 1
+              }
+            }
+          },
+          "typeSpecificMetadata": [],
+          "resolvableInputTypes": [
+            {
+              "valueType": {
+                "primitive": {
+                  "wrapper": {
+                    "typeIdentifier": 1
+                  }
+                }
+              },
+              "kindValue": 0
+            }
+          ],
+          "title": {
+            "key": "完成",
+            "alternatives": []
+          },
+          "isOptional": false,
+          "name": "done",
+          "isInput": false,
+          "dynamicOptionsSupport": 0,
+          "capabilities": 0,
+          "inputConnectionBehavior": 0
+        }
+      ],
+      "isAuthPolExplicit": false,
+      "authenticationPolicy": 0,
+      "typeSpecificMetadata": [],
+      "isDiscoverable": false,
+      "title": {
+        "key": "勾选任务",
+        "alternatives": []
+      },
+      "mangledTypeNameByBundleIdentifier": {},
+      "presentationStyle": 0,
+      "systemProtocolMetadataV2": [],
+      "mangledTypeNameByBundleIdentifierV2": {},
+      "availabilityAnnotations": {
+        "LNPlatformNameWildcard": {
+          "introducedVersion": "*"
+        }
+      },
+      "requiredCapabilities": [],
+      "assistantDefinedSchemaTraits": [],
+      "fullyQualifiedTypeName": "VesperWidget.ToggleTaskIntent",
+      "mangledTypeName": "12VesperWidget16ToggleTaskIntentV",
+      "mangledTypeNameV2": "12VesperWidget16ToggleTaskIntentV",
+      "assistantDefinedSchemas": [],
+      "visibilityMetadata": {
+        "assistantOnly": false,
+        "isDiscoverable": false
+      },
+      "systemProtocolMetadata": []
+    }
+  },
+  "entities": {},
+  "queries": {},
+  "enums": [],
+  "autoShortcuts": [],
+  "negativePhrases": [],
+  "shortcutTileColor": 14,
+  "assistantIntents": [],
+  "assistantEntities": [],
+  "assistantIntentNegativePhrases": []
+}

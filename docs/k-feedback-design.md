@@ -150,14 +150,12 @@ export function restoreWeek(root: string, path: string, expected: string, conten
 - **复盘页** `/review/$week`：一屏读完。顶上大字是三科做对数；然后「有把握却做错」的题；考点状态按 没测过 / 不会 / 不稳 / 会了 分四行列名字；时间一行；最后是最多 3 条调整，每条一个勾选框，一个主按钮「写进下周计划」。计划页周视图底部有「看这周的复盘」。
 - 文案用短句，不放说明性文字。状态用文字和形状区分，不靠颜色。
 
-## 4. 桌面小组件（任务 k8，2026-12-14 用户加：「显示每日计划，可以勾选这些，然后和应用同步」）
+## 4. 系统小组件（任务 k8，Claude 做，2026-12-14 用户加）
 
-做成夕星自己的无边框小窗口，不做系统 WidgetKit 扩展（那需要开发者签名，也没有 Windows 版）。
+用户要的是「苹果的小组件功能的那种」，不是应用自带的小窗口；Windows 先不做。
 
-- **窗口**（`apps/desktop/src/widget-window.ts`）：默认 320×440，可拖动、可缩放（最小 260×200，最大 520×900），出现在所有桌面空间，不进任务栏 / Dock 窗口列表。默认停在普通层级；标题行有「置顶」切换。位置、大小、是否打开、是否置顶存进数据目录 `widget-window.json`，下次启动恢复；显示器变了、存的位置已经看不见时放回主屏右上角。
-- **打开**：菜单「显示 → 桌面小组件」（可勾选）、计划页标题区的图标按钮（只在桌面版出现，经 preload 的 `window.vesper.widget.toggle()`）。小组件标题行有关闭按钮。
-- 关掉主窗口时小组件留着；点小组件上的日期打开主窗口的今日页。mac 上照旧，Windows 上关掉最后一个窗口才退出。
-- **内容**（路由 `/widget`，不套 `Shell`，不弹更新介绍和设置）：第一行日期、星期和「完成数 / 总数」；下面按科目列今天的任务，每条一个勾选框加文字；最底下一行墨墨进度（有才显示）。休息的科目不显示；今天没有任务时写「今天没有安排」。过了零点自动换到新一天。
-- **同步**：用现有 `useToday`、`toggleDaily`、`toggleTask` 和 WebSocket 数据变化通知，小组件、今日页、计划页谁改了都马上一致；直接改 Obsidian 文件的变化最迟在窗口重新获得焦点或 1 分钟内看到。
-- **安全**：和主窗口同样的 `webPreferences`；外部链接照旧交给系统浏览器；`update:install`、`setup:choose-folder` 仍只允许主窗口调用；小组件的 IPC 校验来源。
-- 用主题令牌，三套主题都要能看；标题行是拖动区，按钮和勾选框是非拖动区（A5 踩过拖动区吃掉点击的坑）。
+- **形态**：WidgetKit 扩展，Swift 写在 `apps/desktop/widget/`，小、中、大三种尺寸，要 macOS 14 以上。显示今天的任务（科目 + 文字），点一下直接勾选，不用打开应用；大尺寸底部有墨墨进度。过零点自动换到新一天。
+- **同步**：小组件在沙箱里，和应用只共用 `~/Library/Application Support/Vesper/widget/`。应用写 `today.json`（接下来 7 天），小组件把每次勾选写成 `actions/<编号>.json`。应用收到后走和今日页同样的 `toggleTask` / `toggleDaily`，再让系统重画（`packages/server/src/desktop-widget.ts`）。应用没开时勾选先留着，小组件上立刻显示成已勾，下次打开应用时写进计划。直接在 Obsidian 里改的，最迟 1 分钟跟上。
+- **编译**：`widget/build.mjs` 只用命令行工具的 `swiftc`，不需要完整 Xcode；`scripts/after-pack.mjs` 在打包时编译并放进 `Contents/PlugIns`。勾选要用的 AppIntents 元数据写死在 `extract.actionsdata`，改了勾选的定义要同步改（有测试核对）。
+- **签名**：沿用 ad-hoc。扩展自带沙箱权限签好，`signIgnore` 让外层不再重签。
+- 换了数据目录（`VESPER_DATA_DIR`）的测试实例不碰小组件的文件夹。

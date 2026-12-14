@@ -10,12 +10,15 @@ export interface InitMessage {
   dev: boolean;
   setupPaths: NonNullable<AppOptions["setupPaths"]>;
   release?: NonNullable<AppOptions["release"]>;
+  /** 有系统小组件时：和它交换数据的文件夹 */
+  widgetDir?: string;
 }
 
 export type ToMain =
   | { type: "ready"; port: number }
   | { type: "fatal"; message: string }
   | { type: "open-external"; url: string }
+  | { type: "widget-reload" }
   | { type: "secret"; id: number; op: "get" | "set" | "delete"; key: string; value?: string };
 
 export type ToServer =
