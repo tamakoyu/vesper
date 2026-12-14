@@ -26,6 +26,7 @@ import type { ModelService } from "@vesper/models";
 import type { ImageRef } from "../files.ts";
 import { sameAnswer } from "../tools.ts";
 import { askJson, ModelUnavailable } from "./llm.ts";
+import { atomic } from "./study-days.ts";
 
 export const CHOICE_TYPES = ["单选", "多选", "完形", "阅读", "新题型"];
 export const READING_ERRORS = [
@@ -237,6 +238,7 @@ export function paperQuestions(sqlite: DatabaseSync, paper: string) {
 /* ───────── 一套题 ───────── */
 
 export interface Answer {
+  confident?: boolean;
   choice?: string;
   text?: string;
   /** 拍照作答 / 手写板渲染出来的图（先上传） */
@@ -294,7 +296,10 @@ export interface ExamQuestion {
 
 export interface PracticeSetView {
   id: string;
-  mode: "quick" | "exam" | "drill" | "redo";
+  mode: "quick" | "exam" | "drill" | "redo" | "weekly" | "check" | "kickoff";
+  /** 周一补测交卷后仍可从套题进入上周的单词和复盘。 */
+  weekStart?: string;
+  checkStatus?: "verified" | "unverified" | null;
   subject: string;
   paper: string | null;
   title: string;
@@ -310,7 +315,7 @@ export interface PracticeSetView {
 export function createSet(
   sqlite: DatabaseSync,
   s: {
-    mode: "quick" | "exam" | "drill";
+    mode: Exclude<PracticeSetView["mode"], "redo">;
     subject: string;
     paper?: string | null;
     title: string;
@@ -322,8 +327,7 @@ export function createSet(
 ) {
   if (!s.ids.length) throw new Error("没有符合条件的题");
   const id = newId(now);
-  sqlite.exec("BEGIN IMMEDIATE");
-  try {
+  atomic(sqlite, () => {
     sqlite
       .prepare(
         "INSERT INTO practice_sets (id, mode, subject, paper, title, rule, minutes, status, started_at) VALUES (?,?,?,?,?,?,?,?,?)",
@@ -345,11 +349,7 @@ export function createSet(
     s.ids.forEach((q, i) => {
       ins.run(id, i, q);
     });
-    sqlite.exec("COMMIT");
-  } catch (err) {
-    sqlite.exec("ROLLBACK");
-    throw err;
-  }
+  });
   return id;
 }
 
@@ -382,6 +382,15 @@ export function getSet(sqlite: DatabaseSync, id: string): PracticeSetView {
   return {
     id,
     mode: r.mode as PracticeSetView["mode"],
+    ...(r.mode === "weekly"
+      ? { weekStart: json<{ weekStart: string }>(r.rule, { weekStart: "" }).weekStart }
+      : {}),
+    ...(r.mode === "check"
+      ? {
+          checkStatus: (sqlite.prepare("SELECT status FROM study_logs WHERE set_id=?").get(id)
+            ?.status ?? null) as "verified" | "unverified" | null,
+        }
+      : {}),
     subject: String(r.subject),
     paper: (r.paper as string) ?? null,
     title: String(r.title),
@@ -628,7 +637,18 @@ export function evaluateNow(sqlite: DatabaseSync, now = Date.now()): Evaluation 
   });
 }
 
+function updateCheck(sqlite: DatabaseSync, id: string, result: SetResult) {
+  const items = Object.values(result.items);
+  const verified = items.length === 2 && items.every((item) => item.result === "correct");
+  sqlite
+    .prepare("UPDATE study_logs SET status=? WHERE set_id=? AND ended_at IS NOT NULL")
+    .run(verified ? "verified" : "unverified", id);
+}
+
 function practiceSource(value: unknown) {
+  if (value === "weekly") return { mode: "quick", label: "周测" };
+  if (value === "check") return { mode: "quick", label: "出口题" };
+  if (value === "kickoff") return { mode: "quick", label: "起步" };
   if (value === "drill") return { mode: "drill", label: "专项" };
   if (value === "exam") return { mode: "exam", label: "模考" };
   return { mode: "quick", label: "快练" };
@@ -694,106 +714,117 @@ export async function submitSet(
     if (d) Object.assign(items[q.id] as GradedItem, d);
   });
 
-  // 记作答、记错题，前后各算一次拾星
-  let before: Evaluation | null = null;
-  try {
-    before = evaluateNow(sqlite, now());
-  } catch {
-    before = null;
-  }
-  const at = now();
-  const { mode, label } = practiceSource(row.mode);
-  let inkId: string | null = null;
-  const pages = Object.entries(draft.ink ?? {}).filter(([, s]) => s.length);
-  if (pages.length) {
-    inkId = newId(at);
-    sqlite
-      .prepare(
-        "INSERT INTO ink (id, strokes, width, height, device, created_at) VALUES (?,?,?,?,?,?)",
-      )
-      .run(
-        inkId,
-        JSON.stringify({ pages: Object.fromEntries(pages) }),
-        draft.inkSize?.width ?? 0,
-        draft.inkSize?.height ?? 0,
-        "desktop",
-        at,
-      );
-  }
-  const mistakes = new MistakesRepo(database.db);
-  const diffOf = sqlite.prepare("SELECT level FROM question_difficulty WHERE question_id = ?");
-  let added = 0;
-  for (const q of full) {
-    const it = items[q.id] as GradedItem;
-    if (!it.result) continue;
-    const a = draft.answers[q.id] ?? {};
-    const eventId = newId(at);
-    const hasInk = !!draft.ink?.[q.id]?.length;
-    sqlite
-      .prepare(
-        `INSERT INTO answer_events (id, question_id, at, result, score, max_score, answer_text, answer_choice, ink_id, photo_path,
+  opts.signal?.throwIfAborted();
+  return atomic(sqlite, () => {
+    const current = setRow(sqlite, id);
+    if (current.status !== "doing" || current.result !== JSON.stringify({ draft }))
+      throw new Error("这套题已更新，请重新读取");
+    // 记作答、记错题，前后各算一次拾星
+    let before: Evaluation | null = null;
+    try {
+      before = evaluateNow(sqlite, now());
+    } catch {
+      before = null;
+    }
+    const at = now();
+    const { mode, label } = practiceSource(row.mode);
+    let inkId: string | null = null;
+    const pages = Object.entries(draft.ink ?? {}).filter(([, s]) => s.length);
+    if (pages.length) {
+      inkId = newId(at);
+      sqlite
+        .prepare(
+          "INSERT INTO ink (id, strokes, width, height, device, created_at) VALUES (?,?,?,?,?,?)",
+        )
+        .run(
+          inkId,
+          JSON.stringify({ pages: Object.fromEntries(pages) }),
+          draft.inkSize?.width ?? 0,
+          draft.inkSize?.height ?? 0,
+          "desktop",
+          at,
+        );
+    }
+    const mistakes = new MistakesRepo(database.db);
+    const diffOf = sqlite.prepare("SELECT level FROM question_difficulty WHERE question_id = ?");
+    let added = 0;
+    for (const q of full) {
+      const it = items[q.id] as GradedItem;
+      if (!it.result) continue;
+      const a = draft.answers[q.id] ?? {};
+      const eventId = newId(at);
+      const hasInk = !!draft.ink?.[q.id]?.length;
+      sqlite
+        .prepare(
+          `INSERT INTO answer_events (id, question_id, at, result, score, max_score, answer_text, answer_choice, ink_id, photo_path,
            feedback, context, source_label, set_id, difficulty) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        )
+        .run(
+          eventId,
+          q.id,
+          at,
+          it.result,
+          it.max ? it.score : null,
+          it.max || null,
+          a.text?.trim() || null,
+          a.choice || null,
+          hasInk ? inkId : null,
+          a.images?.[0]?.path ?? null,
+          it.feedback || null,
+          mode,
+          label,
+          id,
+          (diffOf.get(q.id) as { level: number } | undefined)?.level ?? null,
+        );
+      it.eventId = eventId;
+      // 和插件一样：没全对（错、粗心、部分对）都进错题本
+      if (it.result !== "correct" && it.result !== "hinted" && q.subject !== "英语") {
+        it.mistakeId = mistakes.logSync(sqlite, {
+          questionId: q.id,
+          eventId,
+          topic: firstPoint(sqlite, q.id) ?? q.type,
+          errorType: it.errorType ?? null,
+          diagnosis: it.diagnosis ?? (it.feedback || null),
+          learnerAnswer:
+            a.choice || a.text?.trim() || (a.images?.length || hasInk ? "（手写作答）" : "没作答"),
+          source: `${label} · ${row.paper ?? row.title}${q.number ? ` 第${q.number}题` : ""}`,
+          at,
+        });
+        added++;
+      }
+    }
+    const total = full.reduce((s, q) => s + (items[q.id]?.max ?? 0), 0);
+    const got = full.reduce((s, q) => s + (items[q.id]?.score ?? 0), 0);
+    let impact: SetResult["impact"] = null;
+    try {
+      if (before) {
+        const after = evaluateNow(sqlite, now());
+        impact = {
+          before: before.total,
+          after: after.total,
+          delta: r1(after.total - before.total),
+        };
+      }
+    } catch {
+      impact = null;
+    }
+    const result: SetResult = {
+      total,
+      got: r1(got),
+      elapsedSec: Math.max(0, Math.round(draft.elapsedSec)),
+      items,
+      answers: draft.answers,
+      impact,
+      added,
+    };
+    sqlite
+      .prepare(
+        "UPDATE practice_sets SET status = 'submitted', submitted_at = ?, result = ?, ink_id = ? WHERE id = ?",
       )
-      .run(
-        eventId,
-        q.id,
-        at,
-        it.result,
-        it.max ? it.score : null,
-        it.max || null,
-        a.text?.trim() || null,
-        a.choice || null,
-        hasInk ? inkId : null,
-        a.images?.[0]?.path ?? null,
-        it.feedback || null,
-        mode,
-        label,
-        id,
-        (diffOf.get(q.id) as { level: number } | undefined)?.level ?? null,
-      );
-    it.eventId = eventId;
-    // 和插件一样：没全对（错、粗心、部分对）都进错题本
-    if (it.result !== "correct" && it.result !== "hinted" && q.subject !== "英语") {
-      it.mistakeId = await mistakes.log({
-        questionId: q.id,
-        eventId,
-        topic: firstPoint(sqlite, q.id) ?? q.type,
-        errorType: it.errorType ?? null,
-        diagnosis: it.diagnosis ?? (it.feedback || null),
-        learnerAnswer:
-          a.choice || a.text?.trim() || (a.images?.length || hasInk ? "（手写作答）" : "没作答"),
-        source: `${label} · ${row.paper ?? row.title}${q.number ? ` 第${q.number}题` : ""}`,
-        at,
-      });
-      added++;
-    }
-  }
-  const total = full.reduce((s, q) => s + (items[q.id]?.max ?? 0), 0);
-  const got = full.reduce((s, q) => s + (items[q.id]?.score ?? 0), 0);
-  let impact: SetResult["impact"] = null;
-  try {
-    if (before) {
-      const after = evaluateNow(sqlite, now());
-      impact = { before: before.total, after: after.total, delta: r1(after.total - before.total) };
-    }
-  } catch {
-    impact = null;
-  }
-  const result: SetResult = {
-    total,
-    got: r1(got),
-    elapsedSec: Math.max(0, Math.round(draft.elapsedSec)),
-    items,
-    answers: draft.answers,
-    impact,
-    added,
-  };
-  sqlite
-    .prepare(
-      "UPDATE practice_sets SET status = 'submitted', submitted_at = ?, result = ?, ink_id = ? WHERE id = ?",
-    )
-    .run(at, JSON.stringify(result), inkId, id);
-  return result;
+      .run(at, JSON.stringify(result), inkId, id);
+    if (row.mode === "check") updateCheck(sqlite, id, result);
+    return result;
+  });
 }
 
 /** 错题本里显示的考点名：主考的第一个细点（和题库同一份标注） */
@@ -822,71 +853,74 @@ export async function correctItem(
   now = Date.now(),
 ) {
   const sqlite = database.sqlite;
-  const row = setRow(sqlite, setId);
-  if (row.status !== "submitted") throw new Error("还没交卷");
-  const res = json<SetResult>(row.result, {} as SetResult);
-  const it = res.items?.[qid];
-  if (!it) throw new Error("这套题里没有这道");
-  const q = sqlite.prepare("SELECT subject, number FROM questions WHERE id = ?").get(qid) as {
-    subject: string;
-    number: string | null;
-  };
-  const before = evaluateNow(sqlite, now);
-  const { mode, label } = practiceSource(row.mode);
-  const score = Math.round(it.max * SCORE_OF[result] * 10) / 10;
-  if (it.eventId)
-    sqlite
-      .prepare("UPDATE answer_events SET result = ?, score = ?, note = ? WHERE id = ?")
-      .run(result, score, "学生纠正了判分", it.eventId);
-  else {
-    it.eventId = newId(now);
-    const a = res.answers?.[qid] ?? {};
-    sqlite
-      .prepare(
-        `INSERT INTO answer_events (id, question_id, at, result, score, max_score, answer_text, answer_choice, context, source_label, set_id, note)
+  return atomic(sqlite, () => {
+    const row = setRow(sqlite, setId);
+    if (row.status !== "submitted") throw new Error("还没交卷");
+    const res = json<SetResult>(row.result, {} as SetResult);
+    const it = res.items?.[qid];
+    if (!it) throw new Error("这套题里没有这道");
+    const q = sqlite.prepare("SELECT subject, number FROM questions WHERE id = ?").get(qid) as {
+      subject: string;
+      number: string | null;
+    };
+    const before = evaluateNow(sqlite, now);
+    const { mode, label } = practiceSource(row.mode);
+    const score = Math.round(it.max * SCORE_OF[result] * 10) / 10;
+    if (it.eventId)
+      sqlite
+        .prepare("UPDATE answer_events SET result = ?, score = ?, note = ? WHERE id = ?")
+        .run(result, score, "学生纠正了判分", it.eventId);
+    else {
+      it.eventId = newId(now);
+      const a = res.answers?.[qid] ?? {};
+      sqlite
+        .prepare(
+          `INSERT INTO answer_events (id, question_id, at, result, score, max_score, answer_text, answer_choice, context, source_label, set_id, note)
           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-      )
-      .run(
-        it.eventId,
-        qid,
-        Number(row.submitted_at ?? now),
-        result,
-        score,
-        it.max,
-        a.text ?? null,
-        a.choice ?? null,
-        mode,
-        label,
-        setId,
-        "学生自己判的",
-      );
-  }
-  const wrong = result !== "correct" && result !== "hinted";
-  if (wrong && !it.mistakeId && q.subject !== "英语") {
-    it.mistakeId = await new MistakesRepo(database.db).log({
-      questionId: qid,
-      eventId: it.eventId,
-      topic: firstPoint(sqlite, qid),
-      errorType: it.errorType ?? null,
-      diagnosis: it.diagnosis ?? (it.feedback || null),
-      learnerAnswer: res.answers?.[qid]?.choice || res.answers?.[qid]?.text || null,
-      source: `${label} · ${row.paper ?? row.title}${q.number ? ` 第${q.number}题` : ""}`,
-      at: now,
-    });
-  } else if (!wrong && it.mistakeId) {
-    // 这套题记下的错题：判对了就归档（以前就在错题本里的不动）
+        )
+        .run(
+          it.eventId,
+          qid,
+          Number(row.submitted_at ?? now),
+          result,
+          score,
+          it.max,
+          a.text ?? null,
+          a.choice ?? null,
+          mode,
+          label,
+          setId,
+          "学生自己判的",
+        );
+    }
+    const wrong = result !== "correct" && result !== "hinted";
+    if (wrong && !it.mistakeId && q.subject !== "英语") {
+      it.mistakeId = new MistakesRepo(database.db).logSync(sqlite, {
+        questionId: qid,
+        eventId: it.eventId,
+        topic: firstPoint(sqlite, qid),
+        errorType: it.errorType ?? null,
+        diagnosis: it.diagnosis ?? (it.feedback || null),
+        learnerAnswer: res.answers?.[qid]?.choice || res.answers?.[qid]?.text || null,
+        source: `${label} · ${row.paper ?? row.title}${q.number ? ` 第${q.number}题` : ""}`,
+        at: now,
+      });
+    } else if (!wrong && it.mistakeId) {
+      // 这套题记下的错题：判对了就归档（以前就在错题本里的不动）
+      sqlite
+        .prepare("UPDATE mistakes SET archived = 1 WHERE id = ? AND first_event_id = ?")
+        .run(it.mistakeId, it.eventId);
+    } else if (wrong && it.mistakeId) {
+      sqlite.prepare("UPDATE mistakes SET archived = 0 WHERE id = ?").run(it.mistakeId);
+    }
+    it.result = result;
+    it.score = score;
+    res.got = r1(Object.values(res.items).reduce((s, x) => s + (x.score ?? 0), 0));
+    const after = evaluateNow(sqlite, now);
     sqlite
-      .prepare("UPDATE mistakes SET archived = 1 WHERE id = ? AND first_event_id = ?")
-      .run(it.mistakeId, it.eventId);
-  } else if (wrong && it.mistakeId) {
-    sqlite.prepare("UPDATE mistakes SET archived = 0 WHERE id = ?").run(it.mistakeId);
-  }
-  it.result = result;
-  it.score = score;
-  res.got = r1(Object.values(res.items).reduce((s, x) => s + (x.score ?? 0), 0));
-  const after = evaluateNow(sqlite, now);
-  sqlite
-    .prepare("UPDATE practice_sets SET result = ? WHERE id = ?")
-    .run(JSON.stringify(res), setId);
-  return { got: res.got, total: res.total, delta: r1(after.total - before.total) };
+      .prepare("UPDATE practice_sets SET result = ? WHERE id = ?")
+      .run(JSON.stringify(res), setId);
+    if (row.mode === "check") updateCheck(sqlite, setId, res);
+    return { got: res.got, total: res.total, delta: r1(after.total - before.total) };
+  });
 }

@@ -36,7 +36,7 @@ function fakeMomo() {
           ],
         });
       if (name === "get_study_progress")
-        return ok({ progress: { finished: 40, total: 120, study_time: 1 } });
+        return ok({ progress: { finished: 40, total: 120, study_time: 123000 } });
       if (name === "../vocabulary/query") return ok({ voc: [{ id: "v9", spelling: "mandate" }] });
       if (name === "add_words") return ok({ added_count: (body.words as unknown[]).length });
       return new Response("{}", { status: 404 });
@@ -55,6 +55,9 @@ describe("墨墨", () => {
     fakeMomo();
     const r = await syncMomo(d.sqlite, settings, "t", { force: true });
     expect(r.words).toBe(2);
+    expect(d.sqlite.prepare("SELECT finished,total,seconds FROM momo_days").all()).toEqual([
+      { finished: 40, total: 120, seconds: 123 },
+    ]);
     expect(
       d.sqlite
         .prepare("SELECT spelling, study_count, sticky FROM momo_words ORDER BY spelling")
@@ -67,6 +70,16 @@ describe("墨墨", () => {
       progress: { finished: 40, total: 120 },
       error: "",
     });
+    // 进度没变时会提前返回，也应更新同一天，不能重复累计。
+    d.sqlite.exec("UPDATE momo_days SET seconds=0");
+    await settings.set("momo.sync", {
+      at: r.at,
+      progress: r.progress,
+      error: "",
+      checkedAt: Date.now() - 11 * 60000,
+    });
+    expect((await syncMomo(d.sqlite, settings, "t")).refreshed).toBeUndefined();
+    expect(d.sqlite.prepare("SELECT seconds FROM momo_days").all()).toEqual([{ seconds: 123 }]);
     // 没 token：不发请求，告诉原因
     expect((await syncMomo(d.sqlite, settings, undefined)).error).toMatch(/token/);
   }, 20_000);

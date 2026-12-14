@@ -141,7 +141,7 @@ export function reviewList(sqlite: DatabaseSync) {
     sqlite
       .prepare(
         `SELECT id, title, submitted_at, result FROM practice_sets
-          WHERE subject = '英语' AND status = 'submitted' ORDER BY submitted_at DESC LIMIT 60`,
+          WHERE subject = '英语' AND mode NOT IN ('weekly','check','kickoff') AND status = 'submitted' ORDER BY submitted_at DESC LIMIT 60`,
       )
       .all() as Row[]
   ).map((s) => {
@@ -221,6 +221,8 @@ export async function reviewSet(
   const s = sqlite.prepare("SELECT * FROM practice_sets WHERE id = ?").get(setId) as
     | Row
     | undefined;
+  if (s && ["weekly", "check", "kickoff"].includes(String(s.mode)))
+    throw new Error("这套题不属于英语专项");
   if (s?.status !== "submitted") throw new Error("这套题还没交卷");
   const result = json<SetResult & { review?: Record<string, UnitReview> }>(
     s.result,

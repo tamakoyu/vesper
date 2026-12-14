@@ -89,6 +89,8 @@ export function practiceRoutes(ctx: Ctx, hub: Hub) {
       const strokes = inkPatch.get(qid);
       if (answer !== undefined && (!answer || typeof answer !== "object" || Array.isArray(answer)))
         throw new Error("答案格式不对");
+      if (answer?.confident !== undefined && typeof answer.confident !== "boolean")
+        throw new Error("把握格式不对");
       if (strokes !== undefined && !Array.isArray(strokes)) throw new Error("笔迹格式不对");
       if (answer !== undefined && !isDeepStrictEqual(answers.get(qid), answer)) {
         // 显式空对象也要保留，表示清除该题答案。
@@ -153,6 +155,8 @@ export function practiceRoutes(ctx: Ctx, hub: Hub) {
       let ids: string[];
       let title = String(b.title ?? "").slice(0, 100);
       let subject = String(b.subject ?? "");
+      if (["weekly", "check", "kickoff"].includes(String(b.mode)))
+        throw new Error("请从今日页开始这套题");
       const mode = b.mode === "exam" || b.mode === "drill" ? b.mode : "quick";
       if (Array.isArray(b.ids) && b.ids.length) {
         const requested = b.ids.map(String);
@@ -247,7 +251,7 @@ export function practiceRoutes(ctx: Ctx, hub: Hub) {
         .then(() => {
           grading.delete(id);
           hub.broadcast({ type: "practice.done", setId: id });
-          ctx.changed("practice", "mistakes", "score", "bank");
+          ctx.changed("practice", "mistakes", "score", "bank", "today");
         })
         .catch((err: Error) => {
           grading.delete(id);
@@ -265,7 +269,7 @@ export function practiceRoutes(ctx: Ctx, hub: Hub) {
         return reply.code(400).send({ error: "结果不对" });
       try {
         const r = await correctItem(database, req.params.id, req.body.questionId, result);
-        ctx.changed("practice", "mistakes", "score", "bank");
+        ctx.changed("practice", "mistakes", "score", "bank", "today");
         return r;
       } catch (err) {
         return reply.code(400).send({ error: (err as Error).message });
@@ -283,7 +287,7 @@ export function practiceRoutes(ctx: Ctx, hub: Hub) {
     abandonSet(sqlite, setId);
     const by = hub.clientId(req.headers["x-vesper-client"], req.ipadDeviceId);
     hub.broadcast({ type: "practice.state", setId, status: "abandoned", by });
-    ctx.changed("practice");
+    ctx.changed("practice", "today");
     return { ok: true };
   });
   app.post<{ Params: { id: string } }>("/api/practice/:id/resume", async (req, reply) => {
@@ -296,7 +300,7 @@ export function practiceRoutes(ctx: Ctx, hub: Hub) {
     resumeSet(sqlite, setId);
     const by = hub.clientId(req.headers["x-vesper-client"], req.ipadDeviceId);
     hub.broadcast({ type: "practice.state", setId, status: "doing", by });
-    ctx.changed("practice");
+    ctx.changed("practice", "today");
     return { ok: true };
   });
 }

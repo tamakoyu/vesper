@@ -293,7 +293,9 @@ export const answerEvents = sqliteTable(
 /** 快练 / 模考 / 专项的一组题（原 attempts.json）。 */
 export const practiceSets = sqliteTable("practice_sets", {
   id: id(),
-  mode: text("mode", { enum: ["quick", "exam", "drill", "redo"] }).notNull(),
+  mode: text("mode", {
+    enum: ["quick", "exam", "drill", "redo", "weekly", "check", "kickoff"],
+  }).notNull(),
   subject: text("subject").notNull(),
   paper: text("paper"),
   title: text("title").notNull(),
@@ -851,4 +853,43 @@ export const importRuns = sqliteTable("import_runs", {
   startedAt: ms("started_at").notNull(),
   finishedAt: ms("finished_at"),
   error: text("error"),
+});
+
+/** 离线学习，一次只能有一个进行中的计时。 */
+export const studyLogs = sqliteTable(
+  "study_logs",
+  {
+    id: id(),
+    subject: text("subject").notNull(),
+    label: text("label").notNull(),
+    point: text("point"),
+    startedAt: ms("started_at").notNull(),
+    endedAt: ms("ended_at"),
+    seconds: integer("seconds").notNull().default(0),
+    status: text("status", { enum: ["running", "unverified", "verified"] }).notNull(),
+    setId: text("set_id").references(() => practiceSets.id),
+  },
+  (t) => [
+    uniqueIndex("study_logs_running").on(t.status).where(sql`${t.status} = 'running'`),
+    uniqueIndex("study_logs_set").on(t.setId),
+  ],
+);
+
+export const weeklyReviews = sqliteTable("weekly_reviews", {
+  weekStart: text("week_start").primaryKey(),
+  setId: text("set_id")
+    .notNull()
+    .unique()
+    .references(() => practiceSets.id),
+  words: json<unknown>("words"),
+  applied: json<string[]>("applied"),
+  appliedAt: ms("applied_at"),
+  createdAt: createdAt(),
+});
+
+export const momoDays = sqliteTable("momo_days", {
+  date: text("date").primaryKey(),
+  finished: integer("finished").notNull(),
+  total: integer("total").notNull(),
+  seconds: integer("seconds").notNull(),
 });

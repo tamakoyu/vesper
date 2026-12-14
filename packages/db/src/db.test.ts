@@ -23,6 +23,7 @@ describe("迁移", () => {
       "0012_session_marks",
       "0013_question_solutions",
       "0014_study_time",
+      "0015_weekly",
     ]);
     expect(migrate(d.sqlite)).toEqual([]);
     d.sqlite.exec(`INSERT INTO session_marks (id,session_id,message_id,kind,quote,occurrence)
@@ -43,7 +44,11 @@ describe("迁移", () => {
     }
     d.sqlite.exec(`INSERT INTO questions (id, subject, source, type, stem, answer)
       VALUES ('q', '数学', '会话', '解答', '合成题', '原有答案');`);
-    expect(migrate(d.sqlite)).toEqual(["0013_question_solutions", "0014_study_time"]);
+    expect(migrate(d.sqlite)).toEqual([
+      "0013_question_solutions",
+      "0014_study_time",
+      "0015_weekly",
+    ]);
     expect(migrate(d.sqlite)).toEqual([]);
     d.sqlite.exec(`INSERT INTO question_solutions (question_id, content, basis, prompt_version, model)
       VALUES ('q', '{"answer":"新解析"}', 'hash', 1, 'fake/model');`);
@@ -104,6 +109,7 @@ describe("迁移", () => {
       "0012_session_marks",
       "0013_question_solutions",
       "0014_study_time",
+      "0015_weekly",
     ]);
     expect(migrate(d.sqlite)).toEqual([]);
     expect(d.sqlite.prepare("SELECT * FROM model_usage WHERE id = 'legacy'").get()).toMatchObject({
@@ -138,6 +144,7 @@ describe("迁移", () => {
       "0012_session_marks",
       "0013_question_solutions",
       "0014_study_time",
+      "0015_weekly",
     ]);
     expect(migrate(d.sqlite)).toEqual([]);
     await d.db

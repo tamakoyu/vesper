@@ -1,3 +1,4 @@
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { type FsrsCard, fsrs, newId } from "@vesper/core";
 import { and, asc, eq, lte } from "drizzle-orm";
 import type { Db } from "../client.ts";
@@ -56,29 +57,47 @@ export class MistakesRepo {
           .run();
       return hit.id;
     }
-    const card = fsrs.newCard(at);
     const id = newId(at);
-    await this.db
-      .insert(mistakes)
-      .values({
-        id,
-        questionId: input.questionId,
-        firstEventId: input.eventId,
-        topic: input.topic ?? null,
-        learnerAnswer: input.learnerAnswer ?? null,
-        errorType: input.errorType ?? null,
-        source: input.source ?? null,
-        diagnosis: input.diagnosis ?? null,
-        state: card.state,
-        due: new Date(card.due),
-        stability: card.stability,
-        fsrsDifficulty: card.difficulty,
-        reps: 0,
-        lapses: 0,
-        createdAt: new Date(at),
-      })
-      .run();
+    await this.insertMistake(input, at, id).run();
     return id;
+  }
+
+  /** 交卷和纠正要与作答事件在同一同步事务内完成，沿用同一份建卡逻辑。 */
+  logSync(sqlite: DatabaseSync, input: LogMistakeInput) {
+    const hit = sqlite
+      .prepare("SELECT id, archived FROM mistakes WHERE question_id=?")
+      .get(input.questionId);
+    if (hit) {
+      if (hit.archived)
+        sqlite.prepare("UPDATE mistakes SET archived=0 WHERE id=?").run(String(hit.id));
+      return String(hit.id);
+    }
+    const at = input.at ?? Date.now();
+    const id = newId(at);
+    const { sql, params } = this.insertMistake(input, at, id).toSQL();
+    sqlite.prepare(sql).run(...(params as SQLInputValue[]));
+    return id;
+  }
+
+  private insertMistake(input: LogMistakeInput, at: number, id: string) {
+    const card = fsrs.newCard(at);
+    return this.db.insert(mistakes).values({
+      id,
+      questionId: input.questionId,
+      firstEventId: input.eventId,
+      topic: input.topic ?? null,
+      learnerAnswer: input.learnerAnswer ?? null,
+      errorType: input.errorType ?? null,
+      source: input.source ?? null,
+      diagnosis: input.diagnosis ?? null,
+      state: card.state,
+      due: new Date(card.due),
+      stability: card.stability,
+      fsrsDifficulty: card.difficulty,
+      reps: 0,
+      lapses: 0,
+      createdAt: new Date(at),
+    });
   }
 
   /** 到期该复习的（没归档的、due ≤ now），最早到期的在前。 */
