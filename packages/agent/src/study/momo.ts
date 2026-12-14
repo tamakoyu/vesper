@@ -5,6 +5,7 @@
  */
 import type { DatabaseSync } from "node:sqlite";
 import { setTimeout as pause } from "node:timers/promises";
+import { localDay } from "@vesper/core";
 import { SCORE_SETTING_KEYS, type SettingsRepo } from "@vesper/db";
 
 const BASE = "https://open.maimemo.com/open/api/v1/memo/study";
@@ -173,6 +174,18 @@ export async function syncMomo(
   if (!token) return { ...cur, error: "还没填墨墨 token", words: count() };
   const now = Date.now();
   const age = (t: number | null | undefined) => (t ? now - t : Number.POSITIVE_INFINITY);
+  function recordProgress(progress: MomoSync["progress"]) {
+    if (!progress) return;
+    sqlite
+      .prepare(`INSERT INTO momo_days (date, finished, total, seconds) VALUES (?,?,?,?)
+      ON CONFLICT(date) DO UPDATE SET finished=excluded.finished, total=excluded.total, seconds=excluded.seconds`)
+      .run(
+        localDay(new Date()),
+        progress.finished,
+        progress.total,
+        Math.max(0, Math.round((progress.study_time ?? 0) / 1000)),
+      );
+  }
   let prog: MomoSync["progress"] = null;
   if (!opts.force && count() && !cur.error) {
     if (age(cur.checkedAt ?? cur.at) < 10 * 60_000) return { ...cur, words: count() };
@@ -184,6 +197,7 @@ export async function syncMomo(
       opts.signal?.throwIfAborted();
       prog = null;
     }
+    recordProgress(prog);
     const same = (a: MomoSync["progress"], b: MomoSync["progress"]) =>
       !!a &&
       !!b &&
@@ -205,13 +219,15 @@ export async function syncMomo(
         if (e instanceof Fatal || opts.signal?.aborted) throw e;
         return null;
       })) ?? (await fetchAll(token, opts.signal));
-    if (!prog)
+    if (!prog) {
       prog =
         ((
           await call(token, "get_study_progress", {}, opts.signal).catch(
             (): Record<string, unknown> => ({}),
           )
         ).progress as MomoSync["progress"]) ?? null;
+      recordProgress(prog);
+    }
     opts.signal?.throwIfAborted();
     const ms = (s: string | null | undefined) => (s ? Date.parse(s) || null : null);
     sqlite.exec("BEGIN IMMEDIATE");

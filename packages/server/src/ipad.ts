@@ -40,6 +40,11 @@ const IPAD_ROUTES = new Map<string, ReadonlySet<string>>([
     new Set([
       "/api/appearance",
       "/api/today",
+      "/api/weekly",
+      "/api/weekly/:weekStart/words",
+      "/api/weekly/:weekStart/review",
+      "/api/effort",
+      "/api/effort/today",
       "/api/practice",
       "/api/practice/papers",
       "/api/practice/:id",
@@ -74,6 +79,11 @@ const IPAD_ROUTES = new Map<string, ReadonlySet<string>>([
     "POST",
     new Set([
       "/api/today/daily",
+      "/api/weekly/start",
+      "/api/weekly/:weekStart/words",
+      "/api/study-logs",
+      "/api/study-logs/:id/finish",
+      "/api/kickoff",
       "/api/practice",
       "/api/practice/plan",
       "/api/practice/:id/submit",
@@ -110,6 +120,7 @@ const IPAD_ROUTES = new Map<string, ReadonlySet<string>>([
     new Set([
       "/api/questions/:id/typo",
       "/api/specialty/mistakes/:eventId",
+      "/api/study-logs/:id",
       "/api/paper/:id",
       "/api/merges/:messageId",
       "/api/marks/:id",

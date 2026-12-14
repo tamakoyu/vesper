@@ -1468,3 +1468,84 @@ it("配对 iPad 能纠错、同步和撤销，仍不能手工编辑或撤销桌�
   expect((await undo()).statusCode).toBe(409);
   ipad.ws.close();
 });
+
+it("配对 iPad 可开周测、出口题和起步题，不返回计划原文，重复开始只留一套", async () => {
+  const f = app.fastify;
+  const headers = { ...LAN, "x-vesper-token": await pair() };
+  const get = (url: string) => f.inject({ url, headers });
+  const post = (url: string, payload: object = {}) =>
+    f.inject({ url, headers, method: "POST", payload });
+  const { weekStart } = (await get("/api/weekly")).json<{ weekStart: string }>();
+  const date = new Date(`${weekStart}T00:00:00`);
+  const mmdd = `${date.getMonth() + 1}/${date.getDate()}`;
+  const dir = join(root, "计划", weekStart.slice(0, 7));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "合成周计划.md"),
+    `# 合成周计划（${mmdd}）\n## 本周任务\n### 数学\n- [ ] ${mmdd} 行列式（私密计划原文）`,
+  );
+  await new SettingsRepo(database.db).set("notes.vaultPath", root);
+  for (const id of ["x", "y"]) {
+    question(id);
+    database.sqlite.prepare("UPDATE questions SET source='习题' WHERE id=?").run(id);
+    database.sqlite
+      .prepare(
+        "INSERT INTO question_points VALUES(?,'数学/线性代数/行列式/行列式的计算与展开','scored',1,'pack')",
+      )
+      .run(id);
+    database.sqlite.prepare("INSERT INTO question_difficulty VALUES(?,2,1,'user',1)").run(id);
+  }
+  const results = await Promise.all([post("/api/weekly/start"), post("/api/weekly/start")]);
+  const id = results[0]?.json().id;
+  expect(id).toBeTruthy();
+  for (const r of results) expect(r.json()).toEqual({ id });
+  const path = `/api/practice/${id}`;
+  expect((await get(path)).body).not.toContain("私密计划原文");
+  const draft = { answers: { x: { choice: "A", confident: false } } };
+  expect(
+    (await f.inject({ method: "PUT", url: `${path}/draft`, headers, payload: { draft } }))
+      .statusCode,
+  ).toBe(200);
+  expect((await get(path)).json().draft.answers).toEqual(draft.answers);
+  expect((await post(`${path}/submit`, { draft })).statusCode).toBe(200);
+  await vi.waitFor(async () => expect((await get(path)).json().status).toBe("submitted"));
+  expect((await get(path)).json().result.answers).toEqual(draft.answers);
+  expect((await get(path)).json().weekStart).toBe(weekStart);
+  const base = `/api/weekly/${weekStart}`;
+  expect((await get(`${base}/words`)).json()).toEqual({ words: [], graded: true });
+  const report = await get(`${base}/review`);
+  expect(report.body).not.toContain("私密计划原文");
+  expect(report.body).not.toContain(root);
+  expect(report.json().quiz.lucky[0].id).toBe("x");
+  expect((await post(`${base}/apply`, { ids: [] })).statusCode).toBe(403);
+  expect(
+    (
+      await f.inject({ method: "POST", url: `${base}/apply`, headers: LOCAL, payload: { ids: [] } })
+    ).json(),
+  ).toEqual({ applied: [] });
+  const logs = await Promise.all(
+    [1, 2].map(() => post("/api/study-logs", { subject: "数学", label: "行列式" })),
+  );
+  expect(logs.map((r) => r.statusCode).sort()).toEqual([200, 400]);
+  const log = logs.find((r) => r.statusCode === 200)?.json().id;
+  const end = await post(`/api/study-logs/${log}/finish`, { check: true });
+  expect(end.json().setId).toBeTruthy();
+  const today = (await get("/api/effort/today")).json();
+  expect(today.running).toBeNull();
+  expect(today.checks[0].id).toBe(end.json().setId);
+  expect(
+    (await f.inject({ method: "DELETE", url: `/api/study-logs/${log}`, headers })).statusCode,
+  ).toBe(200);
+  expect((await get("/api/effort/today")).json().checks).toEqual([]);
+  expect((await get(`/api/practice/${end.json().setId}`)).json().status).toBe("abandoned");
+  expect((await post("/api/kickoff", { text: "行列式" })).json().id).toBeTruthy();
+  expect((await get("/api/practice")).json()).toEqual([]);
+  expect((await get("/api/effort?from=2026-02-31&to=2027-03-01")).statusCode).toBe(400);
+  expect((await get("/api/effort?from=2026-01-01&to=2027-03-01")).statusCode).toBe(200);
+  const targets = { 数学: 100, "408": 50, 英语: 20 };
+  const put = (payload: object) =>
+    f.inject({ method: "PUT", headers: LOCAL, url: "/api/effort/targets", payload });
+  expect((await put(targets)).json()).toEqual({ targets });
+  expect((await put({ ...targets, 数学: -1 })).statusCode).toBe(400);
+  expect(await new SettingsRepo(database.db).get("study.targets")).toEqual(targets);
+});

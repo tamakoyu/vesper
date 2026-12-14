@@ -27,6 +27,7 @@ export { PROMPTS } from "./prompts.gen.ts";
 export { listUnfinishedRoutes, type UnfinishedRoute } from "./route-data.ts";
 export { currentScope, retestScopePoint, setScopeRoutePin } from "./scope.ts";
 export * from "./study/bank.ts";
+export * from "./study/effort.ts";
 export * from "./study/english.ts";
 export * from "./study/llm.ts";
 export * from "./study/mistakes.ts";
@@ -38,6 +39,7 @@ export * from "./study/solution.ts";
 export * from "./study/specialty.ts";
 export * from "./study/today.ts";
 export * from "./study/typo-fix.ts";
+export * from "./study/weekly.ts";
 export {
   paceFactor,
   StudyTimer,

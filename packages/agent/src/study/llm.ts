@@ -9,6 +9,7 @@ import { type ImageRef, readImageBase64 } from "../files.ts";
 
 export interface AskJson {
   /** 用哪个槽位；没设就退回主模型 */
+  attempts?: 1 | 2;
   slot?: "main" | "cheap" | "vision";
   purpose: Extract<
     ModelPurpose,
@@ -63,7 +64,7 @@ export async function askJson(
   };
   let lastErr: Error | null = null;
   // JSON 偶尔写坏：再要一次
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < (a.attempts ?? 2); attempt++) {
     let out = "";
     let err = "";
     for await (const ev of deps.models.stream(ref, ctx, {

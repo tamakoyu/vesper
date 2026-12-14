@@ -61,6 +61,7 @@ import { solutionRoutes } from "./routes/solution.ts";
 import { specialtyRoutes } from "./routes/specialty.ts";
 import { todayRoutes } from "./routes/today.ts";
 import { quotaKey, usageRoutes } from "./routes/usage.ts";
+import { weeklyRoutes } from "./routes/weekly.ts";
 import { sessionChannel } from "./session-channel.ts";
 import { sessionMarkRoutes } from "./session-marks.ts";
 import { isNoteTool, SessionModels } from "./session-models.ts";
@@ -747,6 +748,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
   skyRoutes(ctx);
   englishRoutes(ctx, opts.syncMomoOnStart ?? false, opts.setupPaths?.learnHarnessDir);
   usageRoutes(ctx);
+  weeklyRoutes(ctx, () => studyTimer.timer.flush());
   notesRoutes(ctx, opts.openExternal, opts.setupPaths ?? {});
 
   // ── 前端静态文件（打包后的应用和 iPad 都从这里拿页面） ──

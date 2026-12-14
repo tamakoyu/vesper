@@ -177,5 +177,16 @@ export const MIGRATIONS: readonly { tag: string; statements: readonly string[] }
       "ALTER TABLE `session_marks` ADD `point_ids` text;",
       "ALTER TABLE `sessions` ADD `timer` text;"
     ]
+  },
+  {
+    "tag": "0015_weekly",
+    "statements": [
+      "CREATE TABLE `momo_days` (\n\t`date` text PRIMARY KEY NOT NULL,\n\t`finished` integer NOT NULL,\n\t`total` integer NOT NULL,\n\t`seconds` integer NOT NULL\n);",
+      "CREATE TABLE `study_logs` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`subject` text NOT NULL,\n\t`label` text NOT NULL,\n\t`point` text,\n\t`started_at` integer NOT NULL,\n\t`ended_at` integer,\n\t`seconds` integer DEFAULT 0 NOT NULL,\n\t`status` text NOT NULL,\n\t`set_id` text,\n\tFOREIGN KEY (`set_id`) REFERENCES `practice_sets`(`id`) ON UPDATE no action ON DELETE no action\n);",
+      "CREATE UNIQUE INDEX `study_logs_running` ON `study_logs` (`status`) WHERE \"study_logs\".\"status\" = 'running';",
+      "CREATE UNIQUE INDEX `study_logs_set` ON `study_logs` (`set_id`);",
+      "CREATE TABLE `weekly_reviews` (\n\t`week_start` text PRIMARY KEY NOT NULL,\n\t`set_id` text NOT NULL,\n\t`words` text,\n\t`applied` text,\n\t`applied_at` integer,\n\t`created_at` integer DEFAULT (unixepoch('subsec') * 1000) NOT NULL,\n\tFOREIGN KEY (`set_id`) REFERENCES `practice_sets`(`id`) ON UPDATE no action ON DELETE no action\n);",
+      "CREATE UNIQUE INDEX `weekly_reviews_set_id_unique` ON `weekly_reviews` (`set_id`);"
+    ]
   }
 ];
