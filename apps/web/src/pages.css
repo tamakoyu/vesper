@@ -1,6 +1,7 @@
 /* 按原有页面章节引入，保持层叠顺序。 */
 @import "./styles/pages/page-shell.css";
 @import "./styles/pages/today.css";
+@import "./styles/pages/plan.css";
 @import "./styles/pages/sky.css";
 @import "./styles/pages/bank-filters.css";
 @import "./styles/pages/bank.css";

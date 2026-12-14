@@ -33,6 +33,7 @@ export * from "./study/llm.ts";
 export * from "./study/mistakes.ts";
 export * from "./study/momo.ts";
 export * from "./study/pack.ts";
+export * from "./study/plan-file.ts";
 export * from "./study/practice.ts";
 export * from "./study/sky.ts";
 export * from "./study/solution.ts";

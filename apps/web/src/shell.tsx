@@ -15,6 +15,7 @@ import { UpdateButton } from "./update.tsx";
 
 const MENU = [
   { to: "/", label: "今日" },
+  { to: "/plan", label: "计划" },
   { to: "/bank", label: "题库" },
   { to: "/practice", label: "练习" },
   { to: "/mistakes", label: "错题本" },
@@ -24,7 +25,7 @@ const MENU = [
 ] as const;
 
 const visibleMenu = isLanClient
-  ? MENU.filter((item) => item.to !== "/sky" && item.to !== "/notes")
+  ? MENU.filter((item) => item.to !== "/plan" && item.to !== "/sky" && item.to !== "/notes")
   : MENU;
 
 const ipadNarrow = isLanClient ? matchMedia("(width < 900px)") : undefined;

@@ -306,6 +306,11 @@ function Tasks({ t }: { t: TodaySummary }) {
     <section className="blk" aria-label="今日任务">
       <div className="h2">
         <h2>今日任务</h2>
+        {!isLanClient && (
+          <Link className="btn txt sm plan-link" to="/plan" search={{ view: "week", date: t.date }}>
+            本周计划 →
+          </Link>
+        )}
         {all.length > 0 && (
           <span className="prog">
             <b className="n">{done}</b>

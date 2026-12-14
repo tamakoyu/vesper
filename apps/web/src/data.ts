@@ -27,7 +27,7 @@ const TOPIC_KEYS: Record<DataTopic, string[]> = {
   mistakes: ["mistakes", "bank", "question", "today"],
   score: ["score", "today", "sky", "specialty"],
   practice: ["practice", "bank", "today", "english"],
-  today: ["today"],
+  today: ["today", "plan"],
   vocab: ["vocab", "english", "today", "momo"],
   usage: ["usage"],
   notes: ["notes"],
@@ -245,8 +245,8 @@ export const useToday = () =>
   });
 export const toggleTask = (body: { path: string; line: number; raw: string; done: boolean }) =>
   api<{ raw: string }>("/api/today/task", { method: "POST", body });
-export const toggleDaily = (key: string, done: boolean) =>
-  api("/api/today/daily", { method: "POST", body: { key, done } });
+export const toggleDaily = (key: string, done: boolean, date?: string) =>
+  api("/api/today/daily", { method: "POST", body: { key, done, date } });
 
 /* ───────── 错题本 ───────── */
 

@@ -2,12 +2,12 @@
  * 今日页（移植自插件 stats.cjs 的 todaySummary 和 vault.cjs 的 dayPlan / toggleTask）：
  * 倒计时和备考阶段、当天任务（读笔记库「计划/」里覆盖今天的周计划）、到期错题、墨墨进度、拾星、继续上次、建议先学。
  */
-import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { createScoreEngine, guessPoints, localDay, SYLLABUS_LEAVES } from "@vesper/core";
-import { resolveLocalChild } from "@vesper/core/platform-paths";
 import { loadScoreInputs } from "@vesper/db";
+import { editWeek } from "./plan-file.ts";
 
 /* ───────── 备考阶段 ───────── */
 
@@ -83,6 +83,8 @@ function weekFile(root: string, date: Date) {
     let sy = ym[0];
     let ey = ym[0];
     if (m1 === 12 && ym[1] === 1) sy -= 1;
+    // 补齐截断周时，标题可能只剩 1 月，目录仍跟着周一放在 12 月。
+    if (m1 === 1 && ym[1] === 12) sy += 1;
     if (m2 === 1 && ym[1] === 12) ey += 1;
     const start = new Date(sy, m1 - 1, d1).getTime();
     const end = new Date(ey, m2 - 1, d2).getTime();
@@ -264,7 +266,8 @@ export function dayPlan(root: string, date = new Date()): DayPlan {
     const list = tasks.filter((t) => t.group === g);
     const b = bucket(list[0]?.subject ?? "", g);
     if (b.arrange !== null && isRest(b.arrange)) {
-      b.rest = true;
+      for (const t of list) if (t.date === tAbs) b.tasks.push(task(t, "dated"));
+      b.rest = !b.tasks.length;
       continue;
     }
     for (const t of list) {
@@ -346,32 +349,25 @@ export function toggleTask(
   raw: string,
   done: boolean,
   now = new Date(),
+  beforeWrite?: (original: string) => void,
 ) {
-  const abs = resolveLocalChild(root, relPath);
-  if (!abs || !/\.md$/i.test(abs)) throw new Error("不在笔记库里");
-  const src = readFileSync(abs, "utf8");
-  const eol = src.includes("\r\n") ? "\r\n" : "\n";
-  const lines = src.split(/\r?\n/);
-  if (lines[line] !== raw) throw new Error("周计划文件改过了，刷新一下再勾");
-  let next = raw.replace(/\s*✅\s*\d{4}-\d{2}-\d{2}\s*$/, "");
-  next = done
-    ? `${next.replace("- [ ] ", "- [x] ")} ✅ ${localDay(now)}`
-    : next.replace(/- \[[xX]\] /, "- [ ] ");
-  lines[line] = next;
-  const tmp = `${abs}.${process.pid}.tmp`;
-  writeFileSync(tmp, lines.join(eol));
-  renameSync(tmp, abs);
-  return { raw: next };
+  const { week } = editWeek(root, relPath, [{ op: "update", line, raw, done }], now, beforeWrite);
+  return { raw: week.tasks.find((t) => t.line === line)?.raw as string };
 }
 
 /** 每日型任务的勾选只记在库里（daily_done），不改周计划 */
-export function toggleDaily(sqlite: DatabaseSync, key: string, done: boolean, now = new Date()) {
-  const d = localDay(now);
+export function toggleDaily(
+  sqlite: DatabaseSync,
+  key: string,
+  done: boolean,
+  now = new Date(),
+  date = localDay(now),
+) {
   if (done)
     sqlite
       .prepare("INSERT OR REPLACE INTO daily_done (date, task_key, at) VALUES (?,?,?)")
-      .run(d, key, now.getTime());
-  else sqlite.prepare("DELETE FROM daily_done WHERE date = ? AND task_key = ?").run(d, key);
+      .run(date, key, now.getTime());
+  else sqlite.prepare("DELETE FROM daily_done WHERE date = ? AND task_key = ?").run(date, key);
 }
 
 /* ───────── 今日汇总 ───────── */
