@@ -206,7 +206,7 @@ function adjustmentsFor(r: NonNullable<ReturnType<typeof summary>>) {
         .slice(0, count)
         .map(pointName)
         .join("、")}`,
-      reason: `周测 ${score.total} 题做对 ${score.correct} 题`,
+      reason: `小测 ${score.total} 题做对 ${score.correct} 题`,
       ...(shift ? { shift: { subject, days: count } } : {}),
       tasks,
     });
@@ -220,7 +220,7 @@ function adjustmentsFor(r: NonNullable<ReturnType<typeof summary>>) {
     adjustments.push({
       id: `复测-${retest}`,
       text: `复测：${name}`,
-      reason: "本周未做对或有把握却出错",
+      reason: "本周没做对，或以为会其实错了",
       tasks: [task(2, retest.split("/")[0] ?? "其他", `复测：${name} 换题 2 道`)],
     });
   }
@@ -234,8 +234,8 @@ function adjustmentsFor(r: NonNullable<ReturnType<typeof summary>>) {
   if (r.mostlyUnverified)
     adjustments.push({
       id: "出口题",
-      text: "看完书先做 2 道出口题再停表",
-      reason: "未验证时间超过一半",
+      text: "看完书先做两道题确认，再结束专注",
+      reason: "一半以上的时间没有确认",
       tasks: [],
     });
   const untested = r.points.find((p) => p.status === "untested");
@@ -243,7 +243,7 @@ function adjustmentsFor(r: NonNullable<ReturnType<typeof summary>>) {
     adjustments.push({
       id: `先测-${untested.id}`,
       text: `先测再学：${untested.name}`,
-      reason: "本周没测过",
+      reason: "本周还没练过",
       tasks: [task(1, untested.subject, `先测再学：${untested.name} 2 题`)],
     });
   return adjustments.slice(0, 3);

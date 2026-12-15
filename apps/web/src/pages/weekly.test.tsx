@@ -56,13 +56,13 @@ it("各科独立显示分钟与两段进度，超目标按总时长等比缩放�
   const math = render(mathItem);
   expect(math).toContain('class="effort-minutes">36</span>');
   expect(math).toContain("数学目标 60 分钟");
-  expect(math).toContain("另有 12 分钟未验证");
+  expect(math).toContain("另有 12 分钟待确认");
   expect(math).toContain('width:60%"></i><i style="width:20%');
   expect(math).not.toMatch(/class="task|class="mini/);
   expect(render(english)).toContain("英语目标 0 分钟");
   expect(render(english)).not.toMatch(/NaN|Infinity|另有/);
   english.unverified = 15;
-  expect(render(english)).toContain("另有 &lt;1 分钟未验证");
+  expect(render(english)).toContain("另有 &lt;1 分钟待确认");
   mathItem.minutes = 0;
   expect(render(mathItem)).toContain('width:75%"></i><i style="width:25%');
   expect(render(mathItem)).toContain("数学目标 0 分钟");
@@ -109,14 +109,14 @@ it("八项按设置顺序展示，调整在起步前，iPad 仍然可以计时",
   expect(
     [...desktop.matchAll(/class="effort-subject" aria-label="([^"]+)"/g)].map((m) => m[1]),
   ).toEqual(names);
-  expect(desktop).toContain("调整");
-  expect(desktop.indexOf("调整")).toBeLessThan(desktop.indexOf("10 分钟起步"));
+  expect(desktop).toContain("编辑");
+  expect(desktop.indexOf("编辑")).toBeLessThan(desktop.indexOf("热身一题"));
   expect(desktop.match(/class="btn txt sm n effort-target"/g)).toHaveLength(8);
   expect(desktop).not.toMatch(/添加一项|删除第|<input/);
   device.ipad = true;
   const ipad = html();
-  expect(ipad).not.toMatch(/调整|effort-target|<input/);
-  expect(ipad.match(/开始计时/g)).toHaveLength(8);
+  expect(ipad).not.toMatch(/编辑|effort-target|<input/);
+  expect(ipad.match(/开始专注/g)).toHaveLength(8);
 });
 
 it("保底只取单词、三道到期错题、首项数学，保留原任务行号和勾选", () => {
@@ -142,7 +142,7 @@ it("把握是可空的同名单选，未选没有默认值", () => {
   expect(view().match(/type="radio"/g)).toHaveLength(2);
   expect(view().match(/name="confidence"/g)).toHaveLength(2);
   expect(view()).not.toMatch(/checked|required/);
-  expect(view(false)).toContain('checked=""/>没把握');
+  expect(view(false)).toContain('checked=""/>不确定');
   expect(view(true)).toContain('checked=""/>有把握');
 });
 
@@ -169,11 +169,11 @@ it("单词一页列完，最后一项是提交，判后显示释义和改判，�
   expect(marked).toContain("✗ 错");
   expect(marked).toContain("橙子");
   expect(marked).toContain('aria-label="orange 错"');
-  expect(marked).toContain("看复盘");
+  expect(marked).toContain("看本周回顾");
   const manual = renderToStaticMarkup(
     <Words {...common} quiz={{ graded: false, words: [{ word: "orange", meaning: "橙" }] }} />,
   );
-  expect(manual).toContain("保存判分");
+  expect(manual).toContain("保存");
   expect(manual.match(/aria-pressed="false"/g)).toHaveLength(2);
 });
 
@@ -193,8 +193,8 @@ it("复盘省去空项，按状态排列，iPad 只读目标、没有写入入�
   } as unknown as ReturnType<typeof weeklyReview>;
   const html = () => renderToStaticMarkup(<ReportBody review={r} words={vi.fn()} />);
   const target = () => renderToStaticMarkup(<Target subject="数学" target={90} />);
-  expect(html()).not.toMatch(/暂无|英语|单词|未验证|有把握却做错|没测过|540/);
-  expect(html().indexOf("不会")).toBeLessThan(html().indexOf("会了"));
+  expect(html()).not.toMatch(/暂无|英语|单词|待确认|以为会，其实错了|还没练|540/);
+  expect(html().indexOf("还不会")).toBeLessThan(html().indexOf("掌握了"));
   expect(html()).toContain("写进下周计划");
   expect(target()).toContain("<button");
 

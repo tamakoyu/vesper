@@ -19,7 +19,7 @@ const defaults: TimeItem[] = [
 
 function validateItems(value: unknown): TimeItem[] {
   if (!Array.isArray(value) || value.length < 1 || value.length > 8)
-    throw new Error("计时项目需要 1–8 项");
+    throw new Error("专注项目要有 1–8 项");
   const names = new Set<string>();
   return value.map((item, i) => {
     const name = typeof item?.name === "string" ? item.name.trim() : "";
@@ -57,7 +57,7 @@ export function saveTimeItems(sqlite: DatabaseSync, value: unknown, expected?: u
       expected !== undefined &&
       JSON.stringify(validateItems(expected)) !== JSON.stringify(timeItems(sqlite))
     )
-      throw new Error("计时项目已变动，请重新核对");
+      throw new Error("专注项目被别处改过了，请再核对一下");
     const running = sqlite.prepare("SELECT subject FROM study_logs WHERE status='running'").get();
     if (running && !items.some((item) => item.name === running.subject))
       throw new Error(`请先停止「${running.subject}」计时`);
@@ -200,7 +200,7 @@ export function startStudyLog(
 ) {
   return atomic(sqlite, () => {
     if (!timeItems(sqlite).some((item) => item.name === subject))
-      throw new Error("请选择当前的计时项目");
+      throw new Error("请选择现有的专注项目");
     const id = newId(now.getTime());
     const scope = scopeOf(label, subject);
     const inserted = sqlite

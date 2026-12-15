@@ -666,7 +666,7 @@ export function Confidence({
             checked={v === value}
             onChange={() => onChange(v)}
           />
-          {v ? "有把握" : "没把握"}
+          {v ? "有把握" : "不确定"}
         </label>
       ))}
     </fieldset>
@@ -1271,7 +1271,7 @@ export function KickoffButton({ again = false }: { again?: boolean }) {
         }
       }}
     >
-      {busy ? "正在出题…" : again ? "再来一道" : "10 分钟起步"}
+      {busy ? "正在出题…" : again ? "再来一道" : "热身一题"}
     </button>
   );
 }
@@ -1420,7 +1420,7 @@ function Result({ set }: { set: PracticeSetView }) {
           {set.mode === "check" || set.mode === "kickoff" ? (
             <>
               {set.mode === "check" && (
-                <span>{set.checkStatus === "verified" ? "这段时间已验证" : "这段时间未验证"}</span>
+                <span>{set.checkStatus === "verified" ? "这段专注已确认" : "这段专注待确认"}</span>
               )}
               <button type="button" className="btn txt" onClick={() => navigate({ to: "/" })}>
                 回到今日

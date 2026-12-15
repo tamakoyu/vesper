@@ -703,8 +703,8 @@ struct PlanView: View {
 struct PlanWidget: Widget {
   var body: some WidgetConfiguration {
     StaticConfiguration(kind: "plan", provider: Provider()) { PlanView(entry: $0) }
-      .configurationDisplayName("今日计划")
-      .description("看今天的任务，直接勾选")
+      .configurationDisplayName("今日任务")
+      .description("今天还剩什么，做完就勾掉")
       .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
   }
 }
@@ -794,7 +794,7 @@ struct TimerButton: View {
       .contentShape(Circle())
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(running ? "停止\(name)计时" : "开始\(name)计时")
+    .accessibilityLabel(running ? "结束专注：\(name)" : "开始专注：\(name)")
   }
 }
 
@@ -858,7 +858,7 @@ struct TimeSmall: View {
         ItemBar(item: item, entry: entry, p: p).padding(.top, 10)
       }
     } else if entry.items.isEmpty {
-      Text(entry.empty ? "打开夕星" : "没有计时项目").font(.system(size: 15, weight: .semibold)).foregroundStyle(p.ink)
+      Text(entry.empty ? "打开夕星" : "还没有专注项目").font(.system(size: 15, weight: .semibold)).foregroundStyle(p.ink)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
     } else {
       VStack(alignment: .leading, spacing: 0) {
@@ -910,7 +910,7 @@ struct TimeMedium: View {
       }
       .frame(width: 92, alignment: .leading)
       if entry.items.isEmpty {
-        Text(entry.empty ? "打开夕星同步计时项目" : "在夕星里添加计时项目")
+        Text(entry.empty ? "打开夕星同步专注项目" : "在夕星里添加专注项目")
           .font(.system(size: 13)).foregroundStyle(p.ink3)
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
       } else {
@@ -979,8 +979,8 @@ struct TimeBody: View {
 struct TimeWidget: Widget {
   var body: some WidgetConfiguration {
     StaticConfiguration(kind: "time", provider: TimeProvider()) { TimeView(entry: $0) }
-      .configurationDisplayName("今日时间")
-      .description("看各项学了多久，直接开始、停止计时")
+      .configurationDisplayName("今日专注")
+      .description("今天每项专注了多久，随时开始、结束")
       .supportedFamilies([.systemSmall, .systemMedium])
   }
 }

@@ -1,6 +1,6 @@
 /**
  * 今日（首页，docs/ui-sample.html + docs/m4-sample.html）：倒计时和备考阶段、继续上次、到期（错题、墨墨）、拾星、
- * 今天的时间、今日任务（笔记库周计划）。
+ * 今日专注、今日任务（笔记库周计划）。
  */
 
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -369,7 +369,7 @@ function Tasks({ t, effort }: { t: TodaySummary; effort: Effort | undefined }) {
             disabled={busy}
             onClick={() => void switchPlan()}
           >
-            {minimum ? "恢复完整计划" : "今天只做保底"}
+            {minimum ? "恢复全部任务" : "今天轻一点"}
           </button>
         )}
         {all.length > 0 && (

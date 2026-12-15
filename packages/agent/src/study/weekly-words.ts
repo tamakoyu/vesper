@@ -57,7 +57,7 @@ export async function submitWords(
         typeof a.correct !== "boolean" ||
         (a.meaning !== undefined && a.meaning !== item.meaning)
       )
-        throw new Error("单词抽查已更新，请刷新");
+        throw new Error("单词自测已更新，请刷新");
       seen.add(item.word);
       item.correct = !!item.meaning && a.correct;
     }
@@ -121,6 +121,6 @@ function save(sqlite: DatabaseSync, week: string, quiz: WordQuiz, result: WordQu
   const saved = sqlite
     .prepare("UPDATE weekly_reviews SET words=? WHERE week_start=? AND words=?")
     .run(JSON.stringify(result), week, JSON.stringify(quiz));
-  if (!saved.changes) throw new Error("单词抽查已更新，请刷新");
+  if (!saved.changes) throw new Error("单词自测已更新，请刷新");
   return result;
 }

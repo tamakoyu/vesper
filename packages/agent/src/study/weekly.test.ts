@@ -254,7 +254,7 @@ it("复盘按不同日期判独立做对，保留把握，补弱优先，过期�
     sqlite
       .prepare("SELECT DISTINCT context,source_label FROM answer_events WHERE set_id=?")
       .all(id),
-  ).toEqual([{ context: "quick", source_label: "周测" }]);
+  ).toEqual([{ context: "quick", source_label: "周日小测" }]);
   const ids = r.adjustments.map((a) => a.id);
   await correctItem(database, id, "b", "correct", at + 122000);
   expect(() => applyAdjustments(sqlite, week, ids, now)).toThrow("刷新");
@@ -335,7 +335,7 @@ it("组卷、停表、交卷中途异常均回滚，允许重试，纠正双向�
   await correctItem(database, id, "a", "wrong", at + 122000);
   expect(status()).toBe("unverified");
   expect(sqlite.prepare("SELECT DISTINCT context,source_label FROM answer_events").all()).toEqual([
-    { context: "quick", source_label: "出口题" },
+    { context: "quick", source_label: "确认题" },
   ]);
   const english = startStudyLog(sqlite, "英语", "背词", now);
   expect(finishStudyLog(sqlite, english, true, now)).toEqual({ setId: null });
@@ -352,7 +352,7 @@ it("起步先按计划取最低档，再找最近错题，最后取全库最低�
   await submit(id, draft());
   expect(
     sqlite.prepare("SELECT source_label FROM answer_events WHERE set_id=?").get(id)?.source_label,
-  ).toBe("起步");
+  ).toBe("热身");
   expect(recentSets(sqlite)).toEqual([]);
 });
 
@@ -529,7 +529,7 @@ it("复盘只剩到期、未验证、没测过时按优先级排，任务都在�
   expect(r.mistakes).toEqual({ due: 10, overdueDays: 5 });
   expect(r.adjustments.map((a) => a.tasks.length)).toEqual([5, 0, 1]);
   expect(r.adjustments[0]?.tasks.at(-1)?.date).toBe("2026-12-25");
-  expect(r.adjustments[1]?.text).toBe("看完书先做 2 道出口题再停表");
+  expect(r.adjustments[1]?.text).toBe("看完书先做两道题确认，再结束专注");
   expect(r.adjustments[2]?.tasks[0]).toEqual({
     subject: "数学",
     date: "2026-12-22",
@@ -658,7 +658,7 @@ it("自定义项目按名称归集，改名和删除不迁移记录，复盘保�
   expect(todayEffort(sqlite, now).items).toEqual([
     { name: "政治", minutes: 25, verified: 0, unverified: 0 },
   ]);
-  expect(() => startStudyLog(sqlite, "专业课", "专业课", now)).toThrow("当前的计时项目");
+  expect(() => startStudyLog(sqlite, "专业课", "专业课", now)).toThrow("现有的专注项目");
   await submit(start(), draft());
   const { effort } = weeklyReview(sqlite, week, new Date(at + 121000));
   expect(effort.专业课).toMatchObject({ target: 0, unverified: 10 });
@@ -671,7 +671,7 @@ it("保存遇到并发改动或数据库失败，不留下部分更新", () => {
   const base = timeItems(sqlite);
   const items = [{ name: "政治", minutes: 60 }];
   saveTimeItems(sqlite, items, base);
-  expect(() => saveTimeItems(sqlite, base, base)).toThrow("已变动");
+  expect(() => saveTimeItems(sqlite, base, base)).toThrow("别处改过了");
   sqlite.exec(
     "CREATE TRIGGER fail BEFORE UPDATE ON settings BEGIN SELECT RAISE(ABORT,'写入失败'); END",
   );

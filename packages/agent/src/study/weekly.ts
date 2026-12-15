@@ -247,7 +247,7 @@ export function createWeekly(
       sqlite,
       {
         mode: "weekly",
-        title: "周测",
+        title: "周日小测",
         subject: "综合",
         minutes,
         ids,
@@ -315,7 +315,7 @@ export function createCheck(
     if (ids.length !== 2) return null;
     const id = createSet(
       sqlite,
-      { mode: "check", subject, title: "出口题", minutes: 0, ids },
+      { mode: "check", subject, title: "确认题", minutes: 0, ids },
       now.getTime(),
     );
     sqlite.prepare("UPDATE study_logs SET set_id=? WHERE id=?").run(id, logId);
@@ -345,10 +345,10 @@ export function createKickoff(
     }
   }
   q ??= list[0];
-  if (!q) throw new Error("没有符合条件的起步题");
+  if (!q) throw new Error("没有合适的热身题");
   return createSet(
     sqlite,
-    { mode: "kickoff", subject: q.subject, title: "起步", minutes: 10, ids: [q.id] },
+    { mode: "kickoff", subject: q.subject, title: "热身一题", minutes: 10, ids: [q.id] },
     now.getTime(),
   );
 }

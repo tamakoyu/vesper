@@ -162,7 +162,7 @@ export function PlanPage({ weekFooter }: { weekFooter?: ReactNode }) {
     weekFooter ??
     (query.data?.submitted && (
       <Link className="plan-review-link" to="/review/$week" params={{ week: from }}>
-        看这周的复盘 <span aria-hidden="true">→</span>
+        看本周回顾 <span aria-hidden="true">→</span>
       </Link>
     ));
   const missing =
@@ -454,7 +454,7 @@ function TaskEditor({ w, days, edit, draft, setDraft, close }: EditorProps) {
           value={draft.date}
           onChange={(e) => setDraft({ ...draft, date: e.target.value })}
         >
-          <option value="">没定日期</option>
+          <option value="">待安排</option>
           <option value="daily">每天</option>
           {days
             .filter((d) => covers(w, d))
@@ -610,7 +610,7 @@ function DayTasks({ w, days, date, tasks, checked, edit, toggle, drag }: DayProp
           className="plan-add"
           type="button"
           ref={add}
-          aria-label={`添加${date ? md(date) : "没定日期"}任务`}
+          aria-label={`添加${date ? md(date) : "待安排"}任务`}
           onClick={() => setDraft("add", { text: "", date, subject: "数学", version: w.version })}
         >
           ＋ 添加
@@ -710,7 +710,7 @@ export function WeekTable({ weeks, days, done, edit, toggle, weekFooter }: Table
         .filter((w) => w.tasks.some((t) => !t.date && !t.daily))
         .map((w) => (
           <section key={w.path} className="plan-day">
-            <h2>没定日期{range(w)}</h2>
+            <h2>待安排{range(w)}</h2>
             <DayTasks
               w={w}
               days={days}
@@ -725,7 +725,7 @@ export function WeekTable({ weeks, days, done, edit, toggle, weekFooter }: Table
         ))}
       {weeks.map((w, i) => (
         <section key={w.path} className="plan-review">
-          <h2>本周复盘{range(w)}</h2>
+          <h2>本周回顾{range(w)}</h2>
           {i === 0 && weekFooter}
           <div className="plan-fields">
             {(["done", "stuck", "next"] as const).map((field) => (

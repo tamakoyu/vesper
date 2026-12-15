@@ -646,9 +646,9 @@ function updateCheck(sqlite: DatabaseSync, id: string, result: SetResult) {
 }
 
 function practiceSource(value: unknown) {
-  if (value === "weekly") return { mode: "quick", label: "周测" };
-  if (value === "check") return { mode: "quick", label: "出口题" };
-  if (value === "kickoff") return { mode: "quick", label: "起步" };
+  if (value === "weekly") return { mode: "quick", label: "周日小测" };
+  if (value === "check") return { mode: "quick", label: "确认题" };
+  if (value === "kickoff") return { mode: "quick", label: "热身" };
   if (value === "drill") return { mode: "drill", label: "专项" };
   if (value === "exam") return { mode: "exam", label: "模考" };
   return { mode: "quick", label: "快练" };

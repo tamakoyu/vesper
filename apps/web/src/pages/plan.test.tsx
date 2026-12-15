@@ -62,12 +62,12 @@ it("周一到周日，月历含首尾完整周，跨年和闰日不受时区影�
   expect(planSearch({ date: "2030-02-30", view: "x" }).view).toBe("week");
   expect(planSearch({ date: "2030-02-30" }).date).not.toBe("2030-02-30");
 });
-it("按天列出任务，科目在右，七次每日任务独立勾选，没定日期和复盘在最后", () => {
+it("按天列出任务，科目在右，七次每日任务独立勾选，待安排和复盘在最后", () => {
   const html = renderToStaticMarkup(
     <WeekTable
       weeks={[week]}
       {...props}
-      weekFooter={<a href="/review/2030-12-16">看这周的复盘</a>}
+      weekFooter={<a href="/review/2030-12-16">看本周回顾</a>}
     />,
   );
   expect(html).not.toContain("<table");
@@ -86,7 +86,7 @@ it("按天列出任务，科目在右，七次每日任务独立勾选，没定�
   expect(html.match(/class="plan-dash"/g)).toHaveLength(3);
   expect(html).not.toContain("placeholder");
   expect(html).toMatch(
-    /周日[\s\S]*没定日期[\s\S]*整理错题[\s\S]*本周复盘[\s\S]*看这周的复盘[\s\S]*完成了什么/,
+    /周日[\s\S]*待安排[\s\S]*整理错题[\s\S]*本周回顾[\s\S]*看本周回顾[\s\S]*完成了什么/,
   );
   const extra = {
     ...week,
@@ -132,12 +132,12 @@ it("截断周的每日任务只出现在对应文件的日期，复盘入口只�
   expect(html.match(/完成 每日 150 词/g)).toHaveLength(3);
   expect(html.match(/>休息</g)).toHaveLength(4);
   // 第二份没有不定日期的任务，不显示这一段
-  expect(html.match(/>没定日期</g)).toHaveLength(1);
+  expect(html.match(/>待安排</g)).toHaveLength(1);
   expect(html.match(/<textarea/g)).toHaveLength(6);
   expect(html.match(/复盘入口/g)).toHaveLength(1);
 });
 
-it("月历只统计有计划的日期，含每日任务和逐日完成数，不算没定日期", () => {
+it("月历只统计有计划的日期，含每日任务和逐日完成数，不算待安排", () => {
   const dates = planDays("month", start);
   const html = renderToStaticMarkup(
     <MonthGrid date={start} weeks={[week]} days={dates} done={done} open={vi.fn()} />,

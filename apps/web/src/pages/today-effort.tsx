@@ -87,7 +87,7 @@ function saveTarget(subject: string, original: number, value: number) {
       const expected = settingsOf((await api<Effort>("/api/effort/today")).items);
       const item = expected.find((i) => i.name === subject);
       if (item?.minutes === value) return;
-      if (item?.minutes !== original) throw new Error("目标已变动，请重新设置");
+      if (item?.minutes !== original) throw new Error("目标被别处改过了，请再设一次");
       await putItems(
         expected.map((i) => (i === item ? { ...i, minutes: value } : i)),
         expected,
@@ -255,7 +255,7 @@ export function TimeEditor({ data, done }: { data: Effort; done: () => void }) {
       base.current = current;
       setRows(rowsOf(current));
       nextId.current = current.length;
-      return setError({ id: 0, message: "计时项目已变动，请重新核对" });
+      return setError({ id: 0, message: "专注项目被别处改过了，请再核对一下" });
     }
     setSaving(true);
     setError(null);
@@ -285,7 +285,7 @@ export function TimeEditor({ data, done }: { data: Effort; done: () => void }) {
       }}
     >
       <div className="h2">
-        <h2>今天的时间</h2>
+        <h2>今日专注</h2>
         <button type="submit" className="btn txt sm" aria-busy={saving}>
           {saving ? "保存中…" : "完成"}
         </button>
@@ -341,7 +341,7 @@ export function TimeEditor({ data, done }: { data: Effort; done: () => void }) {
         disabled={saving || rows.length >= 8}
         onClick={add}
       >
-        ＋ 添加一项
+        ＋ 添加项目
       </button>
     </form>
   );
@@ -368,7 +368,7 @@ function WeeklyRow({ weekly: w }: { weekly: Weekly }) {
       <b>{w.makeup || w.isMakeup ? "补上周的小测" : "周日小测"}</b>
       {review ? (
         <Link className="btn sec sm" to="/review/$week" params={{ week: review }}>
-          {ready ? "看复盘" : "单词抽查"}
+          {ready ? "看本周回顾" : "单词自测"}
         </Link>
       ) : (
         <>
@@ -448,13 +448,13 @@ export function EffortSubject({
         <div
           className="effort-track"
           role="img"
-          aria-label={`已验证 ${verified} 秒，未验证 ${unverified} 秒`}
-          title={`已验证 ${minutes} 分钟，未验证 ${extra} 分钟`}
+          aria-label={`已确认 ${verified} 秒，待确认 ${unverified} 秒`}
+          title={`已确认 ${minutes} 分钟，待确认 ${extra} 分钟`}
         >
           <i style={{ width: `${(100 * verified) / total}%` }} />
           <i style={{ width: `${(100 * unverified) / total}%` }} />
         </div>
-        {unverified > 0 && <div className="k">另有 {extra} 分钟未验证</div>}
+        {unverified > 0 && <div className="k">另有 {extra} 分钟待确认</div>}
       </div>
       <div className="effort-actions">
         {running && !choosing && !processing && (
@@ -484,7 +484,7 @@ export function EffortSubject({
             }
           }}
         >
-          {processing ? "处理中…" : choosing ? "做 2 道出口题" : running ? "学完了" : "开始计时"}
+          {processing ? "处理中…" : choosing ? "做两道题确认" : running ? "结束" : "开始专注"}
         </button>
         {choosing && !processing && (
           <button
@@ -496,7 +496,7 @@ export function EffortSubject({
               void timer(subject, false);
             }}
           >
-            先不测
+            先不做
           </button>
         )}
       </div>
@@ -538,7 +538,7 @@ export function TodayEffort({ query }: { query: ReturnType<typeof useEffort> }) 
           { method: "POST", body: { check } },
         );
         if (setId) await navigate({ to: "/practice/$id", params: { id: setId } });
-        else if (check) toast("没有合适的出口题，这段时间未验证");
+        else if (check) toast("没找到合适的题，这段时间先记作待确认");
       }
     } catch (e) {
       toast((e as Error).message);
@@ -554,7 +554,7 @@ export function TodayEffort({ query }: { query: ReturnType<typeof useEffort> }) 
       ) : (
         weekly.data && <WeeklyRow weekly={weekly.data} />
       )}
-      <section className="blk" aria-label="今天的时间">
+      <section className="blk" aria-label="今日专注">
         {editing && data ? (
           <TimeEditor
             data={data}
@@ -566,7 +566,7 @@ export function TodayEffort({ query }: { query: ReturnType<typeof useEffort> }) 
         ) : (
           <>
             <div className="h2">
-              <h2>今天的时间</h2>
+              <h2>今日专注</h2>
               {data && !isLanClient && (
                 <button
                   ref={adjust}
@@ -577,7 +577,7 @@ export function TodayEffort({ query }: { query: ReturnType<typeof useEffort> }) 
                     setEditing(true);
                   }}
                 >
-                  调整
+                  编辑
                 </button>
               )}
               <KickoffButton />
@@ -607,8 +607,8 @@ export function TodayEffort({ query }: { query: ReturnType<typeof useEffort> }) 
               {s.mode === "weekly"
                 ? "继续小测"
                 : s.mode === "check"
-                  ? `继续${s.subject}出口题`
-                  : "继续起步题"}
+                  ? `继续${s.subject}确认题`
+                  : "继续热身题"}
             </Link>
           ))}
       </section>

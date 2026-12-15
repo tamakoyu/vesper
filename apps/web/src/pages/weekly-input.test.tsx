@@ -192,7 +192,7 @@ it("同科目标已被修改时拒绝覆盖", async () => {
   edit.input()?.onBlur?.();
   await edit.saved();
   expect(hooks.request).toHaveBeenCalledExactlyOnceWith("/api/effort/today");
-  expect(toast).toHaveBeenCalledWith("目标已变动，请重新设置");
+  expect(toast).toHaveBeenCalledWith("目标被别处改过了，请再设一次");
 });
 
 it("保存失败保留原值，允许重试，下一次按键仍能保存", async () => {
@@ -223,17 +223,17 @@ it("计时、学完、两个出口选项均可操作，Esc 退回走表，切换
   if (!item) throw new Error("缺少数学项目");
   const render = () => EffortSubject({ data, item, busy: "", timer, received: 0 });
   const buttons = () => controls(render, "button");
-  expect(buttons()[0]?.children).toBe("开始计时");
+  expect(buttons()[0]?.children).toBe("开始专注");
   buttons()[0]?.onClick?.();
   expect(timer).toHaveBeenCalledExactlyOnceWith("数学");
   data.running = { id: "1", subject: "英语", startedAt: 0 };
   expect(buttons()[0]?.disabled).toBe(true);
   data.running.subject = "数学";
-  expect(buttons()[0]?.children).toBe("学完了");
+  expect(buttons()[0]?.children).toBe("结束");
   buttons()[0]?.onClick?.();
-  expect(buttons().map((b) => b.children)).toEqual(["做 2 道出口题", "先不测"]);
+  expect(buttons().map((b) => b.children)).toEqual(["做两道题确认", "先不做"]);
   buttons()[1]?.onKeyDown?.(key("Escape"));
-  expect(buttons().map((b) => b.children)).toEqual(["学完了"]);
+  expect(buttons().map((b) => b.children)).toEqual(["结束"]);
   expect(timer).toHaveBeenCalledOnce();
   buttons()[0]?.onClick?.();
   buttons()[0]?.onClick?.();
@@ -241,7 +241,7 @@ it("计时、学完、两个出口选项均可操作，Esc 退回走表，切换
   buttons()[1]?.onClick?.();
   expect(timer).toHaveBeenLastCalledWith("数学", false);
   data.running.id = "2";
-  expect(buttons().map((b) => b.children)).toEqual(["学完了"]);
+  expect(buttons().map((b) => b.children)).toEqual(["结束"]);
 });
 
 it("中文输入法确认不跳词，普通回车跳下一项，最后回车带整份答案提交", async () => {
@@ -371,7 +371,7 @@ it("外部更新后不覆盖新项目，单纯走表刷新不打断输入", () =
   expect(e.inputs()[1]?.value).toBe("75");
   e.data.items = dataOf(update("数学", 100)).items;
   e.submit();
-  expect(e.error()).toContain("已变动");
+  expect(e.error()).toContain("别处改过了");
   expect(e.inputs()[1]?.value).toBe("100");
   expect(hooks.request).not.toHaveBeenCalled();
   expect(e.done).not.toHaveBeenCalled();

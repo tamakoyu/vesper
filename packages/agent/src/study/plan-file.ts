@@ -190,7 +190,7 @@ function parse(path: string, text: string) {
       const d = /今日任务[^\d]*(\d{1,2})\/(\d{1,2})/.exec(section);
       implicitDate = d ? dateNear(ym, d[1] as string, d[2] as string) : null;
       if (/本周任务/.test(section)) taskEnd = i + 1;
-      if (/反思|复盘/.test(section)) {
+      if (/反思|复盘|回顾/.test(section)) {
         reflectionEnd = i + 1;
         week.reflection ??= { done: "", stuck: "", next: "" };
       }
@@ -245,7 +245,7 @@ function parse(path: string, text: string) {
         const subject = columns?.[k];
         if (subject && (/休息/.test(c) || /^[\s*—–-]*$/.test(c))) week.rest.push({ date, subject });
       });
-    } else if (/反思|复盘/.test(section) && week.reflection) {
+    } else if (/反思|复盘|回顾/.test(section) && week.reflection) {
       reflectionEnd = i + 1;
       const match =
         /^(###\s+|-\s+)(✅\s*本周完成|⚠️?\s*卡住\s*\/\s*待改进|📌\s*下周调整)\s*([：:]?)(.*)$/.exec(
@@ -491,7 +491,7 @@ function transform(doc: Document, edits: PlanEdit[], now: Date) {
     let at = doc.taskEnd;
     const extra: string[] = [];
     if (at < 0) {
-      const first = markdown(doc.lines).findIndex((s) => /^## .*?(每日安排|反思|复盘)/.test(s));
+      const first = markdown(doc.lines).findIndex((s) => /^## .*?(每日安排|反思|复盘|回顾)/.test(s));
       at = first < 0 ? doc.lines.length : first;
       extra.push("", "## 📋 本周任务");
     }

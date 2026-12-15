@@ -111,7 +111,7 @@ export function weeklyRoutes(ctx: Ctx, flushStudyTime: () => void) {
         week = weekStartFor(sqlite, now);
       const planTexts = weeklySet(sqlite, week) ? [] : await plan(week);
       const path = await settings.get<string>("notes.vaultPath");
-      if (weekStartFor(sqlite, now) !== week) throw new Error("周测已更新，请刷新");
+      if (weekStartFor(sqlite, now) !== week) throw new Error("小测已更新，请刷新");
       let planVersion = null;
       if (path && !weeklySet(sqlite, week)) {
         try {
@@ -224,7 +224,7 @@ export function weeklyRoutes(ctx: Ctx, flushStudyTime: () => void) {
     "/api/study-logs/:id/finish",
     async (req, reply) =>
       run(reply, async () => {
-        if (typeof req.body?.check !== "boolean") throw new Error("请指定是否做出口题");
+        if (typeof req.body?.check !== "boolean") throw new Error("请说明要不要做确认题");
         const now = new Date();
         // 当天这科没安排任务时，用本周计划的范围出题；计划读不了也不影响停表
         const week = req.body.check ? await plan(monday(now)).catch(() => []) : [];
@@ -245,7 +245,7 @@ export function weeklyRoutes(ctx: Ctx, flushStudyTime: () => void) {
       const text = req.body?.text,
         now = new Date();
       if (text !== undefined && (typeof text !== "string" || text.length > 1000))
-        throw new Error("起步题范围不对");
+        throw new Error("热身题范围不对");
       const id = createKickoff(sqlite, {
         text: text?.trim() || (await plan(localDay(now), 1)).join("\n"),
         now,

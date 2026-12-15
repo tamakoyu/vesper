@@ -117,7 +117,7 @@ export function Words({
       aria-busy={busy}
     >
       <div className="ph">
-        <h1>单词抽查</h1>
+        <h1>单词自测</h1>
         {quiz.graded && (
           <span className="prog">
             <b className="n">{list.filter((w) => w.correct).length}</b> / {list.length}
@@ -126,7 +126,7 @@ export function Words({
         <span className="sp" />
         {quiz.graded ? (
           <button type="button" className="btn pri" disabled={busy} onClick={done}>
-            {busy ? "正在保存…" : "看复盘"}
+            {busy ? "正在保存…" : "看本周回顾"}
           </button>
         ) : (
           <button
@@ -134,12 +134,12 @@ export function Words({
             className="btn pri"
             disabled={busy || (manual && draft.some((w) => w.correct === undefined))}
           >
-            {busy ? "正在提交…" : manual ? "保存判分" : "提交"}
+            {busy ? "正在提交…" : manual ? "保存" : "提交"}
           </button>
         )}
       </div>
       {error && <p role="alert">{error}</p>}
-      {manual && <p role="status">自动判分失败，请自己判</p>}
+      {manual && <p role="status">没能自动批改，请自己对一下</p>}
       <div className="word-list" style={{ "--rows": Math.ceil(list.length / 2) } as CSSProperties}>
         {list.map(({ word, meaning, definition, correct }, i) => (
           <div key={word} className="word-line">
@@ -220,10 +220,10 @@ const weekRange = (start: string) => {
   return `${md(from)} – ${from.getMonth() === to.getMonth() ? `${to.getDate()} 日` : md(to)}`;
 };
 const levels = [
-  ["untested", "没测过"],
-  ["weak", "不会"],
-  ["shaky", "不稳"],
-  ["solid", "会了"],
+  ["untested", "还没练"],
+  ["weak", "还不会"],
+  ["shaky", "不太稳"],
+  ["solid", "掌握了"],
 ] as const;
 export function ReportBody({ review: r, words }: { review: Review; words: () => void }) {
   const order = ["数学", "408", "英语", "政治", "其他"];
@@ -233,7 +233,7 @@ export function ReportBody({ review: r, words }: { review: Review; words: () => 
   return (
     <>
       <header className="ph">
-        <h1>本周复盘</h1>
+        <h1>本周回顾</h1>
         <span className="muted">{weekRange(r.weekStart)}</span>
         <span className="sp" />
         {!!r.words.total && (
@@ -261,7 +261,7 @@ export function ReportBody({ review: r, words }: { review: Review; words: () => 
       {r.quiz.overconfident.length > 0 && (
         <section className="blk">
           <div className="h2">
-            <h2>有把握却做错</h2>
+            <h2>以为会，其实错了</h2>
           </div>
           {r.quiz.overconfident.map((q) => (
             <div className="weekly-line" key={q.id}>
@@ -290,7 +290,7 @@ export function ReportBody({ review: r, words }: { review: Review; words: () => 
         <div className="blk weekly-times">
           {times.map(([s, t]) => (
             <span key={s}>
-              {s} {t.verified} / {t.target} 分钟{t.unverified > 0 && ` · 未验证 ${t.unverified}`}
+              {s} {t.verified} / {t.target} 分钟{t.unverified > 0 && ` · 待确认 ${t.unverified}`}
             </span>
           ))}
         </div>
