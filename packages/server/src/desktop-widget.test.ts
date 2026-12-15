@@ -13,7 +13,12 @@ import { migrate, openDatabase } from "@vesper/db";
 import { MemorySecretStore } from "@vesper/models";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.ts";
-import { applyWidgetAction, widgetSnapshot } from "./desktop-widget.ts";
+import {
+  applyTimerAction,
+  applyWidgetAction,
+  timeSnapshot,
+  widgetSnapshot,
+} from "./desktop-widget.ts";
 
 const NOW = new Date(2030, 2, 3, 9);
 const WEEK = `# 合成周计划（3/2–3/8）
@@ -155,5 +160,47 @@ describe("系统小组件", () => {
       })
       .toBe(false);
     await fastify.close();
+  });
+});
+
+describe("小组件上的计时", () => {
+  it("开始、换一项、停止；数字和应用里一致", () => {
+    const t0 = new Date(2030, 2, 4, 9).getTime();
+    const db = database.sqlite;
+    expect(applyTimerAction(db, { kind: "timer", op: "start", name: "数学", at: t0 })).toBe(true);
+    expect(applyTimerAction(db, { kind: "timer", op: "start", name: "数学", at: t0 + 1 })).toBe(
+      false,
+    );
+    expect(timeSnapshot(db, new Date(t0 + 60_000)).running).toMatchObject({
+      name: "数学",
+      startedAt: t0,
+      seconds: 0,
+    });
+    // 换一项：先停掉数学
+    applyTimerAction(db, { kind: "timer", op: "start", name: "英语", at: t0 + 600_000 });
+    const snap = timeSnapshot(db, new Date(t0 + 660_000));
+    expect(snap.running?.name).toBe("英语");
+    expect(snap.items.find((i) => i.name === "数学")?.seconds).toBe(600);
+    expect(
+      applyTimerAction(db, { kind: "timer", op: "stop", name: "数学", at: t0 + 700_000 }),
+    ).toBe(false);
+    expect(
+      applyTimerAction(db, { kind: "timer", op: "stop", name: "英语", at: t0 + 900_000 }),
+    ).toBe(true);
+    const end = timeSnapshot(db, new Date(t0 + 960_000));
+    expect(end.running).toBeNull();
+    expect(end.items.find((i) => i.name === "英语")?.seconds).toBe(300);
+    expect(
+      db.prepare("SELECT count(*) n FROM study_logs WHERE status = 'unverified'").get(),
+    ).toEqual({ n: 2 });
+  });
+
+  it("格式不对的计时动作忽略", () => {
+    for (const a of [
+      { kind: "timer", op: "start" },
+      { kind: "timer", op: "pause", name: "数学" },
+      { kind: "timer", op: "stop", name: "数学" },
+    ])
+      expect(applyTimerAction(database.sqlite, a)).toBe(false);
   });
 });

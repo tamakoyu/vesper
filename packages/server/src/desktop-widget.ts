@@ -23,7 +23,10 @@ import {
   checkVault,
   type DayPlan,
   dayPlan,
+  finishStudyLog,
   type PlanTask,
+  startStudyLog,
+  todayEffort,
   toggleDaily,
   toggleTask,
 } from "@vesper/agent";
@@ -121,7 +124,66 @@ export function widgetSnapshot(
   };
 }
 
+/**
+ * 「今日时间」小组件要的数：各计时项目今天的总秒数、目标，正在计时的那项。
+ * 兼容两种 todayEffort：按设置排好的 items，或旧的按科目 subjects + targets。
+ */
+export function timeSnapshot(sqlite: DatabaseSync, now = new Date()) {
+  const e = todayEffort(sqlite, now) as unknown as {
+    items?: { name: string; minutes: number; verified: number; unverified: number }[];
+    subjects?: Record<string, { verified: number; unverified: number }>;
+    targets?: Record<string, number>;
+    running?: { subject: string; startedAt: number } | null;
+  };
+  const items =
+    e.items ??
+    Object.entries(e.targets ?? {}).map(([name, minutes]) => ({
+      name,
+      minutes,
+      ...(e.subjects?.[name] ?? { verified: 0, unverified: 0 }),
+    }));
+  const list = items.map((i) => ({
+    name: i.name,
+    minutes: i.minutes,
+    seconds: Math.round(i.verified + i.unverified),
+  }));
+  const run = e.running;
+  return {
+    date: localDay(now),
+    items: list,
+    running: run
+      ? {
+          name: run.subject,
+          startedAt: Number(run.startedAt),
+          seconds: list.find((i) => i.name === run.subject)?.seconds ?? 0,
+        }
+      : null,
+  };
+}
+
+/** 小组件上点了开始 / 停止：同时只有一项在计时，开新的先停旧的；从小组件停表不出出口题 */
+export function applyTimerAction(sqlite: DatabaseSync, action: WidgetAction) {
+  const name = typeof action.name === "string" ? action.name : "";
+  const at = new Date(typeof action.at === "number" ? action.at : Date.now());
+  if (!name || (action.op !== "start" && action.op !== "stop")) return false;
+  const running = sqlite
+    .prepare("SELECT id, subject FROM study_logs WHERE status = 'running'")
+    .get() as { id: string; subject: string } | undefined;
+  if (action.op === "stop") {
+    if (running?.subject !== name) return false;
+    finishStudyLog(sqlite, running.id, false, at);
+    return true;
+  }
+  if (running?.subject === name) return false;
+  if (running) finishStudyLog(sqlite, running.id, false, at);
+  startStudyLog(sqlite, name, name, at);
+  return true;
+}
+
 interface WidgetAction {
+  kind?: unknown;
+  op?: unknown;
+  name?: unknown;
   id?: unknown;
   date?: unknown;
   done?: unknown;
@@ -184,18 +246,22 @@ export function desktopWidget(ctx: Ctx, hub: Hub, o: { dir: string; reload: () =
       })
       .sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
     let changed = false;
-    // 笔记库暂时读不到（比如移动硬盘没插）时先留着
-    if (root)
-      for (const action of queue) {
-        try {
-          changed = applyWidgetAction(database.sqlite, root, action) || changed;
-        } catch (err) {
-          app.log.warn({ err }, "小组件的勾选没写进去");
-        }
-        handled.push(action.path);
+    for (const action of queue) {
+      const timerAction = action.kind === "timer";
+      // 勾任务要读笔记库，暂时读不到（比如移动硬盘没插）时先留着；计时不用
+      if (!timerAction && !root) continue;
+      try {
+        changed =
+          (timerAction
+            ? applyTimerAction(database.sqlite, action)
+            : applyWidgetAction(database.sqlite, root, action)) || changed;
+      } catch (err) {
+        app.log.warn({ err }, "小组件的操作没写进去");
       }
-    const snapshot = JSON.stringify(
-      widgetSnapshot(database.sqlite, {
+      handled.push(action.path);
+    }
+    const snapshot = JSON.stringify({
+      ...widgetSnapshot(database.sqlite, {
         root,
         theme: (await settings.get<{ theme?: string }>("appearance"))?.theme,
         examDate: await settings.get<string>(SCORE_SETTING_KEYS.examDate),
@@ -204,7 +270,8 @@ export function desktopWidget(ctx: Ctx, hub: Hub, o: { dir: string; reload: () =
             ? null
             : await settings.get(SCORE_SETTING_KEYS.momoSync),
       }),
-    );
+      time: timeSnapshot(database.sqlite),
+    });
     // 先写新内容再删勾选，小组件任何时候读到的都是对的
     const fresh = snapshot !== written;
     if (fresh) {
