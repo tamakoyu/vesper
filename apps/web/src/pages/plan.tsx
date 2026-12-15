@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import type { PlanEdit, WeekPlan, WeekTask } from "@vesper/agent";
-import { localDay } from "@vesper/core";
+import { briefTask, localDay } from "@vesper/core";
 import {
   type Dispatch,
   type ReactNode,
@@ -37,22 +37,6 @@ const dailyId = (t: WeekTask, d: string) => `${d}|${dailyKey(t)}`;
 const title = (a: string, b: string) =>
   `${month(a)} 月 ${day(a)} 日 – ${month(a) === month(b) ? "" : `${month(b)} 月 `}${day(b)} 日`;
 
-/** 月视图一格很窄：去掉章节号、书名号、括号里的补充，只留这天真正学什么 */
-export function briefTask(text: string) {
-  const brief = text
-    .replace(/\*\*/g, "")
-    .replace(/（[^（）]*(?:视频|，|、|分钟)[^（）]*）/g, "")
-    .replace(/^《[^》]*》\s*/, "")
-    .replace(/^数据结构\s+/, "")
-    .replace(
-      /^第\s*[\d一二三四五六七八九十]+\s*章(?:\s*[-—]\s*第[\d一二三四五六七八九十]+节)?\s*(?=[^\s（(：:，,复习错题])/,
-      "",
-    )
-    .replace(/^(?:每日|每天)\s*/, "")
-    .replace(/^周日小测[：:].*$/, "周日小测")
-    .trim();
-  return brief || text;
-}
 /** 「📅 2026-12 第 3 周（12/14–12/20）｜行列式」→ 日期上面已经有了，只留主题 */
 export const weekTheme = (title: string) =>
   title.includes("｜") ? title.slice(title.indexOf("｜") + 1).trim() : "";

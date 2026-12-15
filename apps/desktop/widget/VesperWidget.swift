@@ -14,6 +14,16 @@ struct PlanTask: Codable, Identifiable {
   let subject: String
   let text: String
   var done: Bool
+  /// 背单词那条带上墨墨今天的进度
+  var note: String? = nil
+
+  /// 「线性表：顺序表课后题」→ 标题和补充分两级
+  var parts: (title: String, detail: String?) {
+    guard let i = text.firstIndex(where: { $0 == "：" || $0 == ":" }) else { return (text, nil) }
+    let head = text[..<i].trimmingCharacters(in: .whitespaces)
+    let tail = text[text.index(after: i)...].trimmingCharacters(in: .whitespaces)
+    return head.isEmpty || tail.isEmpty ? (text, nil) : (head, tail)
+  }
 }
 
 struct PlanDay: Codable {
@@ -21,17 +31,20 @@ struct PlanDay: Codable {
   var tasks: [PlanTask]
 }
 
-struct Momo: Codable {
+struct DayCount: Codable {
   let date: String
-  let finished: Int
+  var done: Int
   let total: Int
 }
 
 struct Snapshot: Codable {
   let version: Int
   let theme: String?
+  /// 初试日期
+  let exam: String?
   var days: [PlanDay]
-  let momo: Momo?
+  /// 这周和下周每天完成几项
+  var week: [DayCount]
 }
 
 struct Action: Codable {
@@ -59,13 +72,15 @@ enum Store {
 
   static func load() -> Snapshot? {
     guard let data = try? Data(contentsOf: dir.appendingPathComponent("today.json")),
-      var s = try? JSONDecoder().decode(Snapshot.self, from: data), s.version == 1
+      var s = try? JSONDecoder().decode(Snapshot.self, from: data), s.version == 2
     else { return nil }
     for a in pending() {
       guard let d = s.days.firstIndex(where: { $0.date == a.date }),
         let t = s.days[d].tasks.firstIndex(where: { $0.id == a.id })
       else { continue }
+      guard s.days[d].tasks[t].done != a.done else { continue }
       s.days[d].tasks[t].done = a.done
+      if let w = s.week.firstIndex(where: { $0.date == a.date }) { s.week[w].done += a.done ? 1 : -1 }
     }
     return s
   }
@@ -110,29 +125,61 @@ struct ToggleTaskIntent: AppIntent {
 
 struct Entry: TimelineEntry {
   let date: Date
-  let day: PlanDay?
-  let momo: Momo?
-  let theme: String
+  let tasks: [PlanTask]
+  /// 明天第一件事，今天都做完时显示
+  var next: PlanTask? = nil
+  var week: [DayCount] = []
+  var daysLeft: Int? = nil
+  var theme = "yuzutsu"
   /// 一次数据都没拿到过（应用没开过新版本）
-  let empty: Bool
+  var empty = false
+
+  var key: String { dayKey(date) }
+  var done: Int { tasks.filter(\.done).count }
 }
+
+private let zh: Calendar = {
+  var c = Calendar(identifier: .gregorian)
+  c.firstWeekday = 2
+  return c
+}()
 
 struct Provider: TimelineProvider {
   func entry(_ at: Date, _ s: Snapshot?) -> Entry {
+    guard let s else { return Entry(date: at, tasks: [], empty: true) }
     let key = dayKey(at)
+    let tomorrow = dayKey(zh.date(byAdding: .day, value: 1, to: at) ?? at)
+    // 取今天所在的那一周
+    let monday = zh.dateInterval(of: .weekOfYear, for: at).map { dayKey($0.start) } ?? key
+    let first = s.week.firstIndex { $0.date == monday }
+    var left: Int?
+    if let exam = s.exam {
+      let f = DateFormatter()
+      f.calendar = zh
+      f.dateFormat = "yyyy-MM-dd"
+      left = f.date(from: exam).flatMap {
+        zh.dateComponents([.day], from: zh.startOfDay(for: at), to: $0).day
+      }
+    }
     return Entry(
-      date: at, day: s?.days.first { $0.date == key }, momo: s?.momo.flatMap { $0.date == key ? $0 : nil },
-      theme: s?.theme ?? "yuzutsu", empty: s == nil)
+      date: at, tasks: s.days.first { $0.date == key }?.tasks ?? [],
+      next: s.days.first { $0.date == tomorrow }?.tasks.first,
+      week: first.map { Array(s.week[$0..<min($0 + 7, s.week.count)]) } ?? [],
+      daysLeft: left.flatMap { $0 > 0 ? $0 : nil }, theme: s.theme ?? "yuzutsu")
   }
 
   func placeholder(in context: Context) -> Entry {
-    let t = [("数学", "行列式的性质"), ("408", "线性表"), ("英语", "每日 150 词")]
+    let t = [("数学", "行列式的性质"), ("408", "线性表：单链表的建立"), ("英语", "限时做阅读 1 篇"), ("英语", "150 词")]
+    let now = Date()
+    let start = zh.dateInterval(of: .weekOfYear, for: now)?.start ?? now
     return Entry(
-      date: Date(),
-      day: PlanDay(
-        date: dayKey(Date()),
-        tasks: t.enumerated().map { PlanTask(id: "\($0)", subject: $1.0, text: $1.1, done: $0 == 0) }),
-      momo: nil, theme: "yuzutsu", empty: false)
+      date: now,
+      tasks: t.enumerated().map {
+        PlanTask(id: "\($0)", subject: $1.0, text: $1.1, done: $0 == 0, note: $0 == 3 ? "40/150" : nil)
+      },
+      week: (0..<7).map {
+        DayCount(date: dayKey(zh.date(byAdding: .day, value: $0, to: start) ?? now), done: $0 == 0 ? 1 : 0, total: 4)
+      }, daysLeft: 369)
   }
 
   func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) {
@@ -152,56 +199,114 @@ struct Provider: TimelineProvider {
   }
 }
 
-// MARK: - 界面
+// MARK: - 配色
 
-/// 三套主题的底色和字色，取值和 packages/ui/src/tokens.css 一致
+/// 取值和 packages/ui/src/tokens.css 一致：浅色是主题本身，深色用主题的拾星夜色。
+/// 只有一个强调色，只用来表示「做完了」和「今天」。
 struct Palette {
-  let bg: Color, ink: Color, ink2: Color, ink3: Color, rule: Color
+  let bg: Color, ink: Color, ink2: Color, ink3: Color, rule: Color, accent: Color
 
-  static func of(_ theme: String) -> Palette { all[theme] ?? all["yuzutsu"]! }
-  static func hex(_ v: UInt32) -> Color {
-    Color(
-      red: Double((v >> 16) & 255) / 255, green: Double((v >> 8) & 255) / 255,
-      blue: Double(v & 255) / 255)
+  private init(_ bg: UInt32, _ ink: UInt32, _ ink2: UInt32, _ ink3: UInt32, _ accent: UInt32) {
+    func hex(_ v: UInt32) -> Color {
+      Color(
+        red: Double((v >> 16) & 255) / 255, green: Double((v >> 8) & 255) / 255,
+        blue: Double(v & 255) / 255)
+    }
+    self.bg = hex(bg)
+    self.ink = hex(ink)
+    self.ink2 = hex(ink2)
+    self.ink3 = hex(ink3)
+    self.rule = hex(ink).opacity(0.14)
+    self.accent = hex(accent)
   }
-  static let all: [String: Palette] = [
-    "yuzutsu": Palette(
-      bg: hex(0xFAF9F5), ink: hex(0x141413), ink2: hex(0x3D3D3A), ink3: hex(0x6C6A64), rule: hex(0xE0DFDB)),
-    "yumebanchi": Palette(
-      bg: hex(0xFAFAF8), ink: hex(0x1C1D22), ink2: hex(0x4B4D55), ink3: hex(0x676971), rule: hex(0xE2E2E1)),
-    "sparkle": Palette(
-      bg: hex(0xF9F9FB), ink: hex(0x1C2024), ink2: hex(0x3E4248), ink3: hex(0x60646C), rule: hex(0xE1E1E4)),
-  ]
+
+  /// 桌面小组件不在焦点时，系统会去掉颜色、按亮度重新上色。
+  /// 这时只能用系统的前景层次，写死的深色字会糊成一片。
+  private init() {
+    bg = .clear
+    ink = .primary
+    ink2 = .primary.opacity(0.8)
+    ink3 = .primary.opacity(0.6)
+    rule = .primary.opacity(0.22)
+    accent = .primary
+  }
+
+  static func of(_ theme: String, dark: Bool, mono: Bool) -> Palette {
+    if mono { return Palette() }
+    switch (theme, dark) {
+    case ("yumebanchi", false): return Palette(0xFAFAF8, 0x1C1D22, 0x4B4D55, 0x676971, 0x5654A2)
+    case ("yumebanchi", true): return Palette(0x121113, 0xEEEEF0, 0xB5B2BC, 0x93909B, 0xBAA7FF)
+    case ("sparkle", false): return Palette(0xF9F9FB, 0x1C2024, 0x3E4248, 0x60646C, 0x4D699B)
+    case ("sparkle", true): return Palette(0x11131F, 0xEDEEF0, 0xB0B4BA, 0x8E929A, 0x9EB1FF)
+    case (_, true): return Palette(0x181715, 0xFAF9F5, 0xA09D96, 0x8C8983, 0xE08A6A)
+    default: return Palette(0xFAF9F5, 0x141413, 0x3D3D3A, 0x6C6A64, 0xC4694A)
+    }
+  }
 }
 
-struct TaskRow: View {
+// MARK: - 零件
+
+/// 一件事一段弧，做完的那段变实
+struct SegmentRing: View {
+  let done: Int
+  let total: Int
+  let p: Palette
+  var width: CGFloat = 4
+
+  var body: some View {
+    ZStack {
+      ForEach(0..<max(total, 1), id: \.self) { i in
+        let gap = total > 1 ? 0.035 : 0
+        let step = 1 / Double(max(total, 1))
+        Circle()
+          .trim(from: Double(i) * step + gap, to: Double(i + 1) * step - gap)
+          .stroke(i < done ? p.accent : p.rule, style: StrokeStyle(lineWidth: width, lineCap: .round))
+          .rotationEffect(.degrees(-90))
+      }
+    }
+    .padding(width / 2)
+    .accessibilityElement()
+    .accessibilityLabel("完成 \(done) 项，共 \(total) 项")
+  }
+}
+
+struct SegmentBar: View {
+  let done: Int
+  let total: Int
+  let p: Palette
+
+  var body: some View {
+    HStack(spacing: 3) {
+      ForEach(0..<max(total, 1), id: \.self) { i in
+        Capsule().fill(i < done ? p.accent : p.rule)
+      }
+    }
+    .frame(height: 4)
+    .accessibilityHidden(true)
+  }
+}
+
+struct Tick: View {
+  let task: PlanTask
+  let p: Palette
+  var size: CGFloat = 19
+
+  var body: some View {
+    Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
+      .font(.system(size: size, weight: task.done ? .regular : .light))
+      .foregroundStyle(task.done ? p.accent : p.ink3)
+      .contentTransition(.symbolEffect(.replace))
+  }
+}
+
+struct TaskToggle<Label: View>: View {
   let task: PlanTask
   let date: String
-  let p: Palette
-  let showSubject: Bool
-  let lines: Int
+  @ViewBuilder let label: Label
 
   var body: some View {
     Button(intent: ToggleTaskIntent(id: task.id, date: date, done: !task.done)) {
-      HStack(alignment: .firstTextBaseline, spacing: 8) {
-        Image(systemName: task.done ? "checkmark.square.fill" : "square")
-          .font(.system(size: 14, weight: .light))
-          .foregroundStyle(task.done ? p.ink3 : p.ink2)
-        if showSubject {
-          Text(task.subject)
-            .font(.system(size: 12))
-            .foregroundStyle(p.ink3)
-            .frame(width: 28, alignment: .leading)
-        }
-        Text(task.text)
-          .font(.system(size: 13))
-          .foregroundStyle(task.done ? p.ink3 : p.ink)
-          .strikethrough(task.done, color: p.ink3)
-          .lineLimit(lines)
-          .multilineTextAlignment(.leading)
-        Spacer(minLength: 0)
-      }
-      .contentShape(Rectangle())
+      label.contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .accessibilityLabel("\(task.subject) \(task.text)")
@@ -209,70 +314,290 @@ struct TaskRow: View {
   }
 }
 
-struct PlanView: View {
-  @Environment(\.widgetFamily) var family
+/// 日期大字：只有「今天」这一处用大号细体
+struct DayNumber: View {
   let entry: Entry
+  let p: Palette
+  let size: CGFloat
 
   var body: some View {
-    PlanBody(entry: entry, family: family)
-      .containerBackground(for: .widget) { Palette.of(entry.theme).bg }
+    Text("\(Calendar.current.component(.day, from: entry.date))")
+      .font(.system(size: size, weight: .light, design: entry.theme == "yuzutsu" ? .serif : .default))
+      .monospacedDigit()
+      .tracking(-1)
+      .foregroundStyle(p.ink)
+      .contentTransition(.numericText())
+      .fixedSize()
   }
 }
+
+private let weekNames = ["一", "二", "三", "四", "五", "六", "日"]
+private func weekday(_ d: Date) -> Int { (Calendar.current.component(.weekday, from: d) + 5) % 7 }
+
+// MARK: - 小：接下来这一件
+
+struct SmallView: View {
+  let entry: Entry
+  let p: Palette
+
+  var body: some View {
+    let next = entry.tasks.first { !$0.done }
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(alignment: .top) {
+        ZStack {
+          SegmentRing(done: entry.done, total: entry.tasks.count, p: p)
+          if next == nil, !entry.tasks.isEmpty {
+            Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.accent)
+          } else {
+            Text("\(entry.tasks.count - entry.done)")
+              .font(.system(size: 15, weight: .medium, design: .rounded).monospacedDigit())
+              .foregroundStyle(p.ink)
+              .contentTransition(.numericText(countsDown: true))
+          }
+        }
+        .frame(width: 38, height: 38)
+        Spacer()
+        if let next {
+          TaskToggle(task: next, date: entry.key) { Tick(task: next, p: p, size: 27) }
+        }
+      }
+      Spacer(minLength: 6)
+      Group {
+        if let next {
+          let t = next.parts
+          Text(next.note.map { "\(next.subject)  \($0)" } ?? next.subject)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(p.ink3)
+          Text(t.title)
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(p.ink)
+            .lineLimit(t.detail == nil ? 3 : 2)
+            .minimumScaleFactor(0.85)
+            .padding(.top, 2)
+          if let d = t.detail {
+            Text(d).font(.system(size: 12)).foregroundStyle(p.ink2).lineLimit(2).padding(.top, 3)
+          }
+        } else {
+          Headline(entry: entry, p: p, size: 18)
+        }
+      }
+      .id(next?.id)
+      .transition(.push(from: .bottom))
+    }
+  }
+}
+
+/// 没有待办时的那句话
+struct Headline: View {
+  let entry: Entry
+  let p: Palette
+  let size: CGFloat
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 3) {
+      Text(entry.empty ? "打开夕星" : entry.tasks.isEmpty ? "今天没有安排" : "今天做完了")
+        .font(.system(size: size, weight: .semibold))
+        .foregroundStyle(p.ink)
+      if let n = entry.next {
+        Text("明天先\(n.subject)：\(n.parts.title)").font(.system(size: 12)).foregroundStyle(p.ink3).lineLimit(2)
+      } else if entry.empty {
+        Text("同步今天的计划").font(.system(size: 12)).foregroundStyle(p.ink3)
+      }
+    }
+  }
+}
+
+// MARK: - 中：左边今天，右边任务
+
+struct MediumView: View {
+  let entry: Entry
+  let p: Palette
+
+  var body: some View {
+    HStack(alignment: .top, spacing: 18) {
+      VStack(alignment: .leading, spacing: 0) {
+        Text("周\(weekNames[weekday(entry.date)])")
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(p.accent)
+        DayNumber(entry: entry, p: p, size: 50).padding(.top, -4)
+        Spacer(minLength: 0)
+        if !entry.tasks.isEmpty { SegmentBar(done: entry.done, total: entry.tasks.count, p: p) }
+        if let n = entry.daysLeft {
+          Text("距初试 \(n) 天")
+            .font(.system(size: 11).monospacedDigit())
+            .foregroundStyle(p.ink3)
+            .fixedSize()
+            .padding(.top, 8)
+        }
+      }
+      .frame(width: 78, alignment: .leading)
+      if entry.tasks.isEmpty || entry.done == entry.tasks.count {
+        VStack { Headline(entry: entry, p: p, size: 17) }
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+      } else {
+        let shown = fit(entry.tasks, 4)
+        VStack(alignment: .leading, spacing: 0) {
+          ForEach(Array(shown.enumerated()), id: \.element.id) { i, t in
+            if i > 0 { Spacer(minLength: 0) }
+            TaskToggle(task: t, date: entry.key) {
+              HStack(spacing: 9) {
+                Tick(task: t, p: p)
+                Text(t.text)
+                  .font(.system(size: 14, weight: t.done ? .regular : .medium))
+                  .foregroundStyle(t.done ? p.ink3 : p.ink)
+                  .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(t.note ?? t.subject)
+                  .font(.system(size: 11).monospacedDigit())
+                  .foregroundStyle(p.ink3)
+                  .fixedSize()
+              }
+              .frame(height: 24)
+            }
+          }
+          if shown.count < 4 { Spacer(minLength: 0) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+      }
+    }
+  }
+}
+
+/// 放不下时没做完的先留下；放得下就按计划里的顺序，勾完不跳位置
+func fit(_ tasks: [PlanTask], _ n: Int) -> [PlanTask] {
+  guard tasks.count > n else { return tasks }
+  let keep = Set((tasks.filter { !$0.done } + tasks.filter(\.done)).prefix(n).map(\.id))
+  return tasks.filter { keep.contains($0.id) }
+}
+
+// MARK: - 大：今天、这一周、任务详情
+
+struct LargeView: View {
+  let entry: Entry
+  let p: Palette
+
+  var body: some View {
+    let shown = fit(entry.tasks, 5)
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(alignment: .center, spacing: 10) {
+        DayNumber(entry: entry, p: p, size: 50)
+        VStack(alignment: .leading, spacing: 2) {
+          Text("周\(weekNames[weekday(entry.date)])").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.accent)
+          Text("\(Calendar.current.component(.month, from: entry.date)) 月").font(.system(size: 12)).foregroundStyle(p.ink3)
+        }
+        Spacer()
+        if let n = entry.daysLeft {
+          VStack(alignment: .trailing, spacing: 2) {
+            Text("\(n)").font(.system(size: 17, weight: .regular).monospacedDigit()).foregroundStyle(p.ink)
+            Text("天后初试").font(.system(size: 11)).foregroundStyle(p.ink3)
+          }
+        }
+      }
+      .frame(height: 48)
+      if entry.week.count == 7 {
+        WeekStrip(entry: entry, p: p).padding(.top, 12)
+      }
+      Rectangle().fill(p.rule).frame(height: 1).padding(.top, 13)
+      if shown.isEmpty || entry.done == entry.tasks.count {
+        Headline(entry: entry, p: p, size: 20)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+      } else {
+        VStack(alignment: .leading, spacing: 0) {
+          ForEach(shown) { t in
+            let parts = t.parts
+            TaskToggle(task: t, date: entry.key) {
+              HStack(alignment: .center, spacing: 11) {
+                Tick(task: t, p: p, size: 21)
+                VStack(alignment: .leading, spacing: 1) {
+                  Text(parts.title)
+                    .font(.system(size: 14, weight: t.done ? .regular : .medium))
+                    .foregroundStyle(t.done ? p.ink3 : p.ink)
+                    .lineLimit(1)
+                  Text([t.subject, t.note ?? parts.detail].compactMap { $0 }.joined(separator: "  "))
+                    .font(.system(size: 11.5).monospacedDigit())
+                    .foregroundStyle(p.ink3)
+                    .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+              }
+              .frame(maxHeight: 44)
+            }
+          }
+          if entry.tasks.count <= 4 { Spacer(minLength: 0) }
+        }
+        .padding(.top, 5)
+        if entry.tasks.count > shown.count {
+          Text("还有 \(entry.tasks.count - shown.count) 项").font(.system(size: 11)).foregroundStyle(p.ink3)
+        }
+      }
+    }
+  }
+}
+
+/// 一周七天各一圈：做了多少一眼看出来，没做的就空着
+struct WeekStrip: View {
+  let entry: Entry
+  let p: Palette
+
+  var body: some View {
+    HStack(spacing: 0) {
+      ForEach(Array(entry.week.enumerated()), id: \.offset) { i, d in
+        let today = d.date == entry.key
+        let part = d.total > 0 ? Double(d.done) / Double(d.total) : 0
+        VStack(spacing: 6) {
+          Text(weekNames[i])
+            .font(.system(size: 11, weight: today ? .semibold : .regular))
+            .foregroundStyle(today ? p.accent : p.ink3)
+          ZStack {
+            if part >= 1 {
+              Image(systemName: "checkmark.circle.fill").resizable().foregroundStyle(p.accent)
+            } else {
+              Circle().stroke(p.rule, lineWidth: 2.5).padding(1.25)
+              if part > 0 {
+                Circle().trim(from: 0, to: part)
+                  .stroke(p.accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                  .rotationEffect(.degrees(-90)).padding(1.25)
+              }
+            }
+          }
+          .frame(width: 20, height: 20)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement()
+        .accessibilityLabel("周\(weekNames[i]) 完成 \(d.done) 项，共 \(d.total) 项")
+      }
+    }
+  }
+}
+
+// MARK: - 组件
 
 struct PlanBody: View {
   let entry: Entry
   let family: WidgetFamily
+  let p: Palette
 
   var body: some View {
-    let p = Palette.of(entry.theme)
-    let tasks = entry.day?.tasks ?? []
-    let done = tasks.filter(\.done).count
-    let small = family == .systemSmall
-    let large = family == .systemLarge || family == .systemExtraLarge
-    let room = small ? (tasks.count == 4 ? 4 : 3) : large ? 9 : 4
-    // 放不下时没做完的排前面；放得下就按计划里的顺序，勾完不跳位置
-    let list = tasks.count > room ? tasks.filter { !$0.done } + tasks.filter(\.done) : tasks
-    VStack(alignment: .leading, spacing: large ? 11 : small ? 7 : 8) {
-      HStack(alignment: .firstTextBaseline) {
-        Text(entry.date, format: .dateTime.month().day())
-          .font(.system(size: 13, weight: .medium))
-          .foregroundStyle(p.ink)
-        if !small {
-          Text(entry.date, format: .dateTime.weekday())
-            .font(.system(size: 12))
-            .foregroundStyle(p.ink3)
-        }
-        Spacer()
-        if !tasks.isEmpty {
-          Text("\(done)/\(tasks.count)")
-            .font(.system(size: 13, weight: .light).monospacedDigit())
-            .foregroundStyle(p.ink2)
-        }
-      }
-      .environment(\.locale, Locale(identifier: "zh_CN"))
-      if large { Rectangle().fill(p.rule).frame(height: 1) }
-      if entry.empty {
-        Text("打开夕星同步计划").font(.system(size: 13)).foregroundStyle(p.ink2)
-      } else if tasks.isEmpty {
-        Text("今天没有安排").font(.system(size: 13)).foregroundStyle(p.ink2)
-      } else {
-        ForEach(list.prefix(room)) {
-          TaskRow(
-            task: $0, date: entry.day?.date ?? "", p: p, showSubject: !small,
-            lines: large && tasks.count <= 6 ? 2 : 1)
-        }
-        if list.count > room {
-          Text("还有 \(list.count - room) 项").font(.system(size: 12)).foregroundStyle(p.ink3)
-        }
-      }
-      Spacer(minLength: 0)
-      if large, let m = entry.momo, m.total > 0 {
-        Text("墨墨 \(m.finished) / \(m.total)")
-          .font(.system(size: 12).monospacedDigit())
-          .foregroundStyle(p.ink3)
+    Group {
+      switch family {
+      case .systemSmall: SmallView(entry: entry, p: p)
+      case .systemLarge: LargeView(entry: entry, p: p)
+      default: MediumView(entry: entry, p: p)
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+  }
+}
+
+struct PlanView: View {
+  @Environment(\.widgetFamily) private var family
+  @Environment(\.widgetRenderingMode) private var mode
+  @Environment(\.colorScheme) private var scheme
+  let entry: Entry
+
+  var body: some View {
+    let p = Palette.of(entry.theme, dark: scheme == .dark, mono: mode != .fullColor)
+    PlanBody(entry: entry, family: family, p: p).containerBackground(for: .widget) { p.bg }
   }
 }
 

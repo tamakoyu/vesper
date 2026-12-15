@@ -1,7 +1,8 @@
 import type { WeekPlan, WeekTask } from "@vesper/agent";
+import { briefTask } from "@vesper/core";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
-import { briefTask, MonthGrid, planDays, planSearch, WeekTable, weekTheme } from "./plan.tsx";
+import { MonthGrid, planDays, planSearch, WeekTable, weekTheme } from "./plan.tsx";
 
 vi.mock("../api.ts", () => ({ api: vi.fn() }));
 vi.mock("../data.ts", () => ({ toggleDaily: vi.fn() }));

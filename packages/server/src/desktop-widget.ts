@@ -27,7 +27,7 @@ import {
   toggleDaily,
   toggleTask,
 } from "@vesper/agent";
-import { localDay } from "@vesper/core";
+import { briefTask, localDay } from "@vesper/core";
 import { SCORE_SETTING_KEYS } from "@vesper/db";
 import type { Hub } from "./hub.ts";
 import type { Ctx } from "./routes/ctx.ts";
@@ -41,17 +41,12 @@ export interface WidgetTask {
   subject: string;
   text: string;
   done: boolean;
+  /** 背单词那条带上墨墨今天的进度「40/150」 */
+  note?: string;
 }
 interface Found extends WidgetTask {
   task: PlanTask;
 }
-
-/** 格子小：去掉加粗记号，句末括号里的视频时长和长补充也去掉；「（3）」「（T2.1–2.7）」要留着 */
-const short = (text: string) => {
-  const plain = text.replace(/\*\*/g, "");
-  const cut = plain.replace(/(?:（[^（）]*(?:视频|，|、)[^（）]*）)+$/, "").trim();
-  return cut || plain;
-};
 
 /** 当天的任务，带上和勾没勾无关的编号 */
 function tasksOf(sqlite: DatabaseSync, plan: DayPlan, date: string): Found[] {
@@ -70,7 +65,7 @@ function tasksOf(sqlite: DatabaseSync, plan: DayPlan, date: string): Found[] {
       return {
         id: createHash("sha256").update(`${base}|${n}`).digest("hex").slice(0, 16),
         subject: s.subject,
-        text: short(task.text),
+        text: briefTask(task.text),
         done: task.kind === "daily" && task.key ? done.has(task.key) : task.done,
         task,
       };
@@ -83,30 +78,46 @@ const dayAt = (now: Date, offset: number) =>
 
 export function widgetSnapshot(
   sqlite: DatabaseSync,
-  o: { root: string | undefined; theme: string | undefined; momo: unknown; now?: Date },
+  o: {
+    root: string | undefined;
+    theme: string | undefined;
+    momo: unknown;
+    examDate?: string | undefined;
+    now?: Date;
+  },
 ) {
   const now = o.now ?? new Date();
   const momo = o.momo as
     | { at?: number; progress?: { finished?: number; total?: number } | null }
     | null
     | undefined;
+  const at = (i: number) => {
+    const day = dayAt(now, i);
+    const date = localDay(day);
+    return { date, tasks: o.root ? tasksOf(sqlite, dayPlan(o.root, day), date) : [] };
+  };
+  const momoDay = momo?.progress && momo.at ? localDay(new Date(momo.at)) : null;
+  const note = `${momo?.progress?.finished ?? 0}/${momo?.progress?.total ?? 0}`;
+  const monday = -((now.getDay() + 6) % 7);
   return {
-    version: 1,
+    version: 2,
     theme: o.theme ?? null,
+    exam: o.examDate ?? null,
     days: Array.from({ length: DAYS }, (_, i) => {
-      const at = dayAt(now, i);
-      const date = localDay(at);
-      const tasks = o.root ? tasksOf(sqlite, dayPlan(o.root, at), date) : [];
-      return { date, tasks: tasks.map(({ task: _task, ...t }) => t) };
+      const { date, tasks } = at(i);
+      return {
+        date,
+        tasks: tasks.map(({ task, ...t }) => ({
+          ...t,
+          ...(date === momoDay && /单词|\d\s*词/.test(task.text) ? { note } : {}),
+        })),
+      };
     }),
-    momo:
-      momo?.progress && momo.at
-        ? {
-            date: localDay(new Date(momo.at)),
-            finished: momo.progress.finished ?? 0,
-            total: momo.progress.total ?? 0,
-          }
-        : null,
+    // 这周和下周每天的完成数：过了周日也有新一周的
+    week: Array.from({ length: 14 }, (_, i) => {
+      const { date, tasks } = at(monday + i);
+      return { date, done: tasks.filter((t) => t.done).length, total: tasks.length };
+    }),
   };
 }
 
@@ -187,6 +198,7 @@ export function desktopWidget(ctx: Ctx, hub: Hub, o: { dir: string; reload: () =
       widgetSnapshot(database.sqlite, {
         root,
         theme: (await settings.get<{ theme?: string }>("appearance"))?.theme,
+        examDate: await settings.get<string>(SCORE_SETTING_KEYS.examDate),
         momo:
           (await settings.get<boolean>(SCORE_SETTING_KEYS.momoEnabled)) === false
             ? null

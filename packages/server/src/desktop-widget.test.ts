@@ -50,16 +50,31 @@ const snap = () =>
   widgetSnapshot(database.sqlite, { root, theme: "sparkle", momo: null, now: NOW });
 
 describe("系统小组件", () => {
-  it("写出接下来 7 天，文字去掉视频时长和长补充，保留题号", () => {
+  it("写出接下来 7 天和这两周的完成数，文字只留重点，单词带墨墨进度", () => {
     const s = snap();
     expect(s.days.map((d) => d.date)).toHaveLength(7);
     expect(s.days[0]).toMatchObject({ date: "2030-03-03" });
     expect(s.days[0]?.tasks.map((t) => [t.subject, t.text, t.done])).toEqual([
-      ["数学", "第一章 行列式（3）", false],
+      ["数学", "行列式（3）", false],
       ["数学", "第二章 习题（T2.1–2.7）", false],
-      ["英语", "每日 150 词", false],
+      ["英语", "150 词", false],
     ]);
-    expect(s.days[1]?.tasks[0]).toMatchObject({ text: "第二章 矩阵", done: true });
+    expect(s.days[1]?.tasks[0]).toMatchObject({ text: "矩阵", done: true });
+    expect(s.week).toHaveLength(14);
+    expect(s.week[0]?.date).toBe("2030-02-25");
+    expect(s.week.find((d) => d.date === "2030-03-04")).toEqual({
+      date: "2030-03-04",
+      done: 1,
+      total: 2,
+    });
+    const noted = widgetSnapshot(database.sqlite, {
+      root,
+      theme: undefined,
+      momo: { at: NOW.getTime(), progress: { finished: 40, total: 150 } },
+      now: NOW,
+    });
+    expect(noted.days[0]?.tasks.map((t) => t.note)).toEqual([undefined, undefined, "40/150"]);
+    expect(noted.days[1]?.tasks.at(-1)?.note).toBeUndefined();
     expect(JSON.stringify(s)).not.toContain(root);
   });
 
