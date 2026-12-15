@@ -204,9 +204,12 @@ struct Provider: TimelineProvider {
 /// 取值和 packages/ui/src/tokens.css 一致：浅色是主题本身，深色用主题的拾星夜色。
 /// 只有一个强调色，只用来表示「做完了」和「今天」。
 struct Palette {
-  let bg: Color, ink: Color, ink2: Color, ink3: Color, rule: Color, accent: Color
+  /// accent 只做填充（勾、进度）；accentText 当字用，对比度够
+  let bg: Color, ink: Color, ink2: Color, ink3: Color, rule: Color, accent: Color, accentText: Color
 
-  private init(_ bg: UInt32, _ ink: UInt32, _ ink2: UInt32, _ ink3: UInt32, _ accent: UInt32) {
+  private init(
+    _ bg: UInt32, _ ink: UInt32, _ ink2: UInt32, _ ink3: UInt32, _ accent: UInt32, _ text: UInt32? = nil
+  ) {
     func hex(_ v: UInt32) -> Color {
       Color(
         red: Double((v >> 16) & 255) / 255, green: Double((v >> 8) & 255) / 255,
@@ -218,6 +221,7 @@ struct Palette {
     self.ink3 = hex(ink3)
     self.rule = hex(ink).opacity(0.14)
     self.accent = hex(accent)
+    self.accentText = hex(text ?? accent)
   }
 
   /// 桌面小组件不在焦点时，系统会去掉颜色、按亮度重新上色。
@@ -229,6 +233,7 @@ struct Palette {
     ink3 = .primary.opacity(0.6)
     rule = .primary.opacity(0.22)
     accent = .primary
+    accentText = .primary
   }
 
   static func of(_ theme: String, dark: Bool, mono: Bool) -> Palette {
@@ -239,7 +244,7 @@ struct Palette {
     case ("sparkle", false): return Palette(0xF9F9FB, 0x1C2024, 0x3E4248, 0x60646C, 0x4D699B)
     case ("sparkle", true): return Palette(0x11131F, 0xEDEEF0, 0xB0B4BA, 0x8E929A, 0x9EB1FF)
     case (_, true): return Palette(0x181715, 0xFAF9F5, 0xA09D96, 0x8C8983, 0xE08A6A)
-    default: return Palette(0xFAF9F5, 0x141413, 0x3D3D3A, 0x6C6A64, 0xC4694A)
+    default: return Palette(0xFAF9F5, 0x141413, 0x3D3D3A, 0x6C6A64, 0xD97757, 0xA9583E)
     }
   }
 }
@@ -328,6 +333,8 @@ struct DayNumber: View {
       .foregroundStyle(p.ink)
       .contentTransition(.numericText())
       .fixedSize()
+      // 大字号数字自带左侧留白，往左收一点和上下文字对齐
+      .padding(.leading, -size * 0.06)
   }
 }
 
@@ -344,6 +351,12 @@ struct SmallView: View {
     let next = entry.tasks.first { !$0.done }
     VStack(alignment: .leading, spacing: 0) {
       HStack(alignment: .top) {
+        if entry.tasks.isEmpty {
+          VStack(alignment: .leading, spacing: 0) {
+            Text("周\(weekNames[weekday(entry.date)])").font(.system(size: 12, weight: .semibold)).foregroundStyle(p.accentText)
+            DayNumber(entry: entry, p: p, size: 30)
+          }
+        } else {
         ZStack {
           SegmentRing(done: entry.done, total: entry.tasks.count, p: p)
           if next == nil, !entry.tasks.isEmpty {
@@ -356,6 +369,7 @@ struct SmallView: View {
           }
         }
         .frame(width: 38, height: 38)
+        }
         Spacer()
         if let next {
           TaskToggle(task: next, date: entry.key) { Tick(task: next, p: p, size: 27) }
@@ -399,7 +413,7 @@ struct Headline: View {
         .font(.system(size: size, weight: .semibold))
         .foregroundStyle(p.ink)
       if let n = entry.next {
-        Text("明天先\(n.subject)：\(n.parts.title)").font(.system(size: 12)).foregroundStyle(p.ink3).lineLimit(2)
+        Text("明天：\(n.parts.title)").font(.system(size: 12)).foregroundStyle(p.ink3).lineLimit(2)
       } else if entry.empty {
         Text("同步今天的计划").font(.system(size: 12)).foregroundStyle(p.ink3)
       }
@@ -418,11 +432,17 @@ struct MediumView: View {
       VStack(alignment: .leading, spacing: 0) {
         Text("周\(weekNames[weekday(entry.date)])")
           .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(p.accent)
+          .foregroundStyle(p.accentText)
         DayNumber(entry: entry, p: p, size: 50).padding(.top, -4)
         Spacer(minLength: 0)
         if !entry.tasks.isEmpty { SegmentBar(done: entry.done, total: entry.tasks.count, p: p) }
-        if let n = entry.daysLeft {
+        if entry.tasks.count > 4, entry.done < entry.tasks.count {
+          Text("共 \(entry.tasks.count) 项，还剩 \(entry.tasks.count - entry.done)")
+            .font(.system(size: 11).monospacedDigit())
+            .foregroundStyle(p.ink3)
+            .fixedSize()
+            .padding(.top, 8)
+        } else if let n = entry.daysLeft {
           Text("距初试 \(n) 天")
             .font(.system(size: 11).monospacedDigit())
             .foregroundStyle(p.ink3)
@@ -442,9 +462,13 @@ struct MediumView: View {
             TaskToggle(task: t, date: entry.key) {
               HStack(spacing: 9) {
                 Tick(task: t, p: p)
-                Text(t.text)
+                let parts = t.parts
+                (Text(parts.title)
                   .font(.system(size: 14, weight: t.done ? .regular : .medium))
-                  .foregroundStyle(t.done ? p.ink3 : p.ink)
+                  .foregroundColor(t.done ? p.ink3 : p.ink)
+                  + Text(parts.detail.map { "  \($0)" } ?? "")
+                  .font(.system(size: 12))
+                  .foregroundColor(p.ink3))
                   .lineLimit(1)
                 Spacer(minLength: 4)
                 Text(t.note ?? t.subject)
@@ -477,12 +501,12 @@ struct LargeView: View {
   let p: Palette
 
   var body: some View {
-    let shown = fit(entry.tasks, 5)
+    let shown = fit(entry.tasks, entry.tasks.count > 5 ? 4 : 5)
     VStack(alignment: .leading, spacing: 0) {
       HStack(alignment: .center, spacing: 10) {
         DayNumber(entry: entry, p: p, size: 50)
         VStack(alignment: .leading, spacing: 2) {
-          Text("周\(weekNames[weekday(entry.date)])").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.accent)
+          Text("周\(weekNames[weekday(entry.date)])").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.accentText)
           Text("\(Calendar.current.component(.month, from: entry.date)) 月").font(.system(size: 12)).foregroundStyle(p.ink3)
         }
         Spacer()
@@ -520,15 +544,19 @@ struct LargeView: View {
                 }
                 Spacer(minLength: 0)
               }
-              .frame(maxHeight: 44)
+              .frame(height: 44)
             }
           }
-          if entry.tasks.count <= 4 { Spacer(minLength: 0) }
+          if entry.tasks.count > shown.count {
+            Text("还有 \(entry.tasks.count - shown.count) 项")
+              .font(.system(size: 11.5))
+              .foregroundStyle(p.ink3)
+              .padding(.leading, 32)
+              .frame(height: 30, alignment: .center)
+          }
+          Spacer(minLength: 0)
         }
-        .padding(.top, 5)
-        if entry.tasks.count > shown.count {
-          Text("还有 \(entry.tasks.count - shown.count) 项").font(.system(size: 11)).foregroundStyle(p.ink3)
-        }
+        .padding(.top, 6)
       }
     }
   }
@@ -547,7 +575,7 @@ struct WeekStrip: View {
         VStack(spacing: 6) {
           Text(weekNames[i])
             .font(.system(size: 11, weight: today ? .semibold : .regular))
-            .foregroundStyle(today ? p.accent : p.ink3)
+            .foregroundStyle(today ? p.accentText : p.ink3)
           ZStack {
             if part >= 1 {
               Image(systemName: "checkmark.circle.fill").resizable().foregroundStyle(p.accent)
