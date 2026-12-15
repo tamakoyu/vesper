@@ -384,7 +384,8 @@ input.effort-target {
 }
 .effort-edit-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 88px auto;
+  /* 名字最多 8 个字，不用拉满整行 */
+  grid-template-columns: minmax(0, 220px) 88px auto;
   gap: 6px 12px;
   align-items: center;
   margin-block: 10px;

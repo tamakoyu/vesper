@@ -214,7 +214,7 @@ export function TimeEditor({ data, done }: { data: Effort; done: () => void }) {
     if (rows.length >= 8 || saving) return;
     const id = nextId.current++;
     focusName.current = id;
-    setRows([...rows, { id, name: "", minutes: "0" }]);
+    setRows([...rows, { id, name: "", minutes: "30" }]);
     setError(null);
   }
   function remove(row: ItemRow, index: number) {
