@@ -4,15 +4,14 @@ import {
   createWeekly,
   dayOffset,
   dayPlan,
-  defaultTargets,
   deleteStudyLog,
   effortBetween,
   finishStudyLog,
   monday,
   planTextsFor,
+  saveTimeItems,
   startStudyLog,
   submitWords,
-  TARGETS_KEY,
   todayEffort,
   toggleDaily,
   WEEKLY_SINCE_KEY,
@@ -182,35 +181,27 @@ export function weeklyRoutes(ctx: Ctx, flushStudyTime: () => void) {
       },
     };
   });
-  app.put<{ Body: Record<string, number> }>("/api/effort/targets", async (req, reply) =>
-    run(reply, async () => {
-      const targets = req.body;
-      if (
-        !targets ||
-        Object.keys(targets).length !== Object.keys(defaultTargets).length ||
-        !Object.keys(defaultTargets).every(
-          (k) =>
-            Number.isInteger(targets[k]) && Number(targets[k]) >= 0 && Number(targets[k]) <= 1440,
-        )
-      )
-        throw new Error("目标分钟数不对");
-      await settings.set(TARGETS_KEY, targets);
-      ctx.changed("today");
-      return { targets };
-    }),
+  app.put<{ Body: { items: unknown; expected?: unknown } }>(
+    "/api/effort/items",
+    async (req, reply) =>
+      run(reply, () => {
+        const items = saveTimeItems(sqlite, req.body?.items, req.body?.expected);
+        ctx.changed("today");
+        return { items };
+      }),
   );
   app.post<{ Body: { subject: string; label: string } }>("/api/study-logs", async (req, reply) =>
     run(reply, async () => {
       const { subject, label } = req.body ?? {};
       if (
-        !["数学", "408", "英语", "政治", "其他"].includes(subject) ||
+        typeof subject !== "string" ||
         typeof label !== "string" ||
         !label.trim() ||
         label.length > 1000
       )
         throw new Error("科目或学习内容不对");
       let text = label.trim();
-      if (text === subject) {
+      if (text === subject && ["数学", "408", "英语"].includes(subject)) {
         const path = await settings.get<string>("notes.vaultPath");
         if (path) {
           try {

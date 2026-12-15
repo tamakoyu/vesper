@@ -280,6 +280,7 @@ details.over summary::-webkit-details-marker {
   padding-top: 6px;
 }
 .effort-subject {
+  overflow-wrap: anywhere;
   display: grid;
   grid-template-rows: auto 1fr auto;
   grid-template-columns: minmax(0, 1fr);
@@ -307,6 +308,7 @@ details.over summary::-webkit-details-marker {
   text-align: center;
 }
 input.effort-target {
+  width: calc(3ch + 8px);
   appearance: textfield;
 }
 .effort-value .effort-target span {
@@ -374,5 +376,30 @@ input.effort-target {
   }
   .effort-progress {
     align-self: end;
+  }
+}
+
+.effort-adjust {
+  margin-left: auto;
+}
+.effort-edit-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 88px auto;
+  gap: 6px 12px;
+  align-items: center;
+  margin-block: 10px;
+}
+.effort-edit-row input {
+  width: 100%;
+}
+.effort-edit-row .err {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+@media (hover: none), (any-pointer: coarse) {
+  .effort-adjust,
+  .effort-editor :is(button, input) {
+    min-height: 44px;
+    min-width: 44px;
   }
 }

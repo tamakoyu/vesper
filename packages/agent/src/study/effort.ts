@@ -5,13 +5,68 @@ import { atomic, dayDistance, dayOffset, midnight } from "./study-days.ts";
 import { createCheck } from "./weekly.ts";
 import { scopeOf } from "./weekly-scope.ts";
 
-export const TARGETS_KEY = "study.targets";
-export const defaultTargets: Record<string, number> = { 数学: 90, "408": 60, 英语: 30 };
+export interface TimeItem {
+  name: string;
+  minutes: number;
+}
 
-export function targetsFor(sqlite: DatabaseSync, date: string): Record<string, number> {
-  if (new Date(midnight(date)).getDay() === 0) return {};
-  const row = sqlite.prepare("SELECT value FROM settings WHERE key=?").get(TARGETS_KEY);
-  return { ...defaultTargets, ...JSON.parse(String(row?.value ?? "{}")) };
+const ITEMS_KEY = "study.timeItems";
+const defaults: TimeItem[] = [
+  { name: "数学", minutes: 90 },
+  { name: "408", minutes: 60 },
+  { name: "英语", minutes: 30 },
+];
+
+function validateItems(value: unknown): TimeItem[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 8)
+    throw new Error("计时项目需要 1–8 项");
+  const names = new Set<string>();
+  return value.map((item, i) => {
+    const name = typeof item?.name === "string" ? item.name.trim() : "";
+    if (!name || [...name].length > 8) throw new Error(`第 ${i + 1} 项的名字需要 1–8 个字`);
+    if (names.has(name)) throw new Error(`第 ${i + 1} 项的名字重复`);
+    names.add(name);
+    const minutes = item.minutes;
+    if (!Number.isInteger(minutes) || minutes < 0 || minutes > 600)
+      throw new Error(`第 ${i + 1} 项的分钟数应为 0–600 的整数`);
+    return { name, minutes };
+  });
+}
+
+export function timeItems(sqlite: DatabaseSync): TimeItem[] {
+  const read = sqlite.prepare("SELECT value FROM settings WHERE key=?");
+  const row = read.get(ITEMS_KEY);
+  if (row) return validateItems(JSON.parse(String(row.value)));
+
+  // 按原界面顺序迁移（对象枚举会把数字键 408 提到最前面）。旧版上限为 1440。
+  const old = JSON.parse(String(read.get("study.targets")?.value ?? "{}"));
+  const items = defaults.map(({ name, minutes }) => {
+    const saved = old?.[name];
+    return { name, minutes: Number.isInteger(saved) ? Math.max(0, Math.min(saved, 600)) : minutes };
+  });
+  const result = sqlite
+    .prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO NOTHING")
+    .run(ITEMS_KEY, JSON.stringify(items), Date.now());
+  return result.changes ? items : validateItems(JSON.parse(String(read.get(ITEMS_KEY)?.value)));
+}
+
+export function saveTimeItems(sqlite: DatabaseSync, value: unknown, expected?: unknown) {
+  const items = validateItems(value);
+  return atomic(sqlite, () => {
+    if (
+      expected !== undefined &&
+      JSON.stringify(validateItems(expected)) !== JSON.stringify(timeItems(sqlite))
+    )
+      throw new Error("计时项目已变动，请重新核对");
+    const running = sqlite.prepare("SELECT subject FROM study_logs WHERE status='running'").get();
+    if (running && !items.some((item) => item.name === running.subject))
+      throw new Error(`请先停止「${running.subject}」计时`);
+    sqlite
+      .prepare(`INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)
+      ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`)
+      .run(ITEMS_KEY, JSON.stringify(items), Date.now());
+    return items;
+  });
 }
 
 type Seconds = { verified: number; unverified: number };
@@ -143,14 +198,18 @@ export function startStudyLog(
   label: string,
   now = new Date(),
 ) {
-  const id = newId(now.getTime());
-  const scope = scopeOf(label, subject);
-  const inserted = sqlite
-    .prepare(`INSERT INTO study_logs(id,subject,label,point,started_at,status) VALUES(?,?,?,?,?,'running')
+  return atomic(sqlite, () => {
+    if (!timeItems(sqlite).some((item) => item.name === subject))
+      throw new Error("请选择当前的计时项目");
+    const id = newId(now.getTime());
+    const scope = scopeOf(label, subject);
+    const inserted = sqlite
+      .prepare(`INSERT INTO study_logs(id,subject,label,point,started_at,status) VALUES(?,?,?,?,?,'running')
     ON CONFLICT(status) WHERE status='running' DO NOTHING`)
-    .run(id, subject, label, scope.points[0] ?? scope.chapters[0] ?? null, now.getTime());
-  if (!inserted.changes) throw new Error("已有进行中的计时");
-  return id;
+      .run(id, subject, label, scope.points[0] ?? scope.chapters[0] ?? null, now.getTime());
+    if (!inserted.changes) throw new Error("已有进行中的计时");
+    return id;
+  });
 }
 
 export function finishStudyLog(
@@ -201,15 +260,13 @@ export function todayEffort(sqlite: DatabaseSync, now = new Date()) {
     .prepare(`SELECT s.id,s.mode,s.subject,l.id logId FROM practice_sets s LEFT JOIN study_logs l ON l.set_id=s.id
     WHERE s.status='doing' AND (s.mode IN ('weekly','kickoff') OR (s.mode='check' AND l.id IS NOT NULL)) ORDER BY s.started_at DESC`)
     .all();
+  const subjects = effortBetween(sqlite, date, date)[date];
   return {
     date,
-    subjects: {
-      ...Object.fromEntries(
-        Object.keys(defaultTargets).map((s) => [s, { verified: 0, unverified: 0 }]),
-      ),
-      ...effortBetween(sqlite, date, date)[date],
-    },
-    targets: targetsFor(sqlite, date),
+    items: timeItems(sqlite).map((item) => ({
+      ...item,
+      ...(subjects?.[item.name] ?? { verified: 0, unverified: 0 }),
+    })),
     running,
     quietDays: quietDays(sqlite, now),
     checks: pending.filter((s) => s.mode === "check"),

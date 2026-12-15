@@ -6,8 +6,9 @@ import {
   effortBetween,
   finishStudyLog,
   quietDays,
+  saveTimeItems,
   startStudyLog,
-  targetsFor,
+  timeItems,
   todayEffort,
 } from "./effort.ts";
 import * as llm from "./llm.ts";
@@ -248,7 +249,7 @@ it("复盘按不同日期判独立做对，保留把握，补弱优先，过期�
     text: "补弱 20 分钟：行列式的计算与展开",
   });
   expect(r.adjustments[1]?.tasks[0]?.date).toBe("2026-12-23");
-  expect(r.effort.数学?.target).toBe(540);
+  expect(r.effort.数学?.target).toBe(630);
   expect(
     sqlite
       .prepare("SELECT DISTINCT context,source_label FROM answer_events WHERE set_id=?")
@@ -398,7 +399,14 @@ it("跨年午夜按天切，主支线共用验证，按题数分科，排除放�
   });
   expect(effortBetween(sqlite, to, to)[to]).toEqual(days[to]);
   expect(quietDays(sqlite, new Date(t + 2 * day))).toBe(2);
-  expect(targetsFor(sqlite, "2027-01-03")).toEqual({});
+  expect(todayEffort(sqlite, new Date(t)).items).toEqual([
+    { name: "数学", minutes: 90, ...days[to]?.数学 },
+    { name: "408", minutes: 60, ...days[to]?.["408"] },
+    { name: "英语", minutes: 30, ...days[to]?.英语 },
+  ]);
+  expect(todayEffort(sqlite, new Date(t + 2 * day)).items.map((i) => i.minutes)).toEqual([
+    90, 60, 30,
+  ]);
 });
 
 it("结算、覆盖、作答三种来源取并集，没有题时不创建空周测", () => {
@@ -608,4 +616,65 @@ it("计时内容认不出考点时，出口题退到本周计划的范围", () =
     "408数据结构 第 2 章 线性表",
   ]);
   expect(getSet(sqlite, setId as string).questions).toHaveLength(2);
+});
+
+it.each([
+  { old: undefined, minutes: [90, 60, 30] },
+  { old: { 数学: 101, "408": 52, 英语: 31 }, minutes: [101, 52, 31] },
+  { old: { 数学: 0, "408": 0, 英语: 0 }, minutes: [0, 0, 0] },
+  { old: { 数学: 1440, 英语: 0 }, minutes: [600, 60, 0] },
+])("首次读取按原界面顺序迁移 $old，周日照常使用，之后只读新键", async ({ old, minutes }) => {
+  const { settings } = deps();
+  if (old) await settings.set("study.targets", old);
+  const expected = ["数学", "408", "英语"].map((name, i) => ({ name, minutes: minutes[i] }));
+  expect(todayEffort(sqlite, now).items).toEqual(
+    expected.map((item) => ({
+      ...item,
+      verified: 0,
+      unverified: 0,
+    })),
+  );
+  expect(await settings.get("study.timeItems")).toEqual(expected);
+  expect(await settings.get("study.targets")).toEqual(old);
+  await settings.set("study.targets", { 数学: 1 });
+  expect(timeItems(sqlite)).toEqual(expected);
+});
+
+it("自定义项目按名称归集，改名和删除不迁移记录，复盘保留旧时间并计算七天目标", async () => {
+  question("a", first);
+  question("b", second);
+  const items = [
+    { name: "专业课", minutes: 0 },
+    { name: "数学", minutes: 600 },
+  ];
+  saveTimeItems(sqlite, items);
+  const id = startStudyLog(sqlite, "专业课", "行列式", new Date(at - 600000));
+  expect(() => saveTimeItems(sqlite, [{ name: "数学", minutes: 60 }])).toThrow("请先停止");
+  expect(timeItems(sqlite)).toEqual(items);
+  expect(finishStudyLog(sqlite, id, true, now, ["行列式"])).toEqual({ setId: null });
+  expect(todayEffort(sqlite, now).items[0]).toEqual({ ...items[0], verified: 0, unverified: 600 });
+  expect(todayEffort(sqlite, now).checks).toEqual([]);
+  saveTimeItems(sqlite, [{ name: "政治", minutes: 25 }]);
+  expect(todayEffort(sqlite, now).items).toEqual([
+    { name: "政治", minutes: 25, verified: 0, unverified: 0 },
+  ]);
+  expect(() => startStudyLog(sqlite, "专业课", "专业课", now)).toThrow("当前的计时项目");
+  await submit(start(), draft());
+  const { effort } = weeklyReview(sqlite, week, new Date(at + 121000));
+  expect(effort.专业课).toMatchObject({ target: 0, unverified: 10 });
+  expect(effort.政治?.target).toBe(175);
+  saveTimeItems(sqlite, items);
+  expect(todayEffort(sqlite, now).items[0]?.unverified).toBe(600);
+});
+
+it("保存遇到并发改动或数据库失败，不留下部分更新", () => {
+  const base = timeItems(sqlite);
+  const items = [{ name: "政治", minutes: 60 }];
+  saveTimeItems(sqlite, items, base);
+  expect(() => saveTimeItems(sqlite, base, base)).toThrow("已变动");
+  sqlite.exec(
+    "CREATE TRIGGER fail BEFORE UPDATE ON settings BEGIN SELECT RAISE(ABORT,'写入失败'); END",
+  );
+  expect(() => saveTimeItems(sqlite, base, items)).toThrow("写入失败");
+  expect(timeItems(sqlite)).toEqual(items);
 });

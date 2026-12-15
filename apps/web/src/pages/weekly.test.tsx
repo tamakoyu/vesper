@@ -1,10 +1,19 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TodaySummary, weeklyReview } from "@vesper/agent";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { Confidence } from "./practice.tsx";
 import { ReportBody, Words } from "./review.tsx";
 import { minimumTasks } from "./today.tsx";
-import { type Effort, EffortSubject, elapsed, Target } from "./today-effort.tsx";
+import {
+  type Effort,
+  EffortSubject,
+  elapsed,
+  Target,
+  TimeEditor,
+  TodayEffort,
+  type useEffort,
+} from "./today-effort.tsx";
 
 const device = vi.hoisted(() => ({ ipad: false }));
 vi.mock("../api.ts", () => ({
@@ -12,6 +21,10 @@ vi.mock("../api.ts", () => ({
     return device.ipad;
   },
   socket: { on: vi.fn(), onConnection: vi.fn() },
+}));
+vi.mock("@tanstack/react-router", async (original) => ({
+  ...(await original<typeof import("@tanstack/react-router")>()),
+  useNavigate: () => vi.fn(),
 }));
 vi.mock("../settings-dialog.tsx", () => ({ openSettings: vi.fn() }));
 afterEach(() => {
@@ -24,38 +37,86 @@ it("走表用服务端起点和两次本地时刻，休眠一小时后直接跳�
   expect(elapsed(10000, 9900, 900, 900)).toBe("00:00:00");
 });
 
-it("各科独立显示分钟与两段进度，超目标按总时长等比缩放，空目标不显示编辑入口", () => {
+it("各科独立显示分钟与两段进度，超目标按总时长等比缩放，零目标仍可编辑", () => {
+  const mathItem = { name: "数学", minutes: 60, verified: 36 * 60, unverified: 12 * 60 };
+  const english = { name: "英语", minutes: 0, verified: 0, unverified: 0 };
   const data: Effort = {
     date: "2026-12-15",
     minimum: false,
     keys: [],
     serverTime: 0,
-    targets: { 数学: 60, 英语: 0 },
-    subjects: { 数学: { verified: 36 * 60, unverified: 12 * 60 } },
+    items: [mathItem, english],
     running: null,
     pending: [],
   };
-  const render = (subject: string) =>
+  const render = (item: Effort["items"][number]) =>
     renderToStaticMarkup(
-      <EffortSubject data={data} subject={subject} received={0} timer={vi.fn()} busy="" />,
+      <EffortSubject data={data} item={item} received={0} timer={vi.fn()} busy="" />,
     );
-  const math = render("数学");
+  const math = render(mathItem);
   expect(math).toContain('class="effort-minutes">36</span>');
   expect(math).toContain("数学目标 60 分钟");
   expect(math).toContain("另有 12 分钟未验证");
   expect(math).toContain('width:60%"></i><i style="width:20%');
   expect(math).not.toMatch(/class="task|class="mini/);
-  expect(render("英语")).toContain("英语目标 0 分钟");
-  expect(render("英语")).not.toMatch(/NaN|Infinity|另有/);
-  data.subjects.英语 = { verified: 0, unverified: 15 };
-  expect(render("英语")).toContain("另有 &lt;1 分钟未验证");
-  data.targets = {};
-  expect(render("数学")).toContain('width:75%"></i><i style="width:25%');
-  expect(render("数学")).not.toContain("effort-target");
+  expect(render(english)).toContain("英语目标 0 分钟");
+  expect(render(english)).not.toMatch(/NaN|Infinity|另有/);
+  english.unverified = 15;
+  expect(render(english)).toContain("另有 &lt;1 分钟未验证");
+  mathItem.minutes = 0;
+  expect(render(mathItem)).toContain('width:75%"></i><i style="width:25%');
+  expect(render(mathItem)).toContain("数学目标 0 分钟");
+  const form = renderToStaticMarkup(<TimeEditor data={data} done={vi.fn()} />);
+  expect(form.match(/aria-label="[^"]+"/g)).toEqual([
+    'aria-label="第 1 项名字"',
+    'aria-label="第 1 项分钟数"',
+    'aria-label="删除第 1 项"',
+    'aria-label="第 2 项名字"',
+    'aria-label="第 2 项分钟数"',
+    'aria-label="删除第 2 项"',
+  ]);
+  expect(form).not.toMatch(/tabindex|placeholder/i);
   device.ipad = true;
-  data.targets = { 数学: 90 };
-  expect(render("数学")).toContain("/ 90 分钟");
-  expect(render("数学")).not.toContain("effort-target");
+  mathItem.minutes = 90;
+  expect(render(mathItem)).toContain("/ 90 分钟");
+  expect(render(mathItem)).not.toContain("effort-target");
+});
+
+it("八项按设置顺序展示，调整在起步前，iPad 仍然可以计时", () => {
+  const names = ["专业课", "英语", "阅读", "408", "政治", "数学", "听力", "一二三四五六七八"];
+  const data: Effort = {
+    date: "2026-12-20",
+    minimum: false,
+    keys: [],
+    serverTime: 0,
+    running: null,
+    pending: [],
+    items: names.map((name) => ({ name, minutes: 600, verified: 7200, unverified: 720 })),
+  };
+  const html = () =>
+    renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <TodayEffort
+          query={
+            { data, dataUpdatedAt: 0, isPending: false, error: null } as ReturnType<
+              typeof useEffort
+            >
+          }
+        />
+      </QueryClientProvider>,
+    );
+  const desktop = html();
+  expect(
+    [...desktop.matchAll(/class="effort-subject" aria-label="([^"]+)"/g)].map((m) => m[1]),
+  ).toEqual(names);
+  expect(desktop).toContain("调整");
+  expect(desktop.indexOf("调整")).toBeLessThan(desktop.indexOf("10 分钟起步"));
+  expect(desktop.match(/class="btn txt sm n effort-target"/g)).toHaveLength(8);
+  expect(desktop).not.toMatch(/添加一项|删除第|<input/);
+  device.ipad = true;
+  const ipad = html();
+  expect(ipad).not.toMatch(/调整|effort-target|<input/);
+  expect(ipad.match(/开始计时/g)).toHaveLength(8);
 });
 
 it("保底只取单词、三道到期错题、首项数学，保留原任务行号和勾选", () => {
@@ -131,12 +192,12 @@ it("复盘省去空项，按状态排列，iPad 只读目标、没有写入入�
     adjustments: [{ id: "a", text: "补弱", reason: "原因" }],
   } as unknown as ReturnType<typeof weeklyReview>;
   const html = () => renderToStaticMarkup(<ReportBody review={r} words={vi.fn()} />);
-  const target = () => renderToStaticMarkup(<Target subject="数学" targets={{ 数学: 90 }} />);
+  const target = () => renderToStaticMarkup(<Target subject="数学" target={90} />);
   expect(html()).not.toMatch(/暂无|英语|单词|未验证|有把握却做错|没测过|540/);
   expect(html().indexOf("不会")).toBeLessThan(html().indexOf("会了"));
   expect(html()).toContain("写进下周计划");
   expect(target()).toContain("<button");
-  expect(renderToStaticMarkup(<Target subject="数学" targets={{}} />)).toBe("");
+
   r.appliedAt = 1234;
   r.applied = ["a"];
   expect(html()).toContain("已写进下周计划");

@@ -289,6 +289,7 @@ export function createCheck(
       .get(logId);
     if (!log || log.subject !== subject || log.status === "running")
       throw new Error("没有对应的已结束计时");
+    if (!["数学", "408", "英语"].includes(subject)) return null;
     if (log.set_id) return String(log.set_id);
     let scope = textPoints(text, subject);
     if (!scope.size)

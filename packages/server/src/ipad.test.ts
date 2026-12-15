@@ -1542,9 +1542,12 @@ it("配对 iPad 可开周测、出口题和起步题，不返回计划原文，�
   expect((await get("/api/practice")).json()).toEqual([]);
   expect((await get("/api/effort?from=2026-02-31&to=2027-03-01")).statusCode).toBe(400);
   expect((await get("/api/effort?from=2026-01-01&to=2027-03-01")).statusCode).toBe(200);
-  const targets = { 数学: 100, "408": 50, 英语: 20 };
+  const items = [
+    { name: "专业课", minutes: 0 },
+    { name: "数学", minutes: 100 },
+  ];
   expect(
-    (await f.inject({ method: "PUT", headers, url: "/api/effort/targets", payload: targets }))
+    (await f.inject({ method: "PUT", headers, url: "/api/effort/items", payload: { items } }))
       .statusCode,
   ).toBe(403);
   const localLog = await f.inject({
@@ -1557,8 +1560,73 @@ it("配对 iPad 可开周测、出口题和起步题，不返回计划原文，�
   expect(live.json().running.id).toBe(localLog.json().id);
   expect(live.body).not.toContain("私密计划原文");
   const put = (payload: object) =>
-    f.inject({ method: "PUT", headers: LOCAL, url: "/api/effort/targets", payload });
-  expect((await put(targets)).json()).toEqual({ targets });
-  expect((await put({ ...targets, 数学: -1 })).statusCode).toBe(400);
-  expect(await new SettingsRepo(database.db).get("study.targets")).toEqual(targets);
+    f.inject({ method: "PUT", headers: LOCAL, url: "/api/effort/items", payload });
+  expect((await put({ items })).json()).toEqual({ items });
+  const blocked = await put({ items: [{ name: "专业课", minutes: 5 }] });
+  expect(blocked.statusCode).toBe(400);
+  expect(blocked.json().error).toContain("请先停止");
+  expect(await new SettingsRepo(database.db).get("study.timeItems")).toEqual(items);
+  expect(
+    (await get("/api/effort/today")).json().items.map((i: { name: string }) => i.name),
+  ).toEqual(["专业课", "数学"]);
+});
+
+it("计时项目整组校验、并发写入保护、只允许当前项目开表", async () => {
+  const f = app.fastify;
+  const put = (items: unknown, expected?: unknown) =>
+    f.inject({
+      method: "PUT",
+      headers: LOCAL,
+      url: "/api/effort/items",
+      payload: { items, expected },
+    });
+  const start = (subject: string) =>
+    f.inject({
+      method: "POST",
+      headers: LOCAL,
+      url: "/api/study-logs",
+      payload: { subject, label: subject },
+    });
+  const valid = Array.from({ length: 8 }, (_, i) => ({ name: `项目${i}`, minutes: i ? 600 : 0 }));
+  expect((await put(valid.map((i) => ({ ...i, name: ` ${i.name} ` })))).json()).toEqual({
+    items: valid,
+  });
+  for (const items of [
+    null,
+    {},
+    [],
+    [...valid, { name: "第九项", minutes: 1 }],
+    [null],
+    [{ name: "  ", minutes: 1 }],
+    [{ name: "一二三四五六七八九", minutes: 1 }],
+    [
+      { name: "甲", minutes: 1 },
+      { name: " 甲 ", minutes: 2 },
+    ],
+    ...[-1, 601, 2.5, "2", null].map((minutes) => [{ name: "甲", minutes }]),
+  ]) {
+    const r = await put(items);
+    expect(r.statusCode).toBe(400);
+    expect(r.json().error).toBeTruthy();
+  }
+  expect(await new SettingsRepo(database.db).get("study.timeItems")).toEqual(valid);
+  const results = await Promise.all(
+    ["政治", "专业课"].map((name) => put([{ name, minutes: 30 }], valid)),
+  );
+  expect(results.map((r) => r.statusCode).sort()).toEqual([200, 400]);
+  const name = results.find((r) => r.statusCode === 200)?.json().items[0].name;
+  expect((await start("数学")).statusCode).toBe(400);
+  const log = await start(name);
+  expect(log.statusCode).toBe(200);
+  const end = await f.inject({
+    method: "POST",
+    headers: LOCAL,
+    url: `/api/study-logs/${log.json().id}/finish`,
+    payload: { check: true },
+  });
+  expect(end.json()).toEqual({ setId: null });
+  expect(
+    (await f.inject({ method: "PUT", headers: LOCAL, url: "/api/effort/targets", payload: {} }))
+      .statusCode,
+  ).toBe(404);
 });

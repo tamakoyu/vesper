@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { localDay } from "@vesper/core";
-import { effortBetween, targetsFor } from "./effort.ts";
+import { effortBetween, timeItems } from "./effort.ts";
 import type { SetResult } from "./practice.ts";
 import { atomic, dayOffset, midnight } from "./study-days.ts";
 import { evidence, knowledge, pointName } from "./weekly-scope.ts";
@@ -124,11 +124,10 @@ function summary(sqlite: DatabaseSync, weekStart: string, now: Date) {
   const effort: Record<
     string,
     { verified: number; unverified: number; target: number; independent: number }
-  > = {};
+  > = Object.create(null);
   const bucket = (subject: string) =>
     (effort[subject] ??= { verified: 0, unverified: 0, target: 0, independent: 0 });
-  for (const [s, target] of Object.entries(targetsFor(sqlite, weekStart)))
-    bucket(s).target = 6 * target;
+  for (const { name, minutes } of timeItems(sqlite)) bucket(name).target = 7 * minutes;
   for (const a of answers) if (a.result === "correct") bucket(a.subject).independent++;
   let verified = 0,
     unverified = 0;
