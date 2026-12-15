@@ -37,6 +37,30 @@ struct DayCount: Codable {
   let total: Int
 }
 
+struct TimeItem: Codable, Identifiable {
+  let name: String
+  let minutes: Int
+  /// 今天已经算进去的秒数
+  var seconds: Int
+  var id: String { name }
+}
+
+struct Running: Codable {
+  let name: String
+  /// 毫秒
+  let startedAt: Double
+  /// 开始这次计时之前，这一项今天已有的秒数
+  let seconds: Int
+  /// 走表从哪一刻算起，显示的是这一项今天的总时间
+  var origin: Date { Date(timeIntervalSince1970: startedAt / 1000 - Double(seconds)) }
+}
+
+struct TimeData: Codable {
+  let date: String
+  var items: [TimeItem]
+  var running: Running?
+}
+
 struct Snapshot: Codable {
   let version: Int
   let theme: String?
@@ -45,12 +69,17 @@ struct Snapshot: Codable {
   var days: [PlanDay]
   /// 这周和下周每天完成几项
   var week: [DayCount]
+  var time: TimeData?
 }
 
 struct Action: Codable {
-  let id: String
-  let date: String
-  let done: Bool
+  /// 勾任务没有 kind；计时是 "timer"
+  var kind: String? = nil
+  var op: String? = nil
+  var name: String? = nil
+  var id: String? = nil
+  var date: String? = nil
+  var done: Bool? = nil
   let at: Double
 }
 
@@ -74,20 +103,43 @@ enum Store {
     guard let data = try? Data(contentsOf: dir.appendingPathComponent("today.json")),
       var s = try? JSONDecoder().decode(Snapshot.self, from: data), s.version == 2
     else { return nil }
-    for a in pending() {
-      guard let d = s.days.firstIndex(where: { $0.date == a.date }),
-        let t = s.days[d].tasks.firstIndex(where: { $0.id == a.id })
+    let queue = pending()
+    for a in queue where a.kind == "timer" {
+      // 应用没开时先照小组件的操作显示，应用打开后会按同样的规则补上
+      guard var t = s.time, let name = a.name, t.items.contains(where: { $0.name == name }) else { continue }
+      if let r = t.running, a.op == "start" || r.name == name,
+        let i = t.items.firstIndex(where: { $0.name == r.name })
+      {
+        t.items[i].seconds = r.seconds + max(0, Int((a.at - r.startedAt) / 1000))
+        t.running = nil
+      }
+      if a.op == "start", let i = t.items.firstIndex(where: { $0.name == name }) {
+        t.running = Running(name: name, startedAt: a.at, seconds: t.items[i].seconds)
+      }
+      s.time = t
+    }
+    for a in queue where a.kind == nil {
+      guard let id = a.id, let date = a.date, let done = a.done,
+        let d = s.days.firstIndex(where: { $0.date == date }),
+        let t = s.days[d].tasks.firstIndex(where: { $0.id == id }),
+        s.days[d].tasks[t].done != done
       else { continue }
-      guard s.days[d].tasks[t].done != a.done else { continue }
-      s.days[d].tasks[t].done = a.done
-      if let w = s.week.firstIndex(where: { $0.date == a.date }) { s.week[w].done += a.done ? 1 : -1 }
+      s.days[d].tasks[t].done = done
+      if let w = s.week.firstIndex(where: { $0.date == date }) { s.week[w].done += done ? 1 : -1 }
     }
     return s
   }
 
   static func toggle(id: String, date: String, done: Bool) throws {
+    try write(Action(id: id, date: date, done: done, at: Date().timeIntervalSince1970 * 1000))
+  }
+
+  static func timer(_ op: String, name: String) throws {
+    try write(Action(kind: "timer", op: op, name: name, at: Date().timeIntervalSince1970 * 1000))
+  }
+
+  private static func write(_ a: Action) throws {
     try FileManager.default.createDirectory(at: actions, withIntermediateDirectories: true)
-    let a = Action(id: id, date: date, done: done, at: Date().timeIntervalSince1970 * 1000)
     let file = actions.appendingPathComponent("\(UUID().uuidString).json")
     try JSONEncoder().encode(a).write(to: file, options: .atomic)
   }
@@ -117,6 +169,25 @@ struct ToggleTaskIntent: AppIntent {
 
   func perform() async throws -> some IntentResult {
     try Store.toggle(id: id, date: date, done: done)
+    return .result()
+  }
+}
+
+struct TimerIntent: AppIntent {
+  static let title: LocalizedStringResource = "开始或停止计时"
+  static let isDiscoverable = false
+
+  @Parameter(title: "项目") var name: String
+  @Parameter(title: "开始") var start: Bool
+
+  init() {}
+  init(name: String, start: Bool) {
+    self.name = name
+    self.start = start
+  }
+
+  func perform() async throws -> some IntentResult {
+    try Store.timer(start ? "start" : "stop", name: name)
     return .result()
   }
 }
@@ -204,9 +275,12 @@ struct Provider: TimelineProvider {
 /// 取值和 packages/ui/src/tokens.css 一致：浅色是主题本身，深色用主题的拾星夜色。
 /// 只有一个强调色，只用来表示「做完了」和「今天」。
 struct Palette {
-  let bg: Color, ink: Color, ink2: Color, ink3: Color, rule: Color, accent: Color
+  /// accent 只做填充（勾、进度）；accentText 当字用，对比度够
+  let bg: Color, ink: Color, ink2: Color, ink3: Color, rule: Color, accent: Color, accentText: Color
 
-  private init(_ bg: UInt32, _ ink: UInt32, _ ink2: UInt32, _ ink3: UInt32, _ accent: UInt32) {
+  private init(
+    _ bg: UInt32, _ ink: UInt32, _ ink2: UInt32, _ ink3: UInt32, _ accent: UInt32, _ text: UInt32? = nil
+  ) {
     func hex(_ v: UInt32) -> Color {
       Color(
         red: Double((v >> 16) & 255) / 255, green: Double((v >> 8) & 255) / 255,
@@ -218,6 +292,7 @@ struct Palette {
     self.ink3 = hex(ink3)
     self.rule = hex(ink).opacity(0.14)
     self.accent = hex(accent)
+    self.accentText = hex(text ?? accent)
   }
 
   /// 桌面小组件不在焦点时，系统会去掉颜色、按亮度重新上色。
@@ -229,6 +304,7 @@ struct Palette {
     ink3 = .primary.opacity(0.6)
     rule = .primary.opacity(0.22)
     accent = .primary
+    accentText = .primary
   }
 
   static func of(_ theme: String, dark: Bool, mono: Bool) -> Palette {
@@ -239,7 +315,7 @@ struct Palette {
     case ("sparkle", false): return Palette(0xF9F9FB, 0x1C2024, 0x3E4248, 0x60646C, 0x4D699B)
     case ("sparkle", true): return Palette(0x11131F, 0xEDEEF0, 0xB0B4BA, 0x8E929A, 0x9EB1FF)
     case (_, true): return Palette(0x181715, 0xFAF9F5, 0xA09D96, 0x8C8983, 0xE08A6A)
-    default: return Palette(0xFAF9F5, 0x141413, 0x3D3D3A, 0x6C6A64, 0xC4694A)
+    default: return Palette(0xFAF9F5, 0x141413, 0x3D3D3A, 0x6C6A64, 0xD97757, 0xA9583E)
     }
   }
 }
@@ -328,6 +404,8 @@ struct DayNumber: View {
       .foregroundStyle(p.ink)
       .contentTransition(.numericText())
       .fixedSize()
+      // 大字号数字自带左侧留白，往左收一点和上下文字对齐
+      .padding(.leading, -size * 0.06)
   }
 }
 
@@ -344,6 +422,12 @@ struct SmallView: View {
     let next = entry.tasks.first { !$0.done }
     VStack(alignment: .leading, spacing: 0) {
       HStack(alignment: .top) {
+        if entry.tasks.isEmpty {
+          VStack(alignment: .leading, spacing: 0) {
+            Text("周\(weekNames[weekday(entry.date)])").font(.system(size: 12, weight: .semibold)).foregroundStyle(p.accentText)
+            DayNumber(entry: entry, p: p, size: 30)
+          }
+        } else {
         ZStack {
           SegmentRing(done: entry.done, total: entry.tasks.count, p: p)
           if next == nil, !entry.tasks.isEmpty {
@@ -356,6 +440,7 @@ struct SmallView: View {
           }
         }
         .frame(width: 38, height: 38)
+        }
         Spacer()
         if let next {
           TaskToggle(task: next, date: entry.key) { Tick(task: next, p: p, size: 27) }
@@ -399,7 +484,7 @@ struct Headline: View {
         .font(.system(size: size, weight: .semibold))
         .foregroundStyle(p.ink)
       if let n = entry.next {
-        Text("明天先\(n.subject)：\(n.parts.title)").font(.system(size: 12)).foregroundStyle(p.ink3).lineLimit(2)
+        Text("明天：\(n.parts.title)").font(.system(size: 12)).foregroundStyle(p.ink3).lineLimit(2)
       } else if entry.empty {
         Text("同步今天的计划").font(.system(size: 12)).foregroundStyle(p.ink3)
       }
@@ -418,11 +503,17 @@ struct MediumView: View {
       VStack(alignment: .leading, spacing: 0) {
         Text("周\(weekNames[weekday(entry.date)])")
           .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(p.accent)
+          .foregroundStyle(p.accentText)
         DayNumber(entry: entry, p: p, size: 50).padding(.top, -4)
         Spacer(minLength: 0)
         if !entry.tasks.isEmpty { SegmentBar(done: entry.done, total: entry.tasks.count, p: p) }
-        if let n = entry.daysLeft {
+        if entry.tasks.count > 4, entry.done < entry.tasks.count {
+          Text("共 \(entry.tasks.count) 项，还剩 \(entry.tasks.count - entry.done)")
+            .font(.system(size: 11).monospacedDigit())
+            .foregroundStyle(p.ink3)
+            .fixedSize()
+            .padding(.top, 8)
+        } else if let n = entry.daysLeft {
           Text("距初试 \(n) 天")
             .font(.system(size: 11).monospacedDigit())
             .foregroundStyle(p.ink3)
@@ -442,9 +533,13 @@ struct MediumView: View {
             TaskToggle(task: t, date: entry.key) {
               HStack(spacing: 9) {
                 Tick(task: t, p: p)
-                Text(t.text)
+                let parts = t.parts
+                (Text(parts.title)
                   .font(.system(size: 14, weight: t.done ? .regular : .medium))
-                  .foregroundStyle(t.done ? p.ink3 : p.ink)
+                  .foregroundColor(t.done ? p.ink3 : p.ink)
+                  + Text(parts.detail.map { "  \($0)" } ?? "")
+                  .font(.system(size: 12))
+                  .foregroundColor(p.ink3))
                   .lineLimit(1)
                 Spacer(minLength: 4)
                 Text(t.note ?? t.subject)
@@ -477,12 +572,12 @@ struct LargeView: View {
   let p: Palette
 
   var body: some View {
-    let shown = fit(entry.tasks, 5)
+    let shown = fit(entry.tasks, entry.tasks.count > 5 ? 4 : 5)
     VStack(alignment: .leading, spacing: 0) {
       HStack(alignment: .center, spacing: 10) {
         DayNumber(entry: entry, p: p, size: 50)
         VStack(alignment: .leading, spacing: 2) {
-          Text("周\(weekNames[weekday(entry.date)])").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.accent)
+          Text("周\(weekNames[weekday(entry.date)])").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.accentText)
           Text("\(Calendar.current.component(.month, from: entry.date)) 月").font(.system(size: 12)).foregroundStyle(p.ink3)
         }
         Spacer()
@@ -520,15 +615,19 @@ struct LargeView: View {
                 }
                 Spacer(minLength: 0)
               }
-              .frame(maxHeight: 44)
+              .frame(height: 44)
             }
           }
-          if entry.tasks.count <= 4 { Spacer(minLength: 0) }
+          if entry.tasks.count > shown.count {
+            Text("还有 \(entry.tasks.count - shown.count) 项")
+              .font(.system(size: 11.5))
+              .foregroundStyle(p.ink3)
+              .padding(.leading, 32)
+              .frame(height: 30, alignment: .center)
+          }
+          Spacer(minLength: 0)
         }
-        .padding(.top, 5)
-        if entry.tasks.count > shown.count {
-          Text("还有 \(entry.tasks.count - shown.count) 项").font(.system(size: 11)).foregroundStyle(p.ink3)
-        }
+        .padding(.top, 6)
       }
     }
   }
@@ -547,7 +646,7 @@ struct WeekStrip: View {
         VStack(spacing: 6) {
           Text(weekNames[i])
             .font(.system(size: 11, weight: today ? .semibold : .regular))
-            .foregroundStyle(today ? p.accent : p.ink3)
+            .foregroundStyle(today ? p.accentText : p.ink3)
           ZStack {
             if part >= 1 {
               Image(systemName: "checkmark.circle.fill").resizable().foregroundStyle(p.accent)
@@ -610,9 +709,288 @@ struct PlanWidget: Widget {
   }
 }
 
+// MARK: - 今日时间
+
+struct TimeEntry: TimelineEntry {
+  let date: Date
+  var time: TimeData?
+  var theme = "yuzutsu"
+  var empty = false
+
+  var items: [TimeItem] { time?.items ?? [] }
+  var running: Running? { time?.running }
+  /// 今天总共学了多少分钟（正在计时的那项算到这一刻）
+  var minutes: Int {
+    items.reduce(0) { sum, i in
+      if let r = running, r.name == i.name {
+        return sum + (r.seconds + max(0, Int(date.timeIntervalSince1970 - r.startedAt / 1000))) / 60
+      }
+      return sum + i.seconds / 60
+    }
+  }
+  var target: Int { items.reduce(0) { $0 + $1.minutes } }
+}
+
+struct TimeProvider: TimelineProvider {
+  func entry(_ at: Date, _ s: Snapshot?) -> TimeEntry {
+    guard let s else { return TimeEntry(date: at, empty: true) }
+    // 过了零点，昨天的数字不再算
+    let t = s.time.flatMap { $0.date == dayKey(at) ? $0 : nil }
+      ?? s.time.map { TimeData(date: dayKey(at), items: $0.items.map { TimeItem(name: $0.name, minutes: $0.minutes, seconds: 0) }) }
+    return TimeEntry(date: at, time: t, theme: s.theme ?? "yuzutsu")
+  }
+
+  func placeholder(in context: Context) -> TimeEntry {
+    TimeEntry(
+      date: Date(),
+      time: TimeData(
+        date: dayKey(Date()),
+        items: [
+          TimeItem(name: "数学", minutes: 90, seconds: 2100),
+          TimeItem(name: "408", minutes: 60, seconds: 0),
+          TimeItem(name: "英语", minutes: 30, seconds: 1500),
+        ]))
+  }
+
+  func getSnapshot(in context: Context, completion: @escaping (TimeEntry) -> Void) {
+    let s = Store.load()
+    completion(context.isPreview && s?.time == nil ? placeholder(in: context) : entry(Date(), s))
+  }
+
+  func getTimeline(in context: Context, completion: @escaping (Timeline<TimeEntry>) -> Void) {
+    let now = Date()
+    let s = Store.load()
+    // 正在计时时每分钟换一次进度条和合计；走表本身由系统每秒刷新
+    let step: TimeInterval = s?.time?.running == nil ? 15 * 60 : 60
+    let midnight = Calendar.current.startOfDay(for: now.addingTimeInterval(86_400))
+    let entries = stride(from: 0, to: s?.time?.running == nil ? 1 : 30, by: 1).map {
+      entry(now.addingTimeInterval(Double($0) * step), s)
+    } + [entry(midnight, s)]
+    completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(step * 30))))
+  }
+}
+
+/// 开始 / 停止：一个圆，开始是空心带三角，正在计时是实心带方块
+struct TimerButton: View {
+  let name: String
+  let running: Bool
+  let p: Palette
+  var size: CGFloat = 26
+
+  var body: some View {
+    Button(intent: TimerIntent(name: name, start: !running)) {
+      ZStack {
+        if running {
+          Circle().fill(p.accent)
+          RoundedRectangle(cornerRadius: 2).fill(p.bg == .clear ? Color.black : p.bg)
+            .frame(width: size * 0.3, height: size * 0.3)
+        } else {
+          Circle().stroke(p.ink3.opacity(0.55), lineWidth: 1.2)
+          Image(systemName: "play.fill").font(.system(size: size * 0.34)).foregroundStyle(p.ink2)
+            .offset(x: size * 0.03)
+        }
+      }
+      .frame(width: size, height: size)
+      .contentShape(Circle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(running ? "停止\(name)计时" : "开始\(name)计时")
+  }
+}
+
+func clock(_ seconds: Int) -> String {
+  let m = seconds / 60
+  return m >= 60 ? "\(m / 60):\(String(format: "%02d", m % 60))" : "\(m)"
+}
+
+/// 正在计时那项的走表：显示这一项今天的总时间，系统每秒刷新
+struct LiveClock: View {
+  let running: Running
+  let size: CGFloat
+  let p: Palette
+
+  var body: some View {
+    Text(timerInterval: running.origin...Date.distantFuture, countsDown: false)
+      .font(.system(size: size, weight: .light).monospacedDigit())
+      .foregroundStyle(p.ink)
+      .lineLimit(1)
+      .minimumScaleFactor(0.6)
+  }
+}
+
+struct ItemBar: View {
+  let item: TimeItem
+  let entry: TimeEntry
+  let p: Palette
+
+  var body: some View {
+    let seconds =
+      entry.running?.name == item.name
+      ? (entry.running.map { $0.seconds + max(0, Int(entry.date.timeIntervalSince1970 - $0.startedAt / 1000)) } ?? 0)
+      : item.seconds
+    let part = item.minutes > 0 ? min(1, Double(seconds) / Double(item.minutes * 60)) : 0
+    GeometryReader { g in
+      ZStack(alignment: .leading) {
+        Capsule().fill(p.rule)
+        Capsule().fill(p.accent).frame(width: max(part > 0 ? 3 : 0, g.size.width * part))
+      }
+    }
+    .frame(height: 3)
+    .accessibilityHidden(true)
+  }
+}
+
+struct TimeSmall: View {
+  let entry: TimeEntry
+  let p: Palette
+
+  var body: some View {
+    if let r = entry.running, let item = entry.items.first(where: { $0.name == r.name }) {
+      VStack(alignment: .leading, spacing: 0) {
+        HStack {
+          Text(r.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(p.accentText)
+          Spacer()
+          TimerButton(name: r.name, running: true, p: p, size: 28)
+        }
+        Spacer(minLength: 0)
+        LiveClock(running: r, size: 34, p: p)
+        Text("目标 \(item.minutes) 分钟").font(.system(size: 11)).foregroundStyle(p.ink3).padding(.top, 2)
+        ItemBar(item: item, entry: entry, p: p).padding(.top, 10)
+      }
+    } else if entry.items.isEmpty {
+      Text(entry.empty ? "打开夕星" : "没有计时项目").font(.system(size: 15, weight: .semibold)).foregroundStyle(p.ink)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+    } else {
+      VStack(alignment: .leading, spacing: 0) {
+        ForEach(Array(entry.items.prefix(3).enumerated()), id: \.element.id) { i, item in
+          if i > 0 { Spacer(minLength: 4) }
+          HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+              HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(item.name).font(.system(size: 13, weight: .medium)).foregroundStyle(p.ink).lineLimit(1)
+                Spacer(minLength: 2)
+                Text("\(clock(item.seconds))/\(item.minutes)")
+                  .font(.system(size: 11).monospacedDigit()).foregroundStyle(p.ink3).fixedSize()
+              }
+              ItemBar(item: item, entry: entry, p: p)
+            }
+            TimerButton(name: item.name, running: false, p: p, size: 24)
+          }
+        }
+        if entry.items.count < 3 { Spacer(minLength: 0) }
+      }
+    }
+  }
+}
+
+struct TimeMedium: View {
+  let entry: TimeEntry
+  let p: Palette
+
+  var body: some View {
+    HStack(alignment: .top, spacing: 18) {
+      VStack(alignment: .leading, spacing: 0) {
+        Text("今天").font(.system(size: 13, weight: .semibold)).foregroundStyle(p.accentText)
+        if let r = entry.running {
+          Text(r.name).font(.system(size: 12)).foregroundStyle(p.ink3).padding(.top, 6)
+          LiveClock(running: r, size: 30, p: p)
+        } else {
+          HStack(alignment: .firstTextBaseline, spacing: 3) {
+            Text("\(entry.minutes)")
+              .font(.system(size: 40, weight: .light, design: entry.theme == "yuzutsu" ? .serif : .default).monospacedDigit())
+              .foregroundStyle(p.ink)
+            Text("分钟").font(.system(size: 11)).foregroundStyle(p.ink3)
+          }
+          .padding(.top, -2)
+        }
+        Spacer(minLength: 0)
+        if entry.target > 0 {
+          Text("目标 \(entry.target) 分钟").font(.system(size: 11).monospacedDigit()).foregroundStyle(p.ink3).fixedSize()
+        }
+      }
+      .frame(width: 92, alignment: .leading)
+      if entry.items.isEmpty {
+        Text(entry.empty ? "打开夕星同步计时项目" : "在夕星里添加计时项目")
+          .font(.system(size: 13)).foregroundStyle(p.ink3)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+      } else {
+        let shown = Array(entry.items.prefix(4))
+        VStack(alignment: .leading, spacing: 0) {
+          ForEach(Array(shown.enumerated()), id: \.element.id) { i, item in
+            if i > 0 { Spacer(minLength: 0) }
+            let on = entry.running?.name == item.name
+            HStack(spacing: 10) {
+              VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline) {
+                  Text(item.name)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(on ? p.accentText : p.ink)
+                    .lineLimit(1)
+                  Spacer(minLength: 4)
+                  Group {
+                    if on, let r = entry.running {
+                      Text(timerInterval: r.origin...Date.distantFuture, countsDown: false)
+                    } else {
+                      Text(clock(item.seconds))
+                    }
+                  }
+                  .font(.system(size: 11.5).monospacedDigit())
+                  .foregroundStyle(on ? p.ink : p.ink3)
+                  .frame(maxWidth: 52, alignment: .trailing)
+                  Text("/ \(item.minutes)").font(.system(size: 11.5).monospacedDigit()).foregroundStyle(p.ink3).fixedSize()
+                }
+                ItemBar(item: item, entry: entry, p: p)
+              }
+              TimerButton(name: item.name, running: on, p: p, size: 24)
+            }
+          }
+          if shown.count < 4 { Spacer(minLength: 0) }
+        }
+      }
+    }
+  }
+}
+
+struct TimeView: View {
+  @Environment(\.widgetFamily) private var family
+  @Environment(\.widgetRenderingMode) private var mode
+  @Environment(\.colorScheme) private var scheme
+  let entry: TimeEntry
+
+  var body: some View {
+    let p = Palette.of(entry.theme, dark: scheme == .dark, mono: mode != .fullColor)
+    TimeBody(entry: entry, family: family, p: p).containerBackground(for: .widget) { p.bg }
+  }
+}
+
+struct TimeBody: View {
+  let entry: TimeEntry
+  let family: WidgetFamily
+  let p: Palette
+
+  var body: some View {
+    Group {
+      if family == .systemSmall { TimeSmall(entry: entry, p: p) } else { TimeMedium(entry: entry, p: p) }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+  }
+}
+
+struct TimeWidget: Widget {
+  var body: some WidgetConfiguration {
+    StaticConfiguration(kind: "time", provider: TimeProvider()) { TimeView(entry: $0) }
+      .configurationDisplayName("今日时间")
+      .description("看各项学了多久，直接开始、停止计时")
+      .supportedFamilies([.systemSmall, .systemMedium])
+  }
+}
+
 #if !PREVIEW
 @main
 struct VesperWidgets: WidgetBundle {
-  var body: some Widget { PlanWidget() }
+  var body: some Widget {
+    PlanWidget()
+    TimeWidget()
+  }
 }
 #endif

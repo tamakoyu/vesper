@@ -5,27 +5,35 @@ import { expect, it } from "vitest";
 const read = (f: string) =>
   readFileSync(fileURLToPath(new URL(`../widget/${f}`, import.meta.url)), "utf8");
 
-it("小组件勾选的元数据和 Swift 里的定义一致（没有 Xcode 生成，靠这里核对）", () => {
+it("小组件里每个动作的元数据都和 Swift 定义一致（没有 Xcode 生成，靠这里核对）", () => {
   const swift = read("VesperWidget.swift");
-  const action = JSON.parse(read("extract.actionsdata")).actions.ToggleTaskIntent;
-  const body = /struct ToggleTaskIntent: AppIntent \{([\s\S]*?)\n\}/.exec(swift)?.[1] ?? "";
-  const TYPE: Record<string, number> = { String: 0, Bool: 1 };
-  const declared = [...body.matchAll(/@Parameter\(title: "(.+?)"\) var (\w+): (\w+)/g)].map(
-    ([, title, name, type]) => ({ title, name, type: TYPE[type as string] }),
-  );
-  expect(declared).toHaveLength(3);
-  expect(
-    action.parameters.map(
-      (p: {
+  const actions = JSON.parse(read("extract.actionsdata")).actions as Record<
+    string,
+    {
+      mangledTypeName: string;
+      parameters: {
         name: string;
         title: { key: string };
         valueType: { primitive: { wrapper: { typeIdentifier: number } } };
-      }) => ({
+      }[];
+    }
+  >;
+  const TYPE: Record<string, number> = { String: 0, Bool: 1 };
+  const declared = [...swift.matchAll(/struct (\w+): AppIntent \{([\s\S]*?)\n\}/g)];
+  expect(declared.map((m) => m[1]).sort()).toEqual(Object.keys(actions).sort());
+  for (const [, name, body] of declared) {
+    const action = actions[name as string];
+    const params = [...(body ?? "").matchAll(/@Parameter\(title: "(.+?)"\) var (\w+): (\w+)/g)].map(
+      ([, title, param, type]) => ({ title, name: param, type: TYPE[type as string] }),
+    );
+    expect(
+      action?.parameters.map((p) => ({
         title: p.title.key,
         name: p.name,
         type: p.valueType.primitive.wrapper.typeIdentifier,
-      }),
-    ),
-  ).toEqual(declared);
-  expect(action.mangledTypeName).toBe("12VesperWidget16ToggleTaskIntentV");
+      })),
+      name,
+    ).toEqual(params);
+    expect(action?.mangledTypeName).toBe(`12VesperWidget${String(name).length}${name}V`);
+  }
 });
