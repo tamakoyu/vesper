@@ -325,7 +325,7 @@
 }
 .plan-month [aria-current] time {
   color: var(--raised);
-  background: var(--signal-fill);
+  background: var(--signal);
   clip-path: circle(50%);
 }
 @container (max-width: 820px) {

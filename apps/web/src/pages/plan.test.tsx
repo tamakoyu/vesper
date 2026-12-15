@@ -131,7 +131,8 @@ it("截断周的每日任务只出现在对应文件的日期，复盘入口只�
   const html = renderToStaticMarkup(<WeekTable weeks={weeks} {...props} weekFooter="复盘入口" />);
   expect(html.match(/完成 每日 150 词/g)).toHaveLength(3);
   expect(html.match(/>休息</g)).toHaveLength(4);
-  expect(html.match(/>没定日期</g)).toHaveLength(2);
+  // 第二份没有不定日期的任务，不显示这一段
+  expect(html.match(/>没定日期</g)).toHaveLength(1);
   expect(html.match(/<textarea/g)).toHaveLength(6);
   expect(html.match(/复盘入口/g)).toHaveLength(1);
 });

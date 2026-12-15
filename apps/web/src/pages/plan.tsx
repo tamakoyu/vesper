@@ -705,21 +705,24 @@ export function WeekTable({ weeks, days, done, edit, toggle, weekFooter }: Table
           )}
         </section>
       ))}
-      {weeks.map((w) => (
-        <section key={w.path} className="plan-day">
-          <h2>没定日期{range(w)}</h2>
-          <DayTasks
-            w={w}
-            days={days}
-            date=""
-            tasks={w.tasks.filter((t) => !t.date && !t.daily)}
-            checked={(t) => t.done}
-            edit={edit}
-            toggle={toggle}
-            drag={drag(w, "")}
-          />
-        </section>
-      ))}
+      {/* 没有不定日期的任务时整段不显示；要改成不定日期，在编辑时的日期下拉里选 */}
+      {weeks
+        .filter((w) => w.tasks.some((t) => !t.date && !t.daily))
+        .map((w) => (
+          <section key={w.path} className="plan-day">
+            <h2>没定日期{range(w)}</h2>
+            <DayTasks
+              w={w}
+              days={days}
+              date=""
+              tasks={w.tasks.filter((t) => !t.date && !t.daily)}
+              checked={(t) => t.done}
+              edit={edit}
+              toggle={toggle}
+              drag={drag(w, "")}
+            />
+          </section>
+        ))}
       {weeks.map((w, i) => (
         <section key={w.path} className="plan-review">
           <h2>本周复盘{range(w)}</h2>
