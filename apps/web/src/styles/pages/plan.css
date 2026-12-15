@@ -4,7 +4,7 @@
 }
 .plan-page {
   container-type: inline-size;
-  --plan-hit: 26px;
+  --plan-hit: 32px;
 }
 .plan-heading {
   justify-content: space-between;
@@ -19,7 +19,6 @@
 }
 .plan-actions,
 .plan-count,
-.plan-checks,
 .plan-tick {
   display: flex;
   align-items: center;
@@ -30,142 +29,159 @@
 .plan-actions .seg {
   margin-right: 8px;
 }
-.plan-table {
-  table-layout: fixed;
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-  text-align: left;
+.plan-week {
+  max-width: 720px;
 }
-.plan-table th,
-.plan-table td {
-  vertical-align: top;
-  padding: 10px 6px;
-  border-bottom: 1px solid var(--rule);
-}
-.plan-table th {
-  font-weight: 500;
-  line-height: var(--plan-hit);
-  padding-left: 10px;
-}
-.plan-table thead th {
-  color: var(--ink2);
+.plan-progress,
+.plan-month {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   font-size: 12px;
-  border-top: 1px solid var(--rule);
 }
-.plan-table th:first-child {
-  width: 88px;
+.plan-progress {
+  margin-bottom: 32px;
 }
-.plan-table time .n,
-.plan-table b {
-  display: block;
-  line-height: 1.6;
-  font-size: 12px;
-  color: var(--ink3);
-}
-.plan-table tr[aria-current],
-.plan-month button[aria-current] {
-  box-shadow: inset 3px 0 var(--signal-fill);
-}
-.plan-table b {
-  font-weight: 500;
-  color: var(--signal);
-}
-.plan-table [data-over="true"] {
-  outline: 1px solid var(--signal);
-  outline-offset: -1px;
-}
-.plan-cell {
-  min-height: var(--plan-hit);
-  min-width: 0;
-}
-.plan-task {
-  display: flex;
-  align-items: flex-start;
-  gap: 2px;
-  flex-wrap: wrap;
-}
-.plan-task + .plan-task {
-  margin-top: 4px;
-}
-.plan-tick {
-  font-size: 12px;
-  color: var(--ink2);
-  min-height: var(--plan-hit);
-  min-width: var(--plan-hit);
-  justify-content: center;
-  gap: 4px;
-  cursor: pointer;
-}
+.plan-progress button,
+.plan-add,
 .plan-text,
 .plan-month button {
   background: none;
   border: 0;
+  border-radius: var(--r-sm);
+  padding: 0;
   cursor: pointer;
   text-align: left;
 }
-.plan-text {
-  padding: 3px;
-  min-height: var(--plan-hit);
-  min-width: var(--plan-hit);
-  flex: 1;
-  line-height: 1.6;
-  font-size: 13px;
-  overflow-wrap: anywhere;
-  border-radius: var(--r-sm);
+.plan-progress button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink2);
 }
-.plan-strip .plan-text {
-  flex-basis: 140px;
-}
-.plan-task[data-done="true"] .plan-text {
-  text-decoration: line-through;
-  color: var(--ink3);
-}
+.plan-progress button:hover,
 .plan-text:hover,
+.plan-add:hover,
+.plan-review textarea:hover,
 .plan-month button:hover {
   background: var(--hover);
 }
-.plan-checks {
-  flex-wrap: wrap;
-  gap: 6px 12px;
+.plan-day {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: start;
+  margin-bottom: 36px;
 }
-.plan-add {
-  opacity: 0;
-  font-size: 16px;
-}
-.plan-strip .plan-add {
-  position: absolute;
-  top: 0;
-  right: 0;
-}
-.plan-cell:hover .plan-add,
-.plan-cell:focus-within .plan-add,
-.plan-table td:hover .plan-add {
-  opacity: 1;
-}
-.plan-rest .plan-cell {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-/* 周日的数学、408 平时空着，要往里加或拖东西时才露出来 */
-@media (hover: hover) {
-  .plan-rest .plan-cell::before {
-    opacity: 0;
-    transition: opacity var(--t-fast) var(--ease);
-  }
-  .plan-rest:focus-within .plan-cell::before,
-  .plan-rest [data-over="true"] .plan-cell::before,
-  tr:hover .plan-rest .plan-cell::before {
-    opacity: 1;
-  }
-}
-.plan-rest .plan-cell::before {
-  content: attr(data-subject);
+.plan-day time {
   font-size: 12px;
   color: var(--ink3);
+}
+.plan-day time .n {
+  display: block;
+  font-size: 28px;
+  font-weight: 300;
+  line-height: 32px;
+  color: var(--ink);
+}
+.plan-progress [aria-current],
+.plan-day:is([aria-current], [data-over="true"]) time,
+.plan-day:is([aria-current], [data-over="true"]) time .n {
+  color: var(--signal);
+}
+.plan-day h2,
+.plan-review h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: var(--plan-hit);
+}
+.plan-day h2 {
+  font-size: 13px;
+}
+.plan-day small,
+.plan-review small {
+  display: block;
+  color: var(--ink3);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.plan-tasks {
+  position: relative;
+  min-height: var(--plan-hit);
+}
+.plan-task {
+  display: grid;
+  grid-template-columns: var(--plan-hit) minmax(0, 1fr) 44px;
+  align-items: start;
+}
+.plan-tick {
+  position: relative;
+  justify-content: center;
+  height: var(--plan-hit);
+  color: var(--ink3);
+  cursor: pointer;
+}
+.plan-tick input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.plan-tick:hover {
+  color: var(--signal);
+}
+.plan-tick:has(:focus-visible) svg {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 3px;
+}
+.plan-text,
+.plan-rest {
+  font-size: 14px;
+  line-height: 22px;
+  padding: 5px 4px;
+  min-height: var(--plan-hit);
+  overflow-wrap: anywhere;
+}
+.plan-task[data-done="true"] .plan-text {
+  color: var(--ink3);
+  text-decoration: line-through;
+}
+.plan-subject {
+  text-align: right;
+  font-size: 12px;
+  line-height: var(--plan-hit);
+  color: var(--ink3);
+}
+.plan-rest {
+  display: block;
+  color: var(--ink3);
+}
+.plan-add {
+  min-height: var(--plan-hit);
+  padding: 0 8px;
+  font-size: 13px;
+  color: var(--ink3);
+}
+/* 鼠标和键盘共用段间的留白，显隐时下一天不会挪动。 */
+@media (hover: hover) and (pointer: fine) {
+  .plan-add {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .plan-day:is(:hover, :focus-within) .plan-add {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .plan-day:not([data-date]) .plan-add:only-child {
+    top: 0;
+  }
 }
 .plan-edit {
   padding: 0;
@@ -180,7 +196,7 @@
   field-sizing: content;
   resize: none;
   padding: 5px 8px;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.6;
 }
 .plan-edit > div {
@@ -202,183 +218,148 @@
 .plan-edit .btn {
   padding: 0 4px;
 }
-.plan-strip {
-  display: grid;
-  grid-template-columns: 88px minmax(0, 1fr);
-  gap: 6px;
-  align-items: start;
-  padding: 14px 0;
+.plan-review + .plan-review {
+  margin-top: 36px;
 }
-.plan-strip h2,
-.plan-review h2 {
-  font-size: 15px;
-  font-weight: 500;
-  line-height: var(--plan-hit);
-  margin: 0;
+.plan-review-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--plan-hit);
+  gap: 4px;
+  color: var(--link);
+  text-decoration: none;
+  font-size: 13px;
 }
-.plan-strip h2 {
-  padding-left: 10px;
+.plan-review-link:hover {
+  background: var(--hover);
 }
-.plan-strip small,
-.plan-review small {
-  display: block;
-  font-size: 12px;
-  color: var(--ink3);
-}
-.plan-strip .plan-cell {
-  position: relative;
-  padding-right: calc(var(--plan-hit) + 10px);
-}
-.plan-review {
-  border-top: 1px solid var(--rule);
-  padding-top: 24px;
-}
-.plan-review > div {
+.plan-fields {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
   gap: 16px;
   margin-top: 14px;
 }
-.plan-review label {
+.plan-fields label {
+  position: relative;
   color: var(--ink2);
   font-size: 13px;
 }
-.plan-review textarea.input {
+.plan-fields textarea {
   display: block;
   width: 100%;
-  resize: vertical;
-  margin: 6px 0 20px;
-  height: auto;
-  line-height: 1.65;
-  padding: 8px 10px;
+  field-sizing: content;
+  resize: none;
+  margin-top: 6px;
+  min-height: var(--plan-hit);
+  padding: 5px 4px;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--ink);
+  border: 0;
+  background: none;
+  border-radius: var(--r-sm);
+}
+.plan-dash {
+  position: absolute;
+  bottom: 0;
+  left: 4px;
+  line-height: var(--plan-hit);
+  pointer-events: none;
+  color: var(--ink3);
+}
+.plan-fields textarea:focus + .plan-dash {
+  display: none;
 }
 .plan-month {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  font-size: 12px;
+  row-gap: 18px;
 }
 .plan-month > span {
+  padding-left: 14px;
   color: var(--ink2);
-  padding: 8px;
 }
 .plan-month button {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 10px 8px;
+  padding: 0 8px;
   min-height: 108px;
-  font-size: 12px;
-  border-top: 1px solid var(--rule);
   min-width: 0;
+  font-size: 12px;
+  color: var(--ink2);
 }
-.plan-month button > :where(span) {
+.plan-month button > span {
   width: 100%;
   line-height: 1.5;
 }
-.plan-month button > span:not(.plan-count) {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+.plan-brief,
+.plan-more {
+  white-space: nowrap;
   overflow: hidden;
-}
-.plan-month button[data-out="true"],
-.plan-count span {
-  color: var(--ink3);
+  text-overflow: ellipsis;
 }
 .plan-count {
   justify-content: space-between;
   gap: 2px;
   flex-wrap: wrap;
   margin-bottom: 4px;
+  color: var(--ink3);
 }
-.plan-count time {
-  font-weight: 500;
+.plan-month .plan-count time {
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
   font-size: 15px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.plan-month [data-out="true"],
+.plan-month [data-out="true"] time,
+.plan-brief[data-done="true"],
+.plan-more {
+  color: var(--ink3);
+}
+.plan-brief[data-done="true"] {
+  text-decoration: line-through;
+}
+.plan-month [aria-current] time {
+  color: var(--raised);
+  background: var(--signal-fill);
+  clip-path: circle(50%);
 }
 @container (max-width: 820px) {
   .plan-page .wrap {
     padding-inline: 16px;
   }
-  .plan-table,
-  .plan-table tbody,
-  .plan-table tr,
-  .plan-table th {
-    display: block;
-    width: 100%;
+  .plan-day {
+    grid-template-columns: 44px minmax(0, 1fr);
   }
-  .plan-table thead {
-    display: none;
+  .plan-day h2 {
+    line-height: 1.5;
+    text-wrap: balance;
   }
-  .plan-table tr {
-    border-block-start: 1px solid var(--rule);
-    padding-block: 8px;
-  }
-  .plan-table th:first-child {
-    width: auto;
-    border: 0;
-    padding-block: 2px;
-  }
-  .plan-table time .n,
-  .plan-table b {
-    display: inline;
-    margin-left: 10px;
-  }
-  .plan-table td {
-    border: 0;
-    display: grid;
-    grid-template-columns: 56px minmax(0, 1fr);
-    padding: 4px 10px;
-  }
-  .plan-table td[data-subject]::before {
-    content: attr(data-subject);
-    font-size: 12px;
-    color: var(--ink3);
-    line-height: var(--plan-hit);
-  }
-  .plan-table .plan-cell {
-    position: relative;
-    padding-right: calc(var(--plan-hit) + 6px);
-  }
-  .plan-table .plan-add {
-    position: absolute;
-    top: 0;
-    right: 0;
-  }
-  .plan-table .plan-rest {
-    display: block;
-  }
-  .plan-table td[data-subject="其他"]:not(:has(.plan-task, .plan-edit)) {
-    display: none;
-  }
-  .plan-review > div {
+  .plan-fields {
     grid-template-columns: minmax(0, 1fr);
-    gap: 0;
+  }
+  .plan-month > span {
+    padding-left: 9px;
   }
   .plan-month button {
     padding-inline: 3px;
-  }
-  .plan-checks {
-    flex-basis: 100%;
-    gap: 4px;
-  }
-  .plan-checks .plan-tick {
-    flex-direction: column;
-    min-width: 36px;
   }
 }
 @media (hover: none), (pointer: coarse) {
   .plan-page {
     --plan-hit: 44px;
   }
-  .plan-add {
-    opacity: 1;
-  }
   .plan-page :is(button, select, textarea),
   .h2 .plan-link {
     min-width: 44px;
     min-height: 44px;
   }
-  .plan-checks .plan-tick {
-    min-width: 44px;
+  .plan-text,
+  .plan-rest {
+    padding-block: 11px;
   }
 }

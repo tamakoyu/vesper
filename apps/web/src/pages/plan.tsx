@@ -2,17 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import type { PlanEdit, WeekPlan, WeekTask } from "@vesper/agent";
 import { briefTask, localDay } from "@vesper/core";
-import {
-  type Dispatch,
-  type ReactNode,
-  type SetStateAction,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "../api.ts";
 import { toggleDaily } from "../data.ts";
-import { toast } from "../motion.tsx";
+import { prefersReduced, toast } from "../motion.tsx";
 import { queryClient } from "../queries.ts";
 
 type View = "week" | "month";
@@ -20,7 +13,6 @@ type Search = { view?: View; date?: string };
 type Data = { submitted?: boolean; weeks: WeekPlan[]; dailyDone: { date: string; key: string }[] };
 type Edit = (w: WeekPlan, e: PlanEdit, version?: string) => Promise<WeekPlan | undefined>;
 const subjects = ["数学", "408", "英语", "其他", "政治"];
-const column = (s: string) => (s === "政治" ? "其他" : s);
 const weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
 const shift = (d: string, days: number) =>
   new Date(Date.parse(d) + days * 86400000).toISOString().slice(0, 10);
@@ -77,6 +69,14 @@ function Arrow({ next, label, go }: { next: boolean; label: string; go: () => vo
   );
 }
 
+function focusDay(row: HTMLElement | null | undefined) {
+  row?.focus({ preventScroll: true });
+  row?.scrollIntoView({
+    block: "center",
+    behavior: prefersReduced() ? "instant" : "smooth",
+  });
+}
+
 export function PlanPage({ weekFooter }: { weekFooter?: ReactNode }) {
   const { view = "week", date = localDay() } = useSearch({ from: "/plan" });
   const navigate = useNavigate();
@@ -111,8 +111,7 @@ export function PlanPage({ weekFooter }: { weekFooter?: ReactNode }) {
   useEffect(() => {
     if (!ready || !weekly || target.current !== date) return;
     const row = scroll.current?.querySelector<HTMLElement>(`[data-date="${date}"]`);
-    row?.focus({ preventScroll: true });
-    row?.scrollIntoView({ block: "center" });
+    focusDay(row);
     target.current = "";
   }, [date, weekly, ready]);
 
@@ -159,6 +158,13 @@ export function PlanPage({ weekFooter }: { weekFooter?: ReactNode }) {
     void write(() => api("/api/plan/week", { method: "POST", body: { start: from } }));
   const move = (n: number) => go(view, weekly ? shift(date, n * 7) : changeMonth(date, n));
   const unit = weekly ? "周" : "月";
+  const footer =
+    weekFooter ??
+    (query.data?.submitted && (
+      <Link className="plan-review-link" to="/review/$week" params={{ week: from }}>
+        看这周的复盘 <span aria-hidden="true">→</span>
+      </Link>
+    ));
   const missing =
     weekly && !weeks.some((w) => covers(w, to)) && (!weeks.length || weeks[0]?.start === from);
   return (
@@ -213,9 +219,10 @@ export function PlanPage({ weekFooter }: { weekFooter?: ReactNode }) {
                   </button>
                 </div>
               )}
-              {!!weeks.length && (
+              {weeks.length ? (
                 <WeekTable
                   key={from}
+                  weekFooter={footer}
                   weeks={weeks}
                   days={days}
                   done={done}
@@ -224,13 +231,9 @@ export function PlanPage({ weekFooter }: { weekFooter?: ReactNode }) {
                     void write(() => toggleDaily(dailyKey(t), !done.has(dailyId(t, d)), d))
                   }
                 />
+              ) : (
+                footer
               )}
-              {weekFooter ??
-                (query.data?.submitted && (
-                  <Link className="btn txt" to="/review/$week" params={{ week: from }}>
-                    看这周的复盘
-                  </Link>
-                ))}
             </>
           ) : (
             <MonthGrid
@@ -250,6 +253,15 @@ export function PlanPage({ weekFooter }: { weekFooter?: ReactNode }) {
 }
 
 type Grid = { days: string[]; weeks: WeekPlan[]; done: Set<string> };
+function dayPlan(weeks: WeekPlan[], date: string, done: Set<string>) {
+  const w = weeks.find((w) => covers(w, date));
+  const tasks = w
+    ? [...w.tasks.filter((t) => t.date === date), ...w.tasks.filter((t) => t.daily)]
+    : [];
+  const checked = (t: WeekTask) => (t.daily ? done.has(dailyId(t, date)) : t.done);
+  return { w, date, tasks, checked, count: tasks.filter(checked).length };
+}
+
 export function MonthGrid({
   date,
   days,
@@ -260,12 +272,10 @@ export function MonthGrid({
   return (
     <div className="plan-month">
       {weekdays.map((s) => (
-        <span key={s}>{s}</span>
+        <span key={s}>{s.slice(1)}</span>
       ))}
       {days.map((d) => {
-        const w = weeks.find((w) => covers(w, d));
-        const tasks = w?.tasks.filter((t) => t.date === d || t.daily) ?? [];
-        const count = tasks.filter((t) => (t.daily ? done.has(dailyId(t, d)) : t.done)).length;
+        const { w, tasks, count, checked } = dayPlan(weeks, d, done);
         return (
           <button
             type="button"
@@ -282,21 +292,57 @@ export function MonthGrid({
                 </span>
               )}
             </span>
-            {subjects.map((s) => {
-              const list = tasks.filter((t) => t.subject === s);
-              return (
-                list.length > 0 && (
-                  <span key={s} title={list.map((t) => t.text).join("\n")}>
-                    {s !== "其他" && <span className="faint">{s} </span>}
-                    {list.map((t) => briefTask(t.text)).join(" ＋ ")}
-                  </span>
-                )
-              );
-            })}
+            {tasks.slice(0, 3).map((t) => (
+              <span key={t.line} className="plan-brief" title={t.text} data-done={checked(t)}>
+                {briefTask(t.text)}
+              </span>
+            ))}
+            {tasks.length > 3 && <span className="plan-more">还有 {tasks.length - 3} 项</span>}
           </button>
         );
       })}
     </div>
+  );
+}
+
+function Checkmark({ size }: { size: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="8" cy="8" r="8" fill="var(--signal-fill)" />
+      <path
+        d="m4.4 8.2 2.4 2.5 4.9-5.5"
+        fill="none"
+        stroke="var(--raised)"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function SegmentRing({ count, total }: { count: number; total: number }) {
+  if (total && count === total) return <Checkmark size={22} />;
+  const step = 1 / Math.max(1, total);
+  const gap = total > 1 ? Math.min(0.035, step / 4) : 0;
+  const angles = Array.from({ length: total || 1 }, (_, i) => (i * step + gap) * 360 - 90);
+  return (
+    <svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
+      {angles.map((angle, i) => (
+        <circle
+          key={angle}
+          cx="11"
+          cy="11"
+          r="9.75"
+          pathLength="1"
+          transform={`rotate(${angle} 11 11)`}
+          stroke={i < count ? "var(--signal-fill)" : "var(--rule2)"}
+          strokeWidth={total ? Math.min(2.5, 22 * step) : 1.25}
+          strokeLinecap="round"
+          strokeDasharray={`${step - 2 * gap} 1`}
+        />
+      ))}
+    </svg>
   );
 }
 
@@ -317,61 +363,23 @@ function taskText(d: Draft) {
   return d.task?.daily ? text.replace(/^(每日|每天)\s*/, "") : text;
 }
 
-type Drafts = Map<string, Draft>;
-type CellProps = {
-  drafts: Drafts;
-  setDrafts: Dispatch<SetStateAction<Drafts>>;
+type EditorProps = {
   w: WeekPlan;
   days: string[];
-  done: Set<string>;
   edit: Edit;
-  toggle: (t: WeekTask, d: string) => void;
-  date: string;
-  subject: string;
-  tasks: WeekTask[];
-  drag: (t: WeekTask | null) => void;
+  draft: Draft;
+  setDraft: (draft: Draft) => void;
+  close: (focus: boolean) => void;
 };
-function TaskCell({
-  w,
-  days,
-  done,
-  edit,
-  toggle,
-  date,
-  subject,
-  tasks,
-  drag,
-  drafts,
-  setDrafts,
-}: CellProps) {
-  const id = `${w.path}|${date}|${subject}`;
-  const draft = drafts.get(id);
-  const setDraft = (next: Draft | null) =>
-    setDrafts((previous) => {
-      const copy = new Map(previous);
-      if (next) copy.set(id, next);
-      else copy.delete(id);
-      return copy;
-    });
+
+function TaskEditor({ w, days, edit, draft, setDraft, close }: EditorProps) {
   const saving = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
-  const add = useRef<HTMLButtonElement>(null);
-  const daily = date === "daily";
-  const name = daily ? "每天" : date ? `${md(date)} ${subject}` : "没定日期";
-  const start = (task?: WeekTask) => {
-    if (saving.current || draft) return;
-    setDraft(
-      task
-        ? { task, text: task.text, date: dateOf(task), subject: task.subject, version: w.version }
-        : { text: "", date, subject, version: w.version },
-    );
-  };
-  const close = (focus: boolean) => {
-    setDraft(null);
-    if (focus) requestAnimationFrame(() => add.current?.focus());
-  };
+  useEffect(() => {
+    input.current?.focus();
+  }, []);
   async function save(enter: boolean, remove = false) {
-    if (!draft || saving.current) return;
+    if (saving.current) return;
     const { task, version, subject } = draft;
     const text = taskText(draft);
     const daily = draft.date === "daily";
@@ -410,11 +418,7 @@ function TaskCell({
       input.current?.focus();
     } else close(enter);
   }
-  const active = !!draft;
-  useEffect(() => {
-    if (active) input.current?.focus();
-  }, [active]);
-  const editor = draft && (
+  return (
     <fieldset
       aria-label="编辑任务"
       className="plan-edit"
@@ -436,7 +440,7 @@ function TaskCell({
       <textarea
         className="input"
         ref={input}
-        rows={2}
+        rows={1}
         aria-label="任务文字"
         value={draft.text}
         onChange={(e) => {
@@ -483,25 +487,98 @@ function TaskCell({
       </div>
     </fieldset>
   );
-  const editing = (t: WeekTask) => draft?.task?.line === t.line && draft.task.raw === t.raw;
+}
+
+type TableProps = Grid & {
+  edit: Edit;
+  toggle: (t: WeekTask, d: string) => void;
+  weekFooter?: ReactNode;
+};
+type DayProps = Pick<TableProps, "days" | "edit" | "toggle"> & {
+  w: WeekPlan;
+  date: string;
+  tasks: WeekTask[];
+  checked: (t: WeekTask) => boolean;
+  drag: (t: WeekTask | null) => void;
+};
+
+function TaskText({ text }: { text: string }) {
+  const note = text.match(/(?:（[^（）]*）|\([^()]*\))$/)?.[0];
+  return note ? (
+    <>
+      {text.slice(0, -note.length)}
+      <span className="faint">{note}</span>
+    </>
+  ) : (
+    text
+  );
+}
+
+function DayTasks({ w, days, date, tasks, checked, edit, toggle, drag }: DayProps) {
+  const add = useRef<HTMLButtonElement>(null);
+  const [drafts, setDrafts] = useState(() => new Map<string, Draft>());
+  const setDraft = (id: string, next: Draft | null) =>
+    setDrafts((previous) => {
+      const copy = new Map(previous);
+      if (next) copy.set(id, next);
+      else copy.delete(id);
+      return copy;
+    });
+
+  // 行号或原文变了也保留同一个编辑框。不同任务的失焦保存互不覆盖。
+  const rows = new Map<string, WeekTask | undefined>();
+  for (const t of tasks) rows.set(`${t.line}|${t.raw}`, t);
+  for (const id of drafts.keys()) if (!rows.has(id)) rows.set(id, undefined);
   return (
-    <div className="plan-cell" data-subject={subject}>
-      {tasks.map((t) =>
-        editing(t) ? (
-          <div key="editor">{editor}</div>
-        ) : (
-          <div key={t.line} className="plan-task" data-done={!t.daily && t.done}>
-            {!daily && (
-              <label className="plan-tick">
-                <input
-                  type="checkbox"
-                  className="chk"
-                  aria-label={`完成 ${t.text}`}
-                  checked={t.done}
-                  onChange={() => void edit(w, { op: "update", ...refOf(t), done: !t.done })}
-                />
-              </label>
-            )}
+    <div className="plan-tasks">
+      {date && !rows.size && <span className="plan-rest">休息</span>}
+      {Array.from(rows, ([id, t]) => {
+        const draft = drafts.get(id);
+        if (draft)
+          return (
+            <TaskEditor
+              key={id}
+              w={w}
+              days={days}
+              edit={edit}
+              draft={draft}
+              setDraft={(next) => setDraft(id, next)}
+              close={(focus) => {
+                setDraft(id, null);
+                if (focus) requestAnimationFrame(() => add.current?.focus());
+              }}
+            />
+          );
+        if (!t) return null;
+        const complete = checked(t);
+        return (
+          <div key={t.line} className="plan-task" data-done={complete}>
+            <label className="plan-tick">
+              <input
+                type="checkbox"
+                aria-label={`${t.daily ? `${md(date)} ` : ""}完成 ${t.text}`}
+                checked={complete}
+                onChange={() =>
+                  t.daily
+                    ? toggle(t, date)
+                    : void edit(w, { op: "update", ...refOf(t), done: !t.done })
+                }
+              />
+              {complete ? (
+                <Checkmark size={16} />
+              ) : (
+                <svg width="16" height="16" aria-hidden="true">
+                  <circle
+                    cx="8"
+                    cy="8"
+                    r="7.25"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.25"
+                  />
+                </svg>
+              )}
+            </label>
             <button
               type="button"
               className="plan-text"
@@ -512,192 +589,149 @@ function TaskCell({
                 drag(t);
               }}
               onDragEnd={() => drag(null)}
-              onClick={() => start(t)}
+              onClick={() =>
+                setDraft(id, {
+                  task: t,
+                  text: t.text,
+                  date: dateOf(t),
+                  subject: t.subject,
+                  version: w.version,
+                })
+              }
             >
-              {(!date || daily || t.subject === "政治") && (
-                <span className="faint">{t.subject} </span>
-              )}
-              {daily ? t.text.replace(/^(每日|每天)\s*/, "") : t.text}
+              <TaskText text={t.text} />
             </button>
-            {daily && (
-              <div className="plan-checks">
-                {days
-                  .filter((d) => covers(w, d))
-                  .map((d) => (
-                    <label key={d} className="plan-tick">
-                      {weekdays[weekday(d)]}
-                      <input
-                        className="chk"
-                        type="checkbox"
-                        checked={done.has(dailyId(t, d))}
-                        aria-label={`${md(d)} 完成 ${t.text}`}
-                        onChange={() => toggle(t, d)}
-                      />
-                    </label>
-                  ))}
-              </div>
-            )}
+            <span className="plan-subject">{t.subject}</span>
           </div>
-        ),
+        );
+      })}
+      {!drafts.has("add") && (
+        <button
+          className="plan-add"
+          type="button"
+          ref={add}
+          aria-label={`添加${date ? md(date) : "没定日期"}任务`}
+          onClick={() => setDraft("add", { text: "", date, subject: "数学", version: w.version })}
+        >
+          ＋ 添加
+        </button>
       )}
-      {!tasks.some(editing) && editor}
-      <button
-        className="icon-btn plan-add"
-        type="button"
-        ref={add}
-        aria-label={`添加${name}任务`}
-        onClick={() => start()}
-      >
-        ＋
-      </button>
     </div>
   );
 }
 
-type TableProps = Grid & { edit: Edit; toggle: (t: WeekTask, d: string) => void };
-export function WeekTable({ weeks, days, done, edit, toggle }: TableProps) {
-  const [dragged, setDragged] = useState<{ w: WeekPlan; t: WeekTask } | null>(null);
+export function WeekTable({ weeks, days, done, edit, toggle, weekFooter }: TableProps) {
+  const [dragged, setDragged] = useState<{ w: WeekPlan; t: WeekTask; from: string } | null>(null);
   const [over, setOver] = useState("");
-  // 任务被外部移走、行号改变或休息日跨列切换时，编辑框仍保留原稿。
-  const [drafts, setDrafts] = useState<Drafts>(() => new Map());
-  const other =
-    [...drafts.keys()].some((id) => id.endsWith("|其他")) ||
-    weeks.some((w) => w.tasks.some((t) => column(t.subject) === "其他"));
-  const columns = subjects.slice(0, other ? 4 : 3);
-  const props = { days, done, edit, toggle, drafts, setDrafts };
-  const drag = (w: WeekPlan) => (t: WeekTask | null) => {
-    setDragged(t ? { w, t } : null);
+  const plans = days.map((date) => dayPlan(weeks, date, done));
+  const list = useRef<HTMLDivElement>(null);
+  const drag = (w: WeekPlan, from: string) => (t: WeekTask | null) => {
+    setDragged(t ? { w, t, from } : null);
     setOver("");
   };
-  function cell(w: WeekPlan, date: string, subject: string, tasks: WeekTask[], span = 1) {
-    const key = `${date}|${subject}`;
-    // 跨列时保留两个独立的放置目标，键盘也可以继续在休息的科目加任务。
-    const Cell = span ? "td" : "div";
-    return (
-      <Cell
-        key={key}
-        colSpan={span || undefined}
-        data-subject={subject}
-        data-over={over === key}
-        onDragOver={(e) => {
-          if (dragged?.w.path !== w.path) return;
-          e.preventDefault();
-          e.dataTransfer.dropEffect = "move";
-          setOver(key);
-        }}
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver("");
-        }}
-        onDrop={(e) => {
-          e.preventDefault();
-          if (dragged?.w.path !== w.path) return;
-          const { t, w: original } = dragged;
-          const destination = column(t.subject) === subject ? t.subject : subject;
-          if (date !== t.date || destination !== t.subject)
+  const range = (w: WeekPlan) =>
+    weeks.length > 1 && (
+      <small>
+        {md(w.start)}–{md(w.end)}
+      </small>
+    );
+  const today = localDay();
+  return (
+    <div className="plan-week" ref={list}>
+      <div className="plan-progress">
+        {plans.map(({ date, tasks, count }, i) => (
+          <button
+            key={date}
+            type="button"
+            aria-label={`${md(date)} ${weekdays[i]}，完成 ${count} 项，共 ${tasks.length} 项`}
+            aria-current={today === date ? "date" : undefined}
+            onClick={() => focusDay(list.current?.querySelector(`[data-date="${date}"]`))}
+          >
+            {weekdays[i]?.slice(1)}
+            <SegmentRing count={count} total={tasks.length} />
+          </button>
+        ))}
+      </div>
+      {plans.map(({ w, date, tasks, checked }, i) => (
+        <section
+          key={date}
+          className="plan-day"
+          data-date={date}
+          tabIndex={-1}
+          aria-label={`${md(date)} ${weekdays[i]}`}
+          aria-current={today === date ? "date" : undefined}
+          data-over={over === date}
+          onDragOver={(e) => {
+            if (!dragged || dragged.w.path !== w?.path || dragged.from === date) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            setOver(date);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver("");
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            if (!dragged || dragged.w.path !== w?.path || dragged.from === date) return;
+            const { t, w: original } = dragged;
             void edit(original, {
               op: "update",
               ...refOf(t),
               date,
-              subject: destination,
               ...(t.daily ? { text: t.text.replace(/^(每日|每天)\s*/, "") } : {}),
             });
-          drag(w)(null);
-        }}
-      >
-        <TaskCell {...props} w={w} date={date} subject={subject} tasks={tasks} drag={drag(w)} />
-      </Cell>
-    );
-  }
-  const strip = (w: WeekPlan, daily: boolean) => (
-    <section key={w.path} className="plan-strip">
-      <h2>
-        {daily ? "每天" : "没定日期"}
-        {weeks.length > 1 && (
-          <small>
-            {md(w.start)}–{md(w.end)}
-          </small>
-        )}
-      </h2>
-      <TaskCell
-        {...props}
-        w={w}
-        date={daily ? "daily" : ""}
-        subject={daily ? "英语" : "数学"}
-        tasks={w.tasks.filter((t) => !t.date && t.daily === daily)}
-        drag={drag(w)}
-      />
-    </section>
-  );
-  return (
-    <>
-      {weeks.map((w) => strip(w, true))}
-      <table className="plan-table" aria-label="本周任务">
-        <thead>
-          <tr>
-            <th scope="col">日期</th>
-            {columns.map((s) => (
-              <th scope="col" key={s}>
-                {s}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {days.map((d) => {
-            const w = weeks.find((w) => covers(w, d));
-            const tasks = w?.tasks.filter((t) => t.date === d) ?? [];
-            const list = (s: string) => tasks.filter((t) => column(t.subject) === s);
-            const span =
-              tasks.some((t) => t.subject === "其他") &&
-              ["数学", "408"].every(
-                (s) => !list(s).length && w?.rest.some((r) => r.subject === s && r.date === d),
-              );
-            const today = localDay() === d;
-            return (
-              <tr key={d} data-date={d} tabIndex={-1} aria-current={today ? "date" : undefined}>
-                <th scope="row">
-                  <time dateTime={d}>
-                    {weekdays[weekday(d)]} <span className="n">{md(d)}</span>
-                  </time>
-                  {today && <b>今天</b>}
-                </th>
-                {!w ? (
-                  <td colSpan={columns.length} />
-                ) : span ? (
-                  <>
-                    {cell(w, d, "其他", list("其他"), 2)}
-                    {cell(w, d, "英语", list("英语"))}
-                    <td className="plan-rest">
-                      {["数学", "408"].map((s) => cell(w, d, s, [], 0))}
-                    </td>
-                  </>
-                ) : (
-                  columns.map((s) => cell(w, d, s, list(s)))
-                )}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      {weeks.map((w) => strip(w, false))}
+            setDragged(null);
+            setOver("");
+          }}
+        >
+          <time dateTime={date}>
+            <span className="n">{day(date)}</span>
+            {today === date ? "今天" : weekdays[i]}
+          </time>
+          {w ? (
+            <DayTasks
+              key={w.path}
+              w={w}
+              days={days}
+              date={date}
+              tasks={tasks}
+              checked={checked}
+              edit={edit}
+              toggle={toggle}
+              drag={drag(w, date)}
+            />
+          ) : (
+            <span className="plan-rest">休息</span>
+          )}
+        </section>
+      ))}
       {weeks.map((w) => (
+        <section key={w.path} className="plan-day">
+          <h2>没定日期{range(w)}</h2>
+          <DayTasks
+            w={w}
+            days={days}
+            date=""
+            tasks={w.tasks.filter((t) => !t.date && !t.daily)}
+            checked={(t) => t.done}
+            edit={edit}
+            toggle={toggle}
+            drag={drag(w, "")}
+          />
+        </section>
+      ))}
+      {weeks.map((w, i) => (
         <section key={w.path} className="plan-review">
-          <h2>
-            本周复盘
-            {weeks.length > 1 && (
-              <small>
-                {md(w.start)}–{md(w.end)}
-              </small>
-            )}
-          </h2>
-          <div>
+          <h2>本周复盘{range(w)}</h2>
+          {i === 0 && weekFooter}
+          <div className="plan-fields">
             {(["done", "stuck", "next"] as const).map((field) => (
               <Reflection key={field} field={field} w={w} edit={edit} />
             ))}
           </div>
         </section>
       ))}
-    </>
+    </div>
   );
 }
 function Reflection({
@@ -721,8 +755,8 @@ function Reflection({
     <label>
       {label}
       <textarea
-        className="input"
-        rows={4}
+        aria-label={label}
+        rows={1}
         value={draft?.text ?? value}
         onChange={(e) =>
           setDraft({
@@ -744,6 +778,11 @@ function Reflection({
           setDraft((d) => (d !== draft ? d : ok ? null : { ...draft, failed: true }));
         }}
       />
+      {!(draft?.text ?? value) && (
+        <span className="plan-dash" aria-hidden="true">
+          —
+        </span>
+      )}
     </label>
   );
 }
