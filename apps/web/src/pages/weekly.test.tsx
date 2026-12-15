@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { Confidence } from "./practice.tsx";
 import { ReportBody, Words } from "./review.tsx";
 import { minimumTasks } from "./today.tsx";
-import { elapsed, Target } from "./today-effort.tsx";
+import { type Effort, EffortSubject, elapsed, Target } from "./today-effort.tsx";
 
 const device = vi.hoisted(() => ({ ipad: false }));
 vi.mock("../api.ts", () => ({
@@ -22,6 +22,40 @@ it("走表用服务端起点和两次本地时刻，休眠一小时后直接跳�
   expect(elapsed(10000, 71000, 900, 1900)).toBe("00:01:02");
   expect(elapsed(10000, 71000, 900, 3601900)).toBe("01:01:02");
   expect(elapsed(10000, 9900, 900, 900)).toBe("00:00:00");
+});
+
+it("各科独立显示分钟与两段进度，超目标按总时长等比缩放，空目标不显示编辑入口", () => {
+  const data: Effort = {
+    date: "2026-12-15",
+    minimum: false,
+    keys: [],
+    serverTime: 0,
+    targets: { 数学: 60, 英语: 0 },
+    subjects: { 数学: { verified: 36 * 60, unverified: 12 * 60 } },
+    running: null,
+    pending: [],
+  };
+  const render = (subject: string) =>
+    renderToStaticMarkup(
+      <EffortSubject data={data} subject={subject} received={0} timer={vi.fn()} busy="" />,
+    );
+  const math = render("数学");
+  expect(math).toContain('class="effort-minutes">36</span>');
+  expect(math).toContain("数学目标 60 分钟");
+  expect(math).toContain("另有 12 分钟未验证");
+  expect(math).toContain('width:60%"></i><i style="width:20%');
+  expect(math).not.toMatch(/class="task|class="mini/);
+  expect(render("英语")).toContain("英语目标 0 分钟");
+  expect(render("英语")).not.toMatch(/NaN|Infinity|另有/);
+  data.subjects.英语 = { verified: 0, unverified: 15 };
+  expect(render("英语")).toContain("另有 &lt;1 分钟未验证");
+  data.targets = {};
+  expect(render("数学")).toContain('width:75%"></i><i style="width:25%');
+  expect(render("数学")).not.toContain("effort-target");
+  device.ipad = true;
+  data.targets = { 数学: 90 };
+  expect(render("数学")).toContain("/ 90 分钟");
+  expect(render("数学")).not.toContain("effort-target");
 });
 
 it("保底只取单词、三道到期错题、首项数学，保留原任务行号和勾选", () => {

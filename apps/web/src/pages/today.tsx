@@ -1,6 +1,6 @@
 /**
  * 今日（首页，docs/ui-sample.html + docs/m4-sample.html）：倒计时和备考阶段、继续上次、到期（错题、墨墨）、拾星、
- * 今日任务（笔记库周计划）、建议先学（分值 − 现在得分）。每一项都能一键开会话或开始做题。
+ * 今天的时间、今日任务（笔记库周计划）。
  */
 
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -58,7 +58,6 @@ export function TodayPage() {
         <Strip t={t} />
         <TodayEffort query={effort} />
         {!isLanClient && <Tasks t={t} effort={effort.data} />}
-        <Suggest t={t} />
       </div>
     </div>
   );
@@ -424,68 +423,6 @@ function Tasks({ t, effort }: { t: TodaySummary; effort: Effort | undefined }) {
           {plan.weekday ? ` · 每日安排 · ${plan.weekday}` : ""}
         </div>
       )}
-    </section>
-  );
-}
-
-function Suggest({ t }: { t: TodaySummary }) {
-  const startSession = useStartSession();
-  const goPractice = useGoPractice();
-  if (!t.suggest.length) return null;
-  const max = Math.max(...t.suggest.map((s) => s.points));
-  return (
-    <section className="blk" aria-label="建议先学">
-      <div className="h2">
-        <h2>建议先学</h2>
-      </div>
-      <div className="sug-h">
-        <span />
-        <span>考点</span>
-        <span>分值 · 已拿到</span>
-        <span>还能拿</span>
-        <span />
-      </div>
-      {t.suggest.map((s, i) => (
-        <div className="sug" key={s.id}>
-          <span className="rk n">{String(i + 1).padStart(2, "0")}</span>
-          <div className="nm">
-            {s.name}
-            <small>
-              {s.subject} · {s.chapter}
-            </small>
-          </div>
-          <div className="bar" title={`分值 ${s.points.toFixed(1)} · 现在 ${s.score.toFixed(1)}`}>
-            <s style={{ width: `${(s.points / max) * 100}%` }} />
-            <i style={{ width: `${(s.score / max) * 100}%` }} />
-            <small>
-              {s.points.toFixed(1)} 分 · {Math.round((s.score / (s.points || 1)) * 100)}%
-            </small>
-          </div>
-          <div className="gain n">{s.gain.toFixed(1)}</div>
-          <div className="go">
-            {!isLanClient && (
-              <button
-                className="btn txt sm"
-                type="button"
-                onClick={() => startSession(`【学习】${s.subject}：${s.name}（先测底）`)}
-              >
-                开会话
-              </button>
-            )}
-            {(s.subject === "数学" || s.subject === "408") && (
-              <button
-                className="btn sec sm"
-                type="button"
-                onClick={() =>
-                  goPractice({ subject: s.subject, point: { id: s.id, name: s.name }, count: 5 })
-                }
-              >
-                做 5 题
-              </button>
-            )}
-          </div>
-        </div>
-      ))}
     </section>
   );
 }

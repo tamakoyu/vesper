@@ -43,20 +43,6 @@
     margin-left: 0;
     border-left: 0;
   }
-  .sug,
-  .sug-h {
-    grid-template-columns: 22px minmax(0, 1fr) 56px;
-  }
-  .sug .bar,
-  .sug-h span:nth-child(3),
-  .sug-h span:nth-child(5) {
-    display: none;
-  }
-  .sug .go {
-    grid-column: 2 / -1;
-    opacity: 1;
-    justify-content: flex-start;
-  }
   .entry {
     grid-template-columns: 1fr;
   }
