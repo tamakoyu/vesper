@@ -189,10 +189,19 @@ export function normalizeStudySetup(value: unknown, opening = "", graded = false
 }
 
 /** 续学入口会自动填「接着学」，这句话本身不与复习冲突。 */
-export function studyConflict(setup: StudySetup | null | undefined, text: string) {
+export function studyConflict(
+  setup: StudySetup | null | undefined,
+  text: string,
+  allModes = false,
+) {
   const chosen = normalizeStudySetup(setup).mode;
   const request = spokenMode(text);
   if (!chosen || !request || chosen === request) return;
+  if (
+    allModes &&
+    !(["learn", "refresh"].includes(chosen) && ["learn", "refresh"].includes(request))
+  )
+    return !/^接着学|不(?:用|要|想)?(?:测|摸底|复习|批改)/.test(text);
   if (chosen === "learn" && request === "refresh" && !/不(?:用|要|想)?(?:测|摸底|复习)/.test(text))
     return true;
   if (chosen === "refresh" && request === "learn" && !/^接着学/.test(text)) return true;

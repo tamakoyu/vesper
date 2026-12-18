@@ -5,6 +5,7 @@
  */
 import { newId, pointMinutes, routeKind, type StudyKind, type StudySetup } from "@vesper/core";
 import type { Database, SessionTimer } from "@vesper/db";
+import { readArrangement } from "./study-arrangement.ts";
 import { WIDGET_ASKS } from "./types.ts";
 
 const SECOND = 1000;
@@ -683,7 +684,12 @@ export class StudyTimer {
       const node = this.sqlite
         .prepare("SELECT label, point_ids FROM plan_nodes WHERE id = ?")
         .get(nodeId);
-      const expected = node && this.expected(id, node.point_ids, this.pace(id));
+      const arrangement = readArrangement(this.deps.database, id);
+      const unit = arrangement?.units.find((u) => nodeId === `${arrangement.planId}:${u.id}`);
+      const expected = arrangement
+        ? unit?.levels[arrangement.startedDepths?.[unit.id] ?? arrangement.selected]
+            .estimatedMinutes
+        : node && this.expected(id, node.point_ids, this.pace(id));
       parts.push(
         `当前「${node?.label}」用了 ${minutes(this.nodeMs(nodeId))} 分${expected ? `，预估 ${Math.round(expected)}` : ""}`,
       );

@@ -64,6 +64,7 @@ import {
   provenLeaves,
   resolveLeaf,
 } from "./settle.ts";
+import { arrangeGrading, proposeStudy, supportsArrangement } from "./study-arrangement.ts";
 import { studyDenial, studyFlow } from "./study-flow.ts";
 import {
   type GradingRow,
@@ -375,6 +376,7 @@ async function issueQuestion(
 export function buildTools(): ToolDef[] {
   // biome-ignore lint/suspicious/noExplicitAny: 每个工具的参数类型不同，这里只是把它们放进同一个列表
   const tools: ToolDef<any>[] = [
+    proposeStudy,
     /* ── 阶段 ── */
     {
       name: "set_phase",
@@ -969,7 +971,7 @@ export function buildTools(): ToolDef[] {
       summary: () => "问了一个确认问题",
       run: async (ctx, a: { question: string; options: string[]; explain?: boolean }) => {
         const flow = studyFlow(ctx.database, ctx.sessionId);
-        if (flow) {
+        if (flow && (flow.planned || !supportsArrangement(ctx.database, ctx.sessionId))) {
           // 确认控件没有答案字段，也不能让模型把题目伪装成确认。
           a =
             flow.phase === "plan"
@@ -1133,6 +1135,9 @@ export function buildTools(): ToolDef[] {
             output: `没记下，先改这些再调用 log_paper：\n${problems.join("\n")}`,
             isError: true,
           };
+        const arranged = supportsArrangement(ctx.database, ctx.sessionId);
+        if (arranged && scopeSession(ctx.database, ctx.sessionId).phase !== "review")
+          await enterPhase(ctx, "review", "批改提交的作答");
         const subject = str(a.subject) || "其他";
         const paper = str(a.paper) || null;
         const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -1241,6 +1246,7 @@ export function buildTools(): ToolDef[] {
           ctx.now(),
         );
         ctx.emit({ type: "widget", widget });
+        if (arranged) return arrangeGrading(ctx, widget, rows);
         const count = (f: (r: AnswerResult) => boolean) => rows.filter((r) => f(r.result)).length;
         const wrong = rows.filter((r) => r.result !== "correct").map((r) => r.no);
         return {

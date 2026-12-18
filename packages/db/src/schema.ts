@@ -549,6 +549,7 @@ export const widgets = sqliteTable(
         "grading",
         "settle",
         "note",
+        "arrangement",
         "scope",
       ],
     }).notNull(),

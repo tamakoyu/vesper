@@ -28,6 +28,7 @@ const KIND_NAME: Record<WidgetView["kind"], string> = {
   essay: "解答题",
   confirm: "确认一下",
   grading: "批改表",
+  arrangement: "学习安排",
   settle: "结算",
   note: "整理到笔记",
   scope: "测底范围",

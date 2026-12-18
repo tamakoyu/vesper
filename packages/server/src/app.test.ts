@@ -1270,3 +1270,92 @@ describe("sessionTitle", () => {
     );
   });
 });
+
+it("学习安排仅显式开启，预览不调模型，双端并发提交只开讲一次并通知会话", async () => {
+  const database = openDatabase(":memory:");
+  const f = await make(undefined, database);
+  await new SettingsRepo(database.db).set("models.slots", {
+    main: { provider: FAUX_PROVIDER, model: "faux-echo" },
+  });
+  let lectures = 0;
+  (app as App).models.scriptFaux([
+    fauxAssistantMessage(
+      [
+        fauxToolCall("propose_study", {
+          title: "原题",
+          mode: "explain",
+          recommended: "solid",
+          reason: "对照同类题",
+          units: [
+            {
+              id: "q",
+              kind: "question",
+              goal: "计算原题",
+              pointIds: [],
+              materials: ["原话"],
+              required: [],
+              optional: [],
+              completion: "会列式",
+              additions: { intro: "分析原题", solid: "对照同类", deep: "变式", advanced: "综合" },
+            },
+          ],
+        }),
+      ],
+      { stopReason: "toolUse" },
+    ),
+    () => {
+      lectures++;
+      return fauxAssistantMessage("先找原题里的条件。");
+    },
+  ]);
+  await f.ready();
+  const ws = await f.injectWS("/api/ws", { headers: h });
+  try {
+    const done = collect(ws, (m) => m.type === "chat.event" && m.event.type === "done");
+    ws.send(
+      JSON.stringify({
+        type: "chat.send",
+        requestId: "r1",
+        text: "这道题怎么做？1+1",
+        supportsArrangement: true,
+      }),
+    );
+    const id = (await done).find((m) => m.type === "chat.session")?.sessionId;
+    expect(id).toBeTruthy();
+    const url = `/api/sessions/${id}/arrangement`;
+    const view = async (flag: string) =>
+      (await f.inject({ url: `/api/sessions/${id}${flag}`, headers: h })).json();
+    expect((await view("")).widgets).toEqual([]);
+    expect((await view("?supportsArrangement=true")).widgets[0].kind).toBe("arrangement");
+    for (const path of ["/api/sessions/:id/arrangement", "/api/sessions/:id/arrangement/preview"])
+      expect(allowedIpadRoute("POST", path)).toBe(true);
+    expect(allowedIpadRoute("GET", "/api/sessions/:id/arrangement")).toBe(true);
+    const get = async () => (await f.inject({ url, headers: h })).json().arrangement;
+    const post = async (depth: string, preview = false) =>
+      (
+        await f.inject({
+          url: preview ? `${url}/preview` : url,
+          method: "POST",
+          headers: h,
+          payload: { version: 1, depth },
+        })
+      ).json();
+    expect((await get()).version).toBe(1);
+    expect((await post("deep", true)).arrangement.selected).toBe("deep");
+    expect((await get()).selected).toBe("solid");
+    expect(lectures).toBe(0);
+    ws.send(JSON.stringify({ type: "session.watch", sessionId: id, watching: true }));
+    const changed = collect(ws, (m) => m.type === "session.changed" && m.sessionId === id);
+    const results = await Promise.all([post("intro"), post("deep")]);
+    expect(results.filter((x) => x.applied)).toHaveLength(1);
+    expect(results[0].arrangement).toEqual(results[1].arrangement);
+    expect(await get()).toEqual(results[0].arrangement);
+    await changed;
+    await vi.waitFor(() => expect(lectures).toBe(1));
+    expect((await post("advanced")).applied).toBe(false);
+    expect(database.sqlite.prepare("SELECT count(*) n FROM plans").get()?.n).toBe(1);
+    expect(database.sqlite.prepare("SELECT count(*) n FROM session_phases").get()?.n).toBe(1);
+  } finally {
+    ws.terminate();
+  }
+});

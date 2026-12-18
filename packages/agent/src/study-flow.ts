@@ -1,5 +1,6 @@
 import { DIAGNOSTIC_DRILLS, POINT_BY_ID, pointsFor, type StudySetup } from "@vesper/core";
 import { type Database, type MessagePart, readQuestionKnowledge } from "@vesper/db";
+import { readArrangement, supportsArrangement } from "./study-arrangement.ts";
 import type { Phase, ToolContext, ToolDef } from "./types.ts";
 
 const questions = new Set(["ask_question", "open_question", "open_probe"]);
@@ -48,7 +49,9 @@ export function studyFlow(database: Database, sessionId: string) {
     .prepare(`SELECT 1 FROM widgets WHERE session_id=? AND question_id IS NOT NULL
     AND json_extract(state,'$.result') IN ('wrong','partial','careless') LIMIT 1`)
     .get(sessionId);
-  const phases: Phase[] = ["plan", "settle"];
+  const phases: Phase[] = supportsArrangement(database, sessionId)
+    ? ["settle"]
+    : ["plan", "settle"];
   if (plan && !waiting) phases.push("teach");
   if (taught.size && !waiting) phases.push("practice");
   const canAsk = !waiting && (phase === "teach" || phase === "practice") && taught.size > 0;
@@ -170,6 +173,37 @@ function alternative(flow: Flow) {
 }
 
 export function studyDenial(ctx: ToolContext, name: string, args: Record<string, unknown>) {
+  const arranged = arrangementFlow(ctx.database, ctx.sessionId);
+  if (!permitted(arranged, name, args))
+    return arranged
+      ? "此操作不符合学习安排。按已确认的安排继续，未安排时先提交教学内容或批改表。"
+      : "没有这个工具：propose_study";
+  if (arranged && name === "ask_confirm" && !arranged.a?.confirmed) {
+    if (args.reason !== "scope" && args.reason !== "material")
+      return "仅在范围不明确或材料看不清时才能澄清，请用 reason 指明原因。";
+    return;
+  }
+  if (arranged && name === "plan_update") {
+    const node = ctx.database.sqlite
+      .prepare(
+        "SELECT n.status FROM plan_nodes n JOIN plans p ON p.id=n.plan_id WHERE p.active=1 AND p.session_id=? AND n.id=p.id||':'||?",
+      )
+      .get(ctx.sessionId, String(args.nodeId));
+    if (
+      (node && node.status !== "todo" && args.status === "todo") ||
+      (node?.status === "done" && args.status !== "done")
+    )
+      return "保留已经开始或完成的单元。";
+    if (
+      args.status === "doing" &&
+      ctx.database.sqlite
+        .prepare(
+          "SELECT 1 FROM plans p JOIN plan_nodes n ON p.id=n.plan_id WHERE p.session_id=? AND p.active=1 AND n.status='doing' AND n.id!=p.id||':'||?",
+        )
+        .get(ctx.sessionId, String(args.nodeId))
+    )
+      return "请先结束当前单元。";
+  }
   if (
     !questions.has(name) &&
     !diagnosis.has(name) &&
@@ -206,4 +240,122 @@ export function studyDenial(ctx: ToolContext, name: string, args: Record<string,
     if (!ids.length || ids.some((id) => !flow.taught.has(id)))
       return `题目缺少细点或涉及没讲过的内容。${alternative(flow)}`;
   }
+}
+
+/** 只为显式支持安排卡的主线加载。展示工具和执行工具共用限制，后者每次重读。 */
+export function arrangementFlow(database: Database, id: string) {
+  if (!supportsArrangement(database, id)) return;
+  const row = database.sqlite
+    .prepare("SELECT phase,setup->>'$.mode' AS mode FROM sessions WHERE id=?")
+    .get(id);
+  const a = readArrangement(database, id);
+  const waiting = !!database.sqlite
+    .prepare(
+      "SELECT 1 FROM widgets WHERE session_id=? AND kind IN ('confirm','arrangement') AND status='open' LIMIT 1",
+    )
+    .get(id);
+  const clarified =
+    !a &&
+    !!database.sqlite
+      .prepare(
+        "SELECT 1 FROM widgets WHERE session_id=? AND kind='confirm' AND status='answered' AND payload->>'$.modeChoice' IS NOT 1 LIMIT 1",
+      )
+      .get(id);
+  return { a, phase: row?.phase, mode: row?.mode, waiting, clarified };
+}
+type ArrangementFlow = ReturnType<typeof arrangementFlow>;
+
+function permitted(state: ArrangementFlow, name: string, args?: Record<string, unknown>) {
+  if (!state) return name !== "propose_study";
+  const { a, phase, waiting, mode } = state;
+  const started = a?.confirmed && !a.paused;
+  if (name === "plan_init" || name === "show_scope") return false;
+  if (!started && ["scope_report", "mark_taught"].includes(name)) return false;
+  if (
+    started &&
+    a.mode === "paper-review" &&
+    a.selected === "intro" &&
+    ["settle", "mark_taught"].includes(name)
+  )
+    return false;
+  if (name === "propose_study") return !a && !waiting && mode !== "paper-review";
+  if (name === "log_paper")
+    return !waiting && (!a || a.paused) && (!mode || mode === "paper-review");
+  if (name === "ask_confirm")
+    return !waiting && !state.clarified && (started ? mode === "learn" : !a || !!a.paused);
+  if (name === "set_phase") {
+    if (!started || (a.selected === "intro" && mode === "paper-review")) return false;
+    if (args)
+      return (
+        args.phase === "settle" ||
+        (!a.probeOnly &&
+          (args.phase === "teach" ||
+            args.phase === "practice" ||
+            (args.phase === "review" && mode === "paper-review")))
+      );
+  }
+  if (
+    name === "plan_update" ||
+    name === "settle" ||
+    name === "record_question" ||
+    questions.has(name) ||
+    diagnosis.has(name)
+  ) {
+    if (!started) return false;
+    if (diagnosis.has(name) && phase !== "diagnose") return false;
+    if (
+      (questions.has(name) || name === "record_question") &&
+      (phase === "settle" ||
+        (a.selected === "intro" && (mode === "explain" || mode === "paper-review")))
+    )
+      return false;
+    if (
+      name === "open_probe" &&
+      phase !== "diagnose" &&
+      mode !== "learn" &&
+      args?.stage === "probe"
+    )
+      return false;
+  }
+  return true;
+}
+
+export function arrangementTool(state: ArrangementFlow, t: ToolDef) {
+  if (!permitted(state, t.name)) return;
+  if (!state) return t;
+  if (t.name === "set_phase" && state.mode !== "learn") {
+    const schema = t.parameters as { properties: object };
+    const phases = ["teach", "practice", "review", "settle"].filter((phase) =>
+      permitted(state, "set_phase", { phase }),
+    );
+    return {
+      ...t,
+      parameters: {
+        ...schema,
+        properties: { ...schema.properties, phase: { type: "string", enum: phases } },
+      },
+    };
+  }
+  if (t.name === "log_paper")
+    return {
+      ...t,
+      description:
+        "逐题提交判卷结果。错题用 diagnosis 写具体错因，同一错因用相同表述。程序先出批改表，再按错因安排讲评，不再问从哪题开始。",
+    };
+  if (t.name === "ask_confirm" && !state.a?.confirmed) {
+    const schema = t.parameters as { properties: object; required: string[] };
+    return {
+      ...t,
+      parameters: {
+        ...schema,
+        properties: {
+          ...schema.properties,
+          reason: { type: "string", enum: ["scope", "material"] },
+        },
+        required: [...schema.required, "reason"],
+      },
+      description: "仅在范围有歧义或材料看不清时澄清一次，不问程度、时间和计划。",
+    };
+  }
+  return t;
 }

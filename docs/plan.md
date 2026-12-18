@@ -1188,6 +1188,17 @@ lint、类型、主题和 LearnHarness 计分核查通过，3 个 LearnHarness �
 - **验证**　`pnpm lint`、`pnpm typecheck` 和脚本单独的 TypeScript 检查通过。`pnpm test` 在服务端因 `listen EPERM 127.0.0.1` 失败 5 项（墨墨同步 3 项、版本检查 2 项），另跳过 1 项。补跑 Web、桌面和工具包均通过，合计 781 项通过，含 `apps/desktop/src/l-study.test.ts` 新增 9 项。旧 `h10:replay --dry-run` 六例在原版与提取共用代码后均失败，涉及开讲前出题和单步作答计数，本次未改旧剧本及断言。没有界面改动，未做页面点验或截图。
 - **边界**　旧库无安排卡和初始任务估时，缺项显示「—」。首次讲课按 teach 阶段正文判断，有 taught 时核对显式细点，旧记录只能按正文和顺序推断。按 L2 结构用合成控件验证本次预计与累计有效用时、已结束任务实际与原始估时之差。L6、L7 落地后需核对安排的提交接口、首版选择快照和任务存储。分工具执行耗时尚无独立记录。假模型只验流程和计数，真模型性能、续学和并发写入留待综合回归。
 
+##### L6 实施结果
+
+2026-12-18，`codex/l6`，待 Claude 审查、真模型回放和代提交。
+
+- **启用方式**　默认关闭。支持安排卡的客户端新建主线时在 `chat.send` 带 `supportsArrangement: true`，能力记在首条消息，后续沿用。重连或另一端通过 `session.watch` 声明同一能力，读取会话用 `GET /api/sessions/:id?supportsArrangement=true`。未声明的客户端收不到新控件。现有界面没开启，Web 仅补控件名称的类型映射。旧流程保留原提示词和工具，已重新生成 `prompts.gen.ts`。
+- **安排和开讲**　`agent/study-arrangement.ts` 的 `propose_study` 接收教学单元、各档增量、推荐档和理由。用开场资料和 L5 校验细点、前置关系、材料出处，展开四档和本次、以后两段。安排存于 `widgets.state.arrangement`，无数据库迁移。点击「开始学习」在一个事务里写入安排、学习路线、计划、初始阶段和设置。用可用时间作上限，按本次完整单元含收尾的分钟数回填，明确不限时则不设计时目标。直接开始、只讲这道、只批改走同一校验和写入逻辑，能开始时不出卡。明确冲突只问一次，从零学习仍不测底，未讲不出题。无提示复验答对后有未完成安排就继续。
+- **L11 接口**　`GET /api/sessions/:id/arrangement` 返回同一版本的 `arrangement` 和单列的实时 `progress`。在该路径后加 `/preview` 用 POST 只读预览，原路径用 POST 提交。请求带 `version`，按需带 `depth`、`minutes`（不限传 `null`）、`unitIds`、`probe`、`probeOnly`、`questionCount`、`questionNos`。旧版本返回 `applied: false` 和当前安排。已接入 iPad 白名单和 `session.changed`。改档、改时长和题量本地计算，只重排未开始的节点。专项题量暂限 1 至 500 道，增量超出原单元数时按原题型轮换，标明换题面。
+- **批改与恢复**　先出批改表，再用 `paperReviewUnits` 按错因合并，支持选题讲评。中途明确要求批改新卷时暂存原进度。只发附件时客户端可带 `paperForReview: true` 指明用途。讲评安排的 `previousId` 指向原安排，提交当前版本和 `restore: true` 接回原计划、阶段和设置。
+- **回归**　新增 `study-arrangement.test.ts`，扩充引擎、控件和服务端测试。假模型行列式案例用入门档、120 分钟上限，反复切档无额外模型调用，只点一次「开始学习」，提交后断线可恢复到开讲。测底 0 题，安排卡、路线、学习设置和计时目标均为 60 分钟。服务端并发提交同一版本只成功一次。另覆盖非法知识点、材料和前置环、修改保留作答与用时、直接开始、插入批改再恢复、冲突和开关关闭时的逐字对照。
+- **验证及边界**　`pnpm lint`、`pnpm typecheck` 通过。`pnpm test` 在服务端因 `listen EPERM 127.0.0.1` 失败 5 项（墨墨启动同步 3 项、版本检查 2 项），另跳过 1 项。补跑 Web、桌面、工具包后共通过 785 项，其中 agent 248 项。沙箱拦截 `lh:verify` 的 tsx 通信端口，改用 `pnpm --filter @vesper/tools exec node --import tsx src/cli/lh-verify.ts` 跑同一脚本，235 个考点、140 条证据一致，总分差 0。端口测试待沙箱外复跑。未点验页面、真机或真模型，无截图。计时策略和速度、测底选题、批改幂等和未知分、续学结算、界面与按需加载分别留给 L7 至 L12。
+
 #### F M8：编程题和科目包扩展（v0.4）
 
 | 编号 | 任务 | 交给 GPT | 做法和要点 | 完成标准 |
