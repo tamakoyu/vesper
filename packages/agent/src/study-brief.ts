@@ -126,6 +126,7 @@ export async function studyBrief(
   parts: MessagePart[],
   now: number,
   filesDir?: string,
+  arranged = false,
 ) {
   const row = database.sqlite
     .prepare("SELECT subject,setup FROM sessions WHERE id=?")
@@ -156,11 +157,13 @@ export async function studyBrief(
     题量: setup.questionCount,
     测底: mode === "refresh" ? (setup.probeOnly ? "只测" : setup.probe) : undefined,
     允许:
-      mode === "refresh" && setup.probe === "none"
-        ? "直接复习，不测底"
-        : mode
-          ? actions[mode]
-          : "先核对意图，勿因有图片自动判卷。",
+      arranged && mode === "learn"
+        ? "按笔记和必要前置用 propose_study 安排，先讲后练，不测底、不热身。"
+        : mode === "refresh" && setup.probe === "none"
+          ? "直接复习，不测底"
+          : mode
+            ? actions[mode]
+            : "先核对意图，勿因有图片自动判卷。",
     材料: [
       images ? `${images} 张图片，直接看图核对科目、题面和作答` : "",
       attached ? "文本附件" : "",

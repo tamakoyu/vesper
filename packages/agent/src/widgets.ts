@@ -25,6 +25,7 @@ import {
   widgets,
 } from "@vesper/db";
 import { asc, eq, sql } from "drizzle-orm";
+import { supportsArrangement } from "./study-arrangement.ts";
 import type { Phase, WidgetKind, WidgetPayload, WidgetState, WidgetView } from "./types.ts";
 
 type WidgetRow = typeof widgets.$inferSelect;
@@ -188,7 +189,7 @@ export async function listWidgets(database: Database, sessionId: string): Promis
     .where(eq(widgets.sessionId, sessionId))
     .orderBy(asc(widgets.createdAt), sql`widgets.rowid`)
     .all();
-  return rows.map(toView);
+  return rows.map(toView).filter((w) => !w.payload.direct);
 }
 
 async function saveState(
@@ -299,6 +300,8 @@ async function recordWidgetAnswer(
 }
 
 export interface WidgetAnswer {
+  /** 学习安排中的批改选题，版本随题号一起交。 */
+  arrangementVersion?: number;
   /** 确认控件上的次要操作，与预设选项及输入框里的文字区分开。 */
   draw?: boolean;
   stepAction?: WidgetState["stepAction"];
@@ -356,6 +359,7 @@ export async function answerWidget(
   const w = await getWidget(database, widgetId);
   if (!w) throw new Error("找不到这个控件");
   requireWritableWidget(database, widgetId);
+  if (w.kind === "arrangement") throw new Error("请带版本提交学习安排");
   if (w.status !== "open") throw new Error("这道题已经答过了");
   const step = w.payload.step === true;
   const noteStart = step ? "【作答】这是你来一步，不计分。" : "【作答】";
@@ -431,6 +435,7 @@ export async function answerWidget(
     const row = rows[i];
     const st = w.state?.rows?.[i];
     if (!row || !st) throw new Error(`批改表里没有第 ${no} 题`);
+    if (supportsArrangement(database, session)) throw new Error("请在学习安排中按题号选讲");
     const next = (w.state?.rows ?? []).map((r, k) => (k === i ? { ...r, explained: true } : r));
     const widget = await saveState(database, w, { ...w.state, rows: next });
     return {
@@ -442,6 +447,18 @@ export async function answerWidget(
   if (w.kind === "confirm" || w.kind === "scope") {
     const pick = answer.choice?.[0] ?? answer.text ?? "";
     if (!pick.trim()) throw new Error("还没选");
+    if (w.payload.modeChoice && supportsArrangement(database, session)) {
+      const option = w.payload.options?.find((o) => o.text === pick || o.key === pick);
+      if (!option) throw new Error("请选择学习情况");
+      const state = { choice: [option.text] };
+      const changed = database.sqlite
+        .prepare(
+          "UPDATE widgets SET state=?,status='answered',answered_at=? WHERE id=? AND status='open'",
+        )
+        .run(JSON.stringify(state), now, w.id);
+      if (!changed.changes) throw new Error("已经选择过学习情况");
+      return { widget: { ...w, status: "answered", state }, note: `【学习情况】${option.text}` };
+    }
     if (w.kind === "scope") {
       // 只更新确认选项，保留另一端刚写入的重测选择。
       const updated = database.sqlite

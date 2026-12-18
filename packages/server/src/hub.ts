@@ -105,6 +105,8 @@ export type ClientMessage =
       text: string;
       subject?: string;
       setup?: StudySetup | null;
+      supportsArrangement?: boolean;
+      paperForReview?: boolean;
       /** 划词追问：开一条支线（新会话），主线 id、选中的那段、出自哪条回复 */
       branch?: { parentId: string; quote: string; fromMessageId?: string };
       /** 卷子照片等图片：先 POST /api/files 上传，这里放返回的路径 */
@@ -113,7 +115,13 @@ export type ClientMessage =
       files?: { path: string; mime: string; name: string }[];
     }
   | { type: "chat.stop"; requestId: string; sessionId?: string }
-  | { type: "session.watch"; sessionId: string; watching: boolean; visible?: boolean }
+  | {
+      type: "session.watch";
+      sessionId: string;
+      watching: boolean;
+      visible?: boolean;
+      supportsArrangement?: boolean;
+    }
   /** 会话页上的动静，计时器据此暂停和继续 */
   | { type: "timer.activity"; sessionId: string; kind: TimerKind }
   | { type: "timer.set"; sessionId: string; action: "pause" | "resume" | "reclaim" }
@@ -132,6 +140,7 @@ export type ClientMessage =
       type: "widget.answer";
       requestId: string;
       widgetId: string;
+      arrangementVersion?: number;
       draw?: boolean;
       stepAction?: "explain" | "draw";
       skip?: boolean;
@@ -190,6 +199,10 @@ export class Hub {
     WebSocket,
     { deviceId: string | null; clientId: string; sessions: Set<string> }
   >();
+  private readonly arrangementClients = new WeakSet<WebSocket>();
+  enableArrangements(ws: WebSocket) {
+    this.arrangementClients.add(ws);
+  }
   private onlineDevices = 0;
   private readonly listeners = new Set<(msg: ServerMessage) => void>();
 
@@ -275,6 +288,13 @@ export class Hub {
 
   send(ws: WebSocket, msg: ServerMessage) {
     if (ws.readyState !== ws.OPEN) return;
+    if (
+      msg.type === "session.event" &&
+      msg.event.type === "widget" &&
+      msg.event.widget.kind === "arrangement" &&
+      !this.arrangementClients.has(ws)
+    )
+      return;
     if (this.clients.get(ws)?.deviceId) {
       if (msg.type === "data.changed") {
         const what = msg.what.filter((topic) => IPAD_TOPICS.has(topic));

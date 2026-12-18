@@ -26,6 +26,7 @@ export type WidgetKind =
   | "grading"
   | "settle"
   | "note"
+  | "arrangement"
   | "scope";
 
 /** 「整理到笔记」的一篇草稿 */
@@ -104,6 +105,9 @@ export interface GradingRowState {
 
 /** 界面渲染控件需要的东西。不含标准答案（答案只在服务端判分时用）。 */
 export interface WidgetPayload {
+  direct?: boolean;
+  arrangementVersion?: number;
+  probeCap?: number;
   /** 题干（选择 / 填空 / 解答）或问题（确认） */
   stem: string;
   options?: { key: string; text: string }[];
@@ -218,6 +222,7 @@ export interface ScopeReason {
 }
 
 export interface WidgetState {
+  arrangement?: import("./study-arrangement.ts").Arrangement;
   draw?: boolean;
   /** 引导练习请求补讲或画图，已经回答但不判分。 */
   stepAction?: "explain" | "draw";
@@ -327,6 +332,7 @@ export type SessionEvent =
 
 /** 工具执行时能用的东西 */
 export interface ToolContext {
+  studyBrief?: string;
   database: Database;
   sessionId: string;
   /** 发起这次工具调用的助手消息 */

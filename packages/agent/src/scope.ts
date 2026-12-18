@@ -418,7 +418,11 @@ function deriveScope(
   const reasons: Record<string, ScopeReason> = {};
   const prior: Record<string, ScopePrior> = {};
   const auto: NonNullable<NonNullable<WidgetState["scope"]>["auto"]> = {};
-  const learning = w.payload.purpose === "learning";
+  const fixed = !!w.payload.arrangementVersion;
+  const learning =
+    w.payload.purpose === "learning" &&
+    !(fixed && w.payload.probeCap && session.phase === "diagnose");
+  if (fixed && learning) return { widget: w, attempts: [], followUp: [], warm: [] };
   const retest = new Set(learning ? [] : scope?.retest);
   const events = new Map(all.map((e) => [e.id, e]));
   const activeRoute = scope?.route && !session.archived ? scope.route : undefined;
@@ -568,8 +572,9 @@ function deriveScope(
     marks[id] = "skip";
     reasons[id] = { text: "多点题未能确定此处，已另测一道单点题。" };
   }
-  const route =
-    activeRoute && setup
+  const route = fixed
+    ? activeRoute
+    : activeRoute && setup
       ? routeView(
           database,
           row,
@@ -587,19 +592,23 @@ function deriveScope(
           local,
         )
       : undefined;
-  if (route && activeRoute && writeRoute) saveRouteIfChanged(database, w.id, route, activeRoute);
+  if (!fixed && route && activeRoute && writeRoute)
+    saveRouteIfChanged(database, w.id, route, activeRoute);
   const split = !!route && isSplitRoute(route.kind, route.minutes);
-  const selected = split
-    ? route.now
-    : route?.details
-      ? [...route.details.queue, ...route.details.done]
-      : ids;
+  const selected =
+    fixed && route
+      ? route.now
+      : split
+        ? route.now
+        : route?.details
+          ? [...route.details.queue, ...route.details.done]
+          : ids;
   const decided = selected.filter((id) => marks[id]).length;
   const cap = diagnosticCap(route ? route.minutes : session.setup?.minutes);
   const progress = {
     asked: attempts.length,
     answered: attempts.filter((q) => q.status === "answered").length,
-    cap: routeProbeCap(cap, route?.details?.budget ?? null),
+    cap: w.payload.probeCap ?? routeProbeCap(cap, route?.details?.budget ?? null),
     left: selected.length - decided,
     decided,
     total: selected.length,
@@ -672,10 +681,13 @@ async function scopeProgress(database: Database, sessionId: string) {
 export async function diagnosisProgress(database: Database, sessionId: string) {
   if (learningSetup(scopeSession(database, sessionId).setup)) return;
   const status = await scopeProgress(database, sessionId);
+  if (status?.widget.payload.probeCap && scopeSession(database, sessionId).phase === "diagnose")
+    return status;
   return status?.widget.payload.purpose === "learning" ? undefined : status;
 }
 
 export function probePointIds(widget: WidgetView) {
+  if (widget.payload.probeCap) return widget.state?.scope?.route?.now ?? [];
   if (widget.payload.purpose === "learning") return [];
   const route = widget.state?.scope?.route;
   return route && isSplitRoute(route.kind, route.minutes)
@@ -817,17 +829,20 @@ function routeReport(widget: WidgetView) {
       : { 结论: widget.state?.scope?.marks[id] ?? "待测" }),
   });
   const resume = details.resume;
+  const minutes = widget.payload.arrangementVersion ? (n: number) => `${n} 分钟` : routeMinutesText;
   return {
     路线: {
-      整体: routeMinutesText(details.totalMinutes),
+      整体: minutes(details.totalMinutes),
       这次: route.now.map(label),
-      这次预计: routeMinutesText(details.thisMinutes),
+      这次预计: minutes(details.thisMinutes),
       以后: route.later.map(label),
-      以后预计: routeMinutesText(details.laterMinutes),
+      以后预计: minutes(details.laterMinutes),
       以后还有: route.later.length,
       已会: details.done.map(label),
       计划优先: route.now.filter((id) => !details.completed.includes(id)).map(label),
-      占近年真题分: `${Math.round(details.share * 100)}%`,
+      ...(!widget.payload.arrangementVersion
+        ? { 占近年真题分: `${Math.round(details.share * 100)}%` }
+        : {}),
       大概还要几次: details.sessionsLeft,
       ...(resume
         ? {
@@ -859,6 +874,7 @@ export async function setScopeRoutePin(
   if (scopeSession(database, sessionId).archived) throw new Error("存档会话只读");
   const original = await getWidget(database, widgetId);
   const [effective] = original ? withScopeAuto(database, sessionId, [original]) : [];
+  if (original?.payload.arrangementVersion) throw new Error("请从学习安排调整范围");
   const route = effective?.state?.scope?.route;
   if (
     !effective ||
@@ -1230,7 +1246,7 @@ export function buildScopeTools(): ToolDef[] {
       run: async (ctx) => {
         const w = await currentScope(ctx);
         if (!w) return { output: "还没有范围，请用 show_scope" };
-        if (w.payload.purpose === "learning")
+        if (w.payload.purpose === "learning" && !w.state?.scope?.progress)
           return { output: { 专题: w.payload.title, ...routeReport(w) } };
         const evidence = answerEvidence(ctx.database, ctx.sessionId);
         return {
@@ -1326,7 +1342,11 @@ export function buildScopeTools(): ToolDef[] {
           .orderBy(desc(widgets.createdAt), sql`widgets.rowid DESC`)
           .get();
         if (!row) return { output: "这次会话还没有测底范围，先用 show_scope", isError: true };
-        if ((row.payload as WidgetPayload).purpose === "learning")
+        const payload = row.payload as WidgetPayload;
+        if (
+          payload.purpose === "learning" &&
+          !(payload.probeCap && scopeSession(ctx.database, ctx.sessionId).phase === "diagnose")
+        )
           return { output: "学习路线不能标诊断结论，请用 scope_report 查看路线。", isError: true };
         const inScope = new Set(
           ((row.payload as { scope?: ScopeGroup[] }).scope ?? []).flatMap((g) =>

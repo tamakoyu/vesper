@@ -1,7 +1,9 @@
 /** 从 LearnHarness 导入的控件（插件的格式）读出来时换成现在的格式。样例的结构照真实导入的数据。 */
+
+import { migrate, openDatabase } from "@vesper/db";
 import { describe, expect, it } from "vitest";
 import { sameAnswer } from "./tools.ts";
-import { fromLearnHarness } from "./widgets.ts";
+import { answerWidget, createWidget, fromLearnHarness, getWidget } from "./widgets.ts";
 
 const quiz = (output: unknown, details: Record<string, unknown> = {}) => ({
   output: typeof output === "string" ? output : JSON.stringify(output),
@@ -124,4 +126,23 @@ describe("sameAnswer：批卷前查「答案一样却判错」", () => {
     expect(sameAnswer("4π", "8π")).toBe(false);
     expect(sameAnswer("", "")).toBe(false);
   });
+});
+
+it("安排必须按版本提交，不能从通用作答接口绕过", async () => {
+  const d = openDatabase(":memory:");
+  try {
+    migrate(d.sqlite);
+    d.sqlite.exec("INSERT INTO sessions(id,title,updated_at) VALUES('s','学习',0)");
+    const w = await createWidget(d, {
+      sessionId: "s",
+      messageId: "m",
+      kind: "arrangement",
+      payload: { stem: "安排" },
+      questionId: null,
+    });
+    await expect(answerWidget(d, w.id, { choice: ["开始学习"] })).rejects.toThrow("版本");
+    expect((await getWidget(d, w.id))?.status).toBe("open");
+  } finally {
+    d.close();
+  }
 });

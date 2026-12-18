@@ -204,6 +204,23 @@ export function sessionChannel(
     close: () => {
       for (const abort of pending.keys()) abort.abort();
     },
+    continueArrangement(sessionId: string, ipad: boolean) {
+      const requestId = randomUUID();
+      const abort = new AbortController();
+      pending.set(abort, undefined);
+      const turn = begin(sessionId, requestId, abort, undefined);
+      const execute = () =>
+        run(
+          engine.resume(sessionId, { signal: abort.signal }),
+          requestId,
+          abort,
+          undefined,
+          turn,
+          {},
+        );
+      void (ipad ? models.withoutNotes(execute) : execute());
+      return requestId;
+    },
     async submitPaper(job: PaperJob, answer: WidgetAnswer) {
       const requestId = randomUUID();
       const abort = new AbortController();
@@ -247,6 +264,11 @@ export function sessionChannel(
           socket.close(1003, "device message not allowed");
           return;
         }
+        if (
+          (msg.type === "chat.send" || msg.type === "session.watch") &&
+          msg.supportsArrangement === true
+        )
+          hub.enableArrangements(socket);
         if (msg.type === "timer.activity") {
           if (
             typeof msg.sessionId === "string" &&
@@ -394,6 +416,8 @@ export function sessionChannel(
                 ? engine.send(
                     {
                       sessionId: msg.sessionId,
+                      supportsArrangement: msg.supportsArrangement === true,
+                      paperForReview: msg.paperForReview === true,
                       text: input?.text ?? "",
                       ...(!msg.sessionId &&
                       typeof msg.subject === "string" &&
@@ -410,6 +434,9 @@ export function sessionChannel(
                 : engine.answer(
                     msg.widgetId,
                     {
+                      ...(msg.arrangementVersion !== undefined
+                        ? { arrangementVersion: msg.arrangementVersion }
+                        : {}),
                       ...(msg.draw === true ? { draw: true } : {}),
                       ...(msg.stepAction === "explain" || msg.stepAction === "draw"
                         ? { stepAction: msg.stepAction }

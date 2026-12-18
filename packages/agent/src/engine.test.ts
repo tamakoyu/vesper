@@ -39,6 +39,7 @@ import { buildSystemPrompt } from "./prompt.ts";
 import { PROMPTS } from "./prompts.gen.ts";
 import { pointStats } from "./scope.ts";
 import { leafCoverage } from "./study/sky.ts";
+import { previewArrangement, readArrangement, submitArrangement } from "./study-arrangement.ts";
 import { StudyTimer } from "./study-time.ts";
 import { loadPlan } from "./tools.ts";
 import type { SessionEvent, WidgetView } from "./types.ts";
@@ -2419,4 +2420,212 @@ it("相同的章名参数不能在一次开场里反复试 coverage，改为计�
   ]);
   const result = await drain(engine.send({ text: "行列式" }));
   expect(result.at(-1)?.type).toBe("done");
+});
+
+describe("学习安排", () => {
+  const point = exactPoints("数学", ["行列式的概念"])[0]?.id ?? "";
+  const proposal = (mode = "learn") =>
+    fauxAssistantMessage(
+      [
+        fauxToolCall("propose_study", {
+          title: "行列式",
+          mode,
+          recommended: "solid",
+          reason: "先学会独立计算",
+          units: ["符号", "定义", "性质", "展开", "策略", "应用"].map((goal, i) => ({
+            goal,
+            id: `n${i}`,
+            kind: "lesson",
+            pointIds: [point],
+            materials: ["原话"],
+            required: [],
+            optional: [],
+            completion: "独立计算",
+            additions: { intro: "理解定义", solid: "独立计算", deep: "变式", advanced: "综合" },
+          })),
+        }),
+      ],
+      { stopReason: "toolUse" },
+    );
+  const grading = () =>
+    fauxAssistantMessage(
+      [
+        fauxToolCall("log_paper", {
+          title: "合成卷",
+          subject: "数学",
+          rows: ["1", "2"].map((no) => ({
+            no,
+            type: "单选",
+            stem: `合成题${no}`,
+            point: "符号",
+            answer: "A",
+            correct: "B",
+            result: "wrong",
+            difficulty: 2,
+            errorType: "计算错误",
+            diagnosis: "漏负号",
+          })),
+        }),
+      ],
+      { stopReason: "toolUse" },
+    );
+  const sid = (ev: SessionEvent[]) => ev.find((e) => e.type === "session")?.sessionId ?? "";
+  const widgets = (ev: SessionEvent[]) =>
+    ev.flatMap((e) => (e.type === "widget" ? [e.widget] : []));
+  it("行列式只点一次开始学习，断线后按已提交的安排开讲，0 题测底，三处分钟一致", async () => {
+    const { engine, models } = await setup(undefined, true);
+    let requests = 0;
+    models.scriptFaux([
+      (ctx) => {
+        requests++;
+        const names = getCurrentTools(ctx.messages).map((t) => t.name);
+        expect(names).toContain("propose_study");
+        for (const name of ["ask_question", "show_scope", "plan_init", "next_probe"])
+          expect(names).not.toContain(name);
+        return proposal();
+      },
+      (ctx) => {
+        requests++;
+        expect(getCurrentSystemPrompt(ctx.messages)).toContain("本次约 60 分钟");
+        return fauxAssistantMessage(
+          "二阶行列式的主对角线乘积减去副对角线乘积，这个负号来自交换一次列。",
+        );
+      },
+    ]);
+    const events = await drain(
+      engine.send({
+        text: "带我学一下行列式相关章节，在笔记里已经有相关内容，按那个来教就可以",
+        setup: { kind: "chapter-study", depth: "intro", minutes: 120 },
+        supportsArrangement: true,
+      }),
+    );
+    const id = sid(events);
+    expect(widgets(events).map((w) => w.kind)).toEqual(["arrangement"]);
+    const card = widgets(events)[0]?.state?.arrangement;
+    expect(card?.targetMinutes).toBe(60);
+    for (const depth of ["intro", "solid", "advanced", "intro"] as const)
+      previewArrangement(d, id, { version: 1, depth });
+    expect(requests).toBe(1);
+    submitArrangement(d, id, { version: 1 });
+    expect(await engine.prepareResume(id)).toBeNull();
+    const resumed = await drain(engine.resume(id));
+    expect(requests).toBe(2);
+    expect(resumed.some((e) => e.type === "text")).toBe(true);
+    const view = await engine.getSession(id);
+    expect(view?.phase).toBe("teach");
+    expect(view?.plan?.nodes[0]?.status).toBe("doing");
+    expect(view?.widgets.map((w) => w.kind)).toEqual(["arrangement", "scope"]);
+    expect(view?.widgets[1]?.state?.scope?.route?.minutes).toBe(60);
+    expect(view?.setupV2?.minutes).toBe(60);
+    expect(new StudyTimer({ database: d }).state(id)?.targetMinutes).toBe(60);
+    expect(card?.levels.intro.probe.count).toBe(0);
+    expect(await engine.prepareResume(id)).toContain("已经回完");
+  });
+  it("直接开始、只讲这道和只批改均不出安排卡", async () => {
+    const { engine, models } = await setup();
+    for (const [text, mode, depth] of [
+      ["从零讲行列式，两小时，直接开始", "learn", "solid"],
+      ["只讲这道行列式", "explain", "intro"],
+      ["只批改", "paper-review", "intro"],
+    ] as const) {
+      models.scriptFaux([
+        mode === "paper-review" ? grading() : proposal(mode),
+        fauxAssistantMessage("开始。"),
+      ]);
+      const events = await drain(engine.send({ text, supportsArrangement: true }));
+      const id = sid(events);
+      expect(readArrangement(d, id)).toMatchObject({
+        confirmed: true,
+        selected: depth,
+        ...(mode === "learn" ? { minutes: 120 } : {}),
+      });
+      expect((await engine.getSession(id))?.widgets.some((w) => w.kind === "arrangement")).toBe(
+        false,
+      );
+      if (mode === "paper-review") expect(widgets(events)[0]?.kind).toBe("grading");
+    }
+  });
+  it("中途批改先出表再按错因合并，选题不重记，接回原计划", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([proposal(), fauxAssistantMessage("先看行列式的定义。"), grading()]);
+    const id = sid(
+      await drain(engine.send({ text: "从零讲行列式，直接开始", supportsArrangement: true })),
+    );
+    const plan = await loadPlan(d, id);
+    const ev = await drain(engine.send({ sessionId: id, text: "这份新试卷帮我批改" }));
+    expect(widgets(ev).map((w) => w.kind)).toEqual(["grading", "arrangement"]);
+    const a = readArrangement(d, id);
+    expect(a?.units).toHaveLength(1);
+    expect(a?.units[0]?.review?.questionIds).toEqual(["1", "2"]);
+    models.scriptFaux([fauxAssistantMessage("第 2 题先检查负号。")]);
+    const selection = await drain(
+      engine.answer(a?.gradingId ?? "", { arrangementVersion: a?.version ?? 0, choice: ["2"] }),
+    );
+    expect(selection.some((e) => e.type === "error")).toBe(false);
+    const chosen = readArrangement(d, id);
+    if (!chosen) throw new Error("缺少讲评安排");
+    expect(chosen.units[0]?.review?.questionIds).toEqual(["2"]);
+    const restored = submitArrangement(d, id, {
+      version: chosen.version,
+      restore: true,
+    }).arrangement;
+    expect(restored.mode).toBe("learn");
+    expect(await loadPlan(d, id)).toEqual(plan);
+    expect(one("SELECT count(*) n FROM answer_events").n).toBe(2);
+    expect((await engine.getSession(id))?.phase).toBe("teach");
+  });
+  it("意图冲突只问一次，选从零后仍然不能测底", async () => {
+    const { engine, models } = await setup();
+    const ev = await drain(
+      engine.send({
+        text: "我只想测一下行列式",
+        setup: { version: 2, mode: "learn" },
+        supportsArrangement: true,
+      }),
+    );
+    const w = widgets(ev)[0];
+    expect(w?.payload.modeChoice).toBe(true);
+    models.scriptFaux([proposal()]);
+    const next = await drain(engine.answer(w?.id ?? "", { choice: ["A"] }));
+    expect(widgets(next).map((w) => w.kind)).toEqual(["confirm", "arrangement"]);
+    expect(readArrangement(d, sid(ev))?.mode).toBe("learn");
+    expect(one("SELECT count(*) n FROM widgets WHERE kind='confirm'").n).toBe(1);
+  });
+  it("无提示复验答对后自动继续未完成的安排", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      proposal(),
+      fauxAssistantMessage("先讲定义。"),
+      fauxAssistantMessage("接着看行列式的性质。"),
+    ]);
+    const id = sid(
+      await drain(engine.send({ text: "从零讲行列式，直接开始", supportsArrangement: true })),
+    );
+    const w = await createWidget(d, {
+      sessionId: id,
+      messageId: "m",
+      kind: "choice",
+      questionId: "q-polar",
+      payload: { stem: "合成复验", drill: { id: "synthetic", stage: "transfer" } },
+    });
+    const after = await drain(engine.answer(w.id, { choice: ["B"] }));
+    expect(widgets(after).some((w) => w.kind === "confirm")).toBe(false);
+    expect(after.some((e) => e.type === "text" && e.delta.includes("接着看"))).toBe(true);
+  });
+  it("关闭开关时工具与提示词逐字相同", async () => {
+    const { engine, models } = await setup();
+    const seen: string[] = [];
+    models.scriptFaux(
+      [0, 1].map(() => (ctx) => {
+        seen.push(
+          JSON.stringify([getCurrentSystemPrompt(ctx.messages), getCurrentTools(ctx.messages)]),
+        );
+        return fauxAssistantMessage("开始。");
+      }),
+    );
+    await drain(engine.send({ text: "从零学行列式" }));
+    await drain(engine.send({ text: "从零学行列式", supportsArrangement: false }));
+    expect(seen[0]).toBe(seen[1]);
+    expect(seen[0]).not.toContain("propose_study");
+  });
 });

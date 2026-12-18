@@ -16,6 +16,7 @@ import {
   localDay,
   newId,
   normalizeStudySetup,
+  STUDY_MODES,
   type StudySetup,
   type StudySetupV2,
   setupForControls,
@@ -72,8 +73,25 @@ import {
 import { buildSystemPrompt } from "./prompt.ts";
 import { currentScope, prepareScopePlan, scopeSession, withScopeAuto } from "./scope.ts";
 import { checkResults, leafCatalog, previewSettlement, saveSettlement } from "./settle.ts";
+import {
+  arrangementCommand,
+  arrangementSummary,
+  openingParts,
+  pauseForPaper,
+  readArrangement,
+  submitArrangement,
+  supportsArrangement,
+  unfinishedArrangement,
+} from "./study-arrangement.ts";
 import { attachmentText, openingSubject, studyBrief } from "./study-brief.ts";
-import { learningSetup, learningTools, markTeaching, studyFlow } from "./study-flow.ts";
+import {
+  arrangementFlow,
+  arrangementTool,
+  learningSetup,
+  learningTools,
+  markTeaching,
+  studyFlow,
+} from "./study-flow.ts";
 import type { StudyTimer } from "./study-time.ts";
 import { buildTools, loadPlan } from "./tools.ts";
 import type {
@@ -198,6 +216,7 @@ const outputText = (o: ToolResult["output"]) => (typeof o === "string" ? o : JSO
 
 /** 支线追问里不给的工具：支线不推进主线的阶段和计划 */
 const MAIN_ONLY = new Set([
+  "propose_study",
   "set_phase",
   "plan_init",
   "plan_update",
@@ -305,6 +324,9 @@ export class SessionEngine {
       subject?: string;
       /** 新会话的选择，或会话中由「学习设置」发送的变更。null 表示全部取消。 */
       setup?: StudySetup | null;
+      supportsArrangement?: boolean;
+      /** 中途交卷时，纯图片也能明确表示要批改。 */
+      paperForReview?: boolean;
       /** 开一条支线追问（新会话时）：主线 id、选中的那段、出自哪条回复 */
       branch?: { parentId: string; quote: string; fromMessageId?: string | undefined };
       /** 卷子照片等图片（已经用 POST /api/files 上传） */
@@ -315,6 +337,13 @@ export class SessionEngine {
     opts: RunOptions = {},
   ): AsyncGenerator<SessionEvent> {
     const { setup } = input;
+    const enabled =
+      !input.branch &&
+      (input.sessionId
+        ? supportsArrangement(this.deps.database, input.sessionId)
+        : input.supportsArrangement === true);
+    if (enabled && input.sessionId && setup !== undefined)
+      return yield { type: "error", message: "请在学习安排中修改" };
     if (setup !== undefined && (!isStudySetup(setup) || input.branch))
       return yield { type: "error", message: "学习设置无效" };
     const text =
@@ -345,7 +374,7 @@ export class SessionEngine {
       if (setup !== undefined && s.parentId)
         return yield { type: "error", message: "在主线会话里修改学习设置" };
       this.deps.timer?.start(sessionId);
-      await this.append(
+      const sent = await this.append(
         sessionId,
         "user",
         [...parts, ...(await this.timeParts(sessionId, undefined, setup))],
@@ -356,8 +385,34 @@ export class SessionEngine {
             : {}),
         },
       );
+      if (
+        enabled &&
+        pauseForPaper(
+          this.deps.database,
+          sessionId,
+          input.paperForReview === true && (images.length || files.length) ? "批改" : text,
+          sent,
+          this.now(),
+        )
+      ) {
+        yield { type: "study_setup", sessionId };
+        yield { type: "phase", phase: "review", reason: "暂存当前进度，先批改试卷" };
+      }
     } else {
       const b = input.branch;
+      if (enabled) {
+        const recent = await this.deps.settings.get<{ setup?: unknown }>(STUDY_SETUP_KEY);
+        const { depth, minutes } = normalizeStudySetup(recent?.setup);
+        const hint =
+          depth || minutes !== undefined
+            ? `上次的程度和时间仅供推荐，不自动沿用。${JSON.stringify({ depth, minutes })}`
+            : "";
+        parts.push({
+          type: "command",
+          name: arrangementCommand,
+          text: `【学习安排】按本次要求安排学习。${hint}`,
+        });
+      }
       const parent = b
         ? await this.db.select().from(sessions).where(eq(sessions.id, b.parentId)).get()
         : undefined;
@@ -372,6 +427,9 @@ export class SessionEngine {
       let subject = parent ? parent.subject : (input.subject ?? openingSubject(text));
       if (!parent && !input.subject && subject === "其他" && files.length)
         subject = openingSubject(attachmentText(parts, this.deps.filesDir).slice(0, 2000));
+      const initialSetup = normalizeStudySetup(setup, text);
+      if (enabled && initialSetup.probeOnly && (setup?.version !== 2 || !setup.probe))
+        initialSetup.probe = "full";
       const insert = this.db.insert(sessions).values({
         id: sessionId,
         title: sessionTitle(
@@ -379,7 +437,7 @@ export class SessionEngine {
             (images.length ? `讲题 · ${images.length} 张照片` : `附件 · ${files[0]?.name ?? ""}`),
         ),
         subject: subject === "其他" ? null : subject,
-        setup: b ? null : normalizeStudySetup(setup, text),
+        setup: b ? null : initialSetup,
         createdAt: at,
         updatedAt: at,
         ...(b
@@ -390,7 +448,7 @@ export class SessionEngine {
             }
           : {}),
       });
-      const time = b ? undefined : this.deps.timer?.firstNote(setup);
+      const time = b || enabled ? undefined : this.deps.timer?.firstNote(setup);
       if (time) parts.push({ type: "time", text: time });
       await this.db.batch([
         insert,
@@ -411,7 +469,15 @@ export class SessionEngine {
       const scope = await currentScope({ database: this.deps.database, sessionId });
       if (scope?.state?.scope?.route) yield { type: "widget", widget: scope, update: true };
     }
-    if (!input.sessionId && !input.branch && studyConflict(setup, text)) {
+    const chosen = normalizeStudySetup(setup).mode;
+    const requested = spokenMode(text);
+    if (
+      !input.sessionId &&
+      !input.branch &&
+      chosen &&
+      requested &&
+      studyConflict(setup, text, enabled)
+    ) {
       const messageId = await this.append(sessionId, "assistant", []);
       const widget = await createWidget(
         this.deps.database,
@@ -423,10 +489,15 @@ export class SessionEngine {
           payload: {
             stem: "这次想怎么学？",
             modeChoice: true,
-            options: [
-              { key: "A", text: "从零学习" },
-              { key: "B", text: "复习查漏" },
-            ],
+            options: enabled
+              ? [
+                  { key: "A", text: STUDY_MODES[chosen] },
+                  { key: "B", text: STUDY_MODES[requested] },
+                ]
+              : [
+                  { key: "A", text: "从零学习" },
+                  { key: "B", text: "复习查漏" },
+                ],
           },
         },
         this.now(),
@@ -459,6 +530,26 @@ export class SessionEngine {
       if (!optional || !images.length || (await this.checkModel(false))) return yield ready;
       seesImages = false;
     }
+    if (answer.arrangementVersion !== undefined) {
+      try {
+        const id = await this.sessionOfWidget(widgetId);
+        const a = readArrangement(this.deps.database, id);
+        const no = answer.choice?.[0];
+        if (!a || a.gradingId !== widgetId || !no) throw new Error("请使用当前批改表的题号");
+        const result = submitArrangement(
+          this.deps.database,
+          id,
+          { version: answer.arrangementVersion, questionNos: [no], depth: "solid" },
+          this.now(),
+        );
+        yield { type: "study_setup", sessionId: id };
+        if (result.continueTurn) yield* this.resume(id, opts);
+        else yield { type: "done", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+      } catch (error) {
+        yield { type: "error", message: (error as Error).message };
+      }
+      return;
+    }
     const durationMs = this.deps.timer?.questionTime(widgetId);
     let res: Awaited<ReturnType<typeof answerWidget>>;
     try {
@@ -489,8 +580,19 @@ export class SessionEngine {
     let choice: StudySetupV2 | undefined;
     if (res.widget.payload.modeChoice) {
       const previous = scopeSession(this.deps.database, sessionId).setup;
-      const mode = spokenMode(res.widget.state?.choice?.[0] ?? "");
-      if (previous?.version === 2 && (mode === "learn" || mode === "refresh")) {
+      const label = res.widget.state?.choice?.[0] ?? "";
+      const mode = spokenMode(label);
+      if (previous?.version === 2 && supportsArrangement(this.deps.database, sessionId)) {
+        const selected = (Object.keys(STUDY_MODES) as (keyof typeof STUDY_MODES)[]).find(
+          (k) => STUDY_MODES[k] === label,
+        );
+        if (selected)
+          choice = normalizeStudySetup(
+            previous.mode === selected ? previous : { version: 2, mode: selected },
+            this.opening(sessionId),
+          );
+        if (choice?.probeOnly && previous.mode !== selected) choice.probe = "full";
+      } else if (previous?.version === 2 && (mode === "learn" || mode === "refresh")) {
         const { probe: _probe, probeOnly: _only, ...rest } = previous;
         choice = normalizeStudySetup({ ...rest, mode }, this.opening(sessionId));
       }
@@ -525,6 +627,10 @@ export class SessionEngine {
         { type: "text", text: feedback },
       ]);
       yield { type: "text", delta: feedback };
+      if (unfinishedArrangement(this.deps.database, sessionId)) {
+        yield* this.run(sessionId, opts);
+        return;
+      }
       const widget = await createWidget(
         this.deps.database,
         {
@@ -568,7 +674,12 @@ export class SessionEngine {
       (
         this.deps.database.sqlite
           .prepare(
-            "SELECT DISTINCT message_id AS id FROM widgets WHERE session_id = ? AND (kind != 'scope' OR json_extract(payload,'$.purpose') IS NOT 'learning')",
+            `SELECT DISTINCT message_id AS id FROM widgets w WHERE session_id = ?
+              AND (kind != 'scope' OR payload->>'$.purpose' IS NOT 'learning')
+              AND payload->>'$.direct' IS NOT 1
+              AND (kind!='grading' OR NOT EXISTS(
+                SELECT 1 FROM widgets a WHERE a.session_id=w.session_id AND a.kind='arrangement'
+                AND a.state->>'$.arrangement.gradingId'=w.id AND a.payload->>'$.direct'=1))`,
           )
           .all(sessionId) as { id: string }[]
       ).map((r) => r.id),
@@ -1045,13 +1156,16 @@ export class SessionEngine {
       title: s.title,
       subject: s.subject,
       setup: setupForControls(s.setup),
-      setupV2: normalizeStudySetup(
-        s.setup,
-        plainText(rows.find((r) => r.role === "user")?.parts ?? []),
-        !!this.deps.database.sqlite
-          .prepare("SELECT 1 FROM widgets WHERE session_id=? AND kind='grading' LIMIT 1")
-          .get(sessionId),
-      ),
+      setupV2:
+        supportsArrangement(this.deps.database, sessionId) && s.setup?.version === 2
+          ? s.setup
+          : normalizeStudySetup(
+              s.setup,
+              plainText(rows.find((r) => r.role === "user")?.parts ?? []),
+              !!this.deps.database.sqlite
+                .prepare("SELECT 1 FROM widgets WHERE session_id=? AND kind='grading' LIMIT 1")
+                .get(sessionId),
+            ),
       phase: s.phase,
       readOnly: !!s.archivedFrom,
       parentId: s.parentId,
@@ -1205,10 +1319,16 @@ export class SessionEngine {
       let context: Context;
       const phase = scopeSession(this.deps.database, sessionId).phase;
       const flow = studyFlow(this.deps.database, sessionId);
+      const state = arrangementFlow(this.deps.database, sessionId);
       const tools: Tool[] = this.tools
         .filter((t) => !(isBranch && MAIN_ONLY.has(t.name)) && (!t.phase || t.phase === phase))
         .flatMap((t) => {
-          const allowed = learningTools(flow, t);
+          const candidate = arrangementTool(state, t);
+          const allowed =
+            candidate &&
+            (state && !state.a?.confirmed && t.name === "ask_confirm"
+              ? candidate
+              : learningTools(flow, candidate));
           return allowed
             ? [{ name: t.name, description: allowed.description, parameters: allowed.parameters }]
             : [];
@@ -1216,17 +1336,20 @@ export class SessionEngine {
       try {
         if (
           !isBranch &&
-          turnStart === 0 &&
+          (turnStart === 0 ||
+            (state && !state.a && latestInput?.parts.some((p) => p.type === "answer"))) &&
           latestInput &&
           (!phase || phase === "plan" || phase === "diagnose" || phase === "practice") &&
-          !flow?.planned
+          !flow?.planned &&
+          !state?.a
         ) {
           brief ??= await studyBrief(
             this.deps.database,
             sessionId,
-            latestInput.parts,
+            turnStart === 0 ? latestInput.parts : openingParts(this.deps.database, sessionId),
             this.now(),
             this.deps.filesDir,
+            !!state,
           );
         } else brief = "";
         context = yield* this.modelContext(
@@ -1365,6 +1488,7 @@ export class SessionEngine {
         messageId,
         now: this.now,
         emit: (e) => pending.push(e),
+        ...(brief ? { studyBrief: brief } : {}),
         figureCount: () => figureCount,
       };
       // 答错后模型常把讲解只写进思考（学生看不到）就直接出「看懂了吗」。正文没讲解时把控件退回去，
@@ -1412,18 +1536,20 @@ export class SessionEngine {
           });
         return this.exec(ctx, c, isBranch);
       };
-      const ordered = calls.some(
-        (c) =>
-          ASK_TOOLS.has(c.name) ||
-          [
-            "show_scope",
-            "scope_mark",
-            "set_phase",
-            "plan_init",
-            "grade_answer",
-            "next_probe",
-          ].includes(c.name),
-      );
+      const ordered =
+        !!state ||
+        calls.some(
+          (c) =>
+            ASK_TOOLS.has(c.name) ||
+            [
+              "show_scope",
+              "scope_mark",
+              "set_phase",
+              "plan_init",
+              "grade_answer",
+              "next_probe",
+            ].includes(c.name),
+        );
       const results: ToolResult[] = [];
       if (ordered) {
         for (const c of calls) results.push(await runOne(c));
@@ -1547,11 +1673,28 @@ export class SessionEngine {
       ((s.setup.mode && !controls?.kind) || s.setup.minutes !== controls?.minutes)
         ? s.setup
         : controls;
+    const enabled = supportsArrangement(this.deps.database, sessionId);
+    const arrangement = enabled ? readArrangement(this.deps.database, sessionId) : null;
     return buildSystemPrompt(
       {
         phase: s?.phase ?? null,
         subject: s?.subject ?? null,
-        setup,
+        setup: enabled ? (s?.setup ?? null) : setup,
+        ...(enabled
+          ? {
+              gradingOnly: !!(
+                arrangement?.confirmed &&
+                arrangement.mode === "paper-review" &&
+                arrangement.selected === "intro"
+              ),
+              arrangement:
+                arrangement?.confirmed && !arrangement.paused
+                  ? arrangementSummary(arrangement)
+                  : s?.setup?.version === 2 && s.setup.mode === "paper-review"
+                    ? "先判卷。看清题目和作答，独立解题再判分，字迹不清先问。只调用一次 log_paper。"
+                    : "复用开场资料，用 propose_study 提交教学内容。",
+            }
+          : {}),
         learning: learningSetup(s?.setup),
         plan: await loadPlan(this.deps.database, sessionId),
         today: localDay(new Date(this.now())),

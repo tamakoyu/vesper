@@ -3,16 +3,21 @@ import { join } from "node:path";
 import fastifyStatic from "@fastify/static";
 import fastifyWebsocket from "@fastify/websocket";
 import {
+  type ArrangementChange,
+  arrangementProgress,
   IMAGE_TYPES,
   listUnfinishedRoutes,
   MAX_IMAGE_BYTES,
   MAX_TEXT_BYTES,
+  previewArrangement,
+  readArrangement,
   resolveFile,
   retestScopePoint,
   SessionEngine,
   saveImage,
   saveTextFile,
   setScopeRoutePin,
+  submitArrangement,
   TEXT_TYPES,
 } from "@vesper/agent";
 import {
@@ -501,6 +506,45 @@ export async function createApp(opts: AppOptions): Promise<App> {
   app.addHook("preClose", () => channel.close());
   const sessionChanged = (sessionId: string) =>
     hub.broadcastSession(sessionId, { type: "session.changed", sessionId });
+  type ArrangementRequest = { Params: { id: string }; Body: ArrangementChange };
+  app.get<{ Params: { id: string } }>("/api/sessions/:id/arrangement", async (req) => ({
+    arrangement: readArrangement(opts.database, req.params.id),
+    progress: arrangementProgress(opts.database, req.params.id),
+  }));
+  app.post<ArrangementRequest>("/api/sessions/:id/arrangement/preview", async (req, reply) => {
+    try {
+      return { arrangement: previewArrangement(opts.database, req.params.id, req.body) };
+    } catch (error) {
+      return reply.code(400).send({ error: (error as Error).message });
+    }
+  });
+  app.post<ArrangementRequest>("/api/sessions/:id/arrangement", async (req, reply) => {
+    const { id } = req.params;
+    try {
+      if (channel.busy(id)) {
+        const arrangement = readArrangement(opts.database, id);
+        if (arrangement && req.body?.version < arrangement.version)
+          return { applied: false, arrangement };
+        return reply.code(409).send({ error: "会话正在处理消息" });
+      }
+      const { applied, arrangement, continueTurn } = submitArrangement(opts.database, id, req.body);
+      if (!applied) return { applied, arrangement };
+      hub.broadcast({ type: "study-setup.changed" });
+      studyTimer.timer.locationChanged(id);
+      sessionChanged(id);
+      hub.broadcastSession(id, {
+        type: "timer.state",
+        sessionId: id,
+        state: studyTimer.timer.state(id),
+      });
+      const requestId = continueTurn
+        ? channel.continueArrangement(id, !!req.ipadDeviceId)
+        : undefined;
+      return { applied, arrangement, requestId };
+    } catch (error) {
+      return reply.code(400).send({ error: (error as Error).message });
+    }
+  });
   sessionMarkRoutes(app, opts.database.sqlite, sessionChanged);
   studyTimerRoutes(app, opts.database, studyTimer, sessionChanged);
   const findWidgetSession = opts.database.sqlite.prepare(
@@ -541,25 +585,30 @@ export async function createApp(opts: AppOptions): Promise<App> {
   app.get<{ Params: { id: string } }>("/api/sessions/:id/messages", async (req) =>
     chat.getMessages(req.params.id),
   );
-  app.get<{ Params: { id: string } }>("/api/sessions/:id", async (req, reply) => {
-    const view = await engine.getSession(req.params.id);
-    if (!view) return reply.code(404).send({ error: "会话不存在" });
-    return req.ipadDeviceId
-      ? {
-          ...view,
-          widgets: view.widgets.filter((w) => w.kind !== "note"),
-          messages: view.messages.map((message) => ({
-            ...message,
-            parts: message.parts.filter(
-              (part) =>
-                ((part.type !== "tool_call" && part.type !== "tool_result") ||
-                  !isNoteTool(part.name)) &&
-                (part.type !== "command" || part.name !== "notes-written"),
-            ),
-          })),
-        }
-      : view;
-  });
+  app.get<{ Params: { id: string }; Querystring: { supportsArrangement?: string } }>(
+    "/api/sessions/:id",
+    async (req, reply) => {
+      const view = await engine.getSession(req.params.id);
+      if (!view) return reply.code(404).send({ error: "会话不存在" });
+      if (req.query.supportsArrangement !== "true")
+        view.widgets = view.widgets.filter((w) => w.kind !== "arrangement");
+      return req.ipadDeviceId
+        ? {
+            ...view,
+            widgets: view.widgets.filter((w) => w.kind !== "note"),
+            messages: view.messages.map((message) => ({
+              ...message,
+              parts: message.parts.filter(
+                (part) =>
+                  ((part.type !== "tool_call" && part.type !== "tool_result") ||
+                    !isNoteTool(part.name)) &&
+                  (part.type !== "command" || part.name !== "notes-written"),
+              ),
+            })),
+          }
+        : view;
+    },
+  );
   // 纠正判分：AI 判错了，学生改成自己认为对的结果（作答记录和错题本跟着改，拾星重算）
   app.post<{ Params: { id: string }; Body: { result?: string; row?: string } }>(
     "/api/widgets/:id/correct",

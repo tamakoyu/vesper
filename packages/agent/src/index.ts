@@ -43,6 +43,14 @@ export * from "./study/today.ts";
 export * from "./study/typo-fix.ts";
 export * from "./study/weekly.ts";
 export {
+  type Arrangement,
+  type ArrangementChange,
+  arrangementProgress,
+  previewArrangement,
+  readArrangement,
+  submitArrangement,
+} from "./study-arrangement.ts";
+export {
   paceFactor,
   StudyTimer,
   studyTimeSummary,
