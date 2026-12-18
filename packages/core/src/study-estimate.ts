@@ -1,0 +1,473 @@
+import type { StudyDepth, StudyMinutes, StudyMode, StudySetupV2 } from "./study-setup.ts";
+import {
+  STUDY_DEPTHS,
+  type StudyErrorKind,
+  type StudyQuestionType,
+  type StudyUnit,
+  type StudyUnitDraft,
+  type StudyUnitLevel,
+  type StudyUnitScope,
+  studyComplexity,
+  studyLevels,
+  validateStudyUnits,
+} from "./study-units.ts";
+
+/** 设计第 4 节。比例只分配初始工作，不在单元总时长之外再加讲练。 */
+export const STUDY_SHARES = {
+  learn: { probe: 0, teaching: 60, practice: 30, wrap: 10, grading: 0 },
+  refresh: { probe: 15, teaching: 30, practice: 45, wrap: 10, grading: 0 },
+  challenge: { probe: 0, teaching: 30, practice: 60, wrap: 10, grading: 0 },
+  practice: { probe: 0, teaching: 15, practice: 80, wrap: 5, grading: 0 },
+  explain: { probe: 0, teaching: 70, practice: 20, wrap: 10, grading: 0 },
+  "paper-review": { probe: 0, teaching: 50, practice: 30, wrap: 10, grading: 10 },
+} as const;
+
+export const STUDY_COSTS = {
+  learn: { intro: 9, solid: 15, deep: 22, advanced: 30 },
+  refresh: { intro: 4, solid: 7, deep: 11, advanced: 16 },
+  challenge: { intro: 12, solid: 20, deep: 30, advanced: 45 },
+  practice: { choice: [2, 4], multi: [2, 4], blank: [3, 6], essay: [8, 18] },
+  explain: { intro: [8, 15], solid: [15, 25], deep: [25, 40], advanced: [40, 60] },
+  grading: { choice: [0.5, 1], multi: [0.5, 1], blank: [0.5, 1], essay: [2, 4] },
+  review: { calculation: [2, 4], reading: [2, 4], method: [5, 8], concept: [8, 15] },
+  confirmation: 3,
+  probe: 2.5,
+  quickCount: 6,
+  minWrap: 2,
+  maxWrap: 15,
+} as const;
+
+const midpoint = ([min, max]: readonly [number, number]) => (min + max) / 2;
+
+export interface StudyPaperQuestion {
+  /** 卷内唯一的材料位置。 */
+  id: string;
+  type: StudyQuestionType;
+}
+
+/** 判卷发生在安排之前。等待单独记录，绝不进入学习预算和速度样本。 */
+export function estimateGrading(questions: readonly StudyPaperQuestion[]) {
+  const ids = new Set<string>();
+  let waitingMinutes = 0;
+  for (const q of questions) {
+    if (!q.id.trim() || ids.has(q.id)) throw new Error(`判卷题号为空或重复：${q.id}`);
+    ids.add(q.id);
+    waitingMinutes += midpoint(STUDY_COSTS.grading[q.type]);
+  }
+  return waitingMinutes;
+}
+
+export interface GradedStudyQuestion extends StudyPaperQuestion {
+  /** 正确题为 null。同类错误还要按具体错因 id 区分。 */
+  cause: { id: string; kind: StudyErrorKind } | null;
+  pointIds?: string[];
+  leaves?: string[];
+}
+
+/** 批改后再按实际错因成组，同一错因只讲一次，正确题在全部讲评时对照。 */
+export function paperReviewUnits(rows: readonly GradedStudyQuestion[]): StudyUnitDraft[] {
+  const groups = new Map<string, GradedStudyQuestion[]>();
+  for (const row of rows) {
+    if (row.cause && !row.cause.id.trim()) throw new Error("缺少错因 id");
+    const key = row.cause ? `cause:${row.cause.id}` : `correct:${row.id}`;
+    const group = groups.get(key) ?? [];
+    if (group.length && group[0]?.cause?.kind !== row.cause?.kind)
+      throw new Error(`错因类型不一致：${key}`);
+    group.push(row);
+    groups.set(key, group);
+  }
+  return Array.from(groups, ([id, group]) => {
+    const questionIds = group.map((q) => q.id);
+    const error = group[0]?.cause?.kind;
+    const goal = error
+      ? `找出 ${questionIds.join("、")} 的共同错因`
+      : `核对 ${questionIds[0]} 的解法`;
+    return {
+      id,
+      kind: "correction",
+      goal,
+      pointIds: [...new Set(group.flatMap((q) => q.pointIds ?? []))],
+      leaves: [...new Set(group.flatMap((q) => q.leaves ?? []))],
+      materials: questionIds,
+      required: [],
+      optional: [],
+      additions: error
+        ? { solid: goal, deep: "对照正确步骤", advanced: "换题巩固同一方法" }
+        : { deep: goal, advanced: "归纳可复用的步骤" },
+      completion: error ? "能独立改正出错步骤" : "能说明解法依据",
+      review: { questionIds, ...(error ? { error } : {}) },
+    };
+  });
+}
+
+function exerciseCost(type: StudyQuestionType, depth: StudyDepth) {
+  const [min, max] = STUDY_COSTS.practice[type];
+  // 从基础到混合挑战，在该题型的冷启动区间内等距取值。
+  return min + ((max - min) * STUDY_DEPTHS.indexOf(depth)) / 3;
+}
+
+function unitLevel(
+  mode: StudyMode,
+  u: StudyUnitDraft,
+  depth: StudyDepth,
+  content: string,
+  pace: number,
+): StudyUnitLevel {
+  const { teaching, practice } = STUDY_SHARES[mode];
+  const minutes = { teaching: 0, guided: 0, practice: 0, correction: 0 };
+  let retest = 0;
+  let mastery = u.masteryFactor ?? 1;
+  if (!content || (mode === "refresh" && u.tier === "known")) {
+    return { content: "", minutes, retestMinutes: 0, rawMinutes: 0, estimatedMinutes: 0 };
+  }
+  switch (mode) {
+    case "learn":
+    case "refresh":
+    case "challenge":
+    case "explain": {
+      const base =
+        mode === "explain" ? midpoint(STUDY_COSTS.explain[depth]) : STUDY_COSTS[mode][depth];
+      if (mode === "learn" && u.tier === "known") {
+        // 旧路线用 3 分钟确认。保留目标，压缩为一句回顾和动手确认。
+        mastery = STUDY_COSTS.confirmation / base;
+        minutes.teaching = base / 3;
+        minutes.guided = base - minutes.teaching;
+        content = `简述：${u.goal}，你来一步确认`;
+        break;
+      }
+      if (mode === "refresh" && u.tier === "likely")
+        mastery = u.masteryFactor ?? STUDY_COSTS.confirmation / base;
+      const onlyOriginal = mode === "explain" && depth === "intro";
+      minutes.practice = onlyOriginal ? 0 : (base * practice) / (teaching + practice);
+      const explanation = base - minutes.practice;
+      if (mode === "learn") minutes.guided = explanation / 3;
+      if (mode === "challenge" || mode === "refresh") minutes.correction = explanation / 2;
+      minutes.teaching = explanation - minutes.guided - minutes.correction;
+      break;
+    }
+    case "practice": {
+      if (!u.exercise || u.kind !== "question") throw new Error(`${u.id} 缺少独立正式题`);
+      const { type, guided, reteach, retest: check } = u.exercise;
+      const solve = exerciseCost(type, depth);
+      const feedback = (solve * teaching) / practice;
+      const part = feedback / (1 + Number(!!guided) + Number(!!reteach));
+      minutes.correction = part;
+      if (guided) minutes.guided = part;
+      if (reteach) minutes.teaching = part;
+      if (check) retest = exerciseCost(check, depth);
+      minutes.practice = solve + retest;
+      break;
+    }
+    case "paper-review": {
+      if (!u.review) throw new Error(`${u.id} 缺少讲评题号`);
+      const error = u.review.error;
+      if (!error) minutes.teaching = STUDY_COSTS.confirmation;
+      else {
+        minutes.correction = midpoint(STUDY_COSTS.review[error]);
+        if (depth === "advanced") minutes.practice = (minutes.correction * practice) / teaching;
+      }
+      break;
+    }
+  }
+  const factor = studyComplexity(u) * mastery;
+  const rawMinutes =
+    (minutes.teaching + minutes.guided + minutes.practice + minutes.correction) * factor;
+  if (!Number.isFinite(rawMinutes * pace) || rawMinutes * pace <= 0)
+    throw new Error(`${u.id} 估时不合法`);
+  for (const key of Object.keys(minutes) as (keyof typeof minutes)[]) minutes[key] *= factor * pace;
+  return {
+    content,
+    minutes,
+    retestMinutes: retest * factor * pace,
+    rawMinutes,
+    estimatedMinutes: rawMinutes * pace,
+  };
+}
+
+function expandUnit(u: StudyUnitDraft, mode: StudyMode, pace: number): StudyUnit {
+  if (mode === "practice" && !u.additions.intro) throw new Error(`${u.id} 专项正式题缺少基础档`);
+  if (mode === "paper-review" && u.additions.intro) throw new Error("只批改档不能排入讲评");
+  const parts: string[] = [];
+  const levels = studyLevels((depth) => {
+    const addition = u.additions[depth];
+    if (addition) parts.push(addition);
+    return unitLevel(mode, u, depth, parts.join("；"), pace);
+  });
+  return { ...u, levels };
+}
+
+export interface StudyEstimateInput
+  extends Pick<StudySetupV2, "probe" | "probeOnly" | "questionCount"> {
+  mode: StudyMode;
+  recommended: StudyDepth;
+  minutes: StudyMinutes;
+  scope: StudyUnitScope;
+  /** 专项每个单元一题，批改讲评传 paperReviewUnits 的结果。 */
+  units: readonly StudyUnitDraft[];
+  paceFactor?: number;
+  /** 接下来各道待测题的原始估时，空列表表示结束诊断。 */
+  probes?: readonly number[];
+  progress?: {
+    /** 有效时间，已包含已用测底、收尾与正在进行的任务。 */
+    spent: number;
+    wrapSpent?: number;
+    probeSpent?: number;
+    probeCount?: number;
+    done?: readonly string[];
+    active?: { id: string; remaining: number };
+  };
+}
+
+function nonnegative(n: number) {
+  if (!Number.isFinite(n) || n < 0) throw new Error("用时必须是有限非负数");
+  return n;
+}
+
+function wrap(mode: StudyMode, target: number) {
+  return Math.min(
+    STUDY_COSTS.maxWrap,
+    Math.max(STUDY_COSTS.minWrap, (target * STUDY_SHARES[mode].wrap) / 100),
+  );
+}
+
+/** 反解最短时长，保证延长到该时长时仍装得下收尾。 */
+function finish(mode: StudyMode, work: number, wrapSpent: number) {
+  if (!work) return 0;
+  const net = work - wrapSpent;
+  const target = net / (1 - STUDY_SHARES[mode].wrap / 100);
+  return net + Math.max(wrapSpent, wrap(mode, target));
+}
+
+export function studyBudget(
+  mode: StudyMode,
+  target: StudyMinutes,
+  spent = 0,
+  active = 0,
+  wrapSpent = 0,
+) {
+  nonnegative(spent);
+  nonnegative(active);
+  if (nonnegative(wrapSpent) > spent) throw new Error("已用收尾超出有效时间");
+  if (target === null) return { wrapRemaining: null, remaining: null, available: null };
+  const wrapRemaining = Math.max(0, wrap(mode, nonnegative(target)) - wrapSpent);
+  const remaining = Math.max(0, target - spent - wrapRemaining);
+  return { wrapRemaining, remaining, available: Math.max(0, remaining - active) };
+}
+
+// 浮点加法误差不能让恰好装满的最后一个单元被挤出去。
+function fits(cost: number, budget: number) {
+  return cost <= budget || cost - budget <= Number.EPSILON * Math.max(1, cost, budget) * 16;
+}
+
+/** 仅供展示和回填自定时长。向上取整，避免延长后仍装不下最后一题。 */
+export function displayStudyMinutes(minutes: number) {
+  const integer = Math.floor(nonnegative(minutes));
+  return integer > 0 && fits(minutes, integer) ? integer : Math.ceil(minutes);
+}
+
+interface Task {
+  id: string;
+  required: string[];
+  cost: number;
+}
+
+const sum = (tasks: Task[]) => tasks.reduce((n, t) => n + t.cost, 0);
+
+function pack(tasks: Task[], available: number) {
+  const now: Task[] = [];
+  const later: Task[] = [];
+  const deferred = new Set<string>();
+  let used = 0;
+  for (const task of tasks) {
+    if (task.required.some((id) => deferred.has(id)) || !fits(used + task.cost, available)) {
+      deferred.add(task.id);
+      later.push(task);
+    } else {
+      now.push(task);
+      used += task.cost;
+    }
+  }
+  return { now, later, used };
+}
+
+/** 沿用相同时长逐次装完整单元。null 表示存在整节课也放不下的单元。 */
+function sessionsAfter(tasks: Task[], mode: StudyMode, target: StudyMinutes) {
+  const capacity = studyBudget(mode, target).available ?? Infinity;
+  let count = 0;
+  let pending = tasks;
+  while (pending.length) {
+    const { now, later } = pack(pending, capacity);
+    if (!now.length) return null;
+    pending = later;
+    count++;
+  }
+  return count;
+}
+
+function fullCap(minutes: StudyMinutes) {
+  // H7 diagnosticCap 与限时路线的 1/3 测底预算。
+  if (minutes === null) return 40;
+  const base = minutes < 60 ? 6 : minutes < 120 ? 12 : minutes < 240 ? 20 : 30;
+  return Math.min(base, Math.floor(minutes / 3 / STUDY_COSTS.probe));
+}
+
+function diagnosis(
+  input: StudyEstimateInput,
+  recommendedWork: number,
+  available: number,
+  unknown: number,
+) {
+  const { mode, probe = "quick", minutes, progress, paceFactor = 1 } = input;
+  const none = { count: 0, minutes: 0, countLimit: 0, timeLimit: 0 };
+  if (mode !== "refresh" || probe === "none" || progress?.active || progress?.done?.length)
+    return none;
+  const quick = probe === "quick";
+  const countLimit = quick ? STUDY_COSTS.quickCount : fullCap(minutes);
+  const timeLimit = quick
+    ? ((minutes ?? recommendedWork) * STUDY_SHARES.refresh.probe) / 100
+    : minutes === null
+      ? null
+      : minutes / 3;
+  const time = Math.min(available, (timeLimit ?? Infinity) - (progress?.probeSpent ?? 0));
+  const limit = Math.min(
+    unknown,
+    countLimit - (progress?.probeCount ?? 0),
+    input.probes?.length ?? Infinity,
+  );
+  let count = 0;
+  let used = 0;
+  while (count < limit) {
+    const next = (input.probes?.[count] ?? STUDY_COSTS.probe) * paceFactor;
+    if (!(nonnegative(next) > 0)) throw new Error("测底题用时必须大于零");
+    if (!fits(used + next, time)) break;
+    used += next;
+    count++;
+  }
+  return { count, minutes: used, countLimit, timeLimit };
+}
+
+function splitLevel(
+  input: StudyEstimateInput,
+  units: StudyUnit[],
+  depth: StudyDepth,
+  recommendedWork: number,
+) {
+  const { mode, minutes: target, progress } = input;
+  const spent = progress?.spent ?? 0;
+  const wrapSpent = progress?.wrapSpent ?? 0;
+  const active = progress?.active;
+  const done = new Set(progress?.done);
+  const budget = studyBudget(mode, target, spent, active?.remaining, wrapSpent);
+  const pending = units.filter(
+    (u) => u.levels[depth].estimatedMinutes > 0 && !done.has(u.id) && u.id !== active?.id,
+  );
+  const tasks = input.probeOnly
+    ? []
+    : pending.map((u) => ({
+        id: u.id,
+        required: u.required,
+        cost: u.levels[depth].estimatedMinutes,
+      }));
+  const capacity = budget.available ?? Infinity;
+  // 不为测底挤掉最后一个能开讲的完整单元。
+  const ids = new Set(tasks.map((t) => t.id));
+  const ready = tasks.filter((t) => !t.required.some((id) => ids.has(id)));
+  const minimum = ready.length ? Math.min(...ready.map((t) => t.cost)) : 0;
+  const probe = diagnosis(
+    input,
+    recommendedWork,
+    capacity - minimum,
+    pending.filter((u) => !u.tier || u.tier === "none").length,
+  );
+  const { now, later, used } = pack(tasks, capacity - probe.minutes);
+  const started = spent + (active?.remaining ?? 0) + probe.minutes;
+  const nowWork = started + used;
+  // 本次和整份安排分别按一次收尾估时。以后只列净工作量，不再叠加收尾或测底。
+  const nowMinutes = finish(mode, nowWork, wrapSpent);
+  const laterMinutes = sum(later);
+  const minutes = finish(mode, nowWork + laterMinutes, wrapSpent);
+  const nowIds = [...(active ? [active.id] : []), ...now.map((t) => t.id)];
+  const laterIds = later.map((t) => t.id);
+  const retests = new Set(units.filter((u) => u.exercise?.retest).map((u) => u.id));
+  return {
+    minutes,
+    now: nowIds,
+    later: laterIds,
+    nowMinutes,
+    laterMinutes,
+    probe,
+    budget,
+    wrapMinutes: nowMinutes - nowWork,
+    minimumMinutes: finish(mode, started + minimum, wrapSpent),
+    sessionsLeft: sessionsAfter(later, mode, target),
+    ...(mode === "practice"
+      ? {
+          questions: {
+            now: nowIds.length,
+            later: laterIds.length,
+            extendToMinutes: later.length ? minutes : null,
+          },
+          retests: {
+            now: nowIds.filter((id) => retests.has(id)).length,
+            later: laterIds.filter((id) => retests.has(id)).length,
+          },
+        }
+      : {}),
+  };
+}
+
+/** 同一份草稿一次展开四档。时间均为分钟，展示或回填整数分钟时才向上取整。 */
+export function estimateStudy(input: StudyEstimateInput) {
+  const { mode, scope, minutes, progress, questionCount, paceFactor = 1 } = input;
+  if (minutes !== null && (!Number.isSafeInteger(minutes) || minutes <= 0))
+    throw new Error("本次时长必须是正整数或不限");
+  if (!Number.isFinite(paceFactor) || paceFactor <= 0) throw new Error("个人速度系数不合法");
+  if (input.probeOnly && (mode !== "refresh" || input.probe === "none"))
+    throw new Error("只做摸底需要开启复习测底");
+  const ordered = validateStudyUnits(input.units, scope);
+  if (
+    questionCount !== undefined &&
+    (mode !== "practice" ||
+      !Number.isSafeInteger(questionCount) ||
+      questionCount <= 0 ||
+      questionCount > ordered.length)
+  )
+    throw new Error("专项题量不合法或正式题不足");
+  const units = ordered.slice(0, questionCount).map((u) => expandUnit(u, mode, paceFactor));
+  const {
+    done = [],
+    active,
+    probeCount = 0,
+    probeSpent = 0,
+    wrapSpent = 0,
+    spent = 0,
+  } = progress ?? {};
+  if (
+    nonnegative(probeSpent) + wrapSpent > spent ||
+    !Number.isSafeInteger(probeCount) ||
+    probeCount < 0
+  )
+    throw new Error("已用测底、收尾或题数不合法");
+  const byId = new Map(units.map((u) => [u.id, u]));
+  const started = [...done, ...(active ? [active.id] : [])];
+  if (started.some((id) => !byId.has(id)) || new Set(started).size !== started.length)
+    throw new Error("进度单元重复或超出范围");
+  const completed = new Set(done);
+  for (const unit of units) {
+    if (unit.id !== active?.id && !completed.has(unit.id)) continue;
+    for (const id of unit.required) {
+      if (!completed.has(id) && !(mode === "refresh" && byId.get(id)?.tier === "known"))
+        throw new Error(`${unit.id} 进度缺少已完成前置：${id}`);
+    }
+  }
+  const recommendedWork = units.reduce(
+    (n, u) => n + u.levels[input.recommended].estimatedMinutes,
+    0,
+  );
+  return {
+    mode,
+    recommended: input.recommended,
+    units,
+    levels: studyLevels((depth) => splitLevel(input, units, depth, recommendedWork)),
+  };
+}

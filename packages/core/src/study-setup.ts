@@ -1,4 +1,4 @@
-/** 学习设置的档位见 docs/plan.md 的「H4 档位和规则」。 */
+/** 过渡用：旧入口固定估时表保留到安排卡接入。学习设置的档位见 docs/plan.md 的「H4 档位和规则」。 */
 export const STUDY_SETUP = {
   kinds: {
     topic: { label: "小项", estimates: { intro: 20, solid: 40, deep: 60, advanced: 90 } },
@@ -252,6 +252,7 @@ export const studySetupMessage = (setup: StudySetup | null) =>
 
 export type StudyTier = "known" | "weak" | "likely" | "none";
 
+// 过渡用：以下每点估时、测底和收尾常量仅供旧路线和计时器。
 const POINT_MINUTES = {
   "chapter-study": { intro: 6, solid: 12, deep: 18, advanced: 28 },
   "chapter-review": { intro: 3, solid: 5, deep: 8, advanced: 13 },
@@ -260,7 +261,7 @@ const POINT_MINUTES = {
 export const PROBE_MINUTES = 2.5;
 export const ROUTE_WRAP_UP = 1.1;
 
-/** 只算讲练，测底另计。大概会的短时确认已包含在内。 */
+/** 过渡用。只算讲练，测底另计。大概会的短时确认已包含在内。 */
 export function pointMinutes(tier: StudyTier, kind: StudyKind, depth: StudyDepth, factor = 1) {
   if (tier === "known") return 0;
   if (tier === "likely") return 3 * factor;
