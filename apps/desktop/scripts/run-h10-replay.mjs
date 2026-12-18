@@ -7,12 +7,14 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const args = process.argv.slice(2);
+const script = args[0] === "--l-study" ? "l-study-replay" : "h10-replay";
+if (script === "l-study-replay") args.shift();
 const electron = args.includes("--dry-run") ? null : (await import("electron")).default;
-const dir = mkdtempSync(join(tmpdir(), "vesper-h10-replay-"));
+const dir = mkdtempSync(join(tmpdir(), `vesper-${script}-`));
 try {
-  const entry = join(dir, "h10-replay.mjs");
+  const entry = join(dir, `${script}.mjs`);
   await build({
-    entryPoints: [fileURLToPath(new URL("./h10-replay.ts", import.meta.url))],
+    entryPoints: [fileURLToPath(new URL(`./${script}.ts`, import.meta.url))],
     outfile: entry,
     bundle: true,
     platform: "node",

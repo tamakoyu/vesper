@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
@@ -18,12 +18,12 @@ import {
 } from "../../../packages/core/src/index.ts";
 import { migrate, openDatabase, SettingsRepo } from "../../../packages/db/src/index.ts";
 import {
-  type CompatibleProviderConfig,
-  MemorySecretStore,
   type ModelRef,
   ModelService,
   type SlotConfig,
 } from "../../../packages/models/src/index.ts";
+
+import { type FauxStep, fauxReplies, finish, openReplayModel } from "./replay-model.ts";
 
 type Action = "correct" | "unknown" | { text: string };
 interface ReplayCase {
@@ -77,7 +77,7 @@ const cases: ReplayCase[] = [
 ];
 
 const workDir = dirname(fileURLToPath(import.meta.url));
-const fauxRef = { provider: "faux", model: "faux-echo" } satisfies ModelRef;
+
 const isQuestion = (w: WidgetView) => WIDGET_ASKS.some((kind) => kind === w.kind);
 const isStep = (w: WidgetView | undefined) =>
   (w?.payload as (WidgetView["payload"] & { step?: boolean }) | undefined)?.step === true;
@@ -321,42 +321,9 @@ async function run() {
   const repo = process.env.VESPER_REPO;
   if (!repo) throw new Error("请用 pnpm --filter @vesper/desktop h10:replay 运行");
   const outputDir = join(dry ? workDir : repo, "docs", "h10-replay");
-  const secrets = new MemorySecretStore();
-  let ref: ModelRef = fauxRef;
-  let compatible: CompatibleProviderConfig[] = [];
-  let source: DatabaseSync | undefined;
+  const { secrets, ref, compatible, source } = await openReplayModel(!!dry);
   try {
-    if (!dry) {
-      const { app, safeStorage } = await import("electron");
-      app.setName("夕星");
-      const dir = process.env.VESPER_DATA_DIR ?? join(app.getPath("appData"), "Vesper");
-      const profile = join(workDir, "profile");
-      mkdirSync(profile);
-      app.setPath("userData", profile);
-      app.setPath("sessionData", profile);
-      await app.whenReady();
-      source = new DatabaseSync(join(dir, "vesper.db"), { readOnly: true });
-      const setting = <T>(key: string) => {
-        const row = source?.prepare("SELECT value FROM settings WHERE key = ?").get(key);
-        return row ? (JSON.parse(String(row.value)) as T) : undefined;
-      };
-      const main = setting<SlotConfig>("models.slots")?.main;
-      if (!main) throw new Error("设置里还没选主模型");
-      ref = main;
-      compatible = setting<CompatibleProviderConfig[]>("models.compatible") ?? [];
-      const key = `credential.${ref.provider}`;
-      const encrypted = JSON.parse(readFileSync(join(dir, "secrets.json"), "utf8"));
-      if (typeof encrypted?.[key] !== "string" || !encrypted[key])
-        throw new Error(`未找到主模型提供商 ${ref.provider} 的登录凭据`);
-      // 直接解密，避免 SafeSecretFile.get 在系统轮换密钥时回写源文件。
-      const { result } = await safeStorage.decryptStringAsync(
-        Buffer.from(encrypted[key], "base64"),
-      );
-      await secrets.set(key, result);
-    } else {
-      source = new DatabaseSync(":memory:");
-      seedFauxBank(source);
-    }
+    if (dry) seedFauxBank(source);
     mkdirSync(outputDir, { recursive: true });
     let failed = false;
     for (const c of selected) {
@@ -423,34 +390,8 @@ function seedFauxBank(db: DatabaseSync) {
 }
 
 // 复用 ModelService 的 faux 提供商，所有控件和作答仍经过真实会话引擎。
-type FauxStep = Parameters<ModelService["scriptFaux"]>[0][number];
-type FauxReply = Exclude<FauxStep, (...args: never[]) => unknown>;
-type FauxCall = Extract<FauxReply["content"][number], { type: "toolCall" }>;
 function scriptFaux(models: ModelService, db: DatabaseSync, c: ReplayCase) {
-  let callId = 0;
-  const prose = (text: string): FauxReply["content"][number] => ({ type: "text", text });
-  const call = (name: string, args: FauxCall["arguments"]): FauxCall => ({
-    type: "toolCall",
-    id: `faux-tool-${++callId}`,
-    name,
-    arguments: args,
-  });
-  const reply = (...content: FauxReply["content"]): FauxReply => ({
-    role: "assistant",
-    api: "faux",
-    ...fauxRef,
-    content,
-    usage: {
-      input: 0,
-      output: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-      totalTokens: 0,
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-    },
-    stopReason: content.some((part) => part.type === "toolCall") ? "toolUse" : "stop",
-    timestamp: Date.now(),
-  });
+  const { prose, call, reply } = fauxReplies();
   const explain = prose(
     "先从最小的例子走一遍，逐步写出答案。这段合成讲解用来回放作答后的教学习惯和控件顺序。现在回到刚才的关键一步。",
   );
@@ -553,10 +494,6 @@ function verifyFaux(path: string, db: DatabaseSync, c: ReplayCase, maxTurns: num
 }
 
 // 不能在模块顶层 await：Electron 要等入口模块执行完才发 ready，顶层等 run() 会卡在 whenReady。
-const finish = async (code: number) => {
-  process.exitCode = code;
-  if (process.versions.electron) (await import("electron")).app.exit(code);
-};
 run().then(finish, (error) => {
   console.error(String(error));
   return finish(1);
