@@ -491,7 +491,9 @@ function transform(doc: Document, edits: PlanEdit[], now: Date) {
     let at = doc.taskEnd;
     const extra: string[] = [];
     if (at < 0) {
-      const first = markdown(doc.lines).findIndex((s) => /^## .*?(每日安排|反思|复盘|回顾)/.test(s));
+      const first = markdown(doc.lines).findIndex((s) =>
+        /^## .*?(每日安排|反思|复盘|回顾)/.test(s),
+      );
       at = first < 0 ? doc.lines.length : first;
       extra.push("", "## 📋 本周任务");
     }
