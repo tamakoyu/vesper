@@ -159,7 +159,9 @@ function isArrangement(w: Widget) {
 // 只用确认时的预计和已结束任务，时间上限不是工作量，进行中或跳过不能当作提前完成。
 function estimates(widgets: Widget[], actual: number | null) {
   const initial = widgets.map(arrangement).find((a) => a?.selected);
-  const minutes = initial?.selected ? initial.levels[initial.selected]?.nowMinutes : undefined;
+  const minutes = initial?.selected
+    ? (initial.initialMinutes ?? initial.levels[initial.selected]?.nowMinutes)
+    : undefined;
   const estimatedMs = minutes == null ? null : minutes * 60000;
   const tasks = widgets
     .flatMap((w) => w.state.tasks ?? [])

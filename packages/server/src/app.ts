@@ -527,6 +527,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
           return { applied: false, arrangement };
         return reply.code(409).send({ error: "会话正在处理消息" });
       }
+      studyTimer.timer.checkpoint(id);
       const { applied, arrangement, continueTurn } = submitArrangement(opts.database, id, req.body);
       if (!applied) return { applied, arrangement };
       hub.broadcast({ type: "study-setup.changed" });

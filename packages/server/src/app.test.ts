@@ -1310,6 +1310,8 @@ it("学习安排仅显式开启，预览不调模型，双端并发提交只开�
   ]);
   await f.ready();
   const ws = await f.injectWS("/api/ws", { headers: h });
+  let at = Date.now();
+  const now = vi.spyOn(Date, "now").mockImplementation(() => at);
   try {
     const done = collect(ws, (m) => m.type === "chat.event" && m.event.type === "done");
     ws.send(
@@ -1323,6 +1325,20 @@ it("学习安排仅显式开启，预览不调模型，双端并发提交只开�
     const id = (await done).find((m) => m.type === "chat.session")?.sessionId;
     expect(id).toBeTruthy();
     const url = `/api/sessions/${id}/arrangement`;
+    const timer = async (action?: string, minutes?: number) =>
+      (
+        await f.inject({
+          url: `/api/sessions/${id}/timer`,
+          headers: h,
+          ...(action ? { method: "POST" as const, payload: { action, minutes } } : {}),
+        })
+      ).json();
+    at += 600_000;
+    expect(await timer("resume")).toMatchObject({
+      paused: "waiting",
+      seconds: 0,
+      targetMinutes: null,
+    });
     const view = async (flag: string) =>
       (await f.inject({ url: `/api/sessions/${id}${flag}`, headers: h })).json();
     expect((await view("")).widgets).toEqual([]);
@@ -1355,7 +1371,31 @@ it("学习安排仅显式开启，预览不调模型，双端并发提交只开�
     expect((await post("advanced")).applied).toBe(false);
     expect(database.sqlite.prepare("SELECT count(*) n FROM plans").get()?.n).toBe(1);
     expect(database.sqlite.prepare("SELECT count(*) n FROM session_phases").get()?.n).toBe(1);
+    await vi.waitFor(async () => expect((await timer()).busy).toBe(false));
+    const target = results[0].arrangement.targetMinutes;
+    expect(await timer()).toMatchObject({ seconds: 0, targetMinutes: target, running: true });
+    at += 45_000;
+    expect(await timer("pause")).toMatchObject({ seconds: 45, paused: "manual" });
+    at += 60_000;
+    expect(await timer("resume")).toMatchObject({ seconds: 45, running: true });
+    at += 12_000;
+    const updated = (
+      await f.inject({ method: "POST", url, headers: h, payload: { version: 2, minutes: 1 } })
+    ).json();
+    expect(updated.arrangement).toMatchObject({ spent: 0.95, active: "q", targetMinutes: 1 });
+    at += 10_000;
+    expect(await timer()).toMatchObject({ seconds: 60, paused: "target" });
+    expect(await timer("extend", 15)).toMatchObject({
+      seconds: 60,
+      running: true,
+      targetMinutes: 16,
+    });
+    expect(await get()).toMatchObject({ targetMinutes: 16, active: "q" });
+    expect(
+      database.sqlite.prepare("SELECT sum(seconds) seconds FROM study_time").get()?.seconds,
+    ).toBe(60);
   } finally {
+    now.mockRestore();
     ws.terminate();
   }
 });

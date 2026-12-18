@@ -1,6 +1,19 @@
+import { exactPoints, type StudyMode, type StudyUnitDraft } from "@vesper/core";
 import { migrate, openDatabase } from "@vesper/db";
 import { beforeEach, describe, expect, it } from "vitest";
+import {
+  advanceUnit,
+  arrangeGrading,
+  arrangementCommand,
+  pauseForPaper,
+  proposeStudy,
+  readArrangement,
+  submitArrangement,
+} from "./study-arrangement.ts";
+import { studyDenial } from "./study-flow.ts";
+import { recordTaskAnswer, tasksFor } from "./study-tasks.ts";
 import { paceFactor, StudyTimer, studyTimeSummary, timerTarget } from "./study-time.ts";
+import type { WidgetView } from "./types.ts";
 
 const S = 1000;
 const M = 60 * S;
@@ -466,5 +479,329 @@ describe("给模型的时间行、用时和速度", () => {
     expect(paceFactor(database, "数学", "chapter-study")).toBe(1.5);
     expect(paceFactor(database, "数学", "chapter-review")).toBe(1);
     expect(paceFactor(database, "408", "chapter-study")).toBe(1);
+  });
+});
+
+describe("确认学习安排后的计时", () => {
+  const ctx = () => ({ database, sessionId: "s", messageId: "m", emit: () => {}, now: () => at });
+  function enable(mode: StudyMode, text: string) {
+    database.sqlite
+      .prepare("UPDATE sessions SET setup=? WHERE id='s'")
+      .run(JSON.stringify({ version: 2, mode }));
+    database.sqlite
+      .prepare(
+        "INSERT INTO messages(id,session_id,seq,role,parts,created_at) VALUES('m','s',0,'user',?,?)",
+      )
+      .run(
+        JSON.stringify([
+          { type: "text", text },
+          { type: "command", name: arrangementCommand, text: "" },
+        ]),
+        at,
+      );
+    timer.start("s");
+    timer.activity("s", "mac", "view");
+  }
+  const current = () => {
+    const a = readArrangement(database, "s");
+    if (!a) throw new Error("缺少安排");
+    return a;
+  };
+  function submit(minutes?: number, depth?: "solid") {
+    timer.checkpoint("s");
+    const { arrangement } = submitArrangement(
+      database,
+      "s",
+      { version: current().version, ...(minutes ? { minutes } : {}), ...(depth ? { depth } : {}) },
+      at,
+    );
+    timer.locationChanged("s");
+    return arrangement;
+  }
+  async function propose(count: number, mode: StudyMode = "learn", text = "开始学") {
+    enable(mode, text);
+    const pointIds = exactPoints("数学", ["行列式的概念", "行列式的基本性质"]).map((p) => p.id);
+    const units = Array.from(
+      { length: count },
+      (_, i): StudyUnitDraft => ({
+        id: `u${i}`,
+        goal: `目标${i}`,
+        kind: mode === "practice" ? "question" : "lesson",
+        pointIds,
+        leaves: [...new Set(pointIds.map((p) => p.split("#")[0] ?? ""))],
+        materials: ["原话"],
+        required: [],
+        optional: [],
+        completion: "独立完成",
+        additions: { intro: "理解", solid: "练习", deep: "变式", advanced: "综合" },
+        ...(mode === "practice" ? { exercise: { type: "essay" } } : {}),
+      }),
+    );
+    await proposeStudy.run(ctx(), {
+      mode,
+      title: "安排",
+      reason: "合成单元",
+      recommended: "intro",
+      units,
+    });
+    timer.locationChanged("s");
+  }
+  function move(key: string, status = "done") {
+    timer.checkpoint("s");
+    const result = advanceUnit(ctx(), key, status);
+    timer.locationChanged("s");
+    return result;
+  }
+  const tasks = () => tasksFor(database, current().id);
+  const answer = (id: string): WidgetView => ({
+    id,
+    kind: "choice",
+    messageId: "m",
+    questionId: null,
+    eventId: id,
+    status: "answered",
+    payload: { stem: "合成题" },
+    state: {},
+  });
+  it("等待十分钟，发话、手动继续、两端操作和支线都不能启动，确认后共用一张表", async () => {
+    await propose(3);
+    database.sqlite.exec(
+      "INSERT INTO sessions(id,title,parent_id,updated_at) VALUES('b','支线','s',1)",
+    );
+    timer.activity("s", "ipad", "view");
+    await pass(10 * M, () => {
+      input();
+      timer.start("b");
+      timer.paperInput("s");
+      timer.set("s", "resume");
+    });
+    expect(timer.state("s")).toMatchObject({
+      paused: "waiting",
+      seconds: 0,
+      targetMinutes: null,
+      awaySeconds: 0,
+    });
+    expect(await timer.note("s")).toBeUndefined();
+    expect(rows()).toEqual([]);
+    submit(30);
+    timer.activity("s", "mac", "leave");
+    await pass(2 * M, () => timer.paperInput("s"));
+    timer.set("s", "pause");
+    await pass(3 * M, () => timer.paperInput("s"));
+    expect(seconds()).toBe(120);
+    timer.set("s", "resume");
+    at += 2 * M;
+    expect(timer.state("s")).toMatchObject({ paused: "away", seconds: 120 });
+    timer.paperInput("s");
+    await pass(M);
+    timer.disconnect("ipad");
+    expect(timer.state("s")).toMatchObject({ paused: "away", seconds: 180 });
+  });
+  it("直接开始，跨午夜切段、改短时间和改档保留原始估时，重复完成只记一次", async () => {
+    at = new Date("2026-12-01T23:59:00").getTime();
+    await propose(4, "learn", "直接开始");
+    await pass(2 * M, input);
+    const a = submit(6, "solid");
+    expect(a.targetMinutes).toBe(6);
+    expect(a.levels.solid.now).toEqual(["u0"]);
+    expect(tasks()[0]).toMatchObject({ baseSeconds: 540, estimatedSeconds: 540, status: "doing" });
+    expect(await timer.note("s")).toContain("用了 2 分，预估 9");
+    await pass(M, input);
+    move("u0");
+    move("u0");
+    expect(tasks()).toHaveLength(1);
+    expect(tasks()[0]).toMatchObject({ status: "done", actualSeconds: 180, baseSeconds: 540 });
+    expect(rows().map((r) => r.seconds)).toEqual([60, 120]);
+    expect(() => move("u1", "doing")).toThrow(/完整单元/);
+  });
+  it("超出 1.5 倍只提醒一次，重估不改正在学的任务，剩余不足不开新单元", async () => {
+    await propose(5);
+    submit(30);
+    await pass(13.5 * M, input);
+    expect(await timer.note("s")).not.toContain("超时");
+    await pass(15 * S);
+    expect(await timer.note("s")).toContain("本单元超时");
+    expect(current().levels.intro.now).toEqual(["u0", "u1"]);
+    expect(current().levels.intro.later).toEqual(["u2", "u3", "u4"]);
+    expect(await timer.note("s")).not.toContain("超时");
+    await pass(5 * M, input);
+    expect(move("u0")).toContain("收尾");
+    expect(studyDenial(ctx(), "ask_question", {})).toContain("没有可开始的完整单元");
+    expect(current().levels.intro.now).toEqual([]);
+    expect(() => move("u1", "doing")).toThrow(/完整单元/);
+    expect(timer.extend("s", 15)).toBe(45);
+    expect(current().levels.intro.now).toEqual(["u1", "u2"]);
+    move("u1", "doing");
+    expect(tasks()[1]).toMatchObject({ status: "doing", actualSeconds: 0 });
+  });
+  it.each([1, 2])("提前用 %i 分钟学完首项，扣除收尾后只补装得下的完整单元", async (minutes) => {
+    await propose(4);
+    submit(30);
+    await pass(minutes * M, input);
+    move("u0");
+    move("u1", "doing");
+    await pass(8 * M, input);
+    move("u1");
+    expect(current().levels.intro.now).toEqual(minutes === 1 ? ["u2", "u3"] : ["u2"]);
+    expect(timer.state("s")?.targetMinutes).toBe(30);
+  });
+  it("明确限定题量不补，删掉章节路线和计划仍可提前收尾和加时", async () => {
+    await propose(4, "practice", "只练四道");
+    const a = submit(27);
+    expect(a.levels.intro.now).toHaveLength(2);
+    database.sqlite.exec("DELETE FROM plans; DELETE FROM widgets WHERE kind='scope'");
+    expect(submit(27).active).toBe("u0");
+    expect(database.sqlite.prepare("SELECT count(*) n FROM plans").get()?.n).toBe(0);
+    await pass(M, input);
+    move("u0");
+    expect(current().levels.intro.now).toEqual(["u1"]);
+    move("u1", "doing");
+    await pass(M, input);
+    move("u1");
+    await timer.tick();
+    expect(timer.state("s")?.due).toMatchObject({
+      kind: "early",
+      done: 2,
+      total: 2,
+      hasLater: false,
+    });
+    expect(timer.extend("s", 15)).toBe(36);
+    expect(current().levels.intro.now).toEqual(["u2", "u3"]);
+    expect(tasks().map((t) => t.actualSeconds)).toEqual([60, 60]);
+  });
+  it("原题到点有题未答，交卷和回复结束后出卡，延长从已用时间算", async () => {
+    await propose(1, "explain", "只讲这道");
+    database.sqlite.exec("DELETE FROM plans; DELETE FROM widgets WHERE kind='scope'");
+    widget("q");
+    await pass(15 * M, input);
+    expect(timer.state("s")).toMatchObject({ seconds: 840, paused: "target", due: null });
+    timer.busy("s", true);
+    database.sqlite.exec("UPDATE widgets SET status='answered' WHERE id='q'");
+    await timer.checkDue("s");
+    expect(timer.state("s")?.due).toBeNull();
+    timer.busy("s", false);
+    await timer.checkDue("s");
+    expect(timer.state("s")?.due?.kind).toBe("time");
+    expect(timer.extend("s", 15)).toBe(29);
+    await pass(M, input);
+    expect(seconds()).toBe(900);
+  });
+  it("临时判卷等待与选卡不入账，讲评独立起表，恢复原安排不重复计时", async () => {
+    await propose(2, "learn", "直接开始");
+    await pass(3 * M, input);
+    timer.checkpoint("s");
+    database.sqlite
+      .prepare(
+        "INSERT INTO messages(id,session_id,seq,role,parts,created_at) VALUES('paper','s',1,'user','[]',?)",
+      )
+      .run(at);
+    expect(pauseForPaper(database, "s", "这份新试卷帮我批改", "paper", at)).toBe(true);
+    timer.locationChanged("s");
+    await pass(2 * M, input);
+    arrangeGrading(ctx(), { ...answer("paper"), kind: "grading" }, [
+      { no: "1", type: "填空", result: "wrong", errorType: "概念" },
+    ]);
+    expect(current().gradingWaitMs).toBe(2 * M);
+    await pass(10 * M, input);
+    submit();
+    expect(seconds()).toBe(0);
+    await pass(2 * M, input);
+    move(current().active ?? "");
+    expect(tasks()[0]?.actualSeconds).toBe(120);
+    submitArrangement(database, "s", { version: current().version, restore: true }, at);
+    timer.locationChanged("s");
+    expect(seconds()).toBe(180);
+    await pass(M, input);
+    timer.flush();
+    expect(studyTimeSummary(database, T0, at).total).toBe(360);
+    expect(seconds()).toBe(240);
+  });
+  it("多细点只出一个样本，跳过、秒选不会、关表和未完成均排除", async () => {
+    await propose(9);
+    submit();
+    for (let i = 0; i < 9; i++) {
+      const key = `u${i}`;
+      if (i) move(key, "doing");
+      if (i === 0)
+        recordTaskAnswer(database, current(), { ...answer(key), state: { skipped: true } }, 2000);
+      if (i === 1)
+        recordTaskAnswer(database, current(), { ...answer(key), state: { unknown: true } }, 2000);
+      await pass(3 * M, input);
+      if (i === 2) {
+        timer.reset();
+        timer.start("s");
+      }
+      if (i < 8) move(key);
+      expect(paceFactor(database, "数学", "learn")).toBe(i < 7 ? 1 : 0.5);
+    }
+    expect(
+      tasks()
+        .map((t) => t.excluded)
+        .slice(0, 3),
+    ).toEqual(["skip", "instant", "off"]);
+    expect(tasks()[8]?.status).toBe("doing");
+    expect(paceFactor(database, "408", "learn")).toBe(1);
+    expect(paceFactor(database, "数学", "practice")).toBe(0.5);
+  });
+
+  it("按本情况、相近情况、同科回退，速度只乘一次，历史分母不随设置变化", async () => {
+    const db = database.sqlite;
+    db.exec(`INSERT INTO sessions(id,title,subject,updated_at) VALUES ('old','历史','数学',0);
+    INSERT INTO messages(id,session_id,seq,role,parts) VALUES ('old-m','old',0,'user','[]')`);
+    const samples = (mode: StudyMode, ratios: number[]) => {
+      const tasks = ratios.map((ratio, i) => ({
+        unitId: String(i),
+        status: "done",
+        baseSeconds: 120,
+        actualSeconds: 120 * ratio,
+        finishedAt: i + 1,
+      }));
+      db.prepare(
+        "INSERT INTO widgets(id,session_id,message_id,kind,payload,state,status) VALUES(?,'old','old-m','arrangement','{}',?,'answered')",
+      ).run(mode, JSON.stringify({ arrangement: { mode }, tasks }));
+    };
+    samples("practice", [3, 3, 3, 3, 3]);
+    expect(paceFactor(database, "数学", "learn")).toBe(2);
+    samples("explain", [0.75, 0.75, 0.75, 0.75, 0.75]);
+    expect(paceFactor(database, "数学", "learn")).toBe(0.75);
+    samples("learn", [1, 1.25, 1.25, 1.75, 2, 4]);
+    expect(paceFactor(database, "数学", "learn")).toBe(1.5);
+    await propose(2);
+    submit(60);
+    expect(tasks()[0]).toMatchObject({ baseSeconds: 540, estimatedSeconds: 810 });
+    await pass(2 * M, input);
+    submit(20, "solid");
+    expect(tasks()[0]).toMatchObject({ baseSeconds: 540, estimatedSeconds: 810 });
+    expect(await timer.note("s")).toContain("预估 14");
+    move("u0");
+    db.exec("UPDATE sessions SET setup=NULL");
+    expect(paceFactor(database, "数学", "learn")).toBe(1.25);
+  });
+  it("从测底转入讲解不再分配一次测底，空闲回退后按实际秒数完成", async () => {
+    await propose(5, "refresh");
+    const a = submit(60, "solid");
+    expect(a.levels.solid.probe.count).toBeGreaterThan(0);
+    await pass(2 * M, input);
+    database.sqlite.exec("UPDATE sessions SET phase='teach'");
+    timer.locationChanged("s");
+    move("u0", "doing");
+    expect(current().levels.solid.probe.count).toBe(0);
+    await pass(5 * M);
+    expect(timer.state("s")).toMatchObject({ seconds: 180, paused: "idle" });
+    timer.start("s");
+    move("u0");
+    expect(tasks()[0]?.actualSeconds).toBe(60);
+  });
+  it("只判卷单独保存等待时间，手动恢复也不走学习表", async () => {
+    enable("paper-review", "只批改");
+    await pass(M, input);
+    arrangeGrading(ctx(), { ...answer("paper"), kind: "grading" }, [
+      { no: "1", type: "填空", result: "correct" },
+    ]);
+    timer.set("s", "resume");
+    await pass(2 * M, input);
+    expect(current()).toMatchObject({ gradingWaitMs: M, confirmed: true, selected: "intro" });
+    expect(seconds()).toBe(0);
+    expect(tasks()).toHaveLength(0);
   });
 });

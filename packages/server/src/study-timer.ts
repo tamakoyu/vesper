@@ -149,7 +149,14 @@ export function studyTimerRoutes(
           return reply.code(409).send({ error: "当前没有可补进来的点" });
         takingLater.add(id);
         try {
-          await takeLater(id, before.due.spareMinutes);
+          const added = await takeLater(
+            id,
+            Math.max(0, before.due.targetMinutes - before.seconds / 60),
+          );
+          if (!added)
+            return reply
+              .code(409)
+              .send({ error: "剩下的时间放不下下一个完整的点，可以加时或收尾" });
           timer.dismiss(id);
           sessionChanged(id);
         } finally {
@@ -163,21 +170,24 @@ export function studyTimerRoutes(
     return timer.state(id);
   });
 
-  /** 提前学完：从「以后」的队头补进来，装满剩下的时间，至少补一个 */
+  /** 提前学完：从「以后」的队头补进来，装满剩下的时间，只取能放下的完整点 */
   async function takeLater(sessionId: string, spare: number) {
     const widget = await currentScope({ database, sessionId });
     const route = widget?.state?.scope?.route;
-    if (!widget || !route) return;
+    if (!widget || !route) return 0;
     const subject = database.sqlite
       .prepare("SELECT subject FROM sessions WHERE id = ?")
       .get(sessionId)?.subject;
     const factor = paceFactor(database, typeof subject === "string" ? subject : null, route.kind);
     let left = spare;
-    for (const [i, id] of route.later.entries()) {
+    let added = 0;
+    for (const id of route.later) {
       const cost = pointMinutes("none", route.kind, route.depth, factor);
-      if (i && left < cost) break;
+      if (left < cost) break;
       left -= cost;
+      added++;
       await setScopeRoutePin(database, widget.id, id, "now");
     }
+    return added;
   }
 }

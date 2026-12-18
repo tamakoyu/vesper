@@ -183,6 +183,18 @@ export function studyDenial(ctx: ToolContext, name: string, args: Record<string,
       return "仅在范围不明确或材料看不清时才能澄清，请用 reason 指明原因。";
     return;
   }
+  if (
+    arranged?.a &&
+    arranged.phase !== "diagnose" &&
+    questions.has(name) &&
+    !arranged.a.active &&
+    !(name === "open_probe" && args.stage === "transfer")
+  ) {
+    const next = arranged.a.levels[arranged.a.selected].now[0];
+    return next
+      ? `请用 plan_update 开始 ${next} 再出题。`
+      : "本次没有可开始的完整单元，只复验已学内容或收尾。";
+  }
   if (arranged && name === "plan_update") {
     const node = ctx.database.sqlite
       .prepare(
@@ -333,6 +345,22 @@ export function arrangementTool(state: ArrangementFlow, t: ToolDef) {
       parameters: {
         ...schema,
         properties: { ...schema.properties, phase: { type: "string", enum: phases } },
+      },
+    };
+  }
+  if (t.name === "plan_update") {
+    const schema = t.parameters as { properties: Record<string, unknown> };
+    return {
+      ...t,
+      description:
+        "开始或结束学习安排里的一个单元，含单道正式题、原题和错因组。已开始的不用重复标记，结束后按返回的剩余安排继续。",
+      parameters: {
+        ...schema,
+        properties: {
+          ...schema.properties,
+          nodeId: { type: "string", description: "安排中的单元短 id" },
+          status: { type: "string", enum: ["doing", "done", "weak"] },
+        },
       },
     };
   }

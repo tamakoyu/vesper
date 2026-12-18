@@ -64,7 +64,12 @@ import {
   provenLeaves,
   resolveLeaf,
 } from "./settle.ts";
-import { arrangeGrading, proposeStudy, supportsArrangement } from "./study-arrangement.ts";
+import {
+  advanceUnit,
+  arrangeGrading,
+  proposeStudy,
+  supportsArrangement,
+} from "./study-arrangement.ts";
 import { studyDenial, studyFlow } from "./study-flow.ts";
 import {
   type GradingRow,
@@ -2189,6 +2194,13 @@ export function buildTools(): ToolDef[] {
         ctx,
         a: { nodeId: string; status: "todo" | "doing" | "done" | "weak"; detail?: string },
       ) => {
+        if (supportsArrangement(ctx.database, ctx.sessionId)) {
+          const output = advanceUnit(ctx, str(a.nodeId), a.status, a.detail);
+          const view = await loadPlan(ctx.database, ctx.sessionId);
+          if (view) ctx.emit({ type: "plan", plan: view });
+          ctx.emit({ type: "study_setup", sessionId: ctx.sessionId });
+          return { output };
+        }
         const plan = await ctx.database.db
           .select()
           .from(plans)

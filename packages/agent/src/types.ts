@@ -222,6 +222,7 @@ export interface ScopeReason {
 }
 
 export interface WidgetState {
+  tasks?: StudyTaskRecord[];
   arrangement?: import("./study-arrangement.ts").Arrangement;
   draw?: boolean;
   /** 引导练习请求补讲或画图，已经回答但不判分。 */
@@ -384,6 +385,7 @@ export interface StudyUnit {
 }
 
 export interface StudyArrangement {
+  initialMinutes?: number;
   version: number;
   mode: StudyMode;
   units: StudyUnit[];
@@ -407,6 +409,10 @@ export interface StudyTaskRecord {
   unitId: string;
   status: "todo" | "doing" | "done" | "skipped" | "weak";
   baseSeconds: number;
+  estimatedSeconds?: number;
+  finishedAt?: number;
+  excluded?: "off" | "instant" | "skip";
+  overrun?: boolean;
   actualSeconds: number;
   answerIds: string[];
   resumeMessageId?: string;
