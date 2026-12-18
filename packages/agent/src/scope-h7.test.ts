@@ -841,3 +841,35 @@ it("没选类型时按第一句话说的学或复习，选了以选的为准", a
   phase("diagnose", { kind: "chapter-study", depth: "solid" });
   expect((await state())?.route?.kind).toBe("chapter-study");
 });
+
+it("复习有以后批次时，scope_mark 和 next_probe 只报本次尚无结论的点", async () => {
+  phase("diagnose", { version: 2, mode: "refresh", minutes: 12, probe: "full" });
+  const w = await show([odd, periodic, monotone, proof]);
+  const route = w.state?.scope?.route;
+  expect(route?.now).toHaveLength(1);
+  expect(route?.later).toHaveLength(3);
+  await confirm(w);
+  const mark = await call("scope_mark", {
+    marks: [{ id: route?.now[0], mark: "uncertain", reason: "学生自述" }],
+  });
+  expect(mark.output).toContain("还没结论的 0 个");
+  expect((await call("next_probe")).output).toMatchObject({ 进度: { left: 0, total: 1 } });
+});
+
+it("学习用途按自定时间切分，支持换入，不进入诊断收尾或重测", async () => {
+  phase("plan", { version: 2, mode: "learn", depth: "intro", minutes: 13 });
+  const w = await show([odd, periodic, monotone, proof], [odd]);
+  const route = w.state?.scope?.route;
+  expect(route?.now).toHaveLength(2);
+  expect(route?.later).toHaveLength(2);
+  expect(route?.details?.thisMinutes).toBe(12);
+  expect(w.state?.scope?.retest).toBeUndefined();
+  expect(await diagnosisProgress(ctx.database, ctx.sessionId)).toBeUndefined();
+  expect(await prepareScopePlan(ctx)).toBeUndefined();
+  expect(new StudyTimer({ database: ctx.database }).state(ctx.sessionId)?.targetMinutes).toBe(13);
+  await expect(retestScopePoint(ctx.database, w.id, odd, true)).rejects.toThrow("学习路线");
+  const next = route?.later[0] ?? "";
+  const updated = await setScopeRoutePin(ctx.database, w.id, next, "now");
+  expect(updated.state?.scope?.route?.now).toContain(next);
+  expect(updated.state?.scope?.progress).toBeUndefined();
+});

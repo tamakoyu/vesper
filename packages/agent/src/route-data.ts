@@ -2,6 +2,7 @@ import {
   defaultBudget,
   POINTS,
   PROBE_MINUTES,
+  routeKind,
   type StudyDepth,
   type StudyKind,
   type StudySetup,
@@ -51,7 +52,7 @@ export function routeSetup(
   const minutes: number | null = base === null ? null : base + extra;
   return {
     kind:
-      setup?.kind ??
+      routeKind(setup) ??
       spoken ??
       (points.length && reviewed * 2 >= points.length ? "chapter-review" : "chapter-study"),
     depth: setup?.depth ?? "solid",
@@ -311,8 +312,15 @@ export function listUnfinishedRoutes(database: Database, now = Date.now()) {
         pointPriors(database, bank.points, now, setup.depth, { evidence, learned }),
       ).map(([id, p]) => [id, p.tier]),
     );
+    const learning = payload.purpose === "learning";
+    // 续学入口只估未走完的部分。重新建路线时仍保留已会点，压缩讲解。
+    const remaining = learning
+      ? bank.points.filter((id) => learned[id] === undefined || tiers[id] !== "known")
+      : bank.points;
     const route = buildRoute({
       ...bank,
+      points: remaining,
+      purpose: payload.purpose ?? "diagnosis",
       ...setup,
       tiers,
       lastBatch: [],
@@ -325,8 +333,8 @@ export function listUnfinishedRoutes(database: Database, now = Date.now()) {
       title,
       topic: payload.topic || title,
       subject,
-      known: route.done.length,
-      total: route.done.length + route.queue.length,
+      known: route.done.length + bank.points.length - remaining.length,
+      total: route.done.length + route.queue.length + bank.points.length - remaining.length,
       remainingMinutes: route.totalMinutes,
       kind: setup.kind,
       depth: setup.depth,

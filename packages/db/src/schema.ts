@@ -463,7 +463,12 @@ export const sessions = sqliteTable(
 
 /** 消息内容按「块」存：文字、图片、工具调用、工具结果、控件引用。 */
 export type MessagePart =
-  | { type: "text"; text: string }
+  | {
+      type: "text";
+      text: string;
+      /** 服务端记录讲解正文对应的细点，非计分证据。 */
+      taught?: string[];
+    }
   | { type: "image"; path: string; mime: string }
   | FigureBlock
   /** 文本附件（txt / md / csv）：交给模型时把内容放进消息 */

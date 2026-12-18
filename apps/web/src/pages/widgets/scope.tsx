@@ -13,6 +13,12 @@ export function Scope({ w, open, act }: { w: WidgetView; open: boolean; act: Wid
   const chosen = w.state?.choice?.[0];
   const [sending, setSending] = useState<string>();
   const [text, setText] = useState("");
+  if (w.payload.purpose === "learning")
+    return (
+      <div className="ctl-b">
+        <RouteTree w={w} />
+      </div>
+    );
   const OK = "就测这些";
 
   async function pick(t: string) {

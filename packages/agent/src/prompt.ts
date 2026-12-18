@@ -22,6 +22,7 @@ export interface PromptContext {
   phase: Phase | null;
   subject: string | null;
   setup?: StudySetup | null;
+  learning?: boolean;
   plan: PlanView | null;
   /** 今天（本地日期） */
   today: string;
@@ -40,6 +41,7 @@ export function buildSystemPrompt(
   ctx: PromptContext,
   overrides: Record<string, string> = {},
 ): string {
+  const learning = ctx.learning ?? (ctx.setup?.version === 2 && ctx.setup.mode === "learn");
   const part = (name: string) =>
     (overrides[name] ?? PROMPTS[name] ?? "").replace("{{difficulty_rubric}}", RUBRIC_SHORT);
   const sections = [part("base")];
@@ -47,9 +49,11 @@ export function buildSystemPrompt(
   sections.push(
     ctx.branch
       ? part("branch")
-      : ctx.phase
-        ? part(`phases/${ctx.phase}`)
-        : "## 现在的阶段：还没开始\n\n先弄清学生这次想学什么、学到哪了，再决定从测底、讲解还是练习开始，用 `set_phase` 进入。",
+      : learning && (!ctx.phase || ctx.phase === "diagnose")
+        ? "## 从零学习开场\n先用 set_phase 进入 plan。按笔记和考点用 show_scope 排学习路线，直接 plan_init。禁止测底和热身。"
+        : ctx.phase
+          ? part(`phases/${ctx.phase}`)
+          : "## 现在的阶段：还没开始\n\n先弄清学生这次想学什么、学到哪了，再决定从测底、讲解还是练习开始，用 `set_phase` 进入。",
   );
 
   const info: string[] = [`- 今天：${ctx.today}`];
@@ -60,6 +64,12 @@ export function buildSystemPrompt(
     info.push(`- 考试日期：${ctx.examDate}（还有 ${days} 天）`);
   }
   if (ctx.subject) info.push(`- 这次会话的科目：${ctx.subject}`);
+  if (learning)
+    info.push(
+      "- 从零学习。包括续学都不测底、不热身、不确认范围。先介绍计划，最多确认一次。先进入 teach 并用 plan_update 标 doing，下一条回复正文讲解再出题，包括你来一步都填已讲的 pointIds。",
+    );
+  else if (ctx.phase === "diagnose" && ctx.setup?.kind === "chapter-study")
+    info.push("- 这是升级前已经开始测底的旧会话，继续当前诊断范围和进度，按测底阶段的规则收尾。");
   if (ctx.setup) info.push(`- 这次的学习设置：${studySetupLabel(ctx.setup, true)}`);
   if (!ctx.branch) info.push(`- 当前阶段：${ctx.phase ? PHASE_NAMES[ctx.phase] : "还没开始"}`);
   if (ctx.openWidgets) info.push(`- 还有 ${ctx.openWidgets} 个控件学生没作答，先等他答完再出新题`);

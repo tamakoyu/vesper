@@ -1731,7 +1731,7 @@ describe("学习会话引擎（假模型）", () => {
         { stopReason: "toolUse" },
       ),
     ]);
-    const e1 = await drain(engine.send({ text: "我想学二重积分", subject: "数学" }));
+    const e1 = await drain(engine.send({ text: "我想复习二重积分，先测底", subject: "数学" }));
     const sid = (e1[0] as { sessionId: string }).sessionId;
     const q1 = (e1.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
     // 答对 → 计划 → 讲解

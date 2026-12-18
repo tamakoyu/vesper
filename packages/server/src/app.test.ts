@@ -847,6 +847,26 @@ describe("模型设置", () => {
   });
 });
 
+it("最近设置按协议读取，兼容旧值并忽略无效设置", async () => {
+  const database = openDatabase(":memory:");
+  const f = await make(undefined, database);
+  const repo = new SettingsRepo(database.db);
+  const read = async (version = "") =>
+    (await f.inject({ url: `/api/study-setup${version}`, headers: h })).json();
+  const old = { kind: "chapter-study", minutes: 240 };
+  await repo.set("study.setup", { setup: old });
+  expect(await read()).toEqual({ setup: old });
+  expect(await read("?version=2")).toEqual({
+    setup: { version: 2, scope: "chapter", mode: "learn", minutes: 240, probe: "none" },
+  });
+  expect(await repo.get("study.setup")).toEqual({ setup: old });
+  const setup = { version: 2, mode: "learn", scope: "chapter", minutes: 43, probe: "none" };
+  await repo.set("study.setup", { setup });
+  expect(await read("?version=2")).toEqual({ setup });
+  await repo.set("study.setup", { setup: { ...setup, probe: "full" } });
+  expect(await read()).toEqual({});
+});
+
 describe("会话（WebSocket）", () => {
   it("带设置开会话，改设置时模型收到通知和新上下文，取消后恢复原提示词", async () => {
     const database = openDatabase(":memory:");

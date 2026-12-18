@@ -59,7 +59,8 @@ function BankWidget({ w, ...actions }: WidgetProps) {
 }
 
 function WidgetBody({ w, act, onViewAnswer }: WidgetProps) {
-  const label = w.payload.step ? "你来一步" : KIND_NAME[w.kind];
+  const label =
+    w.payload.purpose === "learning" ? "学习路线" : w.payload.step ? "你来一步" : KIND_NAME[w.kind];
   const level = w.payload.difficulty ? LEVELS[w.payload.difficulty - 1]?.name : undefined;
   const side =
     w.kind === "confirm"
@@ -67,7 +68,7 @@ function WidgetBody({ w, act, onViewAnswer }: WidgetProps) {
         ? "已回答"
         : ""
       : w.kind === "scope"
-        ? w.status === "answered"
+        ? w.payload.purpose !== "learning" && w.status === "answered"
           ? "已确认"
           : `${scopeCount(w)} 个知识点`
         : w.kind === "settle"
@@ -127,7 +128,7 @@ function WidgetBody({ w, act, onViewAnswer }: WidgetProps) {
     );
   }
   return (
-    <section className="ctl" aria-label={KIND_NAME[w.kind]}>
+    <section className="ctl" aria-label={label}>
       {header}
       {body}
     </section>

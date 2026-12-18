@@ -46,6 +46,7 @@ import {
   type ScopeRow,
   scopeRows,
 } from "./scope-evidence.ts";
+import { learningSetup } from "./study-flow.ts";
 import { paceFactor } from "./study-time.ts";
 import type {
   ScopeGroup,
@@ -55,6 +56,7 @@ import type {
   ScopeRoute,
   ToolContext,
   ToolDef,
+  WidgetPayload,
   WidgetState,
   WidgetView,
 } from "./types.ts";
@@ -281,6 +283,7 @@ function routeView(
   attempts: ReturnType<typeof diagnosisAttempts>,
   local: Evidence[],
 ) {
+  const learning = (JSON.parse(row.payload) as WidgetPayload).purpose === "learning";
   const bank = routeBank(database, session.subject, groups, row.created_at);
   const assessed = new Set(measured.flatMap((e) => e.ids));
   const ungraded = [...new Set(attempts.filter((q) => !q.evidence).map((q) => q.question_id))];
@@ -341,6 +344,7 @@ function routeView(
   }
   const { now, later, ...details } = buildRoute({
     ...bank,
+    purpose: learning ? "learning" : "diagnosis",
     ...setup,
     tiers: effective,
     lastBatch: resume?.confirm ?? [],
@@ -358,7 +362,7 @@ function routeView(
     pins: stored.pins,
     ...(frozenNow ? { frozenNow } : {}),
     ...(session.extra ? { timerExtra: session.extra } : {}),
-    ...(stored.warmup?.length ? { warmup: stored.warmup } : {}),
+    ...(!learning && stored.warmup?.length ? { warmup: stored.warmup } : {}),
     details: {
       ...details,
       completed: (details.budget === null ? [...now, ...details.done] : now).filter(
@@ -370,6 +374,18 @@ function routeView(
       ...(resume ? { resume } : {}),
     },
   } satisfies ScopeRoute;
+}
+
+function saveRouteIfChanged(
+  database: Database,
+  id: string,
+  route: ScopeRoute,
+  activeRoute: ScopeRoute,
+) {
+  const { details: _view, ...computed } = route;
+  const { details: _storedView, ...stored } = activeRoute;
+  if (JSON.stringify(computed) !== JSON.stringify(stored))
+    persistRoute(database, id, computed, stored);
 }
 
 function deriveScope(
@@ -388,9 +404,8 @@ function deriveScope(
   const reasons: Record<string, ScopeReason> = {};
   const prior: Record<string, ScopePrior> = {};
   const auto: NonNullable<NonNullable<WidgetState["scope"]>["auto"]> = {};
-  const retest = new Set(scope?.retest);
-  const evidence = evidenceForScope(local, row, next);
-  const automatic = automaticPoints(evidence);
+  const learning = w.payload.purpose === "learning";
+  const retest = new Set(learning ? [] : scope?.retest);
   const events = new Map(all.map((e) => [e.id, e]));
   const activeRoute = scope?.route && !session.archived ? scope.route : undefined;
   const past = activeRoute
@@ -416,6 +431,37 @@ function deriveScope(
       return [id, corrected ? "none" : (p?.tier ?? "none")];
     }),
   );
+  if (learning) {
+    const resume = continuation(history?.last, tiers);
+    if (resume) resume.confirm = [];
+    const route =
+      activeRoute && setup
+        ? routeView(
+            database,
+            row,
+            w.payload.scope ?? [],
+            activeRoute,
+            session,
+            setup,
+            tiers,
+            resume,
+            retest,
+            marks,
+            reasons,
+            [],
+            [],
+            local,
+          )
+        : undefined;
+    if (route && activeRoute && writeRoute) saveRouteIfChanged(database, w.id, route, activeRoute);
+    const widget: WidgetView = {
+      ...w,
+      state: { scope: { marks, prior: priors ?? {}, ...(route ? { route } : {}) } },
+    };
+    return { widget, attempts: [], followUp: [], warm: [] };
+  }
+  const evidence = evidenceForScope(local, row, next);
+  const automatic = automaticPoints(evidence);
   const attempts = diagnosisAttempts(database, row, evidence, next);
   const warmupPoints = activeRoute?.warmup ?? [];
   const tested = new Map(
@@ -527,12 +573,7 @@ function deriveScope(
           local,
         )
       : undefined;
-  if (route && activeRoute && writeRoute) {
-    const { details: _view, ...computed } = route;
-    const { details: _storedView, ...stored } = activeRoute;
-    if (JSON.stringify(computed) !== JSON.stringify(stored))
-      persistRoute(database, w.id, computed, stored);
-  }
+  if (route && activeRoute && writeRoute) saveRouteIfChanged(database, w.id, route, activeRoute);
   const split = !!route && isSplitRoute(route.kind, route.minutes);
   const selected = split
     ? route.now
@@ -605,7 +646,7 @@ export function withScopeAuto(database: Database, sessionId: string, list: Widge
   });
 }
 
-export async function diagnosisProgress(database: Database, sessionId: string) {
+async function scopeProgress(database: Database, sessionId: string) {
   const row = scopeRows(database, sessionId).at(-1);
   if (!row) return;
   const w = await getWidget(database, row.id);
@@ -614,7 +655,14 @@ export async function diagnosisProgress(database: Database, sessionId: string) {
   return deriveScope(database, w, row, undefined, local, all, session, true);
 }
 
+export async function diagnosisProgress(database: Database, sessionId: string) {
+  if (learningSetup(scopeSession(database, sessionId).setup)) return;
+  const status = await scopeProgress(database, sessionId);
+  return status?.widget.payload.purpose === "learning" ? undefined : status;
+}
+
 export function probePointIds(widget: WidgetView) {
+  if (widget.payload.purpose === "learning") return [];
   const route = widget.state?.scope?.route;
   return route && isSplitRoute(route.kind, route.minutes)
     ? route.now
@@ -624,14 +672,13 @@ export function probePointIds(widget: WidgetView) {
 }
 
 export async function currentScope(ctx: Pick<ToolContext, "database" | "sessionId">) {
-  return (await diagnosisProgress(ctx.database, ctx.sessionId))?.widget;
+  return (await scopeProgress(ctx.database, ctx.sessionId))?.widget;
 }
 
 export function diagnosisStop(status: Awaited<ReturnType<typeof diagnosisProgress>>) {
   const progress = status?.widget.state?.scope?.progress;
   if (!status || !progress) return;
-  if (status.warm.length && progress.asked < progress.cap) return;
-  if (!progress.left) return "这次要测的点都有结论了";
+  if (!progress.left && !status.warm.length) return "这次要测的点都有结论了";
   const route = status.widget.state?.scope?.route?.details;
   if (
     route?.budget !== null &&
@@ -722,6 +769,7 @@ export async function retestScopePoint(
   if (scopeSession(database, sessionId).archived) throw new Error("存档会话只读");
   const original = await getWidget(database, widgetId);
   const [effective] = original ? withScopeAuto(database, sessionId, [original]) : [];
+  if (original?.payload.purpose === "learning") throw new Error("学习路线不支持重测");
   const scope = effective?.state?.scope;
   if (
     !effective ||
@@ -750,7 +798,9 @@ function routeReport(widget: WidgetView) {
   const label = (id: string) => ({
     id,
     名称: POINT_BY_ID.get(id)?.name ?? id,
-    结论: widget.state?.scope?.marks[id] ?? "待测",
+    ...(widget.payload.purpose === "learning"
+      ? { 讲法: details.compressible?.includes(id) ? "压缩讲解，一两句加一个你来一步" : "先讲后练" }
+      : { 结论: widget.state?.scope?.marks[id] ?? "待测" }),
   });
   const resume = details.resume;
   return {
@@ -770,7 +820,9 @@ function routeReport(widget: WidgetView) {
             上次: {
               学过: resume.learned,
               已会: resume.mastered,
-              没确认: resume.confirm.map(label),
+              ...(widget.payload.purpose === "learning"
+                ? {}
+                : { 没确认: resume.confirm.map(label) }),
             },
           }
         : {}),
@@ -874,13 +926,13 @@ export function buildScopeTools(): ToolDef[] {
     {
       name: "show_scope",
       description:
-        "测底前把这次要测的范围画成思维导图给学生看：按考点分组列出细知识点，包括这个主题本身的考点（core）和做题要用到的别的考点的工具知识点（tool）。学生可以确认或者说要调整。调用后这一回合结束。历史已会、已知不会的点直接带入，学生要求重测的点填 retest。确认后用 next_probe 选题；作答会自动更新结论。",
+        "程序按学习情况生成路线。从零学习只排教学路线，不测底、不问范围、不结束回合，接着 plan_init。仅诊断用途才画测底导图：按考点分组列出细知识点，包括这个主题本身的考点（core）和做题要用到的别的考点的工具知识点（tool）。学生可以确认或者说要调整。调用后这一回合结束。历史已会、已知不会的点直接带入，学生要求重测的点填 retest。确认后用 next_probe 选题；作答会自动更新结论。",
       parameters: {
         type: "object",
         properties: {
           title: {
             type: "string",
-            description: "这次测底的主题，比如「二重积分」「这道题：2016 数一 T15」",
+            description: "这次的主题，比如「二重积分」「这道题：2016 数一 T15」",
           },
           topic: { type: "string", description: "整章或专题填 exam_focus 已确认的范围；单题留空" },
           points: {
@@ -892,22 +944,22 @@ export function buildScopeTools(): ToolDef[] {
                 role: { type: "string", enum: ["core", "tool"] },
                 why: {
                   type: "string",
-                  description: "为什么要测它，一句话（「高频」「到处要用」「你上次错过」）",
+                  description: "为什么要学或测它，一句话（「高频」「到处要用」「你上次错过」）",
                 },
               },
               required: ["id"],
             },
           },
-          question: { type: "string", description: "问学生的话，比如「就测这些吗？」" },
+          question: { type: "string", description: "仅诊断用途的范围确认问题" },
           retest: {
             type: "array",
             items: { type: "string" },
-            description: "学生点名要求这次重测的细知识点 id",
+            description: "只用于诊断，学生点名要求重测的细点 id",
           },
         },
         required: ["title"],
       },
-      summary: (a: { points?: unknown[] }) => `给出测底范围 · ${a.points?.length ?? 0} 个知识点`,
+      summary: (a: { points?: unknown[] }) => `给出范围 · ${a.points?.length ?? 0} 个知识点`,
       run: async (
         ctx,
         a: {
@@ -918,6 +970,8 @@ export function buildScopeTools(): ToolDef[] {
           retest?: string[];
         },
       ) => {
+        const session = scopeSession(ctx.database, ctx.sessionId);
+        const learning = learningSetup(session.setup);
         const groups = new Map<string, ScopeGroup>();
         const bad: string[] = [];
         const candidates = [...(a.points ?? [])];
@@ -941,10 +995,14 @@ export function buildScopeTools(): ToolDef[] {
               output: `请先确认范围：${catalog.choices.join("、") || a.topic}`,
               isError: true,
             };
-          const bank = readQuestionKnowledge(ctx.database.sqlite, { subject });
+          const bank = learning ? [] : readQuestionKnowledge(ctx.database.sqlite, { subject });
           const counts = questionCounts(bank);
           const required = [];
           for (const p of catalog.points) {
+            if (learning) {
+              required.push({ id: p.id, role: "core" });
+              continue;
+            }
             const count = counts.tested.get(p.id) ?? 0;
             const diag = count ? undefined : pointDiagnostics(bank, p.id);
             const extra = diag?.drills.length
@@ -1015,17 +1073,39 @@ export function buildScopeTools(): ToolDef[] {
           .sort((x, y) => (x.role === y.role ? 0 : x.role === "core" ? -1 : 1));
         const topic = catalog.points.length ? named || str(a.topic) || str(a.title) : undefined;
         const ids = [...new Set(scope.flatMap((g) => g.points.map((p) => p.id)))];
-        const session = scopeSession(ctx.database, ctx.sessionId);
         const now = ctx.now();
-        const all = answerEvidence(ctx.database);
+        const all = learning ? [] : answerEvidence(ctx.database);
         const setup = routeSetup(session.setup, ids, all, now, session.extra, session.spoken);
         const route: ScopeRoute = { ...setup, now: [], later: [], pins: {} };
-        const payload = {
-          stem: str(a.question) || "就测这些吗？",
+        const payload: WidgetPayload = {
+          purpose: learning ? "learning" : "diagnosis",
+          stem: learning ? "学习路线" : str(a.question) || "就测这些吗？",
           title: named || str(a.title),
           ...(topic ? { topic } : {}),
           scope,
         };
+        if (learning) {
+          const widget = await createWidget(
+            ctx.database,
+            {
+              sessionId: ctx.sessionId,
+              messageId: ctx.messageId,
+              kind: "scope",
+              questionId: null,
+              payload,
+              state: { scope: { marks: {}, route } },
+            },
+            now,
+          );
+          const view = (await currentScope(ctx)) ?? widget;
+          ctx.emit({ type: "widget", widget: view });
+          return {
+            output: {
+              说明: "学习路线已就绪。无需确认范围，不测底、不热身。用 set_phase 进入 plan，按这次的点 plan_init。",
+              ...routeReport(view),
+            },
+          };
+        }
         const { learned, last } = routeHistory(
           ctx.database,
           {
@@ -1118,13 +1198,14 @@ export function buildScopeTools(): ToolDef[] {
     },
     {
       name: "scope_report",
-      description:
-        "读本会话最近一次确认或提出的摸底范围、逐点判断、依据和作答 ID。收尾和继续上次摸底时查。",
+      description: "读取学习路线的这次、以后和各点讲法。诊断用途另返回测底结论和依据。",
       parameters: { type: "object", properties: {} },
-      summary: () => "核对摸底证据",
+      summary: () => "查看本次路线",
       run: async (ctx) => {
         const w = await currentScope(ctx);
-        if (!w) return { output: "还没有摸底范围" };
+        if (!w) return { output: "还没有范围，请用 show_scope" };
+        if (w.payload.purpose === "learning")
+          return { output: { 专题: w.payload.title, ...routeReport(w) } };
         const evidence = answerEvidence(ctx.database, ctx.sessionId);
         return {
           output: {
@@ -1169,7 +1250,7 @@ export function buildScopeTools(): ToolDef[] {
     {
       name: "scope_mark",
       description:
-        "依据 scope_report 的作答记录修正细点结论。答对可标 known，单点答错或选不会可标 weak，多点答错需引用实际步骤才能标 weak。发现蒙对可标 uncertain。其余可标 inferred、partial、hinted 或 skip，写清依据。",
+        "仅在诊断范围里按实际作答证据修正例外。单点做错或不会已有自动结论，不重复标。多点答错需引用实际步骤才能标 weak。发现蒙对可标 uncertain。其余可标 inferred、partial、hinted 或 skip，写清依据。",
       parameters: {
         type: "object",
         properties: {
@@ -1219,6 +1300,8 @@ export function buildScopeTools(): ToolDef[] {
           .orderBy(desc(widgets.createdAt), sql`widgets.rowid DESC`)
           .get();
         if (!row) return { output: "这次会话还没有测底范围，先用 show_scope", isError: true };
+        if ((row.payload as WidgetPayload).purpose === "learning")
+          return { output: "学习路线不能标诊断结论，请用 scope_report 查看路线。", isError: true };
         const inScope = new Set(
           ((row.payload as { scope?: ScopeGroup[] }).scope ?? []).flatMap((g) =>
             g.points.map((p) => p.id),
@@ -1295,7 +1378,7 @@ export function buildScopeTools(): ToolDef[] {
           .run(JSON.stringify(marks), JSON.stringify(reasons), row.id);
         const view = await currentScope(ctx);
         if (view) ctx.emit({ type: "widget", widget: view, update: true });
-        const left = [...inScope].filter((id) => !view?.state?.scope?.marks[id]);
+        const left = view ? probePointIds(view).filter((id) => !view.state?.scope?.marks[id]) : [];
         return {
           output: `已标。${outside.length ? `不在范围里的没标：${outside.join("、")}。` : ""}还没结论的 ${left.length} 个${left.length ? `：${left.map((id) => POINT_BY_ID.get(id)?.name ?? id).join("、")}` : ""}。`,
         };

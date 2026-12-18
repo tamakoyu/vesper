@@ -32,35 +32,194 @@ export const STUDY_SETUP = {
 
 export type StudyKind = keyof typeof STUDY_SETUP.kinds;
 export type StudyDepth = keyof typeof STUDY_SETUP.depths;
-export type StudyMinutes = (typeof STUDY_SETUP.times)[number]["minutes"];
+export type StudyMinutes = number | null;
+export const STUDY_MODES = {
+  learn: "从零学习",
+  refresh: "复习查漏",
+  challenge: "拔高训练",
+  practice: "专项练习",
+  explain: "题目讲解",
+  "paper-review": "批改讲评",
+} as const;
+export type StudyMode = keyof typeof STUDY_MODES;
 
-export interface StudySetup {
-  kind?: StudyKind;
+interface StudyOptions {
   depth?: StudyDepth;
-  /** 空值表示「不限」，缺省表示没选时间。 */
+  /** 缺省未指定，null 不限。 */
   minutes?: StudyMinutes;
 }
+
+export interface LegacyStudySetup extends StudyOptions {
+  version?: never;
+  kind?: StudyKind;
+}
+
+export interface StudySetupV2 extends StudyOptions {
+  version: 2;
+  kind?: never;
+  /** 未选时按开场白判断，仍有歧义则留空。 */
+  mode?: StudyMode;
+  scope?: "topic" | "chapter" | "question" | "paper";
+  probe?: "none" | "quick" | "full";
+  questionCount?: number;
+  /** 只做摸底是复习意图。 */
+  probeOnly?: boolean;
+}
+
+export type StudySetup = LegacyStudySetup | StudySetupV2;
+
+const positive = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 
 export function isStudySetup(value: unknown): value is StudySetup | null {
   if (value === null) return true;
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const keys = Object.keys(value);
+  const raw = value as Record<string, unknown>;
+  const v2 = raw.version === 2;
+  const keys = Object.keys(raw);
   return (
     keys.length > 0 &&
     keys.every((key) => {
-      const entry = (value as Record<string, unknown>)[key];
+      const entry = raw[key];
       switch (key) {
+        case "version":
+          return v2;
         case "kind":
-          return typeof entry === "string" && Object.hasOwn(STUDY_SETUP.kinds, entry);
+          return !v2 && typeof entry === "string" && Object.hasOwn(STUDY_SETUP.kinds, entry);
+        case "mode":
+          return v2 && typeof entry === "string" && Object.hasOwn(STUDY_MODES, entry);
+        case "scope":
+          return (
+            v2 &&
+            typeof entry === "string" &&
+            ["topic", "chapter", "question", "paper"].includes(entry)
+          );
         case "depth":
           return typeof entry === "string" && Object.hasOwn(STUDY_SETUP.depths, entry);
         case "minutes":
-          return STUDY_SETUP.times.some((time) => time.minutes === entry);
+          return (
+            entry === null ||
+            (v2 ? positive(entry) : STUDY_SETUP.times.some((t) => t.minutes === entry))
+          );
+        case "probe":
+          return (
+            v2 &&
+            (entry === "none" ||
+              (raw.mode === "refresh" && (entry === "quick" || entry === "full")))
+          );
+        case "probeOnly":
+          return (
+            v2 &&
+            typeof entry === "boolean" &&
+            (!entry || (raw.mode === "refresh" && raw.probe !== "none"))
+          );
+        case "questionCount":
+          return v2 && raw.mode === "practice" && positive(entry);
         default:
           return false;
       }
     })
   );
+}
+
+export function spokenMode(text: string): StudyMode | undefined {
+  if (
+    /没学过|从零|零基础|带我学|教我|按.{0,8}笔记.{0,12}(?:教|讲)|接着学|继续学|新学|第一次学/.test(
+      text,
+    )
+  )
+    return "learn";
+  if (
+    /复习|回顾|过一遍|再过|巩固|重温|查漏|摸底|测底|测水平|只.{0,4}测一下|学过了.{0,8}哪里不会/.test(
+      text,
+    )
+  )
+    return "refresh";
+  if (/批改|帮我打分|判卷/.test(text)) return "paper-review";
+  if (/练综合题|拔高训练/.test(text)) return "challenge";
+  if (/专项练习|出[一二三四五六七八九十百两\d]+道/.test(text)) return "practice";
+  if (/这道题怎么做|只讲这道/.test(text)) return "explain";
+  if (/学习|新学|自学|没学|入门|教一?下|学一?下|(?:想|要|来|开始)学/.test(text)) return "learn";
+  return undefined;
+}
+
+/** 旧路线仍使用 H7 的类型。 */
+export function spokenKind(text: string): "chapter-study" | "chapter-review" | undefined {
+  const mode = spokenMode(text);
+  if (mode === "refresh") return "chapter-review";
+  if (mode === "learn" || /讲讲/.test(text)) return "chapter-study";
+}
+
+/** 只转换读取结果。未指定的范围、程度和时间不从历史补齐。 */
+export function normalizeStudySetup(value: unknown, opening = "", graded = false): StudySetupV2 {
+  const setup = isStudySetup(value) ? value : null;
+  let result: StudySetupV2 = { version: 2 };
+  if (setup?.version === 2) result = { ...setup };
+  else if (setup) {
+    const { kind, depth, minutes } = setup;
+    if (depth !== undefined) result.depth = depth;
+    if (minutes !== undefined) result.minutes = minutes;
+    if (kind === "chapter-study" || kind === "chapter-review") {
+      result.mode = kind === "chapter-study" ? "learn" : "refresh";
+      result.scope = "chapter";
+    } else if (kind === "question") {
+      result.mode = graded ? "paper-review" : "explain";
+      result.scope = graded ? "paper" : "question";
+    } else if (kind === "topic") result.scope = "topic";
+  }
+  // 老界面新建的讲题在存盘时已经过第一次转换，批改表可能稍后才生成。
+  if (graded && result.mode === "explain" && result.scope === "question") {
+    result.mode = "paper-review";
+    result.scope = "paper";
+  }
+  const mode =
+    result.mode ??
+    spokenMode(opening) ??
+    (result.scope === "topic" && /讲讲/.test(opening) ? "learn" : undefined);
+  if (mode) {
+    result.mode = mode;
+    result.probe ??= mode === "refresh" ? "quick" : "none";
+    if (
+      mode === "refresh" &&
+      result.probe !== "none" &&
+      /只.{0,4}(?:摸底|测底|测一下|测水平)/.test(opening)
+    )
+      result.probeOnly ??= true;
+  }
+  return result;
+}
+
+/** 续学入口会自动填「接着学」，这句话本身不与复习冲突。 */
+export function studyConflict(setup: StudySetup | null | undefined, text: string) {
+  const chosen = normalizeStudySetup(setup).mode;
+  const request = spokenMode(text);
+  if (!chosen || !request || chosen === request) return;
+  if (chosen === "learn" && request === "refresh" && !/不(?:用|要|想)?(?:测|摸底|复习)/.test(text))
+    return true;
+  if (chosen === "refresh" && request === "learn" && !/^接着学/.test(text)) return true;
+}
+
+export function routeKind(setup?: StudySetup | null): StudyKind | undefined {
+  if (setup?.version !== 2) return setup?.kind;
+  if (setup.mode === "learn") return "chapter-study";
+  if (setup.mode === "refresh") return "chapter-review";
+  if (setup.mode === "explain" || setup.mode === "paper-review") return "question";
+  return setup.scope === "topic" ? "topic" : undefined;
+}
+
+/** 老界面仍编辑原来的三个选择，不把智能判断的结果当作点选。 */
+export function setupForControls(value: unknown): LegacyStudySetup | null {
+  if (!isStudySetup(value) || !value) return null;
+  if (value.version !== 2) return value;
+  const { scope, depth } = value;
+  // 当前三行控件只认原档位。自定时间留在 v2，不能回送成非法旧值。
+  const minutes = STUDY_SETUP.times.find((t) => t.minutes === value.minutes)?.minutes;
+  const kind = scope === "topic" ? "topic" : scope ? routeKind(value) : undefined;
+  if (!kind && !depth && minutes === undefined) return null;
+  return {
+    ...(kind ? { kind } : {}),
+    ...(depth ? { depth } : {}),
+    ...(minutes === undefined ? {} : { minutes }),
+  };
 }
 
 export function studyDepthLabel(depth: StudyDepth, kind?: StudyKind): string {
@@ -70,11 +229,16 @@ export function studyDepthLabel(depth: StudyDepth, kind?: StudyKind): string {
 
 export function studySetupLabel(setup: StudySetup | null, context = false): string {
   if (!setup) return "";
-  const { kind, depth, minutes } = setup;
+  const { depth, minutes } = setup;
+  const kind = routeKind(setup);
   const label = depth && studyDepthLabel(depth, kind);
-  const time = STUDY_SETUP.times.find((option) => option.minutes === minutes)?.label;
+  const time =
+    STUDY_SETUP.times.find((option) => option.minutes === minutes)?.label ??
+    (minutes ? `${minutes} 分钟` : undefined);
   const parts = [
-    kind && STUDY_SETUP.kinds[kind].label,
+    setup.version === 2 && setup.mode
+      ? STUDY_MODES[setup.mode]
+      : kind && STUDY_SETUP.kinds[kind].label,
     depth && context ? `${label}（难度 ${STUDY_SETUP.depths[depth].difficulty}）` : label,
   ].filter(Boolean);
   const scope = parts.join(" · ");
@@ -85,18 +249,6 @@ export function studySetupLabel(setup: StudySetup | null, context = false): stri
 
 export const studySetupMessage = (setup: StudySetup | null) =>
   `【设置】这次改成：${studySetupLabel(setup) || "未设置"}`;
-
-/** 学生话里说的是学还是复习；没说清返回 undefined。「复习」里也有「习」，先看复习。 */
-export function spokenKind(text: string): "chapter-study" | "chapter-review" | undefined {
-  if (/复习|回顾|过一遍|再过|巩固|重温/.test(text)) return "chapter-review";
-  if (
-    /学习|新学|自学|没学|从零|零基础|入门|教我|教一?下|讲讲|学一?下|(?:带我|想|要|来|开始)学/.test(
-      text,
-    )
-  )
-    return "chapter-study";
-  return undefined;
-}
 
 export type StudyTier = "known" | "weak" | "likely" | "none";
 

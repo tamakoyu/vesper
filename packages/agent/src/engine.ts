@@ -16,7 +16,12 @@ import {
   isStudySetup,
   localDay,
   newId,
+  normalizeStudySetup,
   type StudySetup,
+  type StudySetupV2,
+  setupForControls,
+  spokenMode,
+  studyConflict,
   studySetupMessage,
 } from "@vesper/core";
 import {
@@ -68,6 +73,7 @@ import {
 import { buildSystemPrompt } from "./prompt.ts";
 import { currentScope, prepareScopePlan, scopeSession, withScopeAuto } from "./scope.ts";
 import { checkResults, leafCatalog, previewSettlement, saveSettlement } from "./settle.ts";
+import { learningSetup, learningTools, markTeaching, studyFlow } from "./study-flow.ts";
 import type { StudyTimer } from "./study-time.ts";
 import { buildTools, loadPlan } from "./tools.ts";
 import type {
@@ -172,6 +178,7 @@ export interface SessionView {
   title: string;
   subject: string | null;
   setup: StudySetup | null;
+  setupV2?: StudySetupV2;
   phase: Phase | null;
   readOnly: boolean;
   /** 支线（划词追问开的子会话）才有：主线 id 和选中的那段 */
@@ -344,6 +351,9 @@ export class SessionEngine {
         [...parts, ...(await this.timeParts(sessionId, undefined, setup))],
         {
           setup,
+          ...(setup !== undefined && s.setup?.version === 2
+            ? { storedSetup: normalizeStudySetup(setup, this.opening(sessionId)) }
+            : {}),
         },
       );
     } else {
@@ -367,7 +377,7 @@ export class SessionEngine {
             (images.length ? `讲题 · ${images.length} 张照片` : `附件 · ${files[0]?.name ?? ""}`),
         ),
         subject: subject === "其他" ? null : subject,
-        setup: setup ?? null,
+        setup: b ? null : normalizeStudySetup(setup, text),
         createdAt: at,
         updatedAt: at,
         ...(b
@@ -383,7 +393,13 @@ export class SessionEngine {
       await this.db.batch([
         insert,
         this.messageInsert(sessionId, 0, null, "user", parts),
-        ...(setup === undefined ? [] : [this.deps.settings.upsert(STUDY_SETUP_KEY, { setup })]),
+        ...(setup === undefined
+          ? []
+          : [
+              this.deps.settings.upsert(STUDY_SETUP_KEY, {
+                setup: setup && normalizeStudySetup(setup),
+              }),
+            ]),
       ]);
       this.deps.timer?.start(sessionId);
       yield { type: "session", sessionId };
@@ -392,6 +408,30 @@ export class SessionEngine {
       yield { type: "study_setup", sessionId };
       const scope = await currentScope({ database: this.deps.database, sessionId });
       if (scope?.state?.scope?.route) yield { type: "widget", widget: scope, update: true };
+    }
+    if (!input.sessionId && !input.branch && studyConflict(setup, text)) {
+      const messageId = await this.append(sessionId, "assistant", []);
+      const widget = await createWidget(
+        this.deps.database,
+        {
+          sessionId,
+          messageId,
+          kind: "confirm",
+          questionId: null,
+          payload: {
+            stem: "这次想怎么学？",
+            modeChoice: true,
+            options: [
+              { key: "A", text: "从零学习" },
+              { key: "B", text: "复习查漏" },
+            ],
+          },
+        },
+        this.now(),
+      );
+      yield { type: "widget", widget };
+      yield { type: "done", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+      return;
     }
     yield* this.run(sessionId, opts);
   }
@@ -444,15 +484,30 @@ export class SessionEngine {
     this.deps.timer?.start(sessionId);
     const isQuestion = (WIDGET_ASKS as readonly string[]).includes(res.widget.kind);
     const time = await this.timeParts(sessionId, isQuestion ? durationMs : undefined);
-    await this.append(sessionId, "user", [
-      { type: "answer", widgetId, text: res.note },
-      ...(seesImages ? images : []).map((i) => ({
-        type: "image" as const,
-        path: i.path,
-        mime: i.mime,
-      })),
-      ...time,
-    ]);
+    let choice: StudySetupV2 | undefined;
+    if (res.widget.payload.modeChoice) {
+      const previous = scopeSession(this.deps.database, sessionId).setup;
+      const mode = spokenMode(res.widget.state?.choice?.[0] ?? "");
+      if (previous?.version === 2 && (mode === "learn" || mode === "refresh")) {
+        const { probe: _probe, probeOnly: _only, ...rest } = previous;
+        choice = normalizeStudySetup({ ...rest, mode }, this.opening(sessionId));
+      }
+    }
+    await this.append(
+      sessionId,
+      "user",
+      [
+        { type: "answer", widgetId, text: res.note },
+        ...(seesImages ? images : []).map((i) => ({
+          type: "image" as const,
+          path: i.path,
+          mime: i.mime,
+        })),
+        ...time,
+      ],
+      { setup: choice },
+    );
+    if (choice) yield { type: "study_setup", sessionId };
     if (
       res.widget.payload.drill?.stage === "transfer" &&
       res.widget.state?.result === "correct" &&
@@ -510,7 +565,9 @@ export class SessionEngine {
     const withWidget = new Set(
       (
         this.deps.database.sqlite
-          .prepare("SELECT DISTINCT message_id AS id FROM widgets WHERE session_id = ?")
+          .prepare(
+            "SELECT DISTINCT message_id AS id FROM widgets WHERE session_id = ? AND (kind != 'scope' OR json_extract(payload,'$.purpose') IS NOT 'learning')",
+          )
           .all(sessionId) as { id: string }[]
       ).map((r) => r.id),
     );
@@ -957,6 +1014,7 @@ export class SessionEngine {
     if (w.status !== "open") throw new Error("这张结算表已经确认过了");
     const s = await this.db.select().from(sessions).where(eq(sessions.id, r.sessionId)).get();
     if (!s) throw new Error("会话不存在");
+    if (s.archivedFrom) throw new Error("存档会话只读");
     return { w, s, items: w.payload.settle?.items ?? [] };
   }
 
@@ -984,7 +1042,14 @@ export class SessionEngine {
       id: s.id,
       title: s.title,
       subject: s.subject,
-      setup: s.setup,
+      setup: setupForControls(s.setup),
+      setupV2: normalizeStudySetup(
+        s.setup,
+        plainText(rows.find((r) => r.role === "user")?.parts ?? []),
+        !!this.deps.database.sqlite
+          .prepare("SELECT 1 FROM widgets WHERE session_id=? AND kind='grading' LIMIT 1")
+          .get(sessionId),
+      ),
       phase: s.phase,
       readOnly: !!s.archivedFrom,
       parentId: s.parentId,
@@ -1134,9 +1199,15 @@ export class SessionEngine {
     for (let step = 0; step < maxSteps; step++) {
       let context: Context;
       const phase = scopeSession(this.deps.database, sessionId).phase;
+      const flow = studyFlow(this.deps.database, sessionId);
       const tools: Tool[] = this.tools
         .filter((t) => !(isBranch && MAIN_ONLY.has(t.name)) && (!t.phase || t.phase === phase))
-        .map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }));
+        .flatMap((t) => {
+          const allowed = learningTools(flow, t);
+          return allowed
+            ? [{ name: t.name, description: allowed.description, parameters: allowed.parameters }]
+            : [];
+        });
       try {
         context = yield* this.modelContext(
           sessionId,
@@ -1248,6 +1319,7 @@ export class SessionEngine {
         } else if (c.type === "toolCall")
           parts.push({ type: "tool_call", id: c.id, name: c.name, input: c.arguments });
       }
+      markTeaching(flow, parts);
       parts.push({ type: "provider_message", message: final });
       const messageId = await this.append(sessionId, "assistant", parts, {
         model: `${ref.provider}/${ref.model}`,
@@ -1427,11 +1499,19 @@ export class SessionEngine {
       )
       .get(sessionId) as { n: number };
     const overrides = await this.deps.settings.get<Record<string, string>>("prompts.overrides", {});
+    const controls = setupForControls(s?.setup);
+    // 若旧控件不能表达所选模式或自定义时长，提示词保留完整设置。
+    const setup =
+      s?.setup?.version === 2 &&
+      ((s.setup.mode && !controls?.kind) || s.setup.minutes !== controls?.minutes)
+        ? s.setup
+        : controls;
     return buildSystemPrompt(
       {
         phase: s?.phase ?? null,
         subject: s?.subject ?? null,
-        setup: s?.setup ?? null,
+        setup,
+        learning: learningSetup(s?.setup),
         plan: await loadPlan(this.deps.database, sessionId),
         today: localDay(new Date(this.now())),
         examDate: (await this.deps.settings.get<string>(SCORE_SETTING_KEYS.examDate)) ?? null,
@@ -1641,6 +1721,13 @@ export class SessionEngine {
     return out;
   }
 
+  private opening(sessionId: string) {
+    const row = this.deps.database.sqlite
+      .prepare("SELECT parts FROM messages WHERE session_id=? AND role='user' ORDER BY seq LIMIT 1")
+      .get(sessionId);
+    return plainText(JSON.parse(String(row?.parts ?? "[]")) as MessagePart[]);
+  }
+
   private async append(
     sessionId: string,
     role: "user" | "assistant" | "tool",
@@ -1650,6 +1737,7 @@ export class SessionEngine {
       inputTokens?: number;
       outputTokens?: number;
       setup?: StudySetup | null | undefined;
+      storedSetup?: StudySetupV2;
     } = {},
   ): Promise<string> {
     const row = await this.db
@@ -1675,8 +1763,13 @@ export class SessionEngine {
     else
       await this.db.batch([
         insert,
-        this.db.update(sessions).set({ setup: extra.setup }).where(eq(sessions.id, sessionId)),
-        this.deps.settings.upsert(STUDY_SETUP_KEY, { setup: extra.setup }),
+        this.db
+          .update(sessions)
+          .set({ setup: extra.storedSetup ?? extra.setup })
+          .where(eq(sessions.id, sessionId)),
+        this.deps.settings.upsert(STUDY_SETUP_KEY, {
+          setup: extra.setup && normalizeStudySetup(extra.setup),
+        }),
       ]);
     return id;
   }

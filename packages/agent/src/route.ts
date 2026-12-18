@@ -17,6 +17,7 @@ export interface RouteImportance {
 }
 
 export interface RouteInput {
+  purpose?: "learning" | "diagnosis";
   /** 考纲顺序。 */
   points: readonly string[];
   tiers: Readonly<Record<string, StudyTier>>;
@@ -45,6 +46,7 @@ export function isSplitRoute(kind: StudyKind, minutes: number | null) {
 
 export function buildRoute(input: RouteInput) {
   const { tiers, importance, prereqs, kind, depth, minutes, pins } = input;
+  const learning = input.purpose === "learning";
   const split = isSplitRoute(kind, minutes);
   const budget = split ? minutes : null;
   const locked = new Set(input.locked);
@@ -54,23 +56,28 @@ export function buildRoute(input: RouteInput) {
   const factor = input.factor ?? 1;
   const points = [...new Set(input.points)].filter(
     (id) =>
+      learning ||
       depth !== "intro" ||
       kind === "topic" ||
       kind === "question" ||
       importance[id]?.tested ||
       locked.has(id),
   );
-  const done = points.filter((id) => tiers[id] === "known" && !locked.has(id));
+  const done = points.filter((id) => !learning && tiers[id] === "known" && !locked.has(id));
   const doneSet = new Set(done);
   const order = new Map(points.map((id, i) => [id, i]));
   const tier = (id: string) => tiers[id] ?? "none";
-  const lesson = (id: string) => pointMinutes(tier(id), kind, depth, factor);
+  const lesson = (id: string) =>
+    pointMinutes(learning && tier(id) === "known" ? "likely" : tier(id), kind, depth, factor);
   const cost = (id: string) =>
     lesson(id) +
-    (!assessed.has(id) && (tier(id) === "none" || (tier(id) === "weak" && confirm.has(id)))
+    (!learning &&
+    !assessed.has(id) &&
+    (tier(id) === "none" || (tier(id) === "weak" && confirm.has(id)))
       ? PROBE_MINUTES * factor
       : 0);
   const compare = (a: string, b: string) => {
+    if (learning) return (order.get(a) ?? 0) - (order.get(b) ?? 0);
     const x = importance[a];
     const y = importance[b];
     return (
@@ -136,6 +143,7 @@ export function buildRoute(input: RouteInput) {
   const recent = points.reduce((total, id) => total + (importance[id]?.recent ?? 0), 0);
   const covered = now.reduce((total, id) => total + (importance[id]?.recent ?? 0), 0);
   return {
+    ...(learning ? { compressible: queue.filter((id) => tier(id) === "known") } : {}),
     totalMinutes,
     budget,
     queue,

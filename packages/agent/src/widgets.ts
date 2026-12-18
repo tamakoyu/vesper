@@ -127,6 +127,8 @@ export async function createWidget(
   },
   now = Date.now(),
 ): Promise<WidgetView> {
+  const passive = w.kind === "scope" && w.payload.purpose === "learning";
+  const status = passive ? "answered" : "open";
   const id = newId(now);
   const payload = w.questionId
     ? {
@@ -145,10 +147,10 @@ export async function createWidget(
       questionId: w.questionId,
       payload,
       state: w.state ?? null,
-      status: "open",
+      status,
       eventId: null,
       createdAt: new Date(now),
-      answeredAt: null,
+      answeredAt: passive ? new Date(now) : null,
     })
     .run();
   return {
@@ -158,9 +160,20 @@ export async function createWidget(
     questionId: w.questionId,
     payload,
     state: w.state ?? null,
-    status: "open",
+    status,
     eventId: null,
   };
+}
+
+function requireWritableWidget(database: Database, widgetId: string) {
+  if (
+    database.sqlite
+      .prepare(
+        "SELECT 1 FROM sessions s JOIN widgets w ON w.session_id=s.id WHERE w.id=? AND s.archived_from IS NOT NULL",
+      )
+      .get(widgetId)
+  )
+    throw new Error("存档会话只读");
 }
 
 export async function getWidget(database: Database, id: string): Promise<WidgetView | undefined> {
@@ -342,6 +355,7 @@ export async function answerWidget(
 ): Promise<{ widget: WidgetView; note: string }> {
   const w = await getWidget(database, widgetId);
   if (!w) throw new Error("找不到这个控件");
+  requireWritableWidget(database, widgetId);
   if (w.status !== "open") throw new Error("这道题已经答过了");
   const step = w.payload.step === true;
   const noteStart = step ? "【作答】这是你来一步，不计分。" : "【作答】";
@@ -500,7 +514,9 @@ export async function answerWidget(
     const recorded = step ? "" : diagnosing ? "，这次只记作答" : "，已进错题本";
     const followUp = step
       ? "只补讲这一步，帮他从卡住的地方接下去。"
-      : "按当前阶段处理「说不会」：测底不讲解，把这个点标 weak，一句话说后面专门讲，换下一个点；其他阶段按「答错之后」里「他选了『不会』」完整讲。";
+      : diagnosing
+        ? "单点结论已自动记录，多点题没有步骤就保留待验证，不要重复 scope_mark。一句话说后面专门讲，用 next_probe 继续。"
+        : "按「答错之后」里「他选了『不会』」完整讲。";
     return {
       widget,
       note: `${noteStart}他在这道题（控件 ${w.id}）上选了「不会」，没有作答。服务端已按没做出来记录${recorded}，不要再调用 grade_answer。${key ? `\n标准答案：${key}` : ""}${text ? `\n他写到的地方：\n${text}` : ""}${!images.length ? "" : seesImages ? "\n他卡住前写的草稿在这条消息的图片里，先看图认出写到了哪一步。" : "\n他写了草稿，但你现在看不了图，别猜草稿内容。"}\n\n他没有答错，不要编他的错因、不要说他把什么当成了什么。${followUp}`,
@@ -641,6 +657,7 @@ export async function gradeWidget(
 ): Promise<WidgetView> {
   const w = await getWidget(database, widgetId);
   if (!w) throw new Error("找不到这个控件");
+  requireWritableWidget(database, widgetId);
   if (!w.state?.pending) throw new Error("这道题不需要判，或者已经判过了");
   const { pending: _p, ...rest } = w.state;
   if (w.payload.step)
@@ -739,6 +756,7 @@ export async function correctWidget(
 ) {
   const w = await getWidget(database, widgetId);
   if (!w) throw new Error("找不到这个控件");
+  requireWritableWidget(database, widgetId);
   if (w.kind === "grading") {
     const rows = w.payload.rows ?? [];
     const i = rows.findIndex((r) => r.no === row);
