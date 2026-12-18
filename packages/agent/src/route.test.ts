@@ -1,6 +1,7 @@
+import { topicScope } from "@vesper/core";
 import { expect, it } from "vitest";
 import { buildRoute, type RouteImportance, type RouteInput } from "./route.ts";
-import { routeOverlap, routeProbeCap } from "./route-data.ts";
+import { requiredPoints, routeOverlap, routeProbeCap } from "./route-data.ts";
 
 const points = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
 const imp = (score: number, needed = 0): RouteImportance => ({
@@ -108,4 +109,21 @@ it("学习路线入门不删未被真题直接考过的前置，已会压缩且�
     thisMinutes: 15,
     teachingMinutes: 15,
   });
+});
+
+it("开场与路线复用所有解法共有的必要前置，分清章内与跨章", () => {
+  const scope = topicScope("数学", "一元函数微分学");
+  const ids = scope.points.map((p) => p.id);
+  const internal = requiredPoints("数学", ids, [], false);
+  const all = requiredPoints("数学", ids, [], true);
+  expect(Object.keys(all).length).toBeGreaterThan(0);
+  for (const [target, deps] of Object.entries(all)) {
+    expect(ids).toContain(target);
+    expect([...deps]).not.toContain(target);
+    expect([...deps].filter((id) => ids.includes(id))).toEqual([...(internal[target] ?? [])]);
+  }
+  const definite = topicScope("数学", "定积分").points;
+  const indefinite = topicScope("数学", "不定积分").points;
+  expect(definite.some((p) => indefinite.includes(p))).toBe(false);
+  expect(topicScope("数学", "定积分与不定积分").points).toEqual([...indefinite, ...definite]);
 });

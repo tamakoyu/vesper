@@ -50,7 +50,7 @@ export function buildSystemPrompt(
     ctx.branch
       ? part("branch")
       : learning && (!ctx.phase || ctx.phase === "diagnose")
-        ? "## 从零学习开场\n先用 set_phase 进入 plan。按笔记和考点用 show_scope 排学习路线，直接 plan_init。禁止测底和热身。"
+        ? "## 从零学习开场\n复用开场资料，依次用 set_phase 进入 plan、show_scope 排学习路线、plan_init 建计划。禁止测底和热身。"
         : ctx.phase
           ? part(`phases/${ctx.phase}`)
           : "## 现在的阶段：还没开始\n\n先弄清学生这次想学什么、学到哪了，再决定从测底、讲解还是练习开始，用 `set_phase` 进入。",
@@ -66,7 +66,7 @@ export function buildSystemPrompt(
   if (ctx.subject) info.push(`- 这次会话的科目：${ctx.subject}`);
   if (learning)
     info.push(
-      "- 从零学习。包括续学都不测底、不热身、不确认范围。先介绍计划，最多确认一次。先进入 teach 并用 plan_update 标 doing，下一条回复正文讲解再出题，包括你来一步都填已讲的 pointIds。",
+      "- 从零学习。包括续学都不测底、不热身、不确认范围。先介绍计划，最多确认一次。plan_init 把首节点标 doing，进入 teach 后正文讲解再出题，包括你来一步都填已讲的 pointIds。",
     );
   else if (ctx.phase === "diagnose" && ctx.setup?.kind === "chapter-study")
     info.push("- 这是升级前已经开始测底的旧会话，继续当前诊断范围和进度，按测底阶段的规则收尾。");

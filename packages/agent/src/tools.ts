@@ -38,7 +38,8 @@ import {
   sessions,
 } from "@vesper/db";
 import { and, asc, eq } from "drizzle-orm";
-import { checkVault, readNote, searchNotes } from "./notes.ts";
+import { bankReference, matchReference } from "./bank-reference.ts";
+import { checkVault, type NoteSelection, notePage, readNote, searchNotes } from "./notes.ts";
 import { nextProbe } from "./probe.ts";
 import {
   buildScopeTools,
@@ -54,6 +55,7 @@ import {
   toolDegree,
   toolsOfLeaf,
 } from "./scope.ts";
+import { pointPriors } from "./scope-evidence.ts";
 import {
   lastMessageAt,
   leafCatalog,
@@ -82,6 +84,9 @@ const PHASE_IDS = Object.keys(PHASE_NAMES) as Phase[];
 const ERROR_TYPES = ["概念不清", "方法选择", "计算失误", "审题错误", "知识盲区", "其他"] as const;
 const SUBJECTS = ["数学", "408", "英语", "政治"] as const;
 const str = (v: unknown) => (typeof v === "string" ? v : "");
+function failure(kind: "参数错误" | "没有结果" | "证据不足" | "不允许" | "版本过期", next: string) {
+  return { isError: true, output: `【${kind}】${next}` };
+}
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
 /** 这次会话的科目（考点目录按它筛） */
@@ -419,7 +424,7 @@ export function buildTools(): ToolDef[] {
           query: {
             type: "string",
             description:
-              "关键词，比如「极坐标 二重积分」「间断点」；找真题原题写「2006 数一 第8题」",
+              "关键词，比如「极坐标 二重积分」「间断点」；真题如「2014 数一 T5」「2006 数一 第8题（2）」",
           },
           subject: { type: "string", enum: SUBJECTS },
           source: { type: "string", enum: ["真题", "习题"], description: "不填两种都找" },
@@ -457,22 +462,33 @@ export function buildTools(): ToolDef[] {
           limit?: number;
         },
       ) => {
-        // 出处写法（「2006 数一 第8题」「2006年数学一第8题」）单独认：年份、卷别、题号按字段找
-        let rest = str(a.query);
+        if (
+          [a.query, a.pointId, a.patternId, a.methodId].some(
+            (v) => v !== undefined && typeof v !== "string",
+          ) ||
+          (a.limit !== undefined && !Number.isFinite(a.limit)) ||
+          (a.difficulty !== undefined &&
+            (!Number.isInteger(a.difficulty) || a.difficulty < 1 || a.difficulty > 5)) ||
+          (a.subject !== undefined && !SUBJECTS.some((v) => v === a.subject)) ||
+          (a.source !== undefined && !["真题", "习题"].includes(a.source))
+        )
+          return failure(
+            "参数错误",
+            "核对关键词、id、科目和来源。难度填 1–5 的整数，limit 填数字。",
+          );
+        const ref = bankReference(str(a.query));
+        const { year, no, rest } = ref;
+        const subject = a.subject ?? (year || no ? ref.subject : undefined);
+        if (a.subject && ref.subject && ref.subject !== a.subject && (year || no))
+          return failure("参数错误", "出处与 subject 冲突，请核对科目。");
         const where: string[] = ["q.source IN ('真题', '习题')"];
         const args: (string | number)[] = [];
-        const year = /((?:19|20)\d{2})\s*年?/.exec(rest);
-        const exam = /数学?([一二三])|英语([一二])/.exec(rest);
-        const no = /第\s*(\d{1,2})\s*题/.exec(rest);
-        if (year && (exam || no)) {
-          where.push("q.paper LIKE ?");
-          args.push(`%${year[1]}%${exam ? (exam[1] ? `数学${exam[1]}` : `英语${exam[2]}`) : ""}%`);
-          if (no) {
-            where.push("q.number = ?");
-            args.push(no[1] as string);
-          }
-          for (const m of [year, exam, no]) if (m) rest = rest.replace(m[0], " ");
+        if (year) {
+          where.push("(q.year=? OR (q.year IS NULL AND q.paper LIKE ?))");
+          args.push(Number(year), `%${year}%`);
         }
+        if (no && !year) where.push("q.number IS NOT NULL");
+        if ((year || no) && !a.source) where.push("q.source='真题'");
         const viaTeaching = new Set<string>();
         const words = rest
           .split(/\s+/)
@@ -500,14 +516,15 @@ export function buildTools(): ToolDef[] {
           args.push(JSON.stringify(matches.map((q) => q.id)));
         }
         if (!words.length && where.length === 1)
-          return { output: "关键词和细知识点都没给", isError: true };
-        for (const w of words) {
-          where.push("(q.stem LIKE ? OR q.topics LIKE ? OR q.paper LIKE ?)");
-          args.push(`%${w}%`, `%${w}%`, `%${w}%`);
-        }
-        if (a.subject) {
+          return failure("参数错误", "请填关键词、细知识点 id 或出处（2014 数一 T5）。");
+        if (!year || !no)
+          for (const w of words) {
+            where.push("(q.stem LIKE ? OR q.topics LIKE ? OR q.paper LIKE ?)");
+            args.push(`%${w}%`, `%${w}%`, `%${w}%`);
+          }
+        if (subject) {
           where.push("q.subject = ?");
-          args.push(a.subject);
+          args.push(subject);
         }
         if (a.source) {
           where.push("q.source = ?");
@@ -518,20 +535,44 @@ export function buildTools(): ToolDef[] {
         if (a.difficulty) args.push(clampD(a.difficulty));
         const rows = ctx.database.sqlite
           .prepare(
-            `SELECT q.id, q.source, q.paper, q.number, q.type, q.topics, d.level,
+            `SELECT q.id, q.source, q.paper, q.year, q.subject, q.number, q.type, q.topics, d.level,
                     (SELECT count(*) FROM answer_events e WHERE e.question_id = q.id) AS done
                FROM questions q LEFT JOIN question_difficulty d ON d.question_id = q.id
-              WHERE ${where.join(" AND ")} ORDER BY ${order} q.source, q.year DESC, q.id LIMIT ${limit}`,
+              WHERE ${where.join(" AND ")} ORDER BY ${order} q.source, q.year DESC, q.id ${year || no ? "" : `LIMIT ${limit}`}`,
           )
           .all(...args) as Row[];
-        if (!rows.length) return { output: "没找到。换个说法，或者少用几个关键词。" };
+        const matches =
+          year || no
+            ? rows
+                .map((row) => ({ row, rank: matchReference(ref, row) }))
+                .filter((m) => m.rank)
+                .sort((a, b) => b.rank - a.rank)
+                .map((m) => m.row)
+            : rows;
+        if (!matches.length)
+          return failure(
+            "没有结果",
+            year || no
+              ? "没找到对应出处。核对卷别和题号，有题面可直接讲解，出处待确认。"
+              : "没找到。换个说法，或者少用几个关键词。",
+          );
+        const ambiguous =
+          year && no && new Set(matches.map((r) => [r.subject, r.paper].join("/"))).size > 1;
+        const hint = ambiguous
+          ? "【证据不足】同年同号有多卷，请先核对卷别。\n"
+          : ref.part
+            ? `目标第 ${ref.part} 小问，整题需用 bank_get 核对小问。\n`
+            : "";
         return {
-          output: rows
-            .map(
-              (r) =>
-                `${r.id} · ${r.source} · ${r.paper ?? ""} 第${r.number ?? "?"}题 · ${r.type} · 难度 ${r.level ?? "?"} · 标签 ${JSON.parse(String(r.topics ?? "[]")).join("、")} · 做过 ${r.done} 次${viaTeaching.has(String(r.id)) ? " · 教学标注里某条解法用到" : ""}${viaNeighbor.has(String(r.id)) ? " · 主考是近邻细点" : ""}`,
-            )
-            .join("\n"),
+          output:
+            hint +
+            matches
+              .slice(0, limit)
+              .map(
+                (r) =>
+                  `${r.id} · ${r.source} · ${r.paper ?? ""} 第${r.number ?? "?"}题 · ${r.type} · 难度 ${r.level ?? "?"} · 标签 ${JSON.parse(String(r.topics ?? "[]")).join("、")} · 做过 ${r.done} 次${viaTeaching.has(String(r.id)) ? " · 教学标注里某条解法用到" : ""}${viaNeighbor.has(String(r.id)) ? " · 主考是近邻细点" : ""}`,
+              )
+              .join("\n"),
         };
       },
     },
@@ -1212,27 +1253,90 @@ export function buildTools(): ToolDef[] {
     {
       name: "exam_focus",
       description:
-        "看考研怎么考这个考点：分值、真题题数、全部细知识点（id、近年真题考到几次、通用度、学生做过几题对几题），以及做这个考点的题要用到的别的知识点（公式、前置方法）。通用度 = 和几个别的考点同题出现过，高的是到处要用的工具（如等价无穷小、变限积分求导）。测底和查漏用它确定范围；出题时把细知识点 id 填进 pointIds。不给考点时列出这个科目「分值高、还能拿的分多」最该先学的考点。",
+        "补查专题、章或计分考点。默认给分组、重点、细知识点完整 id 和标注缺口，detail=true 展开频次、作答和方法。不填 point 看科目优先项。",
       parameters: {
         type: "object",
         properties: {
-          point: { type: "string", description: "考点名或考点 id；不填就看整个科目" },
-          subject: { type: "string", enum: SUBJECTS, description: "不填用这次会话的科目" },
+          point: { type: "string", description: "专题、章名、计分考点名或 id" },
+          subject: { type: "string", enum: SUBJECTS },
+          detail: { type: "boolean" },
         },
       },
       summary: (a: { point?: string }) =>
         a.point ? `看了考法 · ${a.point}` : "看了该先学哪些考点",
-      run: async (ctx, a: { point?: string; subject?: string }) => {
+      run: async (ctx, a: { point?: string; subject?: string; detail?: boolean }) => {
+        if (
+          (a.point !== undefined && !str(a.point).trim()) ||
+          (a.subject !== undefined && !SUBJECTS.some((s) => s === a.subject)) ||
+          (a.detail !== undefined && typeof a.detail !== "boolean")
+        )
+          return failure("参数错误", "请核对科目、范围名称和 detail 布尔值。");
         const subject = str(a.subject) || (await sessionSubject(ctx));
         const cat = leafCatalog(ctx.database, subject);
         const { engine, get } = leafViews(ctx);
         if (a.point) {
-          const scope = topicScope(subject || "数学", str(a.point));
+          const candidates = (subject ? [subject] : ["数学", "408"])
+            .map((s) => topicScope(s, str(a.point)))
+            .filter((t) => t.choices.length || t.leaves.length);
+          if (candidates.length > 1) return failure("证据不足", "跨科目同名，请指定 subject。");
+          const leaf = resolveLeaf(
+            cat,
+            candidates[0]?.leaves.length === 1
+              ? (candidates[0].leaves[0]?.id ?? str(a.point))
+              : str(a.point),
+          );
+          const scope = candidates[0] ?? topicScope(leaf?.subject ?? "", leaf?.id ?? "");
           if (scope.choices.length && !scope.leaves.length)
-            return { output: { 范围选项: scope.choices, 下一步: "确认一个范围后再查。" } };
+            return {
+              output: {
+                类别: "证据不足",
+                范围选项: scope.choices,
+                下一步: "根据学生原话选一个范围，仍有歧义再确认。",
+              },
+            };
+          if (!a.detail && scope.points.length) {
+            const bank = readQuestionKnowledge(ctx.database.sqlite, {
+              subject: scope.points[0]?.subject ?? "",
+            });
+            const counts = questionCounts(bank);
+            const freq = engine.pointFreq();
+            const learning = !!studyFlow(ctx.database, ctx.sessionId);
+            const gaps = scope.points.filter((p) => !counts.tested.has(p.id));
+            const top = scope.points
+              .filter((p) => freq.get(p.id))
+              .sort((a, b) => (freq.get(b.id) ?? 0) - (freq.get(a.id) ?? 0))
+              .slice(0, 4);
+            return {
+              output: {
+                专题: a.point,
+                分组: scope.leaves.map((l) => ({
+                  id: l.id,
+                  细点数: POINTS_BY_LEAF.get(l.id)?.length,
+                  真题题数: get(l.id)?.realCount ?? null,
+                  分值: get(l.id) ? round1(get(l.id)?.points ?? 0) : null,
+                })),
+                近期重点: top.map((p) => [p.name, freq.get(p.id)]),
+                缺主考标注数: gaps.length,
+                细知识点: scope.points.map(({ id }) => {
+                  if (counts.tested.has(id)) return { id };
+                  const diag = learning ? undefined : pointDiagnostics(bank, id);
+                  return {
+                    id,
+                    缺主考标注: true,
+                    单步诊断: diag?.drills.length
+                      ? diag.drills.map(({ drillId, originalId }) => ({ drillId, originalId }))
+                      : undefined,
+                    缺口核查: diag?.review?.split("：")[0],
+                  };
+                }),
+              },
+            };
+          }
           if (scope.leaves.length > 1) {
             const learning = !!studyFlow(ctx.database, ctx.sessionId);
-            const bank = readQuestionKnowledge(ctx.database.sqlite, { subject: subject || "数学" });
+            const bank = readQuestionKnowledge(ctx.database.sqlite, {
+              subject: scope.points[0]?.subject ?? "",
+            });
             const counts = questionCounts(bank);
             const stats = pointStats(
               ctx.database,
@@ -1259,28 +1363,29 @@ export function buildTools(): ToolDef[] {
                     ...(diag?.review ? { 缺口核查: diag.review } : {}),
                   };
                 }),
-                下一步: learning
-                  ? "用 show_scope 生成学习路线，先讲定义和必要前置，不测底。"
-                  : "show_scope 的 topic 填此专题名，服务端会补齐全部核心点。缺主考题的点有单步诊断时用 open_probe 测，没有的按缺口核查说明处理。",
               },
             };
           }
-          const leaf = resolveLeaf(cat, str(a.point));
-          if (!leaf) return { output: pointMissing(subject, str(a.point)), isError: true };
+          if (!leaf)
+            return failure("没有结果", "请用考纲章名或完整计分考点 id，细点请用 find_points。");
           const v = get(leaf.id);
           const freq = engine.pointFreq();
           // 学生在每个细知识点上的作答（按题目归到的细知识点算），用来看哪些还没测到
           const own = POINTS_BY_LEAF.get(leaf.id) ?? [];
-          const tools = toolsOfLeaf(ctx.database, leaf.id);
+          const bank = readQuestionKnowledge(ctx.database.sqlite, { subject: leaf.subject });
+          const tools = toolsOfLeaf(ctx.database, leaf.id, bank);
           const stats = pointStats(ctx.database, [
             ...own.map((p) => p.id),
             ...tools.map((t) => t.id),
           ]);
-          const degree = toolDegree(ctx.database, leaf.subject);
+          const counts = questionCounts(bank);
+          const degree = toolDegree(ctx.database, leaf.subject, bank);
           const pts = own
             .map((p) => ({
               细知识点: p.name,
               id: p.id,
+              主考题数: counts.tested.get(p.id) ?? 0,
+              缺主考标注: !counts.tested.has(p.id),
               近年真题考到: freq.get(p.id) ?? 0,
               通用度: degree.get(p.id) ?? 0,
               学生做过: statText(stats.get(p.id)),
@@ -1323,27 +1428,85 @@ export function buildTools(): ToolDef[] {
     },
     {
       name: "coverage",
-      description:
-        "看学生在某个考点上的情况：拾星得分 / 分值、掌握度、作答记录有多少、该不该复习、讲过几次（mark_taught 记的）。出题、决定讲多深之前用。",
+      description: "批量查询同层掌握情况。章和专题用 exam_focus。",
       parameters: {
         type: "object",
-        properties: { point: { type: "string", description: "考点名或考点 id" } },
-        required: ["point"],
+        properties: {
+          point: { type: "string", description: "旧单查，仅计分考点名或 id" },
+          level: {
+            type: "string",
+            enum: ["leaf", "point"],
+            description: "leaf 计分考点（默认），point 细知识点",
+          },
+          ids: { type: "array", items: { type: "string" }, description: "同层完整 id，细点含 #" },
+        },
       },
-      summary: (a: { point: string }) => `看了掌握情况 · ${a.point}`,
-      run: async (ctx, a: { point: string }) => {
+      summary: (a: { point?: string; ids?: string[] }) =>
+        `看了掌握情况 · ${a.point || `${a.ids?.length ?? 0} 项`}`,
+      run: async (ctx, a: { point?: string; ids?: string[]; level?: string }) => {
+        if (
+          (a.point !== undefined && a.ids !== undefined) ||
+          (a.level !== undefined && !["leaf", "point"].includes(a.level)) ||
+          (a.ids !== undefined && !Array.isArray(a.ids))
+        )
+          return failure("参数错误", "单查填 point，批量填 ids 和 level。");
+        const values = a.ids ?? [a.point ?? ""];
+        if (!values.length || values.some((v) => !str(v).trim()))
+          return failure("参数错误", "请给 point 或非空 ids 数组。");
         const subject = await sessionSubject(ctx);
-        const cat = leafCatalog(ctx.database, subject);
-        const leaf = resolveLeaf(cat, str(a.point));
-        if (!leaf) return { output: pointMissing(subject, str(a.point)), isError: true };
-        const v = leafViews(ctx).get(leaf.id);
-        const taught = ctx.database.sqlite
-          .prepare(
-            "SELECT status, count(*) AS n, max(at) AS last FROM coverage WHERE point_id = ? GROUP BY status",
+        const ids = [...new Set(values.map((v) => v.trim()))];
+        if (a.level === "point") {
+          if (
+            ids.some(
+              (id) => !POINT_BY_ID.has(id) || (subject && POINT_BY_ID.get(id)?.subject !== subject),
+            )
           )
-          .all(leaf.id) as { status: string; n: number; last: number }[];
-        return {
-          output: {
+            return failure(
+              "参数错误",
+              "level=point 只接受本科目含 # 的细知识点完整 id，用 find_points 核对。",
+            );
+          const priors = pointPriors(
+            ctx.database,
+            ids,
+            ctx.now(),
+            scopeSession(ctx.database, ctx.sessionId).setup?.depth,
+          );
+          return { output: { 层级: "细知识点", 掌握依据: priors } };
+        }
+        const cat = leafCatalog(ctx.database, subject);
+        const leaves = [];
+        for (const id of ids) {
+          if (id.includes("#")) return failure("参数错误", "细知识点请传 level=point 和 ids。");
+          const scopes = (subject ? [subject] : ["数学", "408"]).map((s) => topicScope(s, id));
+          const options = scopes.flatMap((s) => s.choices);
+          const group = scopes.flatMap((s) => s.leaves);
+          if (group.length > 1)
+            return failure(
+              "参数错误",
+              `point 一次只看一个考点。整章或专题改用 exam_focus，或批量查 ${JSON.stringify({ level: "leaf", ids: group.map((l) => l.id) })}`,
+            );
+          if (options.length)
+            return failure("证据不足", `范围有歧义，用 exam_focus 核对：${options.join("、")}`);
+          const leaf = resolveLeaf(cat, group[0]?.id ?? id);
+          if (!leaf)
+            return failure("没有结果", `找不到「${id}」，请用 exam_focus 核对计分考点 id。`);
+          leaves.push(leaf);
+        }
+        const views = leafViews(ctx);
+        const records = ctx.database.sqlite
+          .prepare(
+            "SELECT point_id,status,count(*) AS n,max(at) AS last FROM coverage WHERE point_id IN (SELECT value FROM json_each(?)) GROUP BY point_id,status",
+          )
+          .all(JSON.stringify(leaves.map((l) => l.id))) as {
+          point_id: string;
+          status: string;
+          n: number;
+          last: number;
+        }[];
+        const rows = leaves.map((leaf) => {
+          const v = views.get(leaf.id);
+          const taught = records.filter((r) => r.point_id === leaf.id);
+          return {
             考点: `${leaf.chapter} · ${leaf.name}`,
             id: leaf.id,
             得分: v ? `${round1(v.score)} / ${round1(v.points)}` : "没有分值",
@@ -1355,8 +1518,9 @@ export function buildTools(): ToolDef[] {
               (t) =>
                 `${t.status} ${t.n} 次（最近 ${new Date(t.last).toLocaleDateString("zh-CN")}）`,
             ),
-          },
-        };
+          };
+        });
+        return { output: a.point && rows[0] ? rows[0] : { 层级: "计分考点", 考点: rows } };
       },
     },
     {
@@ -1398,8 +1562,7 @@ export function buildTools(): ToolDef[] {
     /* ── 笔记库（学生的 Obsidian 仓库） ── */
     {
       name: "notes_search",
-      description:
-        "在学生的笔记库里按关键词找笔记，返回路径和一小段上下文。讲之前看看学生自己记过什么。",
+      description: "开场资料缺笔记时按关键词补查，返回路径、版本、命中标题和摘录。",
       parameters: {
         type: "object",
         properties: { query: { type: "string", description: "关键词，空格分开" } },
@@ -1407,40 +1570,67 @@ export function buildTools(): ToolDef[] {
       },
       summary: (a: { query: string }) => `在笔记里找「${a.query}」`,
       run: async (ctx, a: { query: string }) => {
+        if (!str(a.query).trim()) return failure("参数错误", "请给笔记关键词。");
         const root = await vaultOf(ctx);
-        if (!root) return { output: "学生还没设置笔记库", isError: true };
-        const hits = searchNotes(root, str(a.query), 10);
-        return {
-          output: hits.length ? hits.map(({ path, snippet }) => ({ path, snippet })) : "没找到",
-        };
+        if (!root)
+          return failure(
+            "证据不足",
+            "未设置或无法访问笔记库。先按考纲或附件讲，需笔记时请学生在设置里选库。",
+          );
+        let hits: ReturnType<typeof searchNotes>;
+        try {
+          hits = searchNotes(root, str(a.query), 10);
+        } catch {
+          return failure("不允许", "无法读取笔记目录，请检查权限或按考纲继续。");
+        }
+        return hits.length
+          ? {
+              output: hits.map(({ path, snippet, version, 命中 }) => ({
+                path,
+                version,
+                命中: 命中.slice(0, 2),
+                snippet: snippet.slice(0, 160),
+              })),
+            }
+          : failure("没有结果", "换章节名搜索，或直接用考纲。");
       },
     },
     {
       name: "notes_read",
       description:
-        "读学生笔记库里的一篇笔记（路径用 notes_search 找到的）。很长的只给前 12000 字。",
+        "按路径看笔记。长文先给目录、重点和摘录。按标题或位置续读，带上 version，nextOffset 是下一页位置。",
       parameters: {
         type: "object",
-        properties: { path: { type: "string" } },
+        properties: {
+          path: { type: "string" },
+          query: { type: "string", description: "摘录关键词" },
+          heading: { type: "string", description: "完整标题，不含 # 前缀" },
+          offset: { type: "integer", minimum: 0 },
+          version: { type: "string" },
+          index: { type: "boolean", description: "分页查全部标题和标记位置" },
+        },
         required: ["path"],
       },
       summary: (a: { path: string }) => `读了笔记 · ${str(a.path).replace(/\.md$/, "")}`,
-      run: async (ctx, a: { path: string }) => {
+      run: async (ctx, a: NoteSelection & { path: string }) => {
+        if (!str(a.path).trim()) return failure("参数错误", "传 notes_search 给出的路径。");
         const root = await vaultOf(ctx);
-        if (!root) return { output: "学生还没设置笔记库", isError: true };
+        if (!root)
+          return failure(
+            "证据不足",
+            "笔记库不可用。按考纲或附件继续，需笔记时请学生在设置里选库。",
+          );
         let text: string | null;
         try {
-          text = readNote(root, str(a.path).endsWith(".md") ? str(a.path) : `${str(a.path)}.md`);
-        } catch (err) {
-          return { output: (err as Error).message, isError: true };
+          text = readNote(root, /\.md$/i.test(a.path) ? a.path : `${a.path}.md`);
+        } catch {
+          return failure(
+            "不允许",
+            "只能读取库内可访问的 Markdown 文件，使用 notes_search 给出的路径。",
+          );
         }
-        if (text == null) return { output: "没有这篇笔记", isError: true };
-        return {
-          output:
-            text.length > 12000
-              ? `${text.slice(0, 12000)}\n…（后面还有 ${text.length - 12000} 字）`
-              : text,
-        };
+        if (text === null) return failure("没有结果", "没有这篇笔记，用 notes_search 更新路径。");
+        return notePage(text, a);
       },
     },
 

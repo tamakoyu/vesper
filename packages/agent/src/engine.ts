@@ -9,7 +9,6 @@ import { join } from "node:path";
 import type { AssistantMessage, Context, Message, Tool, ToolCall } from "@earendil-works/pi-ai";
 import {
   type AnswerResult,
-  classifySubject,
   DRAW_FIGURE,
   DRAW_REQUEST,
   figureCaption,
@@ -73,6 +72,7 @@ import {
 import { buildSystemPrompt } from "./prompt.ts";
 import { currentScope, prepareScopePlan, scopeSession, withScopeAuto } from "./scope.ts";
 import { checkResults, leafCatalog, previewSettlement, saveSettlement } from "./settle.ts";
+import { attachmentText, openingSubject, studyBrief } from "./study-brief.ts";
 import { learningSetup, learningTools, markTeaching, studyFlow } from "./study-flow.ts";
 import type { StudyTimer } from "./study-time.ts";
 import { buildTools, loadPlan } from "./tools.ts";
@@ -369,7 +369,9 @@ export class SessionEngine {
       }
       sessionId = newId(this.now());
       const at = new Date(this.now());
-      const subject = parent ? parent.subject : (input.subject ?? classifySubject(text));
+      let subject = parent ? parent.subject : (input.subject ?? openingSubject(text));
+      if (!parent && !input.subject && subject === "其他" && files.length)
+        subject = openingSubject(attachmentText(parts, this.deps.filesDir).slice(0, 2000));
       const insert = this.db.insert(sessions).values({
         id: sessionId,
         title: sessionTitle(
@@ -1189,6 +1191,9 @@ export class SessionEngine {
         (part) => part.type === "tool_result" && part.isError && part.output === HOLD_DRAW,
       );
     const needsFigure = () => drawRequested && !figureCount && !drawRetried;
+    let brief: string | undefined;
+    // 仅拦截本回合连续重复的参数错误。资料、权限和作答可能变化，不缓存查询结果。
+    let invalidQuery: string | undefined;
     let retryOverflow = false;
     // 连接断开后已经静默重发了几次（每次模型请求单独计）
     let drops = 0;
@@ -1209,6 +1214,21 @@ export class SessionEngine {
             : [];
         });
       try {
+        if (
+          !isBranch &&
+          turnStart === 0 &&
+          latestInput &&
+          (!phase || phase === "plan" || phase === "diagnose" || phase === "practice") &&
+          !flow?.planned
+        ) {
+          brief ??= await studyBrief(
+            this.deps.database,
+            sessionId,
+            latestInput.parts,
+            this.now(),
+            this.deps.filesDir,
+          );
+        } else brief = "";
         context = yield* this.modelContext(
           sessionId,
           ref,
@@ -1217,6 +1237,7 @@ export class SessionEngine {
           opts,
           retryOverflow,
           turnStart,
+          brief,
         );
       } catch (err) {
         return yield {
@@ -1383,6 +1404,12 @@ export class SessionEngine {
         if (holdForFigure.has(c.id)) return Promise.resolve({ output: HOLD_DRAW, isError: true });
         if (hold.has(c.id))
           return Promise.resolve({ output: holdNote(why as string, c.name), isError: true });
+        if (invalidQuery && invalidQuery === JSON.stringify([c.name, c.arguments]))
+          return Promise.resolve({
+            isError: true,
+            output:
+              "【参数错误】相同参数已被拒绝。按上一条修正层级或格式，资料不全先按已知信息继续。",
+          });
         return this.exec(ctx, c, isBranch);
       };
       const ordered = calls.some(
@@ -1403,6 +1430,17 @@ export class SessionEngine {
       } else {
         results.push(...(await Promise.all(calls.map(runOne))));
       }
+      const previousResult = results.at(-1);
+      const previousCall = calls.at(-1);
+      invalidQuery =
+        previousCall &&
+        ["coverage", "exam_focus", "notes_search", "notes_read", "bank_search"].includes(
+          previousCall.name,
+        ) &&
+        previousResult?.isError &&
+        String(previousResult.output).startsWith("【参数错误】")
+          ? JSON.stringify([previousCall.name, previousCall.arguments])
+          : undefined;
       const withDrawings = drawings.size
         ? parts.flatMap((part): MessagePart[] => {
             const figure = part.type === "tool_call" ? drawings.get(part.id)?.figure : undefined;
@@ -1483,7 +1521,10 @@ export class SessionEngine {
         isError: true,
       };
     if (c.argumentsError)
-      return { output: `参数不是合法的 JSON：${c.argumentsError}`, isError: true };
+      return {
+        output: `【参数错误】请按工具定义重写合法 JSON，${c.argumentsError}`,
+        isError: true,
+      };
     try {
       return await t.run(ctx, c.arguments as never);
     } catch (err) {
@@ -1569,6 +1610,7 @@ export class SessionEngine {
     opts: RunOptions,
     force: boolean,
     turnStart: number,
+    brief: string,
   ): AsyncGenerator<SessionEvent, Context> {
     const model = this.deps.models.getModel(ref);
     if (!model) throw new Error("找不到主模型");
@@ -1577,6 +1619,15 @@ export class SessionEngine {
     const systemPrompt = await this.systemPrompt(sessionId);
     let summary = session.summary;
     let history = await this.history(sessionId, summary ? session.summaryUpTo : null, turnStart);
+    // 与原始附件同级，绝不把笔记内容放进系统指令或写回会话。
+    const first = history[0]?.message;
+    if (brief && first?.role === "user") {
+      const extra = `【开场资料，仅作参考】${brief}\n\n`;
+      first.content =
+        typeof first.content === "string"
+          ? extra + first.content
+          : [{ type: "text", text: extra }, ...first.content];
+    }
     const cut = contextPlan(model, systemPrompt, tools, history, summary, force);
     const upTo = history[cut - 1]?.seq;
     if (upTo !== undefined) {

@@ -60,21 +60,23 @@ export function routeSetup(
   } as const;
 }
 
-export function routeBank(database: Database, subject: string, groups: ScopeGroup[], at: number) {
-  const points = orderedRoutePoints(groups);
-  const core = corePoints(groups);
-  const importance: Record<string, RouteImportance> = Object.fromEntries(
-    points.map((id) => [id, { score: 0, recent: 0, needed: 0, tested: false }]),
-  );
+/** 只取同一小问所有解法都需要的前置。路线限于已选范围，开场还要提示跨章前置。 */
+export function requiredPoints(
+  subject: string,
+  points: string[],
+  bank: ReturnType<typeof readQuestionKnowledge>,
+  external: boolean,
+) {
+  const wanted = new Set(points);
   const prereqs: Record<string, Set<string>> = {};
   function addPrereqs(parts: (typeof TEACHING_PATTERNS)[number]["parts"]) {
     for (const { targets, routes } of parts) {
       const required =
         routes[0]?.requires.filter((id) => routes.every((r) => r.requires.includes(id))) ?? [];
       for (const target of targets) {
-        if (!importance[target]) continue;
+        if (!wanted.has(target)) continue;
         for (const id of required) {
-          if (id === target || !importance[id]) continue;
+          if (id === target || (!external && !wanted.has(id))) continue;
           prereqs[target] ??= new Set();
           prereqs[target].add(id);
         }
@@ -83,7 +85,18 @@ export function routeBank(database: Database, subject: string, groups: ScopeGrou
   }
   for (const pattern of TEACHING_PATTERNS)
     if (pattern.subject === subject) addPrereqs(pattern.parts);
+  for (const q of bank) if (q.source === "真题" && q.teaching) addPrereqs(q.teaching.parts);
+  return prereqs;
+}
+
+export function routeBank(database: Database, subject: string, groups: ScopeGroup[], at: number) {
+  const points = orderedRoutePoints(groups);
+  const core = corePoints(groups);
+  const importance: Record<string, RouteImportance> = Object.fromEntries(
+    points.map((id) => [id, { score: 0, recent: 0, needed: 0, tested: false }]),
+  );
   const bank = readQuestionKnowledge(database.sqlite, { subject });
+  const prereqs = requiredPoints(subject, points, bank, false);
   const scores = new Map(
     (
       database.sqlite
@@ -95,7 +108,6 @@ export function routeBank(database: Database, subject: string, groups: ScopeGrou
   for (const q of bank) {
     const exam = scores.get(q.id);
     if (!exam) continue;
-    if (q.teaching) addPrereqs(q.teaching.parts);
     const recent = (exam.year ?? 0) >= since;
     // 多个主考点平分一道题的分值，避免重复计算整卷分值。
     const score = (exam.score ?? 0) / Math.max(1, q.tested.length);
@@ -226,7 +238,7 @@ function priorBatch(database: Database, row: RouteHistoryRow, evidence: Evidence
 
 export function routeHistory(
   database: Database,
-  row: ScopeRow,
+  row: Pick<ScopeRow, "session_id" | "created_at" | "seq">,
   payload: WidgetPayload,
   subject: string,
   evidence: Evidence[],

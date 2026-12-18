@@ -75,44 +75,186 @@ export function readNote(root: string, rel: string): string | null {
 
 export const hashText = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 16);
 
-/** 按关键词找笔记：文件名命中权重高，正文命中给一小段上下文 */
-export function searchNotes(root: string, query: string, limit = 10) {
-  const terms = query
-    .split(/\s+/)
-    .map((t) => t.trim().toLowerCase())
-    .filter(Boolean);
+/** 位置沿用 JS 字符串的 UTF-16 偏移。先扫完整篇，目录和正文分别翻页。 */
+function noteIndex(text: string) {
+  const headings = [...text.matchAll(/^ {0,3}(#{1,6})[ \t]+(.+)/gm)].map((m) => ({
+    at: m.index,
+    title: m[2]?.trim() ?? "",
+    depth: m[1]?.length ?? 1,
+  }));
+  const marks = [...text.matchAll(/★|==[^\n]+?==/g)].map((m) => ({
+    at: m.index,
+    kind: m[0] === "★" ? "★" : "==",
+  }));
+  return { headings, marks };
+}
+
+const sample = <T>(rows: T[], n: number) =>
+  rows.length <= n ? rows : [...rows.slice(0, n - 1), ...rows.slice(-1)];
+
+function positions(text: string, term: string) {
+  const hits: number[] = [];
+  for (let i = text.indexOf(term); i >= 0; i = text.indexOf(term, i + term.length)) {
+    if (term === "定积分" && text[i - 1] === "不") continue;
+    hits.push(i);
+  }
+  return hits;
+}
+
+function excerpt(text: string, at: number) {
+  return text
+    .slice(Math.max(0, at - 24), at + 100)
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function preview(text: string, terms: string[]) {
+  const { headings, marks } = noteIndex(text);
+  const hits = terms.flatMap((t) => sample(positions(text.toLowerCase(), t), 2));
+  const chapters = headings.filter((h) =>
+    terms.some((t) => positions(h.title.toLowerCase(), t).length),
+  );
+  // 只保留命中节及其子节的标记。按位置归并，避免每个标记都扫描全文。
+  const matched = new Set(chapters);
+  let next = 0;
+  let depth = 0;
+  const relevant = chapters.length
+    ? marks.filter((m) => {
+        while (next < headings.length) {
+          const h = headings[next];
+          if (!h || h.at > m.at) break;
+          if (h.depth <= depth) depth = 0;
+          if (!depth && matched.has(h)) depth = h.depth;
+          next++;
+        }
+        return depth > 0;
+      })
+    : marks;
+  const highlights = sample(relevant, 4);
+  return {
+    version: hashText(text),
+    length: text.length,
+    目录: sample(headings, 6).map((h) => [h.at, h.title.slice(0, 48)]),
+    命中: sample(chapters, 4).map((h) => [h.at, h.title.slice(0, 48)]),
+    重点: highlights.map((m) => [m.at, m.kind, excerpt(text, m.at)]),
+    标记总数: marks.length,
+    snippet:
+      sample([...new Set([...chapters.map((h) => h.at), ...hits])], 3)
+        .map((at) => `@${at} ${excerpt(text, at)}`)
+        .join("\n") || excerpt(text, 0),
+  };
+}
+
+/** 搜索全文并按文件名加权。只为前几篇生成目录和摘录。 */
+export function searchNotes(root: string, query: string, limit = 10, subject?: string) {
+  const terms = [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))];
   if (!terms.length) return [];
-  const hits: { path: string; score: number; snippet: string }[] = [];
+  const hits: { path: string; score: number }[] = [];
   for (const path of listNotes(root)) {
-    const name = path.toLowerCase();
-    let text = "";
+    const folder = path.split("/")[0] ?? "";
+    if (subject && NOTE_SUBJECTS.includes(folder) && folder !== subject) continue;
+    let text: string;
     try {
-      text = readNote(root, path) ?? "";
+      text = (readNote(root, path) ?? "").toLowerCase();
     } catch {
       continue;
     }
-    const lower = text.toLowerCase();
     let score = 0;
-    let at = -1;
-    for (const t of terms) {
-      if (name.includes(t)) score += 5;
-      const i = lower.indexOf(t);
-      if (i >= 0) {
-        score += 1 + Math.min(4, lower.split(t).length - 2);
-        if (at < 0) at = i;
-      }
+    for (const term of terms) {
+      if (positions(path.toLowerCase(), term).length) score += 6;
+      score += Math.min(5, positions(text, term).length);
     }
-    if (!score) continue;
-    const snippet =
-      at >= 0
-        ? text
-            .slice(Math.max(0, at - 60), at + 140)
-            .replace(/\s+/g, " ")
-            .trim()
-        : "";
-    hits.push({ path, score, snippet });
+    if (score) hits.push({ path, score });
   }
-  return hits.sort((a, b) => b.score - a.score).slice(0, limit);
+  return hits
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .flatMap((hit) => {
+      try {
+        const text = readNote(root, hit.path);
+        return text === null ? [] : [{ ...hit, ...preview(text, terms) }];
+      } catch {
+        return [];
+      }
+    });
+}
+
+export interface NoteSelection {
+  heading?: string;
+  offset?: number;
+  version?: string;
+  index?: boolean;
+  query?: string;
+}
+
+export function notePage(text: string, a: NoteSelection) {
+  if (
+    (a.index !== undefined && typeof a.index !== "boolean") ||
+    (a.version !== undefined && typeof a.version !== "string")
+  )
+    return {
+      isError: true,
+      output: "【参数错误】index 用布尔值，version 用目录给出的版本字符串。",
+    };
+  const version = hashText(text);
+  if (a.version !== undefined && a.version !== version)
+    return {
+      isError: true,
+      output: "【版本过期】笔记已有修改。去掉 version 和旧位置，重新读目录。",
+    };
+  const offset = a.offset ?? 0;
+  if (
+    !Number.isSafeInteger(offset) ||
+    offset < 0 ||
+    offset > text.length ||
+    typeof (a.heading ?? "") !== "string" ||
+    typeof (a.query ?? "") !== "string"
+  )
+    return {
+      isError: true,
+      output: `【参数错误】标题和关键词用文字，offset 填 0 至 ${text.length} 的整数。`,
+    };
+  const { headings, marks } = noteIndex(text);
+  const matches = a.heading ? headings.filter((h) => h.title === a.heading) : [];
+  if (a.heading && matches.length !== 1)
+    return {
+      isError: true,
+      output: matches.length
+        ? `【证据不足】同名标题位于 ${matches.slice(0, 10).map((h) => h.at)}。改用 offset 指定位置。`
+        : "【没有结果】请用 index=true 读目录，复制标题或位置。",
+    };
+  if (a.index) {
+    const entries = [
+      ...headings.map((h) => [h.at, h.title.slice(0, 100)] as const),
+      ...marks.map((m) => [m.at, m.kind] as const),
+    ]
+      .filter(([at]) => at >= offset)
+      .sort((a, b) => a[0] - b[0]);
+    return { output: { version, 目录和标记: entries.slice(0, 32), nextOffset: entries[32]?.[0] } };
+  }
+  const h = matches[0];
+  const start = Math.max(offset, h?.at ?? 0);
+  const end = (h && headings.find((n) => n.at > h.at && n.depth <= h.depth)?.at) ?? text.length;
+  if (start >= end) return { isError: true, output: "【没有结果】已到末尾，读目录选择其他位置。" };
+  const next = Math.min(start + 2400, end);
+  const terms = a.query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+  if (terms.length && !terms.some((term) => positions(text.toLowerCase(), term).length))
+    return { isError: true, output: "【没有结果】关键词未命中，改用 index=true 看目录。" };
+  if (!h && a.offset === undefined && (terms.length || text.length > 2400))
+    return {
+      output: {
+        ...preview(text, terms),
+        续读: "按 heading 或 offset 读取正文，index=true 分页查全部标题和标记，带 version。",
+      },
+    };
+  return {
+    output: {
+      version,
+      offset: start,
+      正文: text.slice(start, next),
+      nextOffset: next < end ? next : undefined,
+    },
+  };
 }
 
 /* ───────── 规范 ───────── */

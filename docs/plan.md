@@ -1156,6 +1156,17 @@ lint、类型、主题和 LearnHarness 计分核查通过，3 个 LearnHarness �
 - **验证**　`pnpm lint`、`pnpm typecheck` 通过。`pnpm test` 在服务端因禁止监听端口失败 5 项（墨墨同步 3 项、版本检查 2 项），另跳过 1 项。单跑后续 Web、桌面和工具测试通过，合计 695 项通过。沙箱拦截 `lh:verify` 的 tsx 通信端口，用 `pnpm --filter @vesper/tools exec node --import tsx src/cli/lh-verify.ts` 跑同一脚本，235 个考点、140 条证据一致，总分差 0。
 - **待验收**　演示服务和前端均无法监听端口，未做浏览器点验或截图。桌面和 iPad 的学习路线已做静态渲染测试。讲解记录只能核对节点、正文形式和细点，本次提示词修订后尚未重跑真模型回放。新会话页、安排卡、统一估时和其他情况的新流程留给后续批次。
 
+##### L4 实施结果
+
+2026-12-18，`codex/l4`，待 Claude 审查、真模型回放和代提交。
+
+- **开场**　选用程序预先计算。会话已有开场白、设置和附件，直接提取可省去模型先猜工具参数的一轮。`agent/study-brief.ts` 和 `engine.ts` 在 v2 主线首个学生回合内复用一次快照，作为用户资料传给模型，不写入消息或系统指令。从零学习建好计划后移除。一般范围最多展开 64 个细点，资料按 4800 字符控制，超限先缩短证据和笔记，再退到按章补查，保留完整 id。讲原题和批改不查整章。图片仍交给主模型看，科目不明时不预设数学或判卷。
+- **依据**　`core/knowledge/topic.ts` 区分定积分、不定积分、两者合学及近名专题。`agent/route-data.ts` 和 `scope.ts` 复用所有解法都需要的前置和既有四档依据，列近 30 天最多 3 条错题、上次计划未完成项与后续路线。题型、难度按已有主考标注逐题统计，缺主考题、仅标签候选和需复核分别说明。未改计分、标注规则或学习设置。
+- **工具和提示词**　`tools.ts` 的 `coverage` 保留旧参数，新增 `level=leaf|point` 和 `ids`。误传章名时给批量参数。`exam_focus` 默认分组，`detail=true` 展开。`bank-reference.ts` 按年份、科目、卷别、题号、小问核对出处。`notes.ts` 扫描全文，开场最多取两篇的目录、命中段和高亮、★ 位置。用 `notes_read` 的 `heading`、`offset`、`index`、`version` 续读。工具区分参数错误、没有结果、证据不足、不允许和版本过期。更新基础、计划、诊断和从零学习提示，已跑 `gen:prompts`。演示假模型只回显学生原话。
+- **行列式回归**　`implicit-session.test.ts` 用原开场白、整章学习入门 120 分钟、合成超长笔记，假模型驱动真实引擎和工具。按审查原文 2.2 从 `messages.parts` 统计到第一张题卡创建，含出题调用，逐条核对结果。两轮学生输入共 6 次调用，依次为 `set_phase`、`show_scope`、`plan_init`、`ask_confirm`、`set_phase`、`ask_question`。无测底、无 `coverage`，首题是讲后的「你来一步」。新增开场资料小于 2400 字符。这是脚本路径，实际模型的选择和 token 用量由 Claude 用 `h10:replay --case l-determinant` 复验。
+- **验证**　`study-brief.test.ts`、`notes.test.ts`、`route.test.ts`、`engine.test.ts` 覆盖四档证据、积分专题和微分学、歧义、复合和超长笔记、未设置笔记库、408 图片输入、同年异卷及小问。`pnpm lint`、`pnpm typecheck` 通过。`pnpm test` 在服务端因 `listen EPERM` 失败 5 项（墨墨同步 3 项、版本检查 2 项），另跳过 1 项。单独补跑 Web、桌面和工具包均通过，共 714 项通过，其中 agent 236 项。沙箱拦截 `pnpm --filter @vesper/tools lh:verify` 的 tsx 通信端口，改用 `pnpm --filter @vesper/tools exec node --import tsx src/cli/lh-verify.ts` 执行同一脚本，235 个考点、140 条证据一致，总分差 0。
+- **边界**　未改界面，未做浏览器点验或截图。图片测试检查传递与科目判断，未验证真模型识图。沿用现有路线和计划确认，安排卡、统一估时、测底选题链和提示词按需加载留给后续任务。
+
 ##### L5 实施结果
 
 2026-12-18，`codex/l5`，待 Claude 审查和代提交。

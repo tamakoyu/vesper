@@ -2364,3 +2364,59 @@ describe("提示词", () => {
     ).toContain("自定义讲法");
   });
 });
+
+it("408 原题保留图片和科目，纯图片不预设数学或判卷", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "l4-image-"));
+  try {
+    const { engine, models } = await setup(dir);
+    const image = saveImage(
+      dir,
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+      "image/png",
+    );
+    for (const text of ["408 只讲这道二叉树题", ""]) {
+      models.scriptFaux([
+        (ctx) => {
+          const user = ctx.messages.find((m) => m.role === "user");
+          expect(user?.content).toEqual(
+            expect.arrayContaining([expect.objectContaining({ type: "image" })]),
+          );
+          const context = JSON.stringify(user?.content);
+          expect(context).toContain(text ? "408" : "待确认");
+          expect(context).not.toContain("按考纲分组");
+          expect(context).not.toContain("批改讲评");
+          return fauxAssistantMessage("看到了。");
+        },
+      ]);
+      const result = await drain(engine.send({ text, images: [image] }));
+      expect(result.at(-1)?.type).toBe("done");
+      const sid = result.find((e) => e.type === "session")?.sessionId ?? "";
+      expect(one("SELECT subject FROM sessions WHERE id=?", sid).subject).toBe(text ? "408" : null);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("相同的章名参数不能在一次开场里反复试 coverage，改为计分考点后可查", async () => {
+  const { engine, models } = await setup();
+  const ask = (point: string) =>
+    fauxAssistantMessage([fauxToolCall("coverage", { point })], { stopReason: "toolUse" });
+  models.scriptFaux([
+    ask("行列式"),
+    ask("行列式"),
+    (ctx) => {
+      expect(JSON.stringify(ctx.messages.at(-1))).toContain("相同参数已被拒绝");
+      return ask("行列式的概念与性质");
+    },
+    (ctx) => {
+      expect(JSON.stringify(ctx.messages.at(-1))).toContain("掌握度");
+      return fauxAssistantMessage("查到了。");
+    },
+  ]);
+  const result = await drain(engine.send({ text: "行列式" }));
+  expect(result.at(-1)?.type).toBe("done");
+});
