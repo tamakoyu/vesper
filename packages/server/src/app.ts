@@ -23,9 +23,11 @@ import {
 } from "@vesper/core";
 import { type Database, SettingsRepo, STUDY_SETUP_KEY } from "@vesper/db";
 import {
+  CHATGPT_PROVIDER,
   COMPATIBLE_PRESETS,
   type CompatibleProviderConfig,
   discoverModels,
+  type ModelCatalogCache,
   type ModelRef,
   type ModelService,
   type ModelServiceOptions,
@@ -80,6 +82,7 @@ export interface AppOptions {
   openExternal?: (url: string) => void;
   /** 开发模式：带上不联网的假模型 */
   dev?: boolean;
+  catalogFetch?: typeof fetch;
   fauxReply?: ModelServiceOptions["fauxReply"];
   /** 桌面应用冷启动后在后台同步墨墨 */
   syncMomoOnStart?: boolean;
@@ -115,6 +118,11 @@ export async function createApp(opts: AppOptions): Promise<App> {
   const traceDir = process.env.VESPER_TRACE_MODEL === "1" ? opts.dataDir : undefined;
   const models = new SessionModels({
     secrets: opts.secrets,
+    catalog: {
+      load: () => settings.get<ModelCatalogCache>("models.catalog"),
+      save: (cache) => settings.set("models.catalog", cache),
+    },
+    ...(opts.catalogFetch ? { fetch: opts.catalogFetch } : {}),
     compatible: await settings.get<CompatibleProviderConfig[]>("models.compatible", []),
     withFaux: opts.dev ?? false,
     ...(opts.fauxReply ? { fauxReply: opts.fauxReply } : {}),
@@ -234,13 +242,38 @@ export async function createApp(opts: AppOptions): Promise<App> {
   });
 
   // ── 模型 ──
-  app.get("/api/models", async () => ({
-    slotDefs: SLOTS,
-    slots: await settings.get<SlotConfig>("models.slots", {}),
-    providers: await models.listProviders(),
-    presets: COMPATIBLE_PRESETS,
-    secretsError: await models.secretsError(),
-  }));
+  let refreshing = false;
+  const pending = new Set<string>();
+  function refreshCatalog(provider?: string) {
+    // 多次打开设置页只广播一次。刷新途中刚填的 Key 要在这一轮结束后单独查。
+    if (provider) pending.add(provider);
+    if (refreshing) return;
+    refreshing = true;
+    const providers = [...pending];
+    pending.clear();
+    models
+      .refreshCatalog(providers.length ? { force: true, providers } : undefined)
+      .then(({ changed, errors }) => {
+        if (Object.keys(errors).length) app.log.warn({ errors }, "模型列表刷新失败");
+        if (changed) hub.broadcast({ type: "models.changed" });
+      })
+      .catch((err) => app.log.warn({ err }, "模型列表刷新失败"))
+      .finally(() => {
+        refreshing = false;
+        if (pending.size) refreshCatalog();
+      });
+  }
+
+  app.get("/api/models", async () => {
+    refreshCatalog();
+    return {
+      slotDefs: SLOTS,
+      slots: await settings.get<SlotConfig>("models.slots", {}),
+      providers: await models.listProviders(),
+      presets: COMPATIBLE_PRESETS,
+      secretsError: await models.secretsError(),
+    };
+  });
 
   app.put("/api/models/slots", async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, ModelRef | null>;
@@ -282,6 +315,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
       } catch (err) {
         return reply.code(400).send({ error: (err as Error).message });
       }
+      refreshCatalog(req.params.id);
       hub.broadcast({ type: "models.changed" });
       return { ok: true };
     },
@@ -418,6 +452,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
       })
       .then(() => {
         loginEvent({ type: "done" });
+        refreshCatalog(CHATGPT_PROVIDER);
         hub.broadcast({ type: "models.changed" });
       })
       .catch((err: Error) => {
@@ -767,5 +802,12 @@ export async function createApp(opts: AppOptions): Promise<App> {
     });
   }
 
+  await models.loadCatalog().catch((err) => app.log.warn({ err }, "模型列表缓存读取失败"));
+  refreshCatalog();
+  const catalogTimer = setInterval(refreshCatalog, 12 * 60 * 60_000);
+  catalogTimer.unref();
+  app.addHook("preClose", async () => {
+    clearInterval(catalogTimer);
+  });
   return { fastify: app, models, hub, ipad };
 }

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   type AssistantMessage,
   type AuthInteraction,
@@ -15,6 +16,7 @@ import {
   isContextOverflow,
   type Model,
   type MutableModels,
+  type Provider,
   type StopReason,
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
@@ -23,6 +25,12 @@ import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
+import {
+  type CatalogEntry,
+  type CatalogProvider,
+  type ModelCatalogCache,
+  parseCatalog,
+} from "./catalog.ts";
 import { SecretCredentialStore } from "./credentials.ts";
 import { accountIdFromToken, type Quota, quotaFromHeaders, quotaFromUsageBody } from "./quota.ts";
 import type { SecretStore } from "./secrets.ts";
@@ -48,6 +56,24 @@ export const FAUX_PROVIDER = "faux";
 /** ChatGPT 订阅（Codex 授权）。旧的「OpenAI 提供商 + ChatGPT 登录」照样能用，新登录都走这里：它能看到订阅额度 */
 export const CHATGPT_PROVIDER = "openai-codex";
 const DEVICE_ID_KEY = "device.id";
+// ChatGPT 按客户端版本过滤模型。新模型要求更高版本时把这个值调大。
+const CODEX_CLIENT_VERSION = "0.178.0";
+const CATALOG_TTL = 6 * 60 * 60_000;
+const CATALOG_URLS = {
+  openai: "https://api.openai.com/v1/models",
+  [CHATGPT_PROVIDER]: `https://chatgpt.com/backend-api/codex/models?client_version=${CODEX_CLIENT_VERSION}`,
+  deepseek: "https://api.deepseek.com/models",
+};
+const CATALOG_IDS = Object.keys(CATALOG_URLS) as CatalogProvider[];
+
+interface RefreshOptions {
+  force?: boolean;
+  providers?: string[];
+}
+interface RefreshResult {
+  changed: boolean;
+  errors: Record<string, string>;
+}
 
 // pi-ai 默认按「相对自己文件的路径」动态加载 OAuth 登录模块，桌面版用 esbuild 打成一个包以后那个路径就不存在了，
 // ChatGPT 登录会报找不到模块。这里改成静态注册（pi-ai 给单文件程序留的入口），打包工具能把登录代码一起带上。
@@ -98,6 +124,11 @@ export function explainError(message: string): string {
 
 export interface ModelServiceOptions {
   secrets: SecretStore;
+  catalog?: {
+    load(): Promise<ModelCatalogCache | undefined>;
+    save(cache: ModelCatalogCache): Promise<void>;
+  };
+  fetch?: typeof fetch;
   compatible?: CompatibleProviderConfig[];
   /** 加一个不联网的假模型，开发和测试用。测试里可以把输出速度调到不限速（tokensPerSecond: 0） */
   withFaux?: boolean | { tokensPerSecond?: number };
@@ -134,6 +165,15 @@ export class ModelService {
   private faux: FauxProviderHandle | undefined;
   private readonly credentials: SecretCredentialStore;
   private compatible: CompatibleProviderConfig[];
+  private readonly builtins: Record<CatalogProvider, Provider> = {
+    openai: openaiProvider(),
+    [CHATGPT_PROVIDER]: openaiCodexProvider(),
+    deepseek: deepseekProvider(),
+  };
+  private readonly catalog: ModelCatalogCache = {};
+  private refreshing: Promise<RefreshResult> | undefined;
+  private saving = Promise.resolve();
+  private readonly credentialVersions = new Map<string, number>();
 
   constructor(private readonly opts: ModelServiceOptions) {
     this.credentials = new SecretCredentialStore(opts.secrets);
@@ -152,9 +192,8 @@ export class ModelService {
       credentials: this.credentials,
       authContext: { env: async () => undefined, fileExists: async () => false },
     });
-    models.setProvider(openaiProvider());
-    models.setProvider(openaiCodexProvider());
-    models.setProvider(deepseekProvider());
+    this.models = models;
+    for (const id of CATALOG_IDS) this.publishCatalog(id);
     for (const c of this.compatible) models.setProvider(compatibleProvider(c));
     if (this.opts.withFaux) {
       const speed =
@@ -166,7 +205,124 @@ export class ModelService {
       });
       models.setProvider(this.faux.provider);
     }
-    this.models = models;
+  }
+
+  private publishCatalog(id: CatalogProvider) {
+    const provider = this.builtins[id];
+    const extra = this.catalog[id]?.models;
+    if (!extra?.length) {
+      this.models.setProvider(provider);
+      return;
+    }
+    // getModel 在每轮调用里都会读目录，只在目录变化或重建提供商时合并。
+    const chat = [...provider.getModels(), ...extra];
+    const all = provider.getAllModels ? [...provider.getAllModels(), ...extra] : chat;
+    this.models.setProvider({ ...provider, getModels: () => chat, getAllModels: () => all });
+  }
+
+  async loadCatalog() {
+    const cache = await this.opts.catalog?.load();
+    for (const id of CATALOG_IDS) {
+      const entry = cache?.[id];
+      if (!entry || !Array.isArray(entry.models) || !Number.isFinite(entry.checkedAt)) continue;
+      const builtins = this.builtins[id].getModels();
+      // 升级后同名模型可能已经内置。缓存也不能把凭据引到别的接口。
+      const models = entry.models.filter(
+        (m) =>
+          m?.provider === id &&
+          typeof m.id === "string" &&
+          Array.isArray(m.input) &&
+          !builtins.some((b) => b.id === m.id) &&
+          builtins.some((b) => b.api === m.api && b.baseUrl === m.baseUrl),
+      );
+      this.catalog[id] = { ...entry, models };
+      this.publishCatalog(id);
+    }
+  }
+
+  private saveCatalog() {
+    const store = this.opts.catalog;
+    if (!store) return;
+    // 退出登录可能和后台刷新同时落盘，旧快照不能在退出后又写回来。
+    const save = this.saving.then(() => store.save({ ...this.catalog }));
+    this.saving = save.catch(() => {});
+    return save;
+  }
+
+  refreshCatalog(opts: RefreshOptions = {}): Promise<RefreshResult> {
+    this.refreshing ??= this.refreshProviders(opts).finally(() => {
+      this.refreshing = undefined;
+    });
+    return this.refreshing;
+  }
+
+  private async refreshProviders(opts: RefreshOptions): Promise<RefreshResult> {
+    const errors: Record<string, string> = {};
+    let changed = false;
+    let dirty = false;
+    await Promise.all(
+      CATALOG_IDS.map(async (id) => {
+        if (opts.providers && !opts.providers.includes(id)) return;
+        const previous = this.catalog[id];
+        if (!opts.force && previous && Date.now() - previous.checkedAt < CATALOG_TTL) return;
+        const version = this.credentialVersions.get(id);
+        try {
+          const entry = await this.fetchCatalog(id, previous);
+          // 等网络期间可能已经退出登录或换了 Key。
+          if (!entry || version !== this.credentialVersions.get(id)) return;
+          const different = !isDeepStrictEqual(previous?.models ?? [], entry.models);
+          if (
+            !different &&
+            previous?.etag === entry.etag &&
+            previous?.checkedAt === entry.checkedAt
+          )
+            return;
+          this.catalog[id] = entry;
+          dirty = true;
+          if (different) {
+            this.publishCatalog(id);
+            changed = true;
+          }
+        } catch (err) {
+          errors[id] = err instanceof Error ? err.message : String(err);
+        }
+      }),
+    );
+    if (dirty) {
+      try {
+        await this.saveCatalog();
+      } catch (err) {
+        errors.catalog = err instanceof Error ? err.message : String(err);
+      }
+    }
+    return { changed, errors };
+  }
+
+  private async fetchCatalog(
+    id: CatalogProvider,
+    previous?: CatalogEntry,
+  ): Promise<CatalogEntry | undefined> {
+    const credential = await this.credentials.read(id);
+    if (credential?.type !== (id === CHATGPT_PROVIDER ? "oauth" : "api_key")) return;
+    const token = (await this.models.getAuth(id))?.auth.apiKey;
+    if (!token) throw new Error("没有可用的登录凭据");
+    const headers: Record<string, string> = { authorization: `Bearer ${token}` };
+    if (id === CHATGPT_PROVIDER) {
+      const account = accountIdFromToken(token);
+      if (account) headers["chatgpt-account-id"] = account;
+      headers.originator = "pi";
+      if (previous?.etag) headers["If-None-Match"] = previous.etag;
+    }
+    const response = await (this.opts.fetch ?? fetch)(CATALOG_URLS[id], {
+      headers,
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (response.status === 304 && previous?.etag && id === CHATGPT_PROVIDER)
+      return { ...previous, checkedAt: Date.now() };
+    if (!response.ok) throw new Error(`模型列表接口返回 ${response.status}`);
+    const models = parseCatalog(id, await response.json(), this.builtins[id].getModels());
+    const etag = id === CHATGPT_PROVIDER && response.headers.get("etag");
+    return { models, checkedAt: Date.now(), ...(etag ? { etag } : {}) };
   }
 
   /** 保存的登录读不出来时（比如系统钥匙串不让读）返回原因，读得出来返回 null。 */
@@ -247,10 +403,22 @@ export class ModelService {
     const trimmed = key.trim();
     if (!trimmed) throw new Error("API Key 不能为空");
     await this.credentials.modify(providerId, async () => ({ type: "api_key", key: trimmed }));
+    this.credentialsChanged(providerId);
+  }
+
+  private credentialsChanged(id: string) {
+    this.credentialVersions.set(id, (this.credentialVersions.get(id) ?? 0) + 1);
   }
 
   async logout(providerId: string) {
     await this.models.logout(providerId);
+    this.credentialsChanged(providerId);
+    const id = CATALOG_IDS.find((id) => id === providerId);
+    if (id && this.catalog[id]) {
+      delete this.catalog[id];
+      this.publishCatalog(id);
+      await this.saveCatalog();
+    }
   }
 
   /**
@@ -277,6 +445,7 @@ export class ModelService {
     await this.models.login(CHATGPT_PROVIDER, "oauth", browserFirst, {
       getDeviceId: () => id,
     });
+    this.credentialsChanged(CHATGPT_PROVIDER);
   }
 
   private readonly quotas = new Map<string, Quota>();

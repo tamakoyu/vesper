@@ -1,6 +1,7 @@
 import { zstdDecompressSync } from "node:zlib";
 import { type Context, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { describe, expect, it, vi } from "vitest";
+import type { ModelCatalogCache } from "./catalog.ts";
 import { SecretCredentialStore } from "./credentials.ts";
 import { MemorySecretStore } from "./secrets.ts";
 import { explainError, FAUX_PROVIDER, isConnectionDrop, ModelService } from "./service.ts";
@@ -557,4 +558,262 @@ describe("ChatGPT 登录模块", () => {
     expect(msg).not.toMatch(/Cannot find module/);
     expect(url).toMatch(/^https:\/\/auth\.openai\.com\//);
   }, 15_000);
+});
+
+describe("内置提供商的在线模型目录", () => {
+  const codexRef = { provider: "openai-codex", model: "gpt-6.9-astra" };
+  const openaiRef = { provider: "openai", model: "gpt-6.9-sol" };
+  const deepseekRef = { provider: "deepseek", model: "deepseek-v5-pro" };
+  const codexResponse = () =>
+    Response.json(
+      {
+        models: [
+          {
+            slug: codexRef.model,
+            visibility: "list",
+            context_window: 456000,
+            input_modalities: ["text", "image"],
+            supported_reasoning_levels: [{ effort: "xhigh" }],
+          },
+          { slug: "gpt-6.3-astra", visibility: "list", context_window: 10 },
+        ],
+      },
+      { headers: { etag: '"v1"' } },
+    );
+  const apiResponse = (id: string) => Response.json({ data: [{ id }] });
+
+  function fixture() {
+    const secrets = new MemorySecretStore();
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    let cache: ModelCatalogCache | undefined;
+    const catalog = {
+      load: async () => structuredClone(cache),
+      save: vi.fn(async (data: ModelCatalogCache) => {
+        cache = structuredClone(data);
+      }),
+    };
+    const options = { secrets, fetch, catalog };
+    const svc = new ModelService(options);
+    async function login(provider = codexRef.provider) {
+      const payload = Buffer.from(
+        JSON.stringify({ chatgpt_account_id: "fixture-account" }),
+      ).toString("base64url");
+      const access = `h.${payload}.s`;
+      await new SecretCredentialStore(secrets).modify(provider, async () => ({
+        type: "oauth",
+        access,
+        refresh: "fixture-refresh",
+        expires: Date.now() + 3_600_000,
+      }));
+      return access;
+    }
+    return { svc, login, options, fetch, catalog };
+  }
+
+  it("订阅带账号和令牌，内置参数优先，重建后新模型仍可选", async () => {
+    const { svc, login, fetch, catalog } = fixture();
+    const token = await login();
+    fetch.mockResolvedValueOnce(codexResponse());
+    const builtin = { ...codexRef, model: "gpt-6.3-astra" };
+    const before = svc.getModel(builtin);
+    expect(await svc.refreshCatalog()).toEqual({ changed: true, errors: {} });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "https://chatgpt.com/backend-api/codex/models?client_version=0.178.0",
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    const headers = new Headers(fetch.mock.calls[0]?.[1]?.headers);
+    expect(headers.get("authorization")).toBe(`Bearer ${token}`);
+    expect(headers.get("chatgpt-account-id")).toBe("fixture-account");
+    expect(headers.get("originator")).toBe("pi");
+    expect(headers.has("if-none-match")).toBe(false);
+    expect(JSON.stringify(await catalog.load())).not.toContain(token);
+    const list = (await svc.listProviders()).find((p) => p.id === codexRef.provider)?.models;
+    expect(list?.filter((m) => m.id === builtin.model)).toHaveLength(1);
+    expect(svc.getModel(builtin)).toBe(before);
+    expect(list?.find((m) => m.id === codexRef.model)).toMatchObject({
+      vision: true,
+      thinking: ["minimal", "low", "medium", "high", "xhigh"],
+    });
+    expect(await svc.isUsable(codexRef)).toBe(true);
+    svc.setCompatible([
+      { id: "custom-new", name: "测试", baseUrl: "https://example.invalid", models: [{ id: "x" }] },
+    ]);
+    expect(svc.getModel(codexRef)).toMatchObject({
+      contextWindow: 456000,
+      api: "openai-codex-responses",
+    });
+    expect(await svc.isUsable(codexRef)).toBe(true);
+  });
+
+  it("未配置、旧 OpenAI 订阅或不匹配的凭据都不发请求", async () => {
+    const { svc, login, fetch, catalog } = fixture();
+    await svc.refreshCatalog();
+    await login("openai");
+    await login("deepseek");
+    await svc.setApiKey("openai-codex", "fixture");
+    expect(await svc.refreshCatalog({ force: true })).toEqual({ changed: false, errors: {} });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(catalog.save).not.toHaveBeenCalled();
+  });
+
+  it("测试连接用新模型的 id 和模板的流式接口，重复收到同一目录不报变化", async () => {
+    const { svc, fetch } = fixture();
+    await svc.setApiKey("openai", "fixture-key");
+    fetch.mockImplementation(async () => apiResponse(openaiRef.model));
+    await svc.refreshCatalog();
+    expect(await svc.refreshCatalog({ force: true })).toEqual({ changed: false, errors: {} });
+    const done = {
+      type: "response.completed",
+      response: {
+        id: "fixture",
+        status: "completed",
+        output: [],
+        usage: { input_tokens: 2, output_tokens: 1 },
+      },
+    };
+    const stream = vi.fn<typeof globalThis.fetch>(
+      async () =>
+        new Response(`event: response.completed\ndata: ${JSON.stringify(done)}\n\n`, {
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+    );
+    vi.stubGlobal("fetch", stream);
+    try {
+      expect(await svc.testConnection("openai", openaiRef.model)).toMatchObject({
+        ok: true,
+        model: openaiRef.model,
+      });
+      expect(stream.mock.calls[0]?.[0]).toBe("https://api.openai.com/v1/responses");
+      expect(requestBody(stream.mock.calls[0]?.[1]).model).toBe(openaiRef.model);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("并发共用一次刷新，六小时内跳过，强制刷新和到期检查带上 ETag，304 只更新检查时间", async () => {
+    const { svc, login, fetch, catalog } = fixture();
+    await login();
+    const now = vi.spyOn(Date, "now").mockReturnValue(100000);
+    try {
+      fetch
+        .mockResolvedValueOnce(codexResponse())
+        .mockImplementation(async () => new Response(null, { status: 304 }));
+      const first = svc.refreshCatalog();
+      expect(svc.refreshCatalog()).toBe(first);
+      await first;
+      const original = svc.getModel(codexRef);
+      const ttl = 6 * 60 * 60_000;
+      now.mockReturnValue(100000 + ttl - 1);
+      expect((await svc.refreshCatalog()).changed).toBe(false);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(catalog.save).toHaveBeenCalledTimes(1);
+      expect(await svc.refreshCatalog({ force: true })).toEqual({ changed: false, errors: {} });
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(new Headers(fetch.mock.calls[1]?.[1]?.headers).get("if-none-match")).toBe('"v1"');
+      expect((await catalog.load())?.["openai-codex"]).toEqual({
+        etag: '"v1"',
+        checkedAt: Date.now(),
+        models: [original],
+      });
+      expect(svc.getModel(codexRef)).toBe(original);
+      now.mockReturnValue(Date.now() + ttl);
+      await svc.refreshCatalog();
+      expect(fetch).toHaveBeenCalledTimes(3);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("两家 API Key 各用自己的地址和凭据，缓存重启可读，退出只清掉一家", async () => {
+    const { svc, fetch, options, catalog } = fixture();
+    await svc.setApiKey("openai", "fixture-openai");
+    await svc.setApiKey("deepseek", "fixture-deepseek");
+    fetch.mockImplementation(async (url) =>
+      apiResponse(String(url).includes("deepseek") ? deepseekRef.model : openaiRef.model),
+    );
+    expect(await svc.refreshCatalog()).toEqual({ changed: true, errors: {} });
+    for (const [url, key] of [
+      ["https://api.openai.com/v1/models", "fixture-openai"],
+      ["https://api.deepseek.com/models", "fixture-deepseek"],
+    ]) {
+      expect(fetch).toHaveBeenCalledWith(
+        url,
+        expect.objectContaining({ headers: { authorization: `Bearer ${key}` } }),
+      );
+    }
+    expect(catalog.save).toHaveBeenCalledTimes(1);
+    expect(svc.getModel(openaiRef)?.api).toBe("openai-responses");
+    expect(svc.getModel(deepseekRef)?.api).toBe("openai-completions");
+    const restored = new ModelService(options);
+    await restored.loadCatalog();
+    expect(await restored.isUsable(openaiRef)).toBe(true);
+    expect(await restored.isUsable(deepseekRef)).toBe(true);
+    await restored.refreshCatalog();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await restored.logout("openai");
+    expect(restored.getModel(openaiRef)).toBeUndefined();
+    expect(restored.getModel(deepseekRef)).toBeDefined();
+    expect(Object.keys((await catalog.load()) ?? {})).toEqual(["deepseek"]);
+  });
+
+  it.each([
+    [
+      "断网",
+      () => {
+        throw new Error("断网");
+      },
+      /断网/,
+    ],
+    [
+      "超时",
+      () => {
+        throw new DOMException("超时", "TimeoutError");
+      },
+      /超时/,
+    ],
+    ["未授权", () => new Response(null, { status: 401 }), /401/],
+    ["服务出错", () => new Response(null, { status: 500 }), /500/],
+    ["坏 JSON", () => new Response("不是 JSON"), /JSON/],
+    ["列表格式不对", () => Response.json({ data: {} }), /格式/],
+    ["没有列表", () => Response.json({ models: [] }), /格式/],
+  ] as const)("一家%s时保留旧缓存，另一家正常更新", async (_label, fail, reason) => {
+    const { svc, fetch, catalog } = fixture();
+    await svc.setApiKey("openai", "fixture");
+    await svc.setApiKey("deepseek", "fixture");
+    fetch.mockResolvedValueOnce(apiResponse(openaiRef.model));
+    await svc.refreshCatalog({ providers: ["openai"] });
+    const cached = await catalog.load();
+    fetch.mockImplementation(async (url) =>
+      String(url).includes("openai") ? fail() : apiResponse(deepseekRef.model),
+    );
+    const result = await svc.refreshCatalog({ force: true });
+    expect(result.changed).toBe(true);
+    expect(result.errors).toEqual({ openai: expect.stringMatching(reason) });
+    expect(svc.getModel(openaiRef)).toBeDefined();
+    expect((await catalog.load())?.openai).toEqual(cached?.openai);
+    expect(svc.getModel(deepseekRef)).toBeDefined();
+    await svc.refreshCatalog({ force: true, providers: ["openai"] });
+    expect(catalog.save).toHaveBeenCalledTimes(2);
+  });
+
+  it("退出期间返回的旧请求不会把动态模型写回来", async () => {
+    const { svc, login, fetch, catalog } = fixture();
+    await login();
+    fetch.mockResolvedValueOnce(codexResponse());
+    await svc.refreshCatalog();
+    let finish!: (value: Response) => void;
+    fetch.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const pending = svc.refreshCatalog({ force: true });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    await svc.logout(codexRef.provider);
+    finish(codexResponse());
+    expect((await pending).changed).toBe(false);
+    expect(svc.getModel(codexRef)).toBeUndefined();
+    expect(await catalog.load()).toEqual({});
+  });
 });

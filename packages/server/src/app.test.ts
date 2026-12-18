@@ -3,7 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import { migrate, openDatabase, SCORE_SETTING_KEYS, SettingsRepo } from "@vesper/db";
-import { FAUX_PROVIDER, MemorySecretStore } from "@vesper/models";
+import {
+  FAUX_PROVIDER,
+  MemorySecretStore,
+  type ModelCatalogCache,
+  ModelService,
+  type ProviderInfo,
+} from "@vesper/models";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp } from "./app.ts";
 import { sessionTitle } from "./chat.ts";
@@ -21,6 +27,7 @@ async function make(filesDir?: string, database = openDatabase(":memory:")) {
     secrets: new MemorySecretStore(),
     token: TOKEN,
     dev: true,
+    catalogFetch: async () => Response.json({ data: [] }),
     ...(filesDir ? { filesDir } : {}),
   });
   return app.fastify;
@@ -591,6 +598,103 @@ describe("外观", () => {
 });
 
 describe("模型设置", () => {
+  it("启动恢复目录，填 Key 只强制刷新对应提供商，后台完成后广播并保存", async () => {
+    const database = openDatabase(":memory:");
+    migrate(database.sqlite);
+    const settings = new SettingsRepo(database.db);
+    const secrets = new MemorySecretStore();
+    const seed = new ModelService({
+      secrets,
+      fetch: async (url) =>
+        Response.json({
+          data: [{ id: String(url).includes("deepseek") ? "deepseek-v5-pro" : "gpt-6.8-astra" }],
+        }),
+      catalog: {
+        load: async () => undefined,
+        save: (cache) => settings.set("models.catalog", cache),
+      },
+    });
+    await seed.setApiKey("openai", "fixture-openai");
+    await seed.setApiKey("deepseek", "fixture-old");
+    await seed.refreshCatalog();
+    let finish!: (value: Response) => void;
+    const catalogFetch = vi.fn<typeof fetch>(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    app = await createApp({ database, secrets, token: TOKEN, dev: true, catalogFetch });
+    const f = app.fastify;
+    const broadcast = vi.spyOn(app.hub, "broadcast");
+    const list = async () =>
+      (await f.inject({ url: "/api/models", headers: h }))
+        .json<{ providers: ProviderInfo[] }>()
+        .providers.find((p) => p.id === "deepseek")
+        ?.models.map((m) => m.id);
+    expect(await list()).toContain("deepseek-v5-pro");
+    expect(catalogFetch).not.toHaveBeenCalled();
+    const result = await f.inject({
+      method: "PUT",
+      url: "/api/models/providers/deepseek/key",
+      headers: h,
+      payload: { key: "fixture-new" },
+    });
+    expect(result.statusCode).toBe(200);
+    await vi.waitFor(() =>
+      expect(catalogFetch).toHaveBeenCalledExactlyOnceWith(
+        "https://api.deepseek.com/models",
+        expect.objectContaining({ headers: { authorization: "Bearer fixture-new" } }),
+      ),
+    );
+    expect(await list()).toContain("deepseek-v5-pro");
+    broadcast.mockClear();
+    finish(Response.json({ data: [{ id: "deepseek-v6-pro" }] }));
+    await vi.waitFor(() =>
+      expect(broadcast).toHaveBeenCalledExactlyOnceWith({ type: "models.changed" }),
+    );
+    const updated = await list();
+    expect(updated).toContain("deepseek-v6-pro");
+    expect(updated).not.toContain("deepseek-v5-pro");
+    expect(updated).toContain("deepseek-v4-pro");
+    expect(catalogFetch).toHaveBeenCalledTimes(1);
+    const cache = await settings.get<ModelCatalogCache>("models.catalog");
+    expect(cache?.deepseek?.models.map((m) => m.id)).toEqual(["deepseek-v6-pro"]);
+    expect(cache?.openai?.models.map((m) => m.id)).toEqual(["gpt-6.8-astra"]);
+    expect(JSON.stringify(cache)).not.toContain("fixture-");
+  });
+
+  it("启动刷新进行中完成订阅登录，随后单独刷新订阅目录", async () => {
+    const database = openDatabase(":memory:");
+    migrate(database.sqlite);
+    const secrets = new MemorySecretStore();
+    await new ModelService({ secrets }).setApiKey("openai", "fixture");
+    let finish!: (value: Response) => void;
+    const catalogFetch = vi.fn<typeof fetch>(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    app = await createApp({ database, secrets, token: TOKEN, catalogFetch });
+    await vi.waitFor(() => expect(catalogFetch).toHaveBeenCalledTimes(1));
+    vi.spyOn(app.models, "loginChatGPT").mockResolvedValue();
+    const refresh = vi.spyOn(app.models, "refreshCatalog");
+    const result = await app.fastify.inject({
+      method: "POST",
+      url: "/api/models/chatgpt/login",
+      headers: h,
+    });
+    expect(result.json()).toEqual({ started: true });
+    finish(Response.json({ data: [] }));
+    await vi.waitFor(() =>
+      expect(refresh).toHaveBeenCalledExactlyOnceWith({
+        force: true,
+        providers: ["openai-codex"],
+      }),
+    );
+  });
+
   it("填 Key、选槽位、拒绝不存在的模型", async () => {
     const f = await make();
     const key = await f.inject({

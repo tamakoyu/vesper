@@ -1,3 +1,4 @@
+export type { ModelCatalogCache } from "./catalog.ts";
 export { SecretCredentialStore } from "./credentials.ts";
 export { classifyModel, type DiscoveredModel, discoverModels } from "./discover.ts";
 export { type Quota, type QuotaWindow, quotaFromHeaders, quotaFromUsageBody } from "./quota.ts";
