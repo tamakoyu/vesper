@@ -281,3 +281,41 @@ it("只读 CLI 支持含特殊字符的路径、JSON 与筛选，源文件不变
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("只有回放写每个工具的原始错误，按 Unicode 字符截取 300 字", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    fixture(db);
+    const prefix = "🌙".repeat(300);
+    db.prepare(
+      "UPDATE messages SET parts=json_set(parts,'$[0].output',?,'$[1].isError',json('true')) WHERE seq=2",
+    ).run(`${prefix}截断`);
+    const stats = collectStats(db, {}, true);
+    expect(stats.toolErrors).toEqual([
+      { id: "a", seq: 1, name: "bank_get", error: "甲🌙" },
+      { id: "b", seq: 1, name: "coverage", error: prefix },
+    ]);
+    expect(markdown(stats)).toContain(prefix);
+    expect(JSON.stringify(stats)).not.toContain("截断");
+    expect(collectStats(db).toolErrors).toBeUndefined();
+  } finally {
+    db.close();
+  }
+});
+
+it("安排卡专项每题一次选题，十题同法，全程不另查题库", async () => {
+  const model = await openReplayModel(true);
+  model.source.close();
+  const practice = cases.find((c) => c.mode === "practice");
+  if (!practice) throw new Error("缺专项回放用例");
+  const { stats, failures } = await replay(practice, model, true, 16, true);
+  expect(failures).toEqual([]);
+  expect(stats.toolErrors).toEqual([]);
+  expect(stats.sessions[0]).toMatchObject({ formalQuestions: 10, question: { calls: 3 } });
+  expect(Object.fromEntries(stats.tools.byTool.map((t) => [t.name, t.calls]))).toEqual({
+    propose_study: 1,
+    next_question: 10,
+    ask_question: 10,
+    plan_update: 19,
+  });
+});

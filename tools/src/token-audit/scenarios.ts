@@ -50,19 +50,13 @@ async function study(models: CaptureModel, engine: SessionEngine) {
     "1 检索并出题",
     [
       [
-        "进测底并查题",
+        "进测底并核对指定样题",
         toolReply(
           call("set_phase", { phase: "diagnose", reason: "先看面积元素" }, "study-phase"),
-          call("bank_search", { subject: "数学", query: "极坐标" }, "study-search"),
-        ),
-      ],
-      [
-        "读题库与笔记",
-        toolReply(
           call("bank_get", { id: "math-choice" }, "study-bank"),
-          call("notes_read", { path: "圆环面积.md" }, "study-notes"),
         ),
       ],
+      ["读笔记", toolReply(call("notes_read", { path: "圆环面积.md" }, "study-notes"))],
       [
         "打开选择控件",
         toolReply(

@@ -108,6 +108,10 @@ export interface WidgetPayload {
   direct?: boolean;
   arrangementVersion?: number;
   probeCap?: number;
+  probeBudget?: { limit: number | null; next: number };
+  practiceId?: string;
+  unitId?: string;
+  retest?: true;
   /** 题干（选择 / 填空 / 解答）或问题（确认） */
   stem: string;
   options?: { key: string; text: string }[];
@@ -219,6 +223,7 @@ export interface ScopeReason {
   session?: string;
   carried?: true;
   unmeasured?: true;
+  automatic?: true;
 }
 
 export interface WidgetState {
@@ -264,7 +269,7 @@ export interface WidgetState {
     preview: SettlePreview;
     settledAt?: number;
   };
-  /** 测底范围：模型标的结论（scope_mark）；作答记录推出来的结论在读会话时另外算 */
+  /** 测底范围。自动结论随判分写入，读取时按有效作答重建，保留人工修正 */
   scope?: {
     marks: Record<string, ScopeMark>;
     reasons?: Record<string, ScopeReason>;

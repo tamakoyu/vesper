@@ -41,6 +41,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { bankReference, matchReference } from "./bank-reference.ts";
 import { checkVault, type NoteSelection, notePage, readNote, searchNotes } from "./notes.ts";
 import { nextProbe } from "./probe.ts";
+import { bankDenial, nextQuestion, trainingDenial } from "./question-selection.ts";
 import {
   buildScopeTools,
   currentScope,
@@ -49,6 +50,7 @@ import {
   pointDiagnostics,
   pointStats,
   prepareScopePlan,
+  probePointIds,
   scopePointIds,
   scopeSession,
   statText,
@@ -269,6 +271,7 @@ async function issueQuestion(
     analysis?: string;
     difficulty?: number;
     step?: boolean;
+    retest?: boolean;
     topic?: string;
     pointIds?: string[];
     adaptedFrom?: string;
@@ -357,6 +360,7 @@ async function issueQuestion(
       payload: {
         stem: str(a.stem),
         ...(a.options?.length ? { options: a.options } : {}),
+        ...(a.retest === true || a.drill?.stage === "transfer" ? { retest: true as const } : {}),
         ...(a.drill ? { drill: a.drill } : {}),
         ...(provenance ? { adaptation: provenance } : {}),
         source: provenance
@@ -424,7 +428,7 @@ export function buildTools(): ToolDef[] {
     {
       name: "bank_search",
       description:
-        "在题库（真题和习题）里按关键词找题，返回题目 id、出处、题型和标签，以及学生做过几次。题干和答案用 bank_get 看。知道出处时直接写出处，比如「2006 数一 第8题」。",
+        "仅查出处或研究题库，query 不得为空，仅按有效细点或方法 id 查可省略 query。练习用 next_question，测底用 next_probe，不重复检索。返回题目 id、出处、题型和标签，以及学生做过几次。题干和答案用 bank_get 看。知道出处时直接写出处，比如「2006 数一 第8题」。",
       parameters: {
         type: "object",
         properties: {
@@ -469,6 +473,14 @@ export function buildTools(): ToolDef[] {
           limit?: number;
         },
       ) => {
+        if (
+          (a.query !== undefined && !str(a.query).trim()) ||
+          (!str(a.query).trim() && ![a.pointId, a.methodId, a.patternId].some((v) => str(v).trim()))
+        )
+          return failure(
+            "参数错误",
+            "query 不能空，请填具体关键词或出处，如「定积分换元」。按 pointId、methodId 或 patternId 查时省略 query。练习用 next_question。",
+          );
         if (
           [a.query, a.pointId, a.patternId, a.methodId].some(
             (v) => v !== undefined && typeof v !== "string",
@@ -561,7 +573,7 @@ export function buildTools(): ToolDef[] {
             "没有结果",
             year || no
               ? "没找到对应出处。核对卷别和题号，有题面可直接讲解，出处待确认。"
-              : "没找到。换个说法，或者少用几个关键词。",
+              : "没有匹配题，不再重复查询。练习可用 ask_question 自编，填答案、难度和主考细点，不填出处。",
           );
         const ambiguous =
           year && no && new Set(matches.map((r) => [r.subject, r.paper].join("/"))).size > 1;
@@ -636,11 +648,14 @@ export function buildTools(): ToolDef[] {
         "把题库里的一道题出给学生（单选 / 多选 / 填空 / 解答控件）。学生作答后服务端自动记录。调用后这一回合结束。",
       parameters: {
         type: "object",
-        properties: { id: { type: "string", description: "题目 id（来自 bank_search）" } },
+        properties: {
+          id: { type: "string", description: "核对后的候选题 id" },
+          retest: { type: "boolean", description: "无提示复验填 true" },
+        },
         required: ["id"],
       },
       summary: () => "从题库取了一道题",
-      run: async (ctx, a: { id: string }) => {
+      run: async (ctx, a: { id: string; retest?: boolean }) => {
         const q = await ctx.database.db
           .select()
           .from(questions)
@@ -663,6 +678,7 @@ export function buildTools(): ToolDef[] {
             questionId: q.id,
             payload: {
               stem: q.stem,
+              ...(a.retest === true ? { retest: true as const } : {}),
               ...(q.options?.length ? { options: q.options } : {}),
               source,
               ...(d ? { difficulty: d.level } : {}),
@@ -699,6 +715,7 @@ export function buildTools(): ToolDef[] {
           },
           analysis: { type: "string", description: "解析，按「解题过程怎么写」" },
           difficulty: { type: "number", description: "难度档 1–5，普通题必填" },
+          retest: { type: "boolean", description: "无提示复验填 true，专项不占正式题数" },
           step: {
             type: "boolean",
             description:
@@ -2236,6 +2253,7 @@ export function buildTools(): ToolDef[] {
     },
     ...buildScopeTools(),
     nextProbe,
+    nextQuestion,
   ];
   const questionTools = new Set(["open_question", "ask_question", "open_probe"]);
   return tools.map((tool) => {
@@ -2246,9 +2264,28 @@ export function buildTools(): ToolDef[] {
         if (denied) return { output: denied, isError: true };
         if (!questionTools.has(tool.name) && tool.name !== "grade_answer")
           return tool.run(ctx, args);
-        const diagnosing = scopeSession(ctx.database, ctx.sessionId).phase === "diagnose";
+        const session = scopeSession(ctx.database, ctx.sessionId);
+        const diagnosing = session.phase === "diagnose";
+        if (
+          tool.name === "open_question" &&
+          supportsArrangement(ctx.database, ctx.sessionId) &&
+          (diagnosing ||
+            session.phase === "practice" ||
+            (session.phase === "teach" &&
+              session.setup?.version === 2 &&
+              session.setup.mode !== "explain"))
+        ) {
+          const reason = bankDenial(ctx, str(args.id), session.subject);
+          if (reason) return failure("不允许", reason);
+        }
+        if (!diagnosing && questionTools.has(tool.name)) {
+          const reason = trainingDenial(ctx, tool.name, args);
+          if (reason) return failure("不允许", reason);
+        }
         if (diagnosing && questionTools.has(tool.name)) {
           const status = await diagnosisProgress(ctx.database, ctx.sessionId);
+          if (!status && supportsArrangement(ctx.database, ctx.sessionId))
+            return failure("不允许", "没有可用的诊断安排，按当前路线继续。");
           if (status?.widget.status === "answered") {
             const stop = diagnosisStop(status);
             if (stop) return { output: { 收尾: stop }, isError: true };
@@ -2256,9 +2293,13 @@ export function buildTools(): ToolDef[] {
               return { output: "请先完成上一道测底题。", isError: true };
             const { widget } = status;
             const route = widget.state?.scope?.route;
-            if (route?.details && (route.later.length || route.depth === "intro")) {
-              const excluded = new Set(route.later);
-              if (route.depth === "intro")
+            if (
+              widget.payload.arrangementVersion ||
+              status.followUp.length ||
+              (route?.details && (route.later.length || route.depth === "intro"))
+            ) {
+              const excluded = new Set(route?.later);
+              if (route?.details && route.depth === "intro")
                 for (const id of scopePointIds(widget))
                   if (!route.now.includes(id) && !route.details.done.includes(id)) excluded.add(id);
               const targets =
@@ -2272,6 +2313,31 @@ export function buildTools(): ToolDef[] {
                     : Array.isArray(args.pointIds)
                       ? (args.pointIds as string[])
                       : [];
+              if (
+                status.followUp.length &&
+                (targets?.length !== 1 || !status.followUp.includes(targets[0] ?? ""))
+              )
+                return failure(
+                  "不允许",
+                  "多点错题只能补测一道涉及的单点题，按 next_probe 给的细点出题。",
+                );
+              if (widget.payload.arrangementVersion) {
+                const pending = probePointIds(widget).filter(
+                  (id) => !widget.state?.scope?.marks[id],
+                );
+                if (
+                  args.step ||
+                  args.retest ||
+                  args.stage === "transfer" ||
+                  !targets?.length ||
+                  targets.length > 2 ||
+                  targets.some((id) => !pending.includes(id))
+                )
+                  return failure(
+                    "不允许",
+                    "测底只考本次未测的一到两个细点。按 next_probe 返回的完整 id 填 pointIds，不出引导或复验。",
+                  );
+              }
               const deferred = targets?.filter((id) => excluded.has(id));
               if (deferred?.length)
                 return {
@@ -2286,6 +2352,8 @@ export function buildTools(): ToolDef[] {
         }
         const result = await tool.run(ctx, args);
         if (diagnosing && !result.isError) {
+          if (tool.name === "grade_answer" && typeof result.output === "string")
+            result.output += "。诊断结论随实际解法自动更新，不重复 scope_mark。";
           const widget = await currentScope(ctx);
           if (widget) ctx.emit({ type: "widget", widget, update: true });
         }

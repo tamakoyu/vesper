@@ -133,40 +133,59 @@ function script(models: ModelService, mode: StudyMode, arranged: boolean) {
         arranged
           ? proposal(exactPoints("数学", ["复合函数求导"]).map((p) => p.id))
           : reply(phase("diagnose")),
-        reply(ask("求 (x+5)² 在 x=1 处的导数。", "12")),
+        ...(arranged ? [reply(call("next_probe", {}))] : []),
+        reply(
+          ask("求 (x+5)² 在 x=1 处的导数。", "12", {
+            pointIds: exactPoints("数学", ["复合函数求导"]).map((p) => p.id),
+          }),
+        ),
       ]);
       break;
     case "challenge":
       models.scriptFaux([
         arranged ? proposal() : reply(phase("practice")),
+        ...(arranged ? [reply(call("next_question", { type: "填空", difficulty: 4 }))] : []),
         reply(ask("设 0<a<1，求 x³−3ax 在 [0,1] 上的最小值。", "-2a^(3/2)", { difficulty: 4 })),
       ]);
       break;
-    case "practice":
+    case "practice": {
+      const methodId = exactPoints("数学", ["定积分的换元法"])[0]?.id;
+      if (!methodId) throw new Error("缺少定积分的换元法细点");
       models.scriptFaux([
-        arranged ? proposal() : reply(phase("practice")),
+        arranged ? proposal([methodId]) : reply(phase("practice")),
         ...Array.from({ length: 10 }, (_, i) => {
           const n = i + 2;
-          return reply(
-            ...(arranged && i > 0 ? [update(i, "done"), update(i + 1, "doing")] : []),
-            call("ask_question", {
-              subject: "数学",
-              type: "单选",
-              difficulty: 2,
-              stem: `令 u=x^${n}，求 ∫₀¹ ${n}x^${n - 1} exp(x^${n}) dx。`,
-              options: [
-                { key: "A", text: "e−1" },
-                { key: "B", text: `${n}(e−1)` },
-              ],
-              answer: "A",
-              analysis: "换元后为 exp(u) 在 [0,1] 上的积分。",
-            }),
-          );
-        }),
+          return [
+            ...(arranged
+              ? [
+                  reply(
+                    ...(i > 0 ? [update(i, "done"), update(i + 1, "doing")] : []),
+                    call("next_question", { methodId, type: "单选" }),
+                  ),
+                ]
+              : []),
+            reply(
+              call("ask_question", {
+                pointIds: [methodId],
+                subject: "数学",
+                type: "单选",
+                difficulty: 2,
+                stem: `令 u=x^${n}，求 ∫₀¹ ${n}x^${n - 1} exp(x^${n}) dx。`,
+                options: [
+                  { key: "A", text: "e−1" },
+                  { key: "B", text: `${n}(e−1)` },
+                ],
+                answer: "A",
+                analysis: "换元后为 exp(u) 在 [0,1] 上的积分。",
+              }),
+            ),
+          ];
+        }).flat(),
         ...(arranged ? [reply(update(10, "done"))] : []),
         reply(prose("十道换元题已完成。")),
       ]);
       break;
+    }
     case "explain":
       models.scriptFaux([
         arranged ? proposal() : reply(phase("teach")),
@@ -327,7 +346,12 @@ export async function replay(
             : { text: key },
         );
         transcript.push(`学生作答 · ${key}`);
-        if (!question.payload.step && question.payload.phase !== "diagnose") answered++;
+        if (
+          !question.payload.step &&
+          !question.payload.retest &&
+          question.payload.phase !== "diagnose"
+        )
+          answered++;
         continue;
       }
       const pending = opened.find((w) => w.kind === "scope" || w.kind === "confirm");
@@ -337,7 +361,7 @@ export async function replay(
       events = engine.answer(pending.id, { choice: [pick] });
     }
     timer.flush();
-    const stats = collectStats(database.sqlite);
+    const stats = collectStats(database.sqlite, {}, true);
     const session = stats.sessions[0];
     if (!session) throw new Error("没有可统计的主线会话");
     const failures = checkOpening(c.mode, session);

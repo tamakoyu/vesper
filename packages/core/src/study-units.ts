@@ -15,6 +15,8 @@ export type StudyErrorKind = "calculation" | "reading" | "method" | "concept";
 /** 一道独立正式题及其附带工作。复验另列用时，不占第二个题额。 */
 export interface StudyExercise {
   type: StudyQuestionType;
+  /** 学生明确指定的正式题难度。 */
+  difficulty?: number;
   guided?: boolean;
   reteach?: boolean;
   retest?: StudyQuestionType;
@@ -84,10 +86,11 @@ export function studyLevels<T>(make: (depth: StudyDepth) => T): Record<StudyDept
   };
 }
 
-function checkRefs(id: string, refs: string[], allowed: Set<string>) {
-  if (new Set(refs).size !== refs.length) throw new Error(`${id} 重复引用`);
+function checkRefs(id: string, field: string, refs: string[], allowed: Set<string>, hint: string) {
+  if (new Set(refs).size !== refs.length) throw new Error(`${id}.${field} 重复引用，请删除重复项`);
   for (const ref of refs) {
-    if (!ref.trim() || !allowed.has(ref)) throw new Error(`${id} 引用超出范围：${ref}`);
+    if (!ref.trim() || !allowed.has(ref))
+      throw new Error(`${id}.${field} 引用超出范围「${ref}」。${hint}`);
   }
 }
 
@@ -101,19 +104,31 @@ export function validateStudyUnits(units: readonly StudyUnitDraft[], scope: Stud
   const reviewed = new Set<string>();
   for (const u of units) {
     if (!u.id.trim() || u.id !== u.id.trim() || byId.has(u.id))
-      throw new Error(`单元 id 为空或重复：${u.id}`);
+      throw new Error(`单元 id 为空或重复「${u.id}」，请填不带首尾空格的唯一短 id`);
     if (!u.goal.trim() || !u.completion.trim()) throw new Error(`${u.id} 缺少目标或完成条件`);
     if (!["lesson", "question", "correction"].includes(u.kind))
       throw new Error(`${u.id} 单元类型不合法`);
     if (!u.pointIds.length && !u.leaves.length && !u.materials.length)
-      throw new Error(`${u.id} 缺少范围依据`);
-    checkRefs(u.id, u.pointIds, points);
-    checkRefs(u.id, u.leaves, leaves);
-    checkRefs(u.id, u.materials, materials);
+      throw new Error(`${u.id} 缺少范围依据，请填 pointIds 或在 materials 引用实际材料`);
+    checkRefs(
+      u.id,
+      "pointIds",
+      u.pointIds,
+      points,
+      "复制范围内完整细点 id（含 #），不要填章名或拼接近似名称。",
+    );
+    checkRefs(u.id, "leaves", u.leaves, leaves, "用对应考点完整路径，或省略 leaves 自动推导。");
+    checkRefs(
+      u.id,
+      "materials",
+      u.materials,
+      materials,
+      `请逐字使用材料标识，可用 ${[...materials].slice(0, 5).join("、") || "[]"}。`,
+    );
     for (const point of u.pointIds) {
       const [leaf, name] = point.split("#");
       if (name && leaf && !u.leaves.includes(leaf))
-        throw new Error(`${u.id} 细点与考点不符：${point}`);
+        throw new Error(`${u.id}.leaves 细点与考点不符，请包含 ${leaf} 或省略 leaves 自动推导`);
     }
     studyComplexity(u);
     if (
@@ -125,10 +140,11 @@ export function validateStudyUnits(units: readonly StudyUnitDraft[], scope: Stud
     for (const depth of STUDY_DEPTHS) {
       const addition = u.additions[depth];
       if (addition === undefined && !started) continue;
-      if (!addition?.trim()) throw new Error(`${u.id} 缺少 ${depth} 档新增内容`);
+      if (!addition?.trim())
+        throw new Error(`${u.id}.additions.${depth} 缺少新增内容，从首档起连续写到 advanced`);
       started = true;
     }
-    if (!started) throw new Error(`${u.id} 缺少分档内容`);
+    if (!started) throw new Error(`${u.id}.additions 缺少分档内容，请逐档写到 advanced`);
     const signature = JSON.stringify([
       u.kind,
       u.goal.trim(),
@@ -137,7 +153,8 @@ export function validateStudyUnits(units: readonly StudyUnitDraft[], scope: Stud
       u.materials.toSorted(),
       u.review?.questionIds.toSorted(),
     ]);
-    if (signatures.has(signature)) throw new Error(`重复单元：${u.id}`);
+    if (signatures.has(signature))
+      throw new Error(`重复单元 ${u.id}，请合并或在 goal 写清本题不同的条件或目标`);
     signatures.add(signature);
     if (u.review && !u.review.questionIds.length) throw new Error(`${u.id} 缺少讲评题号`);
     for (const q of u.review?.questionIds ?? []) {
@@ -152,19 +169,24 @@ export function validateStudyUnits(units: readonly StudyUnitDraft[], scope: Stud
   const visited = new Set<string>();
   const visiting = new Set<string>();
   function visit(unit: StudyUnitDraft) {
-    if (visiting.has(unit.id)) throw new Error(`循环依赖：${unit.id}`);
+    if (visiting.has(unit.id))
+      throw new Error(`${unit.id}.required 或 optional 循环依赖，请移除回指的单元 id`);
     if (visited.has(unit.id)) return;
     visiting.add(unit.id);
     const refs = [...unit.required, ...unit.optional];
-    if (new Set(refs).size !== refs.length) throw new Error(`${unit.id} 重复前置`);
+    if (new Set(refs).size !== refs.length)
+      throw new Error(`${unit.id}.required 与 optional 重复前置，请只保留一次`);
     for (const id of refs) {
       const dep = byId.get(id);
-      if (!dep) throw new Error(`${unit.id} 缺少前置：${id}`);
+      if (!dep)
+        throw new Error(
+          `${unit.id}.${unit.required.includes(id) ? "required" : "optional"} 缺少前置 ${id}，请填已有单元短 id`,
+        );
       if (
         unit.required.includes(id) &&
         STUDY_DEPTHS.some((d) => unit.additions[d] && !dep.additions[d])
       )
-        throw new Error(`${unit.id} 低档缺少必要前置：${id}`);
+        throw new Error(`${unit.id}.required 低档缺少必要前置，请在 ${id}.additions 补齐相应低档`);
       visit(dep);
     }
     visiting.delete(unit.id);

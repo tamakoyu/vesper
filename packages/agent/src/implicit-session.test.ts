@@ -637,3 +637,43 @@ it("行列式按笔记从零学，到首张题卡（含）最多六次真实工�
     rmSync(vault, { recursive: true, force: true });
   }
 });
+
+it("同回合跨请求、乱序参数和并行重复检索被拒，下一回合重新查", async () => {
+  const { engine, models } = await setup();
+  const q = { query: "隐函数", subject: "数学" };
+  models.scriptFaux([
+    call("bank_search", q),
+    fauxAssistantMessage(
+      [
+        fauxToolCall("bank_search", { subject: q.subject, query: q.query }),
+        fauxToolCall("bank_search", q),
+      ],
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage("查过了。"),
+  ]);
+  const start = await drain(engine.send({ text: "看看题库里的隐函数", subject: "数学" }));
+  const sid = (start[0] as { sessionId: string }).sessionId;
+  expect(toolOutput(sid, "bank_search").match(/本回合已查过相同参数/g)).toHaveLength(2);
+  models.scriptFaux([call("bank_search", q), fauxAssistantMessage("再查一次。")]);
+  await drain(engine.send({ sessionId: sid, text: "再查一次" }));
+  expect(toolOutput(sid, "bank_search")).not.toContain("本回合已查过相同参数");
+});
+
+it("练习一回合只查一次，换关键词或追加 bank_get 也不能反复查", async () => {
+  const { engine, models } = await setup();
+  models.scriptFaux([
+    call("set_phase", { phase: "practice", reason: "专项练习" }),
+    call("next_question", { pointId: id("奇偶性") }),
+    call("bank_search", { query: "奇偶性" }),
+    call("bank_get", { id: "implicit" }),
+    fauxAssistantMessage("本次自行出题。"),
+  ]);
+  const start = await drain(
+    engine.send({ text: "专项练习", subject: "数学", setup: { version: 2, mode: "practice" } }),
+  );
+  const sid = (start[0] as { sessionId: string }).sessionId;
+  expect(toolOutput(sid, "next_question")).toContain("AI 出题");
+  for (const name of ["bank_search", "bank_get"])
+    expect(toolOutput(sid, name)).toContain("本题已选过一次");
+});

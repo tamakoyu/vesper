@@ -6,6 +6,7 @@
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { AssistantMessage, Context, Message, Tool, ToolCall } from "@earendil-works/pi-ai";
 import {
   type AnswerResult,
@@ -226,6 +227,7 @@ const MAIN_ONLY = new Set([
   "show_scope",
   "scope_mark",
   "next_probe",
+  "next_question",
 ]);
 
 /** 连接中途断开时，同一个模型请求最多悄悄重发几次 */
@@ -1321,7 +1323,12 @@ export class SessionEngine {
       );
     const needsFigure = () => drawRequested && !figureCount && !drawRetried;
     let brief: string | undefined;
-    // 仅拦截本回合连续重复的参数错误。资料、权限和作答可能变化，不缓存查询结果。
+    // 同一学生回合含恢复和并行调用。拒绝重复而非回放大段题面，保留第一次核对结果。
+    const searches = currentParts.flatMap((p) =>
+      p.type === "tool_call" && p.name === "bank_search" ? [p.input] : [],
+    );
+    const selectionTools = new Set(["bank_search", "bank_get", "next_question", "next_probe"]);
+    let selected = currentParts.some((p) => p.type === "tool_call" && selectionTools.has(p.name));
     let invalidQuery: string | undefined;
     let retryOverflow = false;
     // 连接断开后已经静默重发了几次（每次模型请求单独计）
@@ -1543,6 +1550,35 @@ export class SessionEngine {
         if (holdForFigure.has(c.id)) return Promise.resolve({ output: HOLD_DRAW, isError: true });
         if (hold.has(c.id))
           return Promise.resolve({ output: holdNote(why as string, c.name), isError: true });
+        if (c.name === "bank_search") {
+          if (searches.some((input) => isDeepStrictEqual(input, c.arguments)))
+            return Promise.resolve({
+              isError: true,
+              output:
+                "【不允许】本回合已查过相同参数。沿用首次结果，不重复检索，缺题可用 ask_question 自编。",
+            });
+          searches.push(c.arguments);
+        }
+        if (!isBranch && selectionTools.has(c.name)) {
+          // 同批 set_phase 也会改变出题阶段，按执行时状态判定。原题核对、批卷不受练习次数限制。
+          const live = scopeSession(ctx.database, ctx.sessionId);
+          const mode = live.setup?.version === 2 ? live.setup.mode : undefined;
+          const choosing =
+            live.phase === "practice" ||
+            live.phase === "diagnose" ||
+            (live.phase === "teach" && mode !== "explain") ||
+            mode === "challenge" ||
+            mode === "practice" ||
+            c.name.startsWith("next_");
+          if (!choosing) return this.exec(ctx, c, isBranch);
+          if (selected)
+            return Promise.resolve({
+              isError: true,
+              output:
+                "【不允许】本题已选过一次。核对现有题面后直接 open_question，缺合适题就 ask_question 自编。测底收到收尾时停止。",
+            });
+          selected = true;
+        }
         if (invalidQuery && invalidQuery === JSON.stringify([c.name, c.arguments]))
           return Promise.resolve({
             isError: true,
@@ -1667,6 +1703,12 @@ export class SessionEngine {
         isError: true,
       };
     try {
+      if (
+        this.deps.timer &&
+        ["next_probe", "open_question", "ask_question", "open_probe"].includes(c.name) &&
+        scopeSession(ctx.database, ctx.sessionId).phase === "diagnose"
+      )
+        this.deps.timer.checkpoint(ctx.sessionId);
       const timed =
         this.deps.timer &&
         ["plan_update", "set_phase", "propose_study", "log_paper"].includes(c.name) &&
@@ -1676,7 +1718,8 @@ export class SessionEngine {
       if (timed) this.deps.timer?.locationChanged(ctx.sessionId);
       return result;
     } catch (err) {
-      return { output: `出错了：${(err as Error).message}`, isError: true };
+      const prefix = c.name === "propose_study" ? "【参数错误】" : "出错了：";
+      return { output: prefix + (err as Error).message, isError: true };
     }
   }
 

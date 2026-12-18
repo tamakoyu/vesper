@@ -60,7 +60,7 @@ export function buildSystemPrompt(
       ? part("branch")
       : ctx.gradingOnly
         ? "只批改。简短总结已批改的结果，可提醒学生纠正判分。不再选题、出题或重复结算。"
-        : ctx.arrangement && (!ctx.phase || ["plan", "review", "diagnose"].includes(ctx.phase))
+        : ctx.arrangement && (!ctx.phase || ["plan", "review"].includes(ctx.phase))
           ? part("phases/plan")
           : learning && (!ctx.phase || ctx.phase === "diagnose")
             ? "## 从零学习开场\n复用开场资料，依次用 set_phase 进入 plan、show_scope 排学习路线、plan_init 建计划。禁止测底和热身。"
@@ -82,7 +82,9 @@ export function buildSystemPrompt(
     if (learning)
       info.push("从零学习和续学都不测底、不热身。先在正文讲解进行中节点，再检查已讲的 pointIds。");
     if (ctx.phase === "diagnose")
-      info.push("只在安排的题数内用 next_probe 选题，结束后直接进入 teach 或结算。");
+      info.push(
+        "用 next_probe 选题。收尾时只测模式直接报告后进入 settle，其他复习进入 teach，再用 plan_update 开始本次第一项。",
+      );
   } else if (learning)
     info.push(
       "- 从零学习。包括续学都不测底、不热身、不确认范围。先介绍计划，最多确认一次。plan_init 把首节点标 doing，进入 teach 后正文讲解再出题，包括你来一步都填已讲的 pointIds。",

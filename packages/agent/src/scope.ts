@@ -422,7 +422,8 @@ function deriveScope(
   const learning =
     w.payload.purpose === "learning" &&
     !(fixed && w.payload.probeCap && session.phase === "diagnose");
-  if (fixed && learning) return { widget: w, attempts: [], followUp: [], warm: [] };
+  if (fixed && learning)
+    return { widget: w, attempts: [], followUp: [], warm: [], overBudget: false };
   const retest = new Set(learning ? [] : scope?.retest);
   const events = new Map(all.map((e) => [e.id, e]));
   const activeRoute = scope?.route && !session.archived ? scope.route : undefined;
@@ -476,7 +477,7 @@ function deriveScope(
       ...w,
       state: { scope: { marks, prior: priors ?? {}, ...(route ? { route } : {}) } },
     };
-    return { widget, attempts: [], followUp: [], warm: [] };
+    return { widget, attempts: [], followUp: [], warm: [], overBudget: false };
   }
   const evidence = evidenceForScope(local, row, next);
   const automatic = automaticPoints(evidence);
@@ -518,6 +519,7 @@ function deriveScope(
     if (
       stored &&
       !carried &&
+      !reason?.automatic &&
       !reason?.unmeasured &&
       (!reason?.eventId || valid(reason.eventId, reason.result))
     ) {
@@ -623,12 +625,32 @@ function deriveScope(
   // 热身：上次学会、隔了一天以上的点，这次还没出过题的
   const asked = new Set(attempts.flatMap((q) => tested.get(q.question_id) ?? []));
   const warm =
-    split && (route.minutes ?? 0) >= 30
+    !fixed && split && (route.minutes ?? 0) >= 30
       ? warmupPoints.filter(
           (id) => tiers[id] === "known" && !retest.has(id) && !asked.has(id) && !auto[id],
         )
       : [];
-  return { widget, attempts, followUp: followUp.filter((id) => selected.includes(id)), warm };
+  const budget = w.payload.probeBudget;
+  const overBudget =
+    budget &&
+    budget.limit !== null &&
+    Number(
+      database.sqlite
+        .prepare(
+          "SELECT coalesce(sum(seconds),0) AS s FROM study_time WHERE session_id=? AND phase='diagnose'",
+        )
+        .get(row.session_id)?.s,
+    ) /
+      60 +
+      budget.next >
+      budget.limit + 1e-8;
+  return {
+    widget,
+    attempts,
+    overBudget,
+    followUp: followUp.filter((id) => selected.includes(id)),
+    warm,
+  };
 }
 
 function scopeEvidence(database: Database, sessionId: string, list: WidgetView[]) {
@@ -704,6 +726,7 @@ export async function currentScope(ctx: Pick<ToolContext, "database" | "sessionI
 export function diagnosisStop(status: Awaited<ReturnType<typeof diagnosisProgress>>) {
   const progress = status?.widget.state?.scope?.progress;
   if (!status || !progress) return;
+  if (status.overBudget) return "剩余测底时间不够下一题";
   if (!progress.left && !status.warm.length) return "这次要测的点都有结论了";
   const route = status.widget.state?.scope?.route?.details;
   if (
@@ -742,6 +765,8 @@ export async function prepareScopePlan(ctx: ToolContext, studentEnded = false) {
   const status = await diagnosisProgress(ctx.database, ctx.sessionId);
   if (!status) return;
   const { widget } = status;
+  if (status.attempts.some((q) => q.status === "open" || q.pending))
+    return { isError: true, output: "先完成上一道测底题的作答和判分。" };
   const remaining = probePointIds(widget).filter((id) => !widget.state?.scope?.marks[id]);
   const pending = [...new Set([...status.warm, ...remaining])];
   if (!pending.length) return;
@@ -1359,7 +1384,10 @@ export function buildScopeTools(): ToolDef[] {
         const evidence = answerEvidence(ctx.database, ctx.sessionId);
         const outside: string[] = [];
         for (const m of a.marks ?? []) {
-          if (!inScope.has(str(m.id))) {
+          if (
+            !inScope.has(str(m.id)) ||
+            (payload.arrangementVersion && !state.scope?.route?.now.includes(m.id))
+          ) {
             outside.push(str(m.id));
             continue;
           }
@@ -1409,6 +1437,12 @@ export function buildScopeTools(): ToolDef[] {
                 isError: true,
               };
           }
+          if (
+            reasons[m.id]?.automatic &&
+            marks[m.id] === m.mark &&
+            reasons[m.id]?.eventId === event?.id
+          )
+            continue;
           marks[m.id] = m.mark as ScopeMark;
           reasons[m.id] = {
             text: str(m.reason),

@@ -1209,6 +1209,18 @@ lint、类型、主题和 LearnHarness 计分核查通过，3 个 LearnHarness �
 - **回放**　`apps/desktop/scripts/l-study-replay.ts`、`l-study-cases.ts` 和 `l-study-report.ts` 增加 `--arrangement`，模拟提交当前版本并接着学习，保留首次确认估时。使用 `pnpm --filter @vesper/desktop l:replay --dry-run --arrangement` 和去掉 `--arrangement` 的旧流程各跑六例，全部通过。专项假模型逐题推进 10 个任务，脚本不模拟人的思考时间。真模型由 Claude 去掉 `--dry-run` 后验证。
 - **验证**　扩充 `agent/study-time.test.ts` 和 `server/app.test.ts`。假时钟覆盖等安排 10 分钟、只判卷、插卷恢复、跨午夜、睡眠、暂停、空闲回退、双端共表、到点题未答、改短与加时、提前补入与放不下、超时去重、跳过与秒选不会、分情况回退。`pnpm lint`、`pnpm typecheck`、回放脚本单独类型检查和 `git diff --check` 通过。`pnpm test` 在服务端因沙箱禁止监听本机端口（`listen EPERM 127.0.0.1`）失败 5 项，其中墨墨启动同步 3 项、版本检查 2 项，另跳过 1 项。单独补跑 Web、桌面、工具包均通过，全仓合计 806 项通过，其中 agent 260 项。端口相关测试待沙箱外复跑。未改计分和标注读取，未跑 `lh:verify`。没有界面改动，未做浏览器、真机点验或截图。
 
+##### L8 实施结果
+
+2026-12-18，`codex/l8`。Git 工作树索引目录只读，改动留在本分支，待 Claude 审查、真模型回放和代提交。未推送、合并或装机。
+
+- **选题**　新增 `agent/question-selection.ts`。测底用 `next_probe`，专项、拔高、讲后检查、复验用 `next_question`。结合本单元、主考点、指定方法、题型和难度筛选，排除缺图、缺必要题面或判分资料、需复核、本会话已出及近 30 天做过的题。最多给三道，附题干、选项、答案、解析及已有解法标注。核对后直接 `open_question`。缺题可用 `ask_question` 自编，由程序标「AI 出题」，不填原题出处。旧 H7 保留难度相近优先的排序。
+- **检索**　`agent/engine.ts`、`tools.ts` 约束选题回合只查一次。显式空白 query 或没有任何检索条件时报参数错误，按细点、方法或考法 id 查可省略 query。同一学生回合重复的 `bank_search` 直接拒绝，含并行、跨请求和参数键换序，避免重复塞入长结果。新回合重新查询。用量审计的合成剧本 `tools/src/token-audit/scenarios.ts` 改为直接核对指定样题。
+- **复习**　`agent/probe.ts`、`scope.ts`、`scope-evidence.ts`、`widgets.ts`、`study-arrangement.ts`、`study-flow.ts`、`types.ts` 按确认的 probe 与 probeOnly 执行。直接复习零诊断，快速查漏用 L5 的 15% 预算及最多 6 题，全面不限时最多 40 题，只测不讲只进入报告收尾。选题和出题前核对有效用时加下一题估时，不能限制学生在已发题上实际花多久。连续 3 题做不出就停。判定与改判同步写结论和证据，保留实际解法、人工修正和多点错题最多一次单点补测。重排保留已测题数和原确认时间。
+- **训练**　`agent/study-tasks.ts` 按安排和单元对应的题卡计数。专项同法可连续，每单元一道正式题，跳过计已出，作答和答对另列，引导不计，计划内复验单列。本次题量满即提示收尾并拦截加题。拔高按单元 `exercise.difficulty` 指定目标，未指定默认难度 4，综合档 5，首题禁止引导或降档。
+- **安排和回放**　`apps/desktop/scripts/l-study-cases.ts`、`l-study-report.ts` 在回放 Markdown 和 JSON 按调用记录报错原文前 300 个字符，常规统计不导出原文。L7 复习、拔高、专项和讲题分别被拒 1、1、1、2 次，原记录缺参数和错误原文，不能按长度判定各次原因。按校验代码复现了细点越界、材料标识不符、考点路径不匹配、分档缺项及专项缺题型等拒绝。更新 `core/study-units.ts`、安排工具说明和报错，指明字段与修法，保留原校验。修改基础、出题、计划、测底、讲解、练习规则及 `prompt.ts`，安排卡测底使用专用规则，已运行 `pnpm --filter @vesper/agent gen:prompts`。
+- **验证**　新增 `question-selection.test.ts`，扩充 `diagnosis.test.ts`、`scope-h7.test.ts`、`implicit-session.test.ts`、`l-study.test.ts`。运行 `pnpm --filter @vesper/desktop l:replay --dry-run --arrangement` 及去掉 `--arrangement` 的旧流程，各六例全部通过，工具错误均为 0。安排卡专项 10 次选题、10 道正式题，无 `bank_search` 或 `bank_get`。行列式零测底，复习一次 `next_probe` 后出题。假模型只验证流程与调用数，真模型首题耗时和安排首次成功率待 Claude 复测。
+- **全仓**　`pnpm lint`、`pnpm typecheck`、`git diff --check` 通过。`pnpm test` 在服务端因 `listen EPERM 127.0.0.1` 失败 5 项（墨墨启动同步 3 项、版本检查 2 项），另跳过 1 项。单独补跑 Web、桌面、工具包均通过，合计 827 项通过，含 agent 279 项。端口测试待沙箱外复跑。`pnpm --filter @vesper/tools lh:verify` 的 tsx 通信端口被沙箱拦截，用 `pnpm --filter @vesper/tools exec node --import tsx src/cli/lh-verify.ts` 跑同一脚本，235 个考点、140 条证据一致，总分差 0。未改计分或标注规则，未动界面，未做页面、真机点验或截图。
+
 #### F M8：编程题和科目包扩展（v0.4）
 
 | 编号 | 任务 | 交给 GPT | 做法和要点 | 完成标准 |
