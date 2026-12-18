@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="yuzutsu">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>夕星 · 学习安排样板</title>
+  <link rel="stylesheet" href="../packages/ui/src/tokens.css">
+  <style>
+    body { background: var(--sunken); }
+    header { display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end; padding:8px 12px;
+      background:var(--surface); border-bottom:1px solid var(--rule); }
+    select.input { cursor:pointer; color:var(--ink2); font:13px var(--sans); }
+    select.input:focus-visible { outline:1.5px solid var(--ink); outline-offset:3px; }
+    main { flex:1; min-height:0; position:relative; }
+    iframe { position:absolute; top:0; left:50%; border:0; transform-origin:top center;
+      width:100%; height:100%; transform:translateX(-50%) scale(var(--scale,1)); }
+    @media (any-pointer:coarse) { select.input { min-height:44px; } }
+  </style>
+</head>
+<body>
+  <header aria-label="样板评审">
+    <select class="input" id="scene" aria-label="切换画面">
+      <option value="" disabled selected>选择画面</option>
+      <optgroup label="学习入口">
+        <option value="new">新会话</option><option value="empty">无续学专题</option>
+        <option value="resume">续学专题</option><option value="today">今日任务</option>
+        <option value="direct">直接开始</option><option value="conflict">意图冲突</option>
+      </optgroup>
+      <optgroup label="学习安排">
+        <option value="learn">从零学习</option><option value="review">复习查漏</option>
+        <option value="advanced">拔高训练</option><option value="drill">专项练习</option>
+        <option value="explain">题目讲解</option><option value="grade">批改讲评</option>
+        <option value="onlyTest">只做摸底</option><option value="onlyExplain">只讲这道</option>
+        <option value="onlyGrade">只批改</option>
+      </optgroup>
+      <optgroup label="会话状态">
+        <option value="short">时间不足</option><option value="loading">加载中</option>
+        <option value="error">出错</option><option value="offline">断线恢复</option>
+        <option value="active">学习中 · 修改安排</option><option value="paper">中途发来新试卷</option>
+        <option value="back">接回原进度</option>
+      </optgroup>
+    </select>
+    <select class="input" id="theme" aria-label="主题">
+      <option value="yuzutsu">夕星</option><option value="yumebanchi">夢番地</option><option value="sparkle">スパークル</option>
+    </select>
+    <select class="input" id="size" aria-label="视口">
+      <option value="desktop">桌面</option><option value="narrow">720px</option><option value="ipad">iPad 竖屏</option>
+    </select>
+  </header>
+  <main><iframe title="夕星学习会话" src="./l/session.html"></iframe></main>
+  <script>
+    // 评审开关在应用视口外。file 协议下父子页使用消息通信，切换尺寸不重载会话。
+    const frame = document.querySelector("iframe");
+    const [scene, theme, size] = document.querySelectorAll("select");
+    function fit() {
+      const {clientWidth:w, clientHeight:h} = frame.parentElement;
+      const ipad = size.value === "ipad";
+      const width = ipad ? 820 : size.value === "narrow" ? Math.min(720,w) : w;
+      const height = ipad ? 1100 : h;
+      frame.style.width = width+"px";
+      frame.style.height = height+"px";
+      frame.style.setProperty("--scale", ipad ? Math.min(1,w/width,h/height) : 1);
+    }
+    function sync() {
+      document.documentElement.dataset.theme = theme.value;
+      fit();
+      frame.contentWindow.postMessage({theme:theme.value, size:size.value}, "*");
+    }
+    scene.onchange = () => {
+      frame.contentWindow.postMessage({scene:scene.value},"*");
+      scene.value = "";
+    };
+    theme.onchange = size.onchange = frame.onload = sync;
+    new ResizeObserver(fit).observe(frame.parentElement);
+    sync();
+  </script>
+</body>
+</html>
