@@ -8,7 +8,7 @@ export interface WhatsNewRelease {
 export const whatsNew: readonly WhatsNewRelease[] = [
   {
     version: "0.1.13",
-    date: "2026-12-14",
+    date: "2026-12-18",
     items: [
       {
         title: "计划页",
@@ -36,6 +36,11 @@ export const whatsNew: readonly WhatsNewRelease[] = [
       {
         title: "连错三题退回前置",
         detail: "学习会话里连错三题，夕星会带你回去补前面没掌握的知识。",
+      },
+      {
+        title: "新模型自动出现",
+        detail:
+          "ChatGPT 订阅、OpenAI、DeepSeek 出了新模型，夕星会自己拉进模型列表，不用等新版本；这次也加上了 GPT-6.3 Astra。",
       },
     ],
   },
