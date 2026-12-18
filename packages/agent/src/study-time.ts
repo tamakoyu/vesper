@@ -3,9 +3,25 @@
  * 状态在内存里，每 30 秒和状态变化时写进 study_time（重启最多丢 30 秒）。
  * 一段连续计时一行，换阶段、换计划节点、跨天切段，这样每个节点实际花多久也有了。
  */
-import { newId, pointMinutes, routeKind, type StudyKind, type StudySetup } from "@vesper/core";
+import {
+  displayStudyMinutes,
+  newId,
+  pointMinutes,
+  routeKind,
+  STUDY_MODES,
+  type StudyKind,
+  type StudyMode,
+  type StudySetup,
+  studyBudget,
+} from "@vesper/core";
 import type { Database, SessionTimer } from "@vesper/db";
-import { readArrangement } from "./study-arrangement.ts";
+import {
+  type Arrangement,
+  readArrangement,
+  reflowArrangement,
+  supportsArrangement,
+} from "./study-arrangement.ts";
+import { paceMedian, taskPace, tasksFor, updateTask } from "./study-tasks.ts";
 import { WIDGET_ASKS } from "./types.ts";
 
 const SECOND = 1000;
@@ -27,7 +43,7 @@ const EARLY_MIN = 10;
 const PACE_POINTS = 20;
 const PACE_MIN_POINTS = 5;
 
-export type TimerPause = "off" | "manual" | "idle" | "away" | "target";
+export type TimerPause = "waiting" | "off" | "manual" | "idle" | "away" | "target";
 export type TimerKind = "input" | "view" | "hidden" | "leave";
 
 export interface TimerDue {
@@ -66,6 +82,7 @@ interface Segment {
 interface Clock {
   /** 已经落库、已经结束的段 */
   savedMs: number;
+  arranged: boolean;
   segment: Segment | null;
   paused: TimerPause | null;
   /** 到点时包含可能回退的空闲秒数，等下一次动静或空闲判定。 */
@@ -143,6 +160,7 @@ export class StudyTimer {
     const at = this.now();
     const clock: Clock = {
       savedMs: Number(total) * SECOND,
+      arranged: supportsArrangement(this.deps.database, sessionId),
       segment: null,
       paused: "off",
       provisionalTarget: false,
@@ -159,7 +177,18 @@ export class StudyTimer {
     return clock;
   }
 
-  private where(sessionId: string) {
+  private where(sessionId: string, arrangement?: Arrangement | null) {
+    if (this.clocks.get(sessionId)?.arranged) {
+      const a =
+        arrangement === undefined ? readArrangement(this.deps.database, sessionId) : arrangement;
+      const phase = this.sqlite
+        .prepare("SELECT phase FROM sessions WHERE id=?")
+        .get(sessionId)?.phase;
+      return {
+        phase: (phase as string | null) ?? null,
+        nodeId: a?.active && !a.paused ? `${a.planId ?? a.id}:${a.active}` : null,
+      };
+    }
     const row = this.sqlite
       .prepare(
         `SELECT s.phase, (SELECT n.id FROM plan_nodes n JOIN plans p ON p.id = n.plan_id
@@ -275,11 +304,21 @@ export class StudyTimer {
   }
 
   /** 把表走到现在：睡眠、没动静、跨天、换阶段都在这里处理 */
-  private advance(sessionId: string, clock: Clock, target = this.timerRow(sessionId)?.target) {
+  private advance(sessionId: string, clock: Clock, row = this.timerRow(sessionId)) {
     const from = clock.lastTick;
     const at = Math.max(from, this.now());
     clock.lastTick = at;
-    const limit = target == null ? Infinity : target * MINUTE;
+    if (row?.waiting) {
+      if (clock.paused !== "waiting") {
+        this.pause(sessionId, clock, "waiting", at);
+        clock.away = null;
+        clock.provisionalTarget = false;
+        clock.due = null;
+      }
+      return;
+    }
+    if (clock.paused === "waiting" && this.on()) this.run(sessionId, clock);
+    const limit = row?.limit ?? Infinity;
     if (clock.paused === "target" && this.total(clock) < limit) {
       clock.provisionalTarget = false;
       this.run(sessionId, clock);
@@ -322,7 +361,7 @@ export class StudyTimer {
       clock.away = null;
       return;
     }
-    const next = this.where(sessionId);
+    const next = this.where(sessionId, row?.a);
     const segment = clock.segment;
     if (segment.phase !== next.phase || segment.nodeId !== next.nodeId) {
       this.close(sessionId, clock);
@@ -348,6 +387,7 @@ export class StudyTimer {
     if (!id) return;
     const clock = this.clock(id);
     this.advance(id, clock);
+    if (clock.paused === "waiting") return;
     if (clock.paused === "target") clock.provisionalTarget = false;
     else if (clock.paused) this.run(id, clock);
     else clock.lastActivity = clock.lastTick;
@@ -423,7 +463,7 @@ export class StudyTimer {
     const clock = this.clock(id);
     this.advance(id, clock);
     const at = clock.lastTick;
-    if (clock.paused === "target") return;
+    if (clock.paused === "target" || clock.paused === "waiting") return;
     if (action === "pause") {
       if (!clock.paused) this.pause(id, clock, "manual", at);
       else if (clock.paused !== "off") {
@@ -438,8 +478,7 @@ export class StudyTimer {
       const current = clock.segment;
       // 补回实际离开的区间，不重叠当前段，也不算到返回后才开始的计划节点。
       this.open(id, clock, from, { phase: this.where(id).phase, nodeId: null });
-      const target = this.timerRow(id)?.target;
-      const limit = target == null ? Infinity : target * MINUTE;
+      const limit = this.timerRow(id)?.limit ?? Infinity;
       this.accrue(id, clock, to, limit - Math.round((current?.ms ?? 0) / SECOND) * SECOND);
       this.close(id, clock);
       clock.segment = current;
@@ -476,17 +515,39 @@ export class StudyTimer {
       .prepare("SELECT setup, timer FROM sessions WHERE id = ? AND archived_from IS NULL")
       .get(id);
     if (!row) return null;
-    const hasRoute = !!this.sqlite
-      .prepare(
-        "SELECT json_type(state, '$.scope.route') = 'object' AS has_route FROM widgets WHERE session_id = ? AND kind = 'scope' ORDER BY created_at DESC, rowid DESC LIMIT 1",
-      )
-      .get(id)?.has_route;
     const timer = JSON.parse(String(row.timer ?? "null")) as SessionTimer | null;
+    const arranged = this.clocks.get(id)?.arranged ?? supportsArrangement(this.deps.database, id);
+    const a = arranged ? readArrangement(this.deps.database, id) : null;
+    const waiting =
+      arranged &&
+      (!a?.confirmed || !!a.paused || (a.mode === "paper-review" && a.selected === "intro"));
+    const hasRoute =
+      !arranged &&
+      !!this.sqlite
+        .prepare(
+          "SELECT json_type(state, '$.scope.route') = 'object' AS has_route FROM widgets WHERE session_id = ? AND kind = 'scope' ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        )
+        .get(id)?.has_route;
+    const target = arranged
+      ? waiting
+        ? null
+        : (a?.targetMinutes ?? null)
+      : timerTarget(JSON.parse(String(row.setup ?? "null")), timer, hasRoute);
+    const offset = (a?.offsetSeconds ?? 0) * SECOND;
     return {
       timer,
       hasRoute,
-      target: timerTarget(JSON.parse(String(row.setup ?? "null")), timer, hasRoute),
+      target,
+      waiting,
+      a,
+      offset,
+      limit: target === null ? Infinity : offset + target * MINUTE,
     };
+  }
+
+  private progress(a: Arrangement) {
+    const left = a.levels[a.selected].now.filter((key) => !a.done.includes(key));
+    return { done: a.done.length, total: a.done.length + left.length, hasLater: false };
   }
 
   private saveTimer(id: string, patch: SessionTimer) {
@@ -500,7 +561,10 @@ export class StudyTimer {
   async checkDue(sessionId: string, reopen = false) {
     const clock = this.clocks.get(sessionId);
     if (!clock || !this.dueCandidate(sessionId, clock, reopen)) return;
-    const progress = (await this.deps.routeProgress?.(sessionId)) ?? { done: 0, total: 0 };
+    const a = this.timerRow(sessionId)?.a;
+    const progress = a
+      ? this.progress(a)
+      : ((await this.deps.routeProgress?.(sessionId)) ?? { done: 0, total: 0 });
     const due = this.dueCandidate(sessionId, clock, reopen);
     if (!due) return;
     const { kind, targetMinutes } = due;
@@ -524,11 +588,11 @@ export class StudyTimer {
     )
       return null;
     const row = this.timerRow(sessionId);
-    const phase = row ? this.where(sessionId).phase : null;
+    const phase = row ? this.where(sessionId, row.a).phase : null;
     if (!row || row.target === null || phase === "settle" || this.openQuestion(sessionId))
       return null;
     const { target, timer } = row;
-    const minutes = this.total(clock) / MINUTE;
+    const minutes = (this.total(clock) - row.offset) / MINUTE;
     const time = minutes >= target && clock.paused === "target" && !clock.provisionalTarget;
     if (clock.due?.targetMinutes === target && (!time || clock.due.kind === "time")) return null;
     if (time && !reopen && (timer?.asked === target || timer?.askedTargets?.includes(target)))
@@ -537,14 +601,16 @@ export class StudyTimer {
       !time &&
       !timer?.askedEarly &&
       target - minutes >= EARLY_MIN &&
-      (phase === "teach" || phase === "practice") &&
-      !!this.sqlite
-        .prepare(
-          `SELECT 1 FROM plans p WHERE p.session_id = ? AND p.active = 1
+      (row.a
+        ? row.a.done.length > 0 && !row.a.active && !row.a.levels[row.a.selected].now.length
+        : (phase === "teach" || phase === "practice") &&
+          !!this.sqlite
+            .prepare(
+              `SELECT 1 FROM plans p WHERE p.session_id = ? AND p.active = 1
               AND EXISTS (SELECT 1 FROM plan_nodes n WHERE n.plan_id = p.id)
               AND NOT EXISTS (SELECT 1 FROM plan_nodes n WHERE n.plan_id = p.id AND n.status != 'done')`,
-        )
-        .get(sessionId);
+            )
+            .get(sessionId));
     if (!time && !early) return null;
     return {
       kind: time ? ("time" as const) : ("early" as const),
@@ -568,8 +634,17 @@ export class StudyTimer {
     const clock = this.clock(sessionId);
     this.advance(sessionId, clock);
     // 已经超了的从现在起加，不然选「再学 15 分钟」马上又到
-    const over = Math.max(0, Math.ceil(this.total(clock) / MINUTE) - row.target);
-    this.saveTimer(sessionId, { extra: (row.timer?.extra ?? 0) + over + minutes });
+    const over = Math.max(0, Math.ceil((this.total(clock) - row.offset) / MINUTE) - row.target);
+    if (row.a) {
+      this.save(sessionId, clock);
+      reflowArrangement(
+        this.deps.database,
+        sessionId,
+        row.a,
+        clock.lastTick,
+        row.target + over + minutes,
+      );
+    } else this.saveTimer(sessionId, { extra: (row.timer?.extra ?? 0) + over + minutes });
     clock.due = null;
     if (clock.paused === "target") {
       clock.provisionalTarget = false;
@@ -588,12 +663,12 @@ export class StudyTimer {
     const row = id ? this.timerRow(id) : null;
     if (!id || !row) return null;
     const clock = this.clock(id);
-    this.advance(id, clock, row.target);
+    this.advance(id, clock, row);
     this.expireAway(clock);
     if (
       clock.due?.targetMinutes !== row.target ||
       (clock.due?.kind === "early" && clock.paused === "target") ||
-      this.where(id).phase === "settle"
+      this.where(id, row.a).phase === "settle"
     )
       clock.due = null;
     return {
@@ -601,12 +676,20 @@ export class StudyTimer {
       running: !clock.paused,
       busy: clock.busy.size > 0,
       paused: clock.paused,
-      seconds: Math.round(this.total(clock) / SECOND),
+      seconds: Math.max(0, Math.round((this.total(clock) - row.offset) / SECOND)),
       targetMinutes: row.target,
       awaySeconds: clock.away ? Math.round((clock.away.to - clock.away.from) / SECOND) : 0,
       ...(clock.away ? { awayFrom: clock.away.from } : {}),
       due: clock.due,
     };
+  }
+
+  /** 重排前只把当前会话的有效秒数存好。 */
+  checkpoint(sessionId: string) {
+    const clock = this.clocks.get(sessionId);
+    if (!clock || !this.on()) return;
+    this.advance(sessionId, clock);
+    this.save(sessionId, clock);
   }
 
   /** 工具刚切阶段或更新节点，立刻切段。 */
@@ -666,6 +749,8 @@ export class StudyTimer {
     this.advance(id, clock);
     this.save(id, clock);
     const row = this.timerRow(id);
+    if (clock.paused === "waiting") return undefined;
+    if (row?.a) return this.arrangedNote(id, clock, row.a, spent);
     const target =
       setup === undefined
         ? row?.target
@@ -684,18 +769,65 @@ export class StudyTimer {
       const node = this.sqlite
         .prepare("SELECT label, point_ids FROM plan_nodes WHERE id = ?")
         .get(nodeId);
-      const arrangement = readArrangement(this.deps.database, id);
-      const unit = arrangement?.units.find((u) => nodeId === `${arrangement.planId}:${u.id}`);
-      const expected = arrangement
-        ? unit?.levels[arrangement.startedDepths?.[unit.id] ?? arrangement.selected]
-            .estimatedMinutes
-        : node && this.expected(id, node.point_ids, this.pace(id));
+      const expected = node && this.expected(id, node.point_ids, this.pace(id));
       parts.push(
         `当前「${node?.label}」用了 ${minutes(this.nodeMs(nodeId))} 分${expected ? `，预估 ${Math.round(expected)}` : ""}`,
       );
     }
     if (spent !== undefined)
       parts.push(spent < MINUTE ? "这题不到 1 分" : `这题用时 ${minutes(spent)} 分`);
+    return `〔${parts.join("；")}〕`;
+  }
+
+  private arrangedNote(id: string, clock: Clock, a: Arrangement, spent?: number) {
+    const elapsed = (this.total(clock) - (a.offsetSeconds ?? 0) * SECOND) / MINUTE;
+    const target = a.targetMinutes;
+    const parts = [`已学 ${Math.round(elapsed)}${target === null ? "" : ` / ${target}`} 分钟`];
+    const task = tasksFor(this.deps.database, a.id).find(
+      (t) => t.unitId === a.active && t.status === "doing",
+    );
+    const unit = a.units.find((u) => u.id === a.active);
+    const used = unit ? this.nodeMs(`${a.planId ?? a.id}:${unit.id}`) / MINUTE : 0;
+    const estimate = unit
+      ? (task?.estimatedSeconds ??
+          unit.levels[a.startedDepths?.[unit.id] ?? a.selected].estimatedMinutes * 60) / 60
+      : 0;
+    const available = studyBudget(a.mode, target, elapsed, Math.max(0, estimate - used)).available;
+    if (unit)
+      parts.push(
+        `当前单元「${unit.goal}」用了 ${Math.round(used)} 分，预估 ${displayStudyMinutes(estimate)}`,
+      );
+    if (task && estimate > 0 && used > estimate * 1.5 && !task.overrun) {
+      a = reflowArrangement(this.deps.database, id, a, clock.lastTick);
+      updateTask(this.deps.database, a, (t) => {
+        t.overrun = true;
+      });
+      const adjustable = a.levels[a.selected].now
+        .filter((k) => k !== a.active)
+        .slice(0, 8)
+        .map((k) => {
+          const u = a.units.find((x) => x.id === k);
+          return u
+            ? `${k}（${u.goal.slice(0, 24)}，约 ${displayStudyMinutes(u.levels[a.selected].estimatedMinutes)} 分）`
+            : k;
+        });
+      parts.push(
+        `本单元超时，${available === null ? "不限时" : `扣除收尾后还剩 ${Math.floor(available)} 分钟`}。请换讲法、补必要前置或减少重复练习。已重估，后续可调整单元 ${adjustable.join("、") || "无"}，以后 ${a.levels[a.selected].later.length} 个`,
+      );
+    }
+    const progress = this.progress(a);
+    parts.splice(1, 0, `这次 ${progress.done} / ${progress.total} 个单元`);
+    const next = a.levels[a.selected].now.find((k) => k !== a.active);
+    const cost = a.units.find((u) => u.id === next)?.levels[a.selected].estimatedMinutes;
+    if (clock.paused === "target") parts.push("已到时间，讲完当前题后等学生选择");
+    else if (
+      available !== null &&
+      (cost === undefined || available + 1e-9 < cost) &&
+      this.where(id, a).phase !== "diagnose"
+    )
+      parts.push("按当前估时不再开新单元，结束当前单元后按重排结果复验或收尾");
+    if (spent !== undefined)
+      parts.push(spent < MINUTE ? "这题不到 1 分" : `这题用时 ${Math.round(spent / MINUTE)} 分`);
     return `〔${parts.join("；")}〕`;
   }
 
@@ -735,6 +867,11 @@ export class StudyTimer {
   reset() {
     for (const [id, clock] of this.clocks) {
       this.close(id, clock);
+      const a = clock.arranged ? readArrangement(this.deps.database, id) : null;
+      if (a?.active)
+        updateTask(this.deps.database, a, (t) => {
+          t.excluded = "off";
+        });
       clock.paused = "off";
       clock.provisionalTarget = false;
       clock.away = null;
@@ -769,7 +906,13 @@ export class StudyTimer {
 }
 
 /** 你的速度：最近 20 个学完的点「实际 ÷ 预估」的中位数，满 5 个才用，夹在 0.5–2 */
-export function paceFactor(database: Database, subject: string | null, kind: StudyKind): number {
+export function paceFactor(
+  database: Database,
+  subject: string | null,
+  kind: StudyKind | StudyMode,
+): number {
+  if (Object.hasOwn(STUDY_MODES, kind)) return taskPace(database, subject, kind as StudyMode);
+  // 旧会话没有开始时的原始估时，保留 H8 口径，与新任务隔离。
   const review = kind === "chapter-review";
   const rows = database.sqlite
     .prepare(
@@ -778,6 +921,7 @@ export function paceFactor(database: Database, subject: string | null, kind: Stu
          JOIN study_time t ON t.node_id = n.id
         WHERE n.status IN ('done', 'weak') AND s.subject IS ?
           AND (coalesce(json_extract(s.setup, '$.mode'), json_extract(s.setup, '$.kind'), 'chapter-study') IN ('refresh','chapter-review')) = ?
+          AND NOT EXISTS (SELECT 1 FROM widgets w WHERE w.session_id=s.id AND w.kind='arrangement')
         GROUP BY n.id HAVING sum(t.seconds) >= 60 AND json_array_length(n.point_ids) > 0
         ORDER BY max(t.ended_at) DESC LIMIT ${PACE_POINTS}`,
     )
@@ -793,15 +937,9 @@ export function paceFactor(database: Database, subject: string | null, kind: Stu
         pointMinutes("none", routeKind(setup) ?? "chapter-study", setup?.depth ?? "solid");
       return ids.map(() => Number(r.seconds) / 60 / expected);
     })
-    .slice(0, PACE_POINTS)
-    .sort((a, b) => a - b);
+    .slice(0, PACE_POINTS);
   if (ratios.length < PACE_MIN_POINTS) return 1;
-  const mid = ratios.length >> 1;
-  const median =
-    ratios.length % 2
-      ? (ratios[mid] as number)
-      : ((ratios[mid - 1] as number) + (ratios[mid] as number)) / 2;
-  return Math.round(Math.min(2, Math.max(0.5, median)) * 100) / 100;
+  return paceMedian(ratios);
 }
 
 /** 每天学了多少秒、每个会话一共多少秒 */

@@ -2,8 +2,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  readArrangement,
   SessionEngine,
   StudyTimer,
+  submitArrangement,
   WIDGET_ASKS,
   type WidgetView,
 } from "../../../packages/agent/src/index.ts";
@@ -48,7 +50,7 @@ export const cases = [
 ] as const;
 type Scenario = (typeof cases)[number];
 
-function script(models: ModelService, mode: StudyMode) {
+function script(models: ModelService, mode: StudyMode, arranged: boolean) {
   const { call, reply, prose } = fauxReplies();
   const phase = (phase: string) => call("set_phase", { phase, reason: "按本次学习情况开始" });
   const ask = (stem: string, answer: string, extra: Record<string, unknown> = {}) =>
@@ -60,31 +62,63 @@ function script(models: ModelService, mode: StudyMode) {
       difficulty: 2,
       ...extra,
     });
+  const proposal = (pointIds: string[] = []) =>
+    reply(
+      call("propose_study", {
+        mode,
+        title: "本次学习",
+        recommended: "solid",
+        reason: "按开场要求学习",
+        units: Array.from(
+          { length: mode === "practice" ? 10 : mode === "refresh" ? 4 : 1 },
+          (_, i) => ({
+            id: `u${i + 1}`,
+            kind: mode === "practice" ? "question" : "lesson",
+            goal: `完成第 ${i + 1} 项`,
+            pointIds,
+            materials: ["原话"],
+            required: [],
+            optional: [],
+            completion: "能说明关键步骤",
+            additions: { intro: "理解步骤", solid: "独立完成", deep: "辨析", advanced: "迁移" },
+            ...(mode === "practice" ? { exercise: { type: "choice" } } : {}),
+          }),
+        ),
+      }),
+    );
+  const update = (i: number, status: string) => call("plan_update", { nodeId: `u${i}`, status });
   switch (mode) {
     case "learn": {
       const id = (name: string) => exactPoints("数学", [name])[0]?.id ?? "";
       const pointIds = [id("行列式的概念")];
       models.scriptFaux([
-        reply(phase("plan"), call("show_scope", { topic: "行列式", title: "行列式" })),
-        reply(
-          call("plan_init", {
-            title: "行列式",
-            nodes: [
-              { id: "a", label: "定义", pointIds, status: "doing" },
-              {
-                id: "b",
-                label: "性质",
-                pointIds: [id("行列式的基本性质")],
-                status: "todo",
-                after: ["a"],
-              },
-            ],
-          }),
-        ),
-        reply(
-          call("ask_confirm", { question: "按笔记顺序开始吗？", options: ["开始学习", "调整"] }),
-        ),
-        reply(phase("teach")),
+        ...(arranged
+          ? [proposal(pointIds)]
+          : [
+              reply(phase("plan"), call("show_scope", { topic: "行列式", title: "行列式" })),
+              reply(
+                call("plan_init", {
+                  title: "行列式",
+                  nodes: [
+                    { id: "a", label: "定义", pointIds, status: "doing" },
+                    {
+                      id: "b",
+                      label: "性质",
+                      pointIds: [id("行列式的基本性质")],
+                      status: "todo",
+                      after: ["a"],
+                    },
+                  ],
+                }),
+              ),
+              reply(
+                call("ask_confirm", {
+                  question: "按笔记顺序开始吗？",
+                  options: ["开始学习", "调整"],
+                }),
+              ),
+              reply(phase("teach")),
+            ]),
         reply(
           prose(
             "二阶行列式等于主对角线两数之积减去副对角线两数之积。例如两积为 8 和 3，行列式就是 5。",
@@ -96,22 +130,25 @@ function script(models: ModelService, mode: StudyMode) {
     }
     case "refresh":
       models.scriptFaux([
-        reply(phase("diagnose")),
+        arranged
+          ? proposal(exactPoints("数学", ["复合函数求导"]).map((p) => p.id))
+          : reply(phase("diagnose")),
         reply(ask("求 (x+5)² 在 x=1 处的导数。", "12")),
       ]);
       break;
     case "challenge":
       models.scriptFaux([
-        reply(phase("practice")),
+        arranged ? proposal() : reply(phase("practice")),
         reply(ask("设 0<a<1，求 x³−3ax 在 [0,1] 上的最小值。", "-2a^(3/2)", { difficulty: 4 })),
       ]);
       break;
     case "practice":
       models.scriptFaux([
-        reply(phase("practice")),
+        arranged ? proposal() : reply(phase("practice")),
         ...Array.from({ length: 10 }, (_, i) => {
           const n = i + 2;
           return reply(
+            ...(arranged && i > 0 ? [update(i, "done"), update(i + 1, "doing")] : []),
             call("ask_question", {
               subject: "数学",
               type: "单选",
@@ -126,12 +163,13 @@ function script(models: ModelService, mode: StudyMode) {
             }),
           );
         }),
+        ...(arranged ? [reply(update(10, "done"))] : []),
         reply(prose("十道换元题已完成。")),
       ]);
       break;
     case "explain":
       models.scriptFaux([
-        reply(phase("teach")),
+        arranged ? proposal() : reply(phase("teach")),
         reply(
           prose(
             "把一次项系数除以二，得到 −3。配方得 f(x)=(x−3)²+2，平方非负，所以 x=3 时最小值为 2。",
@@ -142,7 +180,7 @@ function script(models: ModelService, mode: StudyMode) {
     case "paper-review":
       models.scriptFaux([
         reply(
-          phase("review"),
+          ...(arranged ? [] : [phase("review")]),
           call("log_paper", {
             title: "导数练习",
             subject: "数学",
@@ -190,7 +228,13 @@ export function checkOpening(mode: StudyMode, s: SessionStats) {
   return failures;
 }
 
-export async function replay(c: Scenario, model: Model, dry: boolean, maxTurns: number) {
+export async function replay(
+  c: Scenario,
+  model: Model,
+  dry: boolean,
+  maxTurns: number,
+  arrangement = false,
+) {
   const { ref, secrets, compatible } = model;
   const notes = mkdtempSync(join(tmpdir(), "vesper-l-notes-"));
   const database = openDatabase(":memory:");
@@ -211,7 +255,7 @@ export async function replay(c: Scenario, model: Model, dry: boolean, maxTurns: 
       ...(dry ? { withFaux: { tokensPerSecond: 0 } } : {}),
       onUsage: (record) => writeModelUsage(database, record),
     });
-    if (dry) script(models, c.mode);
+    if (dry) script(models, c.mode, arrangement);
     const timer = new StudyTimer({ database });
     const engine = new SessionEngine({ database, settings, models, timer });
     const setup: StudySetupV2 = {
@@ -220,7 +264,12 @@ export async function replay(c: Scenario, model: Model, dry: boolean, maxTurns: 
       ...(c.mode === "learn" ? ({ scope: "chapter", depth: "intro", minutes: 120 } as const) : {}),
       ...(c.mode === "practice" ? { questionCount: 10 } : {}),
     };
-    let events = engine.send({ subject: "数学", text: c.text, setup });
+    let events = engine.send({
+      subject: "数学",
+      text: c.text,
+      setup,
+      ...(arrangement ? { supportsArrangement: true } : {}),
+    });
     const transcript = [`# ${c.name} · ${ref.provider}/${ref.model}`, c.text];
     let sessionId = "";
     let error = false;
@@ -251,6 +300,16 @@ export async function replay(c: Scenario, model: Model, dry: boolean, maxTurns: 
         }
       }
       if (error) break;
+      const card = opened.find((w) => w.kind === "arrangement")?.state?.arrangement;
+      if (arrangement && card && turn + 1 < maxTurns) {
+        const result = submitArrangement(database, sessionId, { version: card.version });
+        if (!result.continueTurn) throw new Error("学习安排没有开始");
+        transcript.push(
+          `学生确认 · 开始学习 · ${result.arrangement.selected} · ${result.arrangement.targetMinutes ?? "不限"}`,
+        );
+        events = engine.resume(sessionId);
+        continue;
+      }
       const question = opened.find((w) => WIDGET_ASKS.some((k) => k === w.kind));
       if (question) {
         transcript.push(question.payload.stem);
@@ -282,6 +341,8 @@ export async function replay(c: Scenario, model: Model, dry: boolean, maxTurns: 
     const session = stats.sessions[0];
     if (!session) throw new Error("没有可统计的主线会话");
     const failures = checkOpening(c.mode, session);
+    if (arrangement && !readArrangement(database, sessionId)?.confirmed)
+      failures.push("没有确认学习安排");
     if (error) failures.push("会话引擎报错");
     if (dry && session.tools.total.errors) failures.push("假模型工具报错");
     return { stats, failures, transcript: transcript.join("\n\n") };

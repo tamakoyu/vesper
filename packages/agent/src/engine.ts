@@ -79,6 +79,7 @@ import {
   openingParts,
   pauseForPaper,
   readArrangement,
+  rememberQuantityLimit,
   submitArrangement,
   supportsArrangement,
   unfinishedArrangement,
@@ -92,6 +93,7 @@ import {
   markTeaching,
   studyFlow,
 } from "./study-flow.ts";
+import { recordTaskAnswer } from "./study-tasks.ts";
 import type { StudyTimer } from "./study-time.ts";
 import { buildTools, loadPlan } from "./tools.ts";
 import type {
@@ -373,6 +375,7 @@ export class SessionEngine {
       if (s.archivedFrom) return yield { type: "error", message: "这是只读的存档会话，不能接着聊" };
       if (setup !== undefined && s.parentId)
         return yield { type: "error", message: "在主线会话里修改学习设置" };
+      if (enabled) rememberQuantityLimit(this.deps.database, sessionId, text);
       this.deps.timer?.start(sessionId);
       const sent = await this.append(
         sessionId,
@@ -395,6 +398,7 @@ export class SessionEngine {
           this.now(),
         )
       ) {
+        this.deps.timer?.locationChanged(sessionId);
         yield { type: "study_setup", sessionId };
         yield { type: "phase", phase: "review", reason: "暂存当前进度，先批改试卷" };
       }
@@ -536,12 +540,14 @@ export class SessionEngine {
         const a = readArrangement(this.deps.database, id);
         const no = answer.choice?.[0];
         if (!a || a.gradingId !== widgetId || !no) throw new Error("请使用当前批改表的题号");
+        this.deps.timer?.checkpoint(id);
         const result = submitArrangement(
           this.deps.database,
           id,
           { version: answer.arrangementVersion, questionNos: [no], depth: "solid" },
           this.now(),
         );
+        this.deps.timer?.locationChanged(id);
         yield { type: "study_setup", sessionId: id };
         if (result.continueTurn) yield* this.resume(id, opts);
         else yield { type: "done", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
@@ -576,6 +582,15 @@ export class SessionEngine {
     }
     this.deps.timer?.start(sessionId);
     const isQuestion = (WIDGET_ASKS as readonly string[]).includes(res.widget.kind);
+    if (
+      isQuestion &&
+      res.widget.status !== "open" &&
+      supportsArrangement(this.deps.database, sessionId)
+    ) {
+      const a = readArrangement(this.deps.database, sessionId);
+      if (a?.confirmed && !a.paused)
+        recordTaskAnswer(this.deps.database, a, res.widget, durationMs);
+    }
     const time = await this.timeParts(sessionId, isQuestion ? durationMs : undefined);
     let choice: StudySetupV2 | undefined;
     if (res.widget.payload.modeChoice) {
@@ -1652,7 +1667,14 @@ export class SessionEngine {
         isError: true,
       };
     try {
-      return await t.run(ctx, c.arguments as never);
+      const timed =
+        this.deps.timer &&
+        ["plan_update", "set_phase", "propose_study", "log_paper"].includes(c.name) &&
+        supportsArrangement(ctx.database, ctx.sessionId);
+      if (timed) this.deps.timer?.checkpoint(ctx.sessionId);
+      const result = await t.run(ctx, c.arguments as never);
+      if (timed) this.deps.timer?.locationChanged(ctx.sessionId);
+      return result;
     } catch (err) {
       return { output: `出错了：${(err as Error).message}`, isError: true };
     }

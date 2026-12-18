@@ -210,6 +210,8 @@ export interface StudyEstimateInput
   progress?: {
     /** 有效时间，已包含已用测底、收尾与正在进行的任务。 */
     spent: number;
+    /** 明确限定练习量时，自动重排不得从以后补入。 */
+    allowedNow?: readonly string[];
     wrapSpent?: number;
     probeSpent?: number;
     probeCount?: number;
@@ -273,13 +275,17 @@ interface Task {
 
 const sum = (tasks: Task[]) => tasks.reduce((n, t) => n + t.cost, 0);
 
-function pack(tasks: Task[], available: number) {
+function pack(tasks: Task[], available: number, allowed?: ReadonlySet<string>) {
   const now: Task[] = [];
   const later: Task[] = [];
   const deferred = new Set<string>();
   let used = 0;
   for (const task of tasks) {
-    if (task.required.some((id) => deferred.has(id)) || !fits(used + task.cost, available)) {
+    if (
+      (allowed && !allowed.has(task.id)) ||
+      task.required.some((id) => deferred.has(id)) ||
+      !fits(used + task.cost, available)
+    ) {
       deferred.add(task.id);
       later.push(task);
     } else {
@@ -379,7 +385,11 @@ function splitLevel(
     capacity - minimum,
     pending.filter((u) => !u.tier || u.tier === "none").length,
   );
-  const { now, later, used } = pack(tasks, capacity - probe.minutes);
+  const { now, later, used } = pack(
+    tasks,
+    capacity - probe.minutes,
+    progress?.allowedNow ? new Set(progress.allowedNow) : undefined,
+  );
   const started = spent + (active?.remaining ?? 0) + probe.minutes;
   const nowWork = started + used;
   // 本次和整份安排分别按一次收尾估时。以后只列净工作量，不再叠加收尾或测底。

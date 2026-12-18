@@ -9,6 +9,7 @@ import { finish, openReplayModel } from "./replay-model.ts";
 async function run() {
   const { values } = parseArgs({
     options: {
+      arrangement: { type: "boolean" },
       case: { type: "string" },
       "dry-run": { type: "boolean" },
       "max-turns": { type: "string" },
@@ -26,7 +27,13 @@ async function run() {
   let failed = false;
   for (const c of selected) {
     try {
-      const { stats, failures, transcript } = await replay(c, model, dry, maxTurns);
+      const { stats, failures, transcript } = await replay(
+        c,
+        model,
+        dry,
+        maxTurns,
+        !!values.arrangement,
+      );
       const status = failures.join("、") || "通过";
       const file = join(output, c.name);
       writeFileSync(`${file}.md`, [transcript, status, markdown(stats)].join("\n\n"), {
