@@ -3,6 +3,10 @@
  * 缺主考题的细点拿到单步诊断 → 答错讲解后再做对记为提示后做对 → 无提示复验 →
  * 提前结束保留余项 → 新会话接着测，上次结论带入、改判后撤回。
  */
+
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   type FauxResponseFactory,
   fauxAssistantMessage,
@@ -12,7 +16,14 @@ import {
   getCurrentTools,
 } from "@earendil-works/pi-ai";
 import { DIAGNOSTIC_DRILLS, exactPoints, topicScope } from "@vesper/core";
-import { type Database, migrate, openDatabase, questions, SettingsRepo } from "@vesper/db";
+import {
+  type Database,
+  type MessagePart,
+  migrate,
+  openDatabase,
+  questions,
+  SettingsRepo,
+} from "@vesper/db";
 import { MemorySecretStore, ModelService } from "@vesper/models";
 import { afterEach, expect, it } from "vitest";
 import { SessionEngine } from "./engine.ts";
@@ -531,4 +542,98 @@ it("明确只想测时先确认，选择复习可以进入诊断", async () => {
     probeOnly: true,
   });
   expect(widgetOf(result).payload.purpose).toBe("diagnosis");
+});
+
+it("行列式按笔记从零学，到首张题卡（含）最多六次真实工具调用", async () => {
+  const { engine, models } = await setup();
+  const vault = mkdtempSync(join(tmpdir(), "l4-opening-"));
+  try {
+    writeFileSync(
+      join(vault, "行列式.md"),
+      `# 行列式\n## 定义\n==先看二阶==\n${"合成笔记".repeat(4000)}\n★ 副对角线前有负号`,
+    );
+    await new SettingsRepo(d.db).set("notes.vaultPath", vault);
+    const requests: string[] = [];
+    models.scriptFaux([
+      (ctx) => {
+        const user = String(ctx.messages.find((m) => m.role === "user")?.content);
+        expect(user).toContain("【开场资料");
+        expect(user).toContain("==先看二阶==");
+        expect(user).toContain("★ 副对角线前有负号");
+        expect(user).toContain(definition);
+        expect(user.length - opening.length).toBeLessThan(2400);
+        requests.push(user);
+        return batch(
+          fauxToolCall("set_phase", { phase: "plan", reason: "按笔记安排" }),
+          fauxToolCall("show_scope", { topic: "行列式", title: "行列式" }),
+        );
+      },
+      (ctx) => {
+        expect(String(ctx.messages.find((m) => m.role === "user")?.content)).toEqual(requests[0]);
+        return call("plan_init", {
+          ...determinantPlan,
+          nodes: determinantPlan.nodes.map((n, i) => ({ ...n, status: i ? "todo" : "doing" })),
+        });
+      },
+      (ctx) => {
+        expect(String(ctx.messages.find((m) => m.role === "user")?.content)).not.toContain(
+          "开场资料",
+        );
+        return fauxAssistantMessage(
+          [
+            fauxText("按笔记先看二阶定义，再学性质。"),
+            fauxToolCall("ask_confirm", {
+              question: "按计划开始吗？",
+              options: ["就按这个来", "调整"],
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      },
+    ]);
+    const first = await drain(engine.send({ text: opening, setup: chosen }));
+    expect(first.filter((e) => e.type === "error")).toEqual([]);
+    const confirm = widgetOf(first);
+    expect(confirm.kind).toBe("confirm");
+    models.scriptFaux([
+      call("set_phase", { phase: "teach", reason: "从定义开始" }),
+      fauxAssistantMessage([fauxText(teaching), fauxToolCall("ask_question", task)], {
+        stopReason: "toolUse",
+      }),
+    ]);
+    const after = await drain(engine.answer(confirm.id, { choice: ["就按这个来"] }));
+    expect(widgetOf(after).payload.step).toBe(true);
+    const sid = String(first.find((e) => e.type === "session")?.sessionId);
+    const question = d.sqlite
+      .prepare(`SELECT m.seq FROM widgets w JOIN messages m ON m.id=w.message_id
+      WHERE w.session_id=? AND w.question_id IS NOT NULL ORDER BY m.seq LIMIT 1`)
+      .get(sid);
+    expect(question).toBeDefined();
+    // 原文 2.2 按消息里的 tool_call 计数，同批调用逐个计。最后一次调用的结果在下一条消息。
+    const parts = d.sqlite
+      .prepare(`SELECT seq,role,parts FROM messages WHERE session_id=? ORDER BY seq`)
+      .all(sid);
+    const untilFirst = parts.filter((m) => Number(m.seq) <= Number(question?.seq));
+    expect(untilFirst.filter((m) => m.role === "user")).toHaveLength(2);
+    const calls = untilFirst
+      .flatMap((m) => JSON.parse(String(m.parts)) as MessagePart[])
+      .filter((p) => p.type === "tool_call");
+    const results = parts
+      .flatMap((m) => JSON.parse(String(m.parts)) as MessagePart[])
+      .filter((p) => p.type === "tool_result");
+    expect(calls.map((c) => c.name)).toEqual([
+      "set_phase",
+      "show_scope",
+      "plan_init",
+      "ask_confirm",
+      "set_phase",
+      "ask_question",
+    ]);
+    expect(calls.length).toBeLessThanOrEqual(6);
+    expect(results.map((r) => r.id)).toEqual(calls.map((c) => c.id));
+    expect(results.every((r) => !r.isError)).toBe(true);
+    expect(JSON.stringify(parts)).not.toContain("【开场资料");
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
 });

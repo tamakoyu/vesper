@@ -735,7 +735,10 @@ export class ModelService {
             .map((c) => (c.type === "text" ? c.text : ""))
             .join("")
             .trim() ?? "");
-    const visible = said.replace(/(?:\n\n)?〔已学 \d+(?: \/ \d+)? 分钟[^\n〕]*〕$/u, "");
+    // 会话把开场资料作为单行 JSON 放在用户原话前面，演示回复不回显笔记和历史。
+    const visible = said
+      .replace(/^【开场资料，仅作参考】\{[^\n]*\}(?:\n\n|$)/u, "")
+      .replace(/(?:\n\n)?〔已学 \d+(?: \/ \d+)? 分钟[^\n〕]*〕$/u, "");
     this.faux.appendResponses([
       fauxAssistantMessage([
         fauxText(

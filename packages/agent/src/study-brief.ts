@@ -1,0 +1,290 @@
+import {
+  classifySubject,
+  POINT_BY_ID,
+  POINTS,
+  STUDY_MODES,
+  type StudySetupV2,
+  studyTopics,
+  topicScope,
+} from "@vesper/core";
+import {
+  type Database,
+  type MessagePart,
+  questionCounts,
+  readQuestionKnowledge,
+  SettingsRepo,
+} from "@vesper/db";
+import { bankReference } from "./bank-reference.ts";
+import { readTextFile } from "./files.ts";
+import { checkVault, searchNotes } from "./notes.ts";
+import { requiredPoints, routeHistory } from "./route-data.ts";
+import { answerEvidence, DAY_MS, isWrong, pointPriors } from "./scope-evidence.ts";
+import type { ScopeGroup, WidgetState } from "./types.ts";
+
+const actions = {
+  learn: "进入 plan，按笔记和必要前置排学习路线。先讲后练，不测底、不热身。",
+  refresh: "按设置查漏，已有结论直接复用。",
+  challenge: "先做正式训练题，错后补讲。",
+  practice: "按指定方法和题量练习。",
+  explain: "只围绕原题和草稿讲解，出处不明可待确认，不强制练习。",
+  "paper-review": "先看作答并批改，缺分值留待确认，不强制练习。",
+};
+
+export function openingSubject(text: string) {
+  const explicit = bankReference(text).subject;
+  if (explicit) return explicit;
+  const inferred = classifySubject(text);
+  if (inferred !== "其他") return inferred;
+  const matches = ["数学", "408"].filter((s) => studyTopics(s, text).length);
+  return matches.length === 1 ? matches[0] : "其他";
+}
+
+export function attachmentText(parts: MessagePart[], filesDir?: string) {
+  return parts
+    .flatMap((p) => (p.type === "file" ? [p.name, readTextFile(filesDir, p.path) ?? ""] : []))
+    .join("\n");
+}
+
+function unfinished(
+  database: Database,
+  sessionId: string,
+  subject: string,
+  ids: Set<string>,
+  last?: string,
+) {
+  const rows = database.sqlite
+    .prepare(`SELECT p.session_id,n.status,n.point_ids
+    FROM plans p JOIN sessions s ON s.id=p.session_id JOIN plan_nodes n ON n.plan_id=p.id
+    WHERE p.active=1 AND s.subject=? AND s.id<>? AND s.parent_id IS NULL
+      AND s.archived_from IS NULL AND s.origin IS NULL
+      AND EXISTS(SELECT 1 FROM json_each(n.point_ids) WHERE value IN (SELECT value FROM json_each(?)))
+    ORDER BY s.updated_at DESC,p.created_at DESC,n.ord`)
+    .all(subject, sessionId, JSON.stringify([...ids]));
+  const previous = last ?? rows[0]?.session_id;
+  if (!previous) return;
+  const pending = new Set<string>();
+  const row = database.sqlite
+    .prepare(
+      "SELECT state FROM widgets WHERE session_id=? AND kind='scope' ORDER BY rowid DESC LIMIT 1",
+    )
+    .get(previous);
+  const state = JSON.parse(String(row?.state ?? "null")) as WidgetState | null;
+  for (const id of state?.scope?.route?.later ?? []) if (ids.has(id)) pending.add(id);
+  for (const r of rows) {
+    if (r.session_id !== previous) continue;
+    for (const id of JSON.parse(String(r.point_ids)) as string[]) {
+      if (!ids.has(id)) continue;
+      if (r.status === "done") pending.delete(id);
+      else pending.add(id);
+    }
+  }
+  return [...pending].slice(0, 8);
+}
+
+function distribution(
+  database: Database,
+  bank: ReturnType<typeof readQuestionKnowledge>,
+  ids: Set<string>,
+) {
+  const types: Record<string, number> = {},
+    levels: Record<string, number> = {};
+  const mapped = bank.filter((q) => q.tested.some((id) => ids.has(id)));
+  const rows = database.sqlite
+    .prepare(`SELECT q.type,d.level FROM questions q
+    LEFT JOIN question_difficulty d ON d.question_id=q.id
+    WHERE q.id IN (SELECT value FROM json_each(?))`)
+    .all(JSON.stringify(mapped.map((q) => q.id)));
+  for (const r of rows) {
+    const type = String(r.type),
+      level = String(r.level ?? "未标");
+    types[type] = (types[type] ?? 0) + 1;
+    levels[level] = (levels[level] ?? 0) + 1;
+  }
+  return {
+    题型: types,
+    难度: levels,
+    含待复核: mapped.filter((q) => q.needsReview).length,
+    仅标签候选: bank.filter((q) => !q.tested.length && q.suggested?.some((id) => ids.has(id)))
+      .length,
+  };
+}
+
+async function notes(database: Database, subject: string, terms: string[]) {
+  try {
+    const root = checkVault(await new SettingsRepo(database.db).get<string>("notes.vaultPath"));
+    const hits = searchNotes(root, terms.join(" "), 2, subject);
+    return hits.length ? hits.map(({ score: _score, ...hit }) => hit) : "未命中，按考纲或附件继续";
+  } catch {
+    return "未设置或无法访问笔记库，按考纲或附件继续";
+  }
+}
+
+/** 开场快照只随当前请求链传递，不写进消息，不计作答。整组缩减，不截断 id。 */
+export async function studyBrief(
+  database: Database,
+  sessionId: string,
+  parts: MessagePart[],
+  now: number,
+  filesDir?: string,
+) {
+  const row = database.sqlite
+    .prepare("SELECT subject,setup FROM sessions WHERE id=?")
+    .get(sessionId);
+  const setup = JSON.parse(String(row?.setup ?? "null")) as StudySetupV2 | null;
+  if (setup?.version !== 2) return "";
+  const text = parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
+  const attached = attachmentText(parts, filesDir);
+  const images = parts.filter((p) => p.type === "image").length;
+  const subject = String(row?.subject ?? "");
+  const mode = setup.mode;
+  const ref = bankReference(text);
+  const limits = text
+    .match(
+      /只讲(?:这道|原题)|只批改|只测(?:底|水平)?|不(?:用|要)?练习|直接开始|[一二三四五六七八九十百两\d]+(?:分钟|小时|道题?)/g,
+    )
+    ?.slice(0, 5);
+  const original =
+    mode === "explain" ||
+    mode === "paper-review" ||
+    setup.scope === "question" ||
+    setup.scope === "paper" ||
+    (!mode && (images || ref.no));
+  const info = {
+    科目: subject || "待确认",
+    学习情况: mode ? STUDY_MODES[mode] : "按原话和材料判断",
+    要求: limits,
+    题量: setup.questionCount,
+    测底: mode === "refresh" ? (setup.probeOnly ? "只测" : setup.probe) : undefined,
+    允许:
+      mode === "refresh" && setup.probe === "none"
+        ? "直接复习，不测底"
+        : mode
+          ? actions[mode]
+          : "先核对意图，勿因有图片自动判卷。",
+    材料: [
+      images ? `${images} 张图片，直接看图核对科目、题面和作答` : "",
+      attached ? "文本附件" : "",
+      text.includes("笔记") ? "笔记" : "",
+    ].filter(Boolean),
+    题号: ref.no ? { 年: ref.year, 卷: ref.volume, 题: ref.no, 问: ref.part } : undefined,
+  };
+  if (original || !subject) return images || original || attached ? JSON.stringify(info) : "";
+  let matches = studyTopics(subject, text);
+  const fromFile = !matches.length && !!attached;
+  if (fromFile) matches = studyTopics(subject, attached.slice(0, 2000));
+  if (!matches.length)
+    return mode || images || attached
+      ? JSON.stringify({ ...info, 范围: "未匹配考纲，先按原话和材料判断。" })
+      : "";
+  // “线性代数里的行列式”取具体章，不把整个模块带进来。
+  matches = matches.filter(
+    (m) =>
+      !matches.some(
+        (n) =>
+          n !== m &&
+          n.points.some((p) => p.leaf.split("/").slice(1, 3).includes(m.term)) &&
+          n.points.length < m.points.length,
+      ),
+  );
+  const terms = matches.map((m) => m.term);
+  const selected = new Set(matches.flatMap((m) => m.points.map((p) => p.id)));
+  const points = POINTS.filter((p) => selected.has(p.id));
+  const ids = points.map((p) => p.id);
+  const groups: ScopeGroup[] = [];
+  for (const p of points) {
+    let g = groups.at(-1);
+    if (g?.leaf !== p.leaf) {
+      g = { leaf: p.leaf, name: p.leaf.split("/").at(-1) ?? "", role: "core", points: [] };
+      groups.push(g);
+    }
+    g.points.push({ id: p.id, name: p.name });
+  }
+  const term = terms.join("与");
+  const scope = topicScope(subject, term);
+  const header = {
+    ...info,
+    依据: fromFile ? "附件标题或正文命中考纲" : "开场白命中考纲",
+    命中: terms.slice(0, 8),
+    章节: [...new Set(groups.map((g) => g.leaf.split("/")[2]))].slice(0, 8),
+    歧义: matches.flatMap((m) => m.choices).slice(0, 6),
+    路线:
+      ids.length &&
+      scope.points.length === ids.length &&
+      scope.points.every((p) => selected.has(p.id))
+        ? { topic: term }
+        : "只用确认过的细点填 points",
+  };
+  if (!ids.length || ids.length > 64)
+    return JSON.stringify({
+      ...header,
+      下一步: ids.length ? "范围较大，按章补查 exam_focus。" : "仍有歧义才确认范围。",
+    });
+  const bank = readQuestionKnowledge(database.sqlite, { subject });
+  const counts = questionCounts(bank);
+  const evidence = answerEvidence(database);
+  const { learned, last } = routeHistory(
+    database,
+    { session_id: sessionId, created_at: now, seq: Number.MAX_SAFE_INTEGER },
+    { stem: "", scope: groups },
+    subject,
+    evidence,
+  );
+  const priors = pointPriors(database, ids, now, setup.depth, { evidence, learned });
+  const recent = evidence
+    .filter(
+      (e) =>
+        e.at <= now &&
+        now - e.at <= 30 * DAY_MS &&
+        (isWrong(e) || e.result === "partial" || e.result === "careless") &&
+        e.ids.some((id) => selected.has(id)),
+    )
+    .slice(-3);
+  const required = requiredPoints(subject, ids, bank, true);
+  const base = {
+    ...header,
+    细点格式:
+      "完整id、掌握档（known已会/likely大概会/weak已知不会/none待确认）、主考标注题数（0为缺口）",
+    按考纲分组: groups.map((g) =>
+      g.points.map(({ id }) => [id, priors[id]?.tier, counts.tested.get(id) ?? 0]),
+    ),
+    必要前置: [...new Set(Object.values(required).flatMap((set) => [...set]))].filter((id) =>
+      POINT_BY_ID.has(id),
+    ),
+    依据摘录: ids
+      .filter((id) => priors[id]?.at !== undefined)
+      .slice(0, 4)
+      .map((id) => [id, priors[id]?.why, priors[id]?.eventId]),
+    近月错题: recent.map((e) => [
+      e.question_id,
+      e.unknown ? "不会" : e.result,
+      e.ids.filter((id) => selected.has(id)).slice(0, 2),
+    ]),
+    上次未完: unfinished(database, sessionId, subject, selected, last?.id),
+    题库: distribution(database, bank, selected),
+  };
+  const 笔记 = /(?:不要|不用|别|不需)(?:读|查|看|按|用|参考)?(?:我的)?笔记/.test(text)
+    ? "学生要求不用笔记"
+    : await notes(database, subject, terms);
+  const result = JSON.stringify({ ...base, 笔记 });
+  if (result.length <= 4800) return result;
+  const compact = JSON.stringify({
+    ...base,
+    依据摘录: base.依据摘录.slice(0, 2),
+    近月错题: base.近月错题.slice(-2),
+    上次未完: base.上次未完?.slice(0, 4),
+    笔记:
+      typeof 笔记 === "string"
+        ? 笔记
+        : 笔记.map((n) => ({
+            path: n.path,
+            version: n.version,
+            命中: n.命中.slice(0, 2),
+            目录: n.目录.slice(0, 3),
+            snippet: n.snippet.slice(0, 100),
+            重点: n.重点.map(([at, kind]) => [at, kind]),
+          })),
+  });
+  return compact.length <= 4800
+    ? compact
+    : JSON.stringify({ ...header, 下一步: "按章用 exam_focus 展开完整细点。" });
+}

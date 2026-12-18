@@ -11,6 +11,7 @@ import {
   draftNotes,
   fixChapterNumber,
   hashText,
+  notePage,
   notePath,
   parseFiles,
   searchNotes,
@@ -286,4 +287,44 @@ describe("fixChapterNumber：新建章节的编号以总览为准", () => {
     expect(fixChapterNumber(root, "数学/高数/00-高数总览.md")).toBe("数学/高数/00-高数总览.md");
     rmSync(root, { recursive: true, force: true });
   });
+});
+
+it("复合笔记按命中小节选标记，超长段落及全篇目录都能续到最后", () => {
+  const root = mkdtempSync(join(tmpdir(), "l4-notes-"));
+  try {
+    const head = `## 不定积分\n★ 原函数\n${"前文".repeat(7000)}`;
+    const target = `## 定积分\n${"目标".repeat(1300)}\n### 条件\n==可积==\n★ 末尾条件\n`;
+    const text = `${head}\n${target}## 反常积分\n${"★ 其他\n".repeat(34)}## 末节\n==结束==`;
+    writeFileSync(join(root, "复合.md"), text);
+    writeFileSync(join(root, "不定积分.md"), "## 不定积分");
+    const hits = searchNotes(root, "定积分");
+    expect(hits).toHaveLength(1);
+    const hit = hits[0];
+    expect(hit?.命中).toEqual([[head.length + 1, "定积分"]]);
+    expect(hit?.重点.map((m) => m[0])).toEqual([
+      text.indexOf("==可积=="),
+      text.indexOf("★ 末尾条件"),
+    ]);
+    expect(hit?.snippet).toContain("## 定积分");
+    const a = notePage(text, { heading: "定积分" }).output;
+    if (typeof a === "string" || !("正文" in a) || !a.nextOffset) throw new Error("缺少正文分页");
+    const b = notePage(text, {
+      heading: "定积分",
+      offset: a.nextOffset,
+      version: a.version,
+    }).output;
+    if (typeof b === "string" || !("正文" in b)) throw new Error("未能续读正文");
+    expect(a.正文 + b.正文).toBe(target);
+    const index = notePage(text, { index: true }).output;
+    if (typeof index === "string" || !("目录和标记" in index) || !index.nextOffset)
+      throw new Error("缺少目录分页");
+    expect(JSON.stringify(notePage(text, { index: true, offset: index.nextOffset }))).toContain(
+      "末节",
+    );
+    expect(notePage(text, { offset: text.indexOf("==结束==") }).output).toMatchObject({
+      正文: "==结束==",
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

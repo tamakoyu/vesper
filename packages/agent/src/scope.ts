@@ -141,9 +141,13 @@ export function toolDegree(
 }
 
 /** 标注的方法只在对应解法中使用，同题共现只作为候选。 */
-export function toolsOfLeaf(database: Database, leafId: string) {
+export function toolsOfLeaf(
+  database: Database,
+  leafId: string,
+  bank = readQuestionKnowledge(database.sqlite, { subject: leafId.split("/")[0] ?? "" }),
+) {
   const counts = new Map<string, { id: string; n: number; method: number }>();
-  for (const q of readQuestionKnowledge(database.sqlite, { subject: leafId.split("/")[0] ?? "" })) {
+  for (const q of bank) {
     if (!q.tested.some((id) => leafOf(id) === leafId)) continue;
     for (const id of new Set([...q.methods, ...q.tested])) {
       if (leafOf(id) === leafId) continue;
@@ -167,8 +171,18 @@ export function scopeSession(database: Database, sessionId: string) {
     .get(sessionId);
   const setup = JSON.parse(String(row?.setup ?? "null")) as StudySetup | null;
   const timer = JSON.parse(String(row?.timer ?? "null")) as SessionTimer | null;
+  // 无文字的图片不能猜科目。看图后已建路线的，从路线上的完整细点 id 读取。
+  let subject = (row?.subject as string | null) ?? "";
+  if (!subject && setup?.version === 2) {
+    const active = database.sqlite
+      .prepare(
+        "SELECT json_extract(payload,'$.scope[0].points[0].id') AS point FROM widgets WHERE session_id=? AND kind='scope' ORDER BY rowid DESC LIMIT 1",
+      )
+      .get(sessionId);
+    subject = POINT_BY_ID.get(str(active?.point))?.subject ?? "";
+  }
   return {
-    subject: (row?.subject as string | null) ?? "数学",
+    subject: subject || (setup?.version === 2 ? "" : "数学"),
     setup,
     /** 没选类型时，按他开头那句话说的是学还是复习 */
     spoken: openingKind(row?.opening),
@@ -892,7 +906,9 @@ export function buildScopeTools(): ToolDef[] {
       },
       summary: (a: { terms?: string[] }) => `找知识点 · ${(a.terms ?? []).join("、")}`,
       run: async (ctx, a: { terms?: string[]; subject?: string }) => {
-        const subject = str(a.subject) || (await sessionSubjectOf(ctx)) || "数学";
+        const subject = str(a.subject) || scopeSession(ctx.database, ctx.sessionId).subject;
+        if (!subject)
+          return { isError: true, output: "【证据不足】先从原题或附件核对科目，再指定 subject。" };
         const found = new Map<string, string>();
         for (const t of (a.terms ?? []).map(str).filter(Boolean).slice(0, 10)) {
           const words = t.split(/\s+/).filter(Boolean);
@@ -934,7 +950,10 @@ export function buildScopeTools(): ToolDef[] {
             type: "string",
             description: "这次的主题，比如「二重积分」「这道题：2016 数一 T15」",
           },
-          topic: { type: "string", description: "整章或专题填 exam_focus 已确认的范围；单题留空" },
+          topic: {
+            type: "string",
+            description: "整章或专题填开场资料或 exam_focus 里的范围；单题留空",
+          },
           points: {
             type: "array",
             items: {
@@ -975,7 +994,19 @@ export function buildScopeTools(): ToolDef[] {
         const groups = new Map<string, ScopeGroup>();
         const bad: string[] = [];
         const candidates = [...(a.points ?? [])];
-        const subject = (await sessionSubjectOf(ctx)) || "数学";
+        const byPoint = POINT_BY_ID.get(candidates[0]?.id ?? "")?.subject;
+        const byName =
+          session.subject || byPoint
+            ? []
+            : ["数学", "408"].filter(
+                (s) => topicScope(s, str(a.topic) || str(a.title)).points.length,
+              );
+        const subject = session.subject || byPoint || (byName.length === 1 ? byName[0] : "");
+        if (!subject)
+          return {
+            isError: true,
+            output: "【证据不足】先从原题或附件核对科目，用 find_points 指定 subject 核对细点。",
+          };
         const lastUser = await ctx.database.db
           .select({ parts: messages.parts })
           .from(messages)
@@ -1101,24 +1132,19 @@ export function buildScopeTools(): ToolDef[] {
           ctx.emit({ type: "widget", widget: view });
           return {
             output: {
-              说明: "学习路线已就绪。无需确认范围，不测底、不热身。用 set_phase 进入 plan，按这次的点 plan_init。",
+              说明:
+                session.phase === "plan"
+                  ? "按这次的点直接 plan_init，不测底、不热身。"
+                  : "学习路线已就绪。无需确认范围，不测底、不热身。用 set_phase 进入 plan，按这次的点 plan_init。",
               ...routeReport(view),
             },
           };
         }
         const { learned, last } = routeHistory(
           ctx.database,
-          {
-            id: "",
-            seq: Number.MAX_SAFE_INTEGER,
-            session_id: ctx.sessionId,
-            created_at: now,
-            answered_at: null,
-            payload: "",
-            state: null,
-          },
+          { seq: Number.MAX_SAFE_INTEGER, session_id: ctx.sessionId, created_at: now },
           payload,
-          session.subject,
+          subject,
           all,
         );
         const priors = pointPriors(ctx.database, ids, now, setup.depth, { evidence: all, learned });
@@ -1141,7 +1167,7 @@ export function buildScopeTools(): ToolDef[] {
           if (Array.isArray(a.retest) && a.retest.includes(id)) retest.push(id);
         }
         if (isSplitRoute(setup.kind, setup.minutes) && (setup.minutes ?? 0) >= 30) {
-          const { importance } = routeBank(ctx.database, session.subject, scope, now);
+          const { importance } = routeBank(ctx.database, subject, scope, now);
           const warmup = ids
             .filter(
               (id) =>
@@ -1386,11 +1412,4 @@ export function buildScopeTools(): ToolDef[] {
     },
   ];
   return tools as ToolDef[];
-}
-
-async function sessionSubjectOf(ctx: ToolContext): Promise<string | null> {
-  const r = ctx.database.sqlite
-    .prepare("SELECT subject FROM sessions WHERE id = ?")
-    .get(ctx.sessionId) as { subject: string | null } | undefined;
-  return r?.subject ?? null;
 }
