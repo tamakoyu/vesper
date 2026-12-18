@@ -873,3 +873,46 @@ it("学习用途按自定时间切分，支持换入，不进入诊断收尾或�
   expect(updated.state?.scope?.route?.now).toContain(next);
   expect(updated.state?.scope?.progress).toBeUndefined();
 });
+
+it("连续三次选不会，停止优先于多点补测，直接出题也被挡", async () => {
+  const fourth = id("有界性");
+  question("a", [odd]);
+  question("b", [periodic]);
+  question("c", [monotone, fourth]);
+  question("d", [monotone]);
+  await confirm(await show([odd, periodic, monotone, fourth]));
+  for (const key of ["a", "b", "c"]) {
+    const w = await open(key);
+    await answerWidget(ctx.database, w.id, { unknown: true }, clock++);
+  }
+  expect((await call("next_probe")).output).toMatchObject({ 收尾: "已连续 3 题做不出来" });
+  expect((await call("open_question", { id: "d" })).isError).toBe(true);
+});
+
+it("判分直接写入结论和作答编号，纠正后覆盖，未用的方法不带入", async () => {
+  question("q", [odd], { type: "填空" });
+  ctx.database.sqlite.prepare("INSERT INTO question_tags VALUES ('q','method',?)").run(periodic);
+  const scope = await show([odd, periodic]);
+  await confirm(scope);
+  const w = await open("q");
+  await answerWidget(ctx.database, w.id, { text: "待判" }, clock++);
+  const raw = () =>
+    JSON.parse(
+      String(
+        ctx.database.sqlite.prepare("SELECT state FROM widgets WHERE id=?").get(scope.id)?.state,
+      ),
+    ).scope;
+  expect(raw().marks).toEqual({});
+  expect(
+    (await call("grade_answer", { widgetId: w.id, result: "wrong", feedback: "错" })).isError,
+  ).toBeFalsy();
+  expect(raw().marks).toEqual({ [odd]: "weak" });
+  expect(raw().reasons[odd]).toMatchObject({
+    automatic: true,
+    eventId: expect.any(String),
+    result: "wrong",
+  });
+  await correctWidget(ctx.database, w.id, "correct");
+  expect(raw().marks).toEqual({ [odd]: "known" });
+  expect((await state())?.marks).toEqual({ [odd]: "known" });
+});

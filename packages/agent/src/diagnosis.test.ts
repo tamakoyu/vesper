@@ -546,3 +546,30 @@ it("考点传成章名时列出这一章的考点，模型可以直接挑一个�
   expect(String(result.output)).toContain("一次只看一个考点");
   expect(String(result.output)).toContain("导数与微分的概念");
 });
+
+it("拒绝空白关键词并说明如何用完整 id 检索", async () => {
+  for (const a of [{}, { query: "" }, { query: "  ", pointId: id("奇偶性") }, { query: null }]) {
+    const r = await call("bank_search", a);
+    expect(r.isError).toBe(true);
+    expect(r.output).toMatch(/参数错误.*query.*pointId/);
+  }
+});
+
+it("测底候选可以直接开题，题面和判分依据不泄露到学生控件", async () => {
+  const point = id("奇偶性");
+  database.sqlite.exec(`UPDATE questions SET answer='2',analysis='合成解析' WHERE id='exercise';
+    INSERT INTO question_difficulty(question_id,level,standard,by,at) VALUES ('exercise',2,1,'ai',1)`);
+  await call("show_scope", { title: "单题", points: [{ id: point }] });
+  const scope = database.sqlite.prepare("SELECT id FROM widgets WHERE kind='scope'").get();
+  await answerWidget(database, String(scope?.id), { choice: ["就测这些"] }, 1700000000001);
+  expect((await call("next_probe", { pointId: point })).output).toMatchObject({
+    候选题: [
+      { id: "exercise", 题干: "合成练习", 标准答案: "2", 解析: "合成解析", 考的点: [point] },
+    ],
+  });
+  expect((await call("open_question", { id: "exercise" })).terminal).toBe(true);
+  const payload = database.sqlite
+    .prepare("SELECT payload FROM widgets WHERE question_id='exercise'")
+    .get()?.payload;
+  expect(payload).not.toContain("合成解析");
+});

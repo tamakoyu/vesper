@@ -116,3 +116,23 @@ export function paceMedian(values: number[]) {
   const median = ((values[mid] as number) + (values[(values.length - 1) >> 1] as number)) / 2;
   return Math.round(Math.min(2, Math.max(0.5, median)) * 100) / 100;
 }
+
+/** 按已发出的控件统计，重复判分、纠正、重排不会增加题数。 */
+export function practiceCounts(database: Database, a: Arrangement) {
+  const rows = database.sqlite
+    .prepare(`SELECT payload->>'$.unitId' unit,
+    payload->>'$.retest' retest, state->>'$.result' result
+    FROM widgets WHERE payload->>'$.practiceId'=? AND question_id IS NOT NULL
+    AND status!='expired' AND payload->>'$.step' IS NOT 1`)
+    .all(a.id);
+  const formal = rows.filter((r) => !r.retest);
+  const current = formal.find((r) => r.unit === a.active);
+  return {
+    issued: formal.length,
+    answered: formal.filter((r) => r.result).length,
+    correct: formal.filter((r) => r.result === "correct").length,
+    retests: rows.length - formal.length,
+    current,
+    checked: rows.some((r) => r.unit === a.active && r.retest),
+  };
+}

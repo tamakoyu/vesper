@@ -1,5 +1,6 @@
-import { POINT_BY_ID, POINTS, STUDY_SETUP, type StudyDepth } from "@vesper/core";
-import { type Database, readQuestionKnowledge, ScoreRepo } from "@vesper/db";
+import { DIAGNOSTIC_DRILLS, POINT_BY_ID, POINTS, STUDY_SETUP, type StudyDepth } from "@vesper/core";
+import { readQuestionKnowledge, ScoreRepo } from "@vesper/db";
+import { candidates, compose } from "./question-selection.ts";
 import { isSplitRoute } from "./route.ts";
 import {
   diagnosisProgress,
@@ -29,35 +30,11 @@ function difficultyRange(
   return { low, high: Math.min(5, low + 1) };
 }
 
-interface BankMetadata {
-  id: string;
-  type: string;
-  level: number | null;
-  year: number | null;
-  done: number;
-  last_at: number | null;
-  shown: number;
-  figure_missing: number;
-}
-
-function bankMetadata(database: Database, sessionId: string, subject: string) {
-  const rows = database.sqlite
-    .prepare(`SELECT q.id, q.type, d.level, q.year, q.figure_missing,
-          coalesce(a.done,0) AS done, a.last_at,
-          EXISTS(SELECT 1 FROM widgets w WHERE w.session_id=? AND w.question_id=q.id) AS shown
-      FROM questions q LEFT JOIN question_difficulty d ON d.question_id=q.id
-      LEFT JOIN (SELECT question_id, COUNT(*) AS done, MAX(at) AS last_at
-                 FROM answer_events GROUP BY question_id) a ON a.question_id=q.id
-     WHERE q.subject=? AND q.source IN ('真题','习题')`)
-    .all(sessionId, subject) as unknown as BankMetadata[];
-  return new Map(rows.map((r) => [r.id, r]));
-}
-
 export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
   name: "next_probe",
   phase: "diagnose",
   description:
-    "测底阶段、学生确认范围后使用。按优先级给下一个待测点和最多三道选择题或填空题，或给可用的单步诊断、自编建议。候选题先用 bank_get 核对，再用 open_question 出。多点题答错看不出是哪一点时，只补一道单点题。工具返回收尾时停止出题。skip 只影响这次选题。",
+    "测底阶段、学生确认范围后使用。按优先级给下一个待测点和最多三道选择题或填空题，或给可用的单步诊断、自编建议。候选题已带题面和判分资料，核对后直接 open_question，不再查询。多点题答错看不出是哪一点时，只补一道单点题。工具返回收尾时停止出题。skip 只影响这次选题。",
   parameters: {
     type: "object",
     properties: {
@@ -89,7 +66,7 @@ export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
     const route = scope?.route;
     const split = route && isSplitRoute(route.kind, route.minutes);
     const pending = probePointIds(widget).filter((id) => !scope?.marks[id]);
-    const waiting = new Set(pending);
+
     const skips = new Set(Array.isArray(a.skip) ? a.skip : []);
     // 热身最先出；上一道多点题要补的还是先补完
     const warmingChoices = warm.filter((id) => !skips.has(id));
@@ -132,67 +109,49 @@ export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
       };
 
     const point = POINT_BY_ID.get(pointId);
-    const metadata = bankMetadata(ctx.database, ctx.sessionId, session.subject);
-    const targeted = bank.flatMap((q) => {
-      const info = metadata.get(q.id);
-      return info && q.tested.includes(pointId) ? [{ ...q, ...info }] : [];
-    });
     const warming = warm.includes(pointId);
     const processOnly =
       !warming &&
       (route?.depth ?? session.setup?.depth) === "advanced" &&
-      /证明|算法设计/.test(point?.name ?? "") &&
-      !targeted.some((q) => SHORT_TYPES.has(q.type));
+      /证明|算法设计/.test(point?.name ?? "");
     const { low, high } = difficultyRange(route?.depth ?? session.setup?.depth, attempts);
-    const distance = (level: number | null) =>
-      level === null ? 5 : Math.max(low - level, level - high, 0);
-    const cutoff = ctx.now() - 30 * DAY_MS;
-    const candidates = targeted
-      .filter(
-        (q) =>
-          (SHORT_TYPES.has(q.type) || (processOnly && q.type === "解答")) &&
-          !q.figure_missing &&
-          !q.shown &&
-          (q.last_at === null || q.last_at < cutoff) &&
-          (q.tested.length === 1 ||
-            (!warming &&
-              !followUp.length &&
-              q.tested.length === 2 &&
-              q.tested.every((id) => waiting.has(id)))),
-      )
-      .sort(
-        (x, y) =>
-          x.tested.length - y.tested.length ||
-          Number(y.source === "真题") - Number(x.source === "真题") ||
-          Number(x.done > 0) - Number(y.done > 0) ||
-          distance(x.level) - distance(y.level) ||
-          x.done - y.done ||
-          (y.year ?? 0) - (x.year ?? 0) ||
-          x.id.localeCompare(y.id),
-      )
-      .slice(0, 3);
-    const drills = warming || candidates.length ? [] : pointDiagnostics(bank, pointId).drills;
+    const selection = {
+      subject: session.subject,
+      points: warming ? [pointId] : pending.filter((id) => !skips.has(id)),
+      pointId,
+      low,
+      high,
+      probe: { single: warming || !!followUp.length, legacy: !widget.payload.arrangementVersion },
+    };
+    let choicesFromBank = candidates(ctx, { ...selection, types: [...SHORT_TYPES] }, bank);
+    if (processOnly && !choicesFromBank.length)
+      choicesFromBank = candidates(ctx, { ...selection, types: ["解答"] }, bank);
+    const drills = warming || choicesFromBank.length ? [] : pointDiagnostics(bank, pointId).drills;
     const usedDrills = new Set(
-      ctx.database.sqlite
-        .prepare("SELECT json_extract(payload,'$.drill.id') AS id FROM widgets WHERE session_id=?")
-        .all(ctx.sessionId)
-        .map((row) => row.id),
+      drills.length
+        ? ctx.database.sqlite
+            .prepare(`SELECT w.payload->>'$.drill.id' AS id FROM widgets w LEFT JOIN answer_events e ON e.id=w.event_id
+          WHERE w.payload->>'$.drill.id' IS NOT NULL AND (w.session_id=? OR e.at>=?)`)
+            .all(ctx.sessionId, ctx.now() - 30 * DAY_MS)
+            .map((row) => row.id)
+        : [],
     );
-    const availableDrills = drills.filter((d) => !usedDrills.has(d.drillId));
+    const availableDrills = drills
+      .filter((d) => !usedDrills.has(d.drillId))
+      .slice(0, 3)
+      .map((d) => ({
+        ...d,
+        题面: DIAGNOSTIC_DRILLS.find((drill) => drill.id === d.drillId)?.probe,
+        stage: "probe",
+      }));
     return {
       output: {
         进度: scope?.progress,
         ...(warm.includes(pointId) ? { 热身: "上次学会的点，隔了一天以上，先看还记不记得。" } : {}),
         下一个点: { id: pointId, 名称: point?.name ?? pointId },
-        候选题: candidates.map((q) => ({
-          id: q.id,
-          类型: q.type,
-          出处: [q.source, q.paper, q.number && `第 ${q.number} 题`].filter(Boolean).join(" · "),
-          难度: q.level,
-          考的点: q.tested,
-          做过几次: q.done,
-        })),
-        ...(candidates.length
+        候选题: choicesFromBank,
+        说明: `核对后直接 open_question，不另查题。不合适时${compose}`,
+        ...(choicesFromBank.length
           ? {}
           : {
               自编建议: `只考「${point?.name ?? pointId}」，用一道选择题或填空题，难度 ${low === high ? low : `${low}–${high}`}。`,

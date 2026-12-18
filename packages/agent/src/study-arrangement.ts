@@ -9,6 +9,7 @@ import {
   POINTS,
   paperReviewUnits,
   routeKind,
+  STUDY_COSTS,
   STUDY_DEPTHS,
   STUDY_MODES,
   type StudyDepth,
@@ -22,7 +23,14 @@ import {
 import { type Database, type MessagePart, STUDY_SETUP_KEY } from "@vesper/db";
 import { pointPriors } from "./scope-evidence.ts";
 import { atomic } from "./study/study-days.ts";
-import { startTask, taskPace, tasksFor, timerDisabled, updateTask } from "./study-tasks.ts";
+import {
+  practiceCounts,
+  startTask,
+  taskPace,
+  tasksFor,
+  timerDisabled,
+  updateTask,
+} from "./study-tasks.ts";
 import type {
   Phase,
   ScopeGroup,
@@ -90,7 +98,7 @@ const questionType = { type: "string", enum: ["choice", "multi", "blank", "essay
 export const proposeStudy: ToolDef<Proposal> = {
   name: "propose_study",
   description:
-    "按开场资料一次提交教学单元，按教学顺序给稳定短 id、目标、细点、材料、必需和可选前置、完成条件与四档新增内容。推荐一档并说明理由。程序估时、切分和建计划，不报分钟，不再确认。批卷用 log_paper。",
+    "按开场资料一次提交教学单元，按教学顺序给稳定短 id、目标、细点、材料、必需和可选前置、完成条件与四档新增内容。推荐一档并说明理由。专项用 kind=question，每题 exercise.type 必填，同法可重复，goal 写明不同题面。其余一般用 lesson。程序估时、切分和建计划，不报分钟，不再确认。批卷用 log_paper。",
   parameters: {
     type: "object",
     properties: {
@@ -107,25 +115,40 @@ export const proposeStudy: ToolDef<Proposal> = {
             id: string,
             kind: { type: "string", enum: ["lesson", "question"] },
             goal: string,
-            pointIds: { ...list, description: "完整细点 id，从零学习每单元必填。" },
-            leaves: { ...list, description: "对应考点 id，可省略自动推导。" },
+            pointIds: {
+              ...list,
+              description:
+                "逐字复制开场资料按考纲分组或必要前置中的完整细点 id（含 #）。从零学习每单元必填。测底给待测细点。讲原题找不到匹配时填 [] 并引用材料。",
+            },
+            leaves: {
+              ...list,
+              description: "建议省略，让程序推导。若填须包含 pointIds 中每项 # 前的完整路径。",
+            },
             materials: {
               ...list,
-              description: "原话、图片1、附件文件名或开场资料里的笔记路径。无则填空数组。",
+              description:
+                '学生文字固定填 ["原话"]，不抄内容。图片填图片1，文件填原文件名，笔记填返回的 path。无则填 []。',
             },
-            required: list,
-            optional: list,
+            required: { ...list, description: "必需前置的单元短 id，不能填知识点。无则 []。" },
+            optional: { ...list, description: "其他可选前置的单元短 id，无则 []。" },
             completion: string,
             additions: {
               type: "object",
               properties: { intro: string, solid: string, deep: string, advanced: string },
-              description: "从首次纳入的一档起，逐档写具体新增内容。",
+              description:
+                "首个基础单元及每道专项题从 intro 起逐档填到 advanced。高档新增单元省略较低档键，不填空串。",
             },
             exercise: {
               type: "object",
-              description: "专项每单元一道独立题，含附带的复验。",
+              description: "专项每单元必填 type，另有复验时 retest 也填题型，不能填布尔值。",
               properties: {
                 type: questionType,
+                difficulty: {
+                  type: "integer",
+                  minimum: 1,
+                  maximum: 5,
+                  description: "学生明确指定正式题难度时填，未指定则省略。",
+                },
                 retest: questionType,
                 guided: { type: "boolean" },
                 reteach: { type: "boolean" },
@@ -223,6 +246,16 @@ function exerciseUnits(units: StudyUnitDraft[], count: number) {
     });
   }
   return result;
+}
+
+function probesIssued(database: Database, id: string) {
+  return Number(
+    database.sqlite
+      .prepare(
+        `SELECT count(*) AS n FROM widgets WHERE session_id=? AND question_id IS NOT NULL AND payload->>'$.phase'='diagnose' AND payload->>'$.step' IS NOT 1`,
+      )
+      .get(id)?.n,
+  );
 }
 
 function sessionSeconds(database: Database, id: string) {
@@ -378,6 +411,7 @@ function calculate(
         ) / 60,
       )
     : 0;
+  const probeCount = probing ? probesIssued(database, id) : 0;
   const estimated = estimateStudy({
     ...(probing && session(database, id).phase !== "diagnose" ? { probes: [] } : {}),
     mode: a.mode,
@@ -390,6 +424,7 @@ function calculate(
     progress: {
       spent,
       probeSpent,
+      probeCount,
       done,
       ...(allowedNow ? { allowedNow } : {}),
       ...(active ? { active: { id: active, remaining } } : {}),
@@ -433,7 +468,11 @@ function scopeWidget(a: Arrangement, messageId: string): WidgetView {
   const level = a.levels[a.selected];
   const byId = new Map(a.units.map((u) => [u.id, u]));
   const points = (keys: string[]) => [...new Set(keys.flatMap((k) => byId.get(k)?.pointIds ?? []))];
-  const now = points(a.probeOnly ? a.units.map((u) => u.id) : [...a.done, ...level.now]);
+  const now = points(
+    a.probeOnly
+      ? a.units.filter((u) => u.levels[a.selected].estimatedMinutes > 0).map((u) => u.id)
+      : [...a.done, ...level.now],
+  );
   const later = points(level.later).filter((p) => !now.includes(p));
   const done = points(a.done).filter((p) => !points(level.now).includes(p));
   const groups = new Map<string, ScopeGroup>();
@@ -486,6 +525,14 @@ function scopeWidget(a: Arrangement, messageId: string): WidgetView {
       scope: [...groups.values()],
       arrangementVersion: a.version,
       probeCap: level.probe.count,
+      ...(level.probe.count
+        ? {
+            probeBudget: {
+              limit: level.probe.timeLimit,
+              next: STUDY_COSTS.probe * (a.paceFactor ?? 1),
+            },
+          }
+        : {}),
     },
     state: { scope: { marks: {}, route } },
   };
@@ -494,7 +541,7 @@ function scopeWidget(a: Arrangement, messageId: string): WidgetView {
 function saveWidget(database: Database, id: string, w: WidgetView, at: number) {
   database.sqlite
     .prepare(`INSERT INTO widgets(id,session_id,message_id,kind,payload,state,status,created_at,answered_at)
- VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,state=excluded.state,status=excluded.status,answered_at=excluded.answered_at`)
+ VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,state=excluded.state,status=excluded.status,answered_at=coalesce(widgets.answered_at,excluded.answered_at)`)
     .run(
       w.id,
       id,
@@ -549,6 +596,7 @@ function writeRoute(
   const route = scopeWidget(a, messageId);
   const prior = database.sqlite.prepare("SELECT state FROM widgets WHERE id=?").get(route.id);
   if (prior && route.state?.scope) {
+    if (route.payload.probeCap) route.payload.probeCap += probesIssued(database, id);
     route.state.scope = {
       ...JSON.parse(String(prior.state)).scope,
       route: route.state.scope.route,
@@ -850,26 +898,57 @@ function confirmedSource(
     leaves: [...new Set([...allowed].map((id) => POINT_BY_ID.get(id)?.leaf ?? ""))],
     materials,
   };
-  if (!Array.isArray(input.units) || !input.units.length) throw new Error("请给出教学单元");
+  if (!Array.isArray(input.units) || !input.units.length)
+    throw new Error("units 请填至少一个教学单元组成的数组");
+  for (const [i, u] of input.units.entries()) {
+    const path = `units[${i}]`;
+    if (!u || typeof u !== "object") throw new Error(`${path} 请填教学单元对象`);
+    for (const key of ["id", "goal", "completion"] as const)
+      if (typeof u[key] !== "string" || !u[key].trim())
+        throw new Error(`${path}.${key} 请填非空文字`);
+    for (const key of ["pointIds", "materials", "required", "optional", "leaves"] as const) {
+      const refs = u[key];
+      if (key === "leaves" && refs === undefined) continue;
+      if (!Array.isArray(refs) || refs.some((v) => typeof v !== "string"))
+        throw new Error(`${path}.${key} 请填字符串数组，无则 []`);
+    }
+    if (input.mode === "learn" && !u.pointIds.length)
+      throw new Error(`${path}.pointIds 从零学习请复制完整细点 id（含 #）`);
+    if (
+      !["lesson", "question"].includes(u.kind) ||
+      (input.mode === "practice" && u.kind !== "question")
+    )
+      throw new Error(`${path}.kind 专项填 question，其余用 lesson 或 question`);
+    if (input.mode === "practice" && !u.exercise)
+      throw new Error(`${path}.exercise.type 专项每题必填，如 {"type":"blank"}`);
+    const target = u.exercise?.difficulty;
+    if (target !== undefined && (!Number.isInteger(target) || target < 1 || target > 5))
+      throw new Error(`${path}.exercise.difficulty 只填学生指定的 1–5 整数，未指定则省略`);
+    if (u.exercise)
+      for (const key of ["type", "retest"] as const) {
+        const value = u.exercise[key];
+        if (key === "retest" && value === undefined) continue;
+        if (!value || !questionType.enum.includes(value))
+          throw new Error(
+            `${path}.exercise.${key} 请填 choice、multi、blank 或 essay，无复验时省略 retest`,
+          );
+      }
+    if (!u.additions || typeof u.additions !== "object" || Array.isArray(u.additions))
+      throw new Error(`${path}.additions 按 intro、solid、deep、advanced 写四档新增内容`);
+    for (const depth of STUDY_DEPTHS) {
+      const v = u.additions[depth];
+      if (
+        (v !== undefined && (typeof v !== "string" || !v.trim())) ||
+        (input.mode === "practice" && depth === "intro" && !v)
+      )
+        throw new Error(
+          `${path}.additions.${depth} 请写该档新增内容，专项每题从 intro 填到 advanced`,
+        );
+    }
+  }
   const ids = input.units.flatMap((u) => u.pointIds);
   const priors = pointPriors(database, ids, ctx.now(), input.recommended);
   const source = input.units.map((u) => {
-    if (input.mode === "learn" && !u.pointIds.length) throw new Error("从零学习需要完整细点 id");
-    if (!["lesson", "question"].includes(u.kind)) throw new Error("教学单元类型无效");
-    if (
-      u.exercise &&
-      (!questionType.enum.includes(u.exercise.type) ||
-        (u.exercise.retest !== undefined && !questionType.enum.includes(u.exercise.retest)))
-    )
-      throw new Error("题型无效");
-    if (
-      !Array.isArray(u.pointIds) ||
-      !Array.isArray(u.materials) ||
-      !Array.isArray(u.required) ||
-      !Array.isArray(u.optional) ||
-      (u.leaves !== undefined && !Array.isArray(u.leaves))
-    )
-      throw new Error("请用数组填写细点、考点、材料和前置");
     const leaves = u.leaves ?? [...new Set(u.pointIds.map((p) => POINT_BY_ID.get(p)?.leaf ?? ""))];
     const tiers = u.pointIds.map((p) => priors[p]?.tier ?? "none");
     const tier =
@@ -914,14 +993,18 @@ function propose(
     (setup.mode && setup.mode !== mode) ||
     !!paper !== (mode === "paper-review")
   )
-    throw new Error("请按已选学习情况安排，批改后才能安排讲评");
-  if (!title.trim() || !reason.trim() || !STUDY_DEPTHS.includes(recommended))
-    throw new Error("请写标题、推荐档和理由");
+    throw new Error(
+      `mode 请填 ${setup.mode ?? "learn、refresh、challenge、practice 或 explain"}，批改用 log_paper`,
+    );
+  if (typeof title !== "string" || !title.trim()) throw new Error("title 请填非空标题");
+  if (typeof reason !== "string" || !reason.trim()) throw new Error("reason 请说明推荐这档的理由");
+  if (!STUDY_DEPTHS.includes(recommended))
+    throw new Error("recommended 请填 intro、solid、deep 或 advanced");
   const parts = openingParts(database, id, !!previous);
   const text = parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
   const { choice, direct } = openingOptions(text, mode);
   if (mode === "refresh" && setup.probeOnly && setup.probe === "none")
-    throw new Error("只做摸底需要开启测底");
+    throw new Error("probeOnly=true 时 probe 请选 quick 或 full");
   const data = paper
     ? { ...paper, source: paperReviewUnits(paper.graded), materials: paper.graded.map((q) => q.id) }
     : confirmedSource(ctx, input, parts, subject);
@@ -965,7 +1048,8 @@ function propose(
     },
     choice,
   );
-  if (!a.source.some((u) => u.additions.intro) && !paper) throw new Error("基础档缺少教学单元");
+  if (!a.source.some((u) => u.additions.intro) && !paper)
+    throw new Error("units 至少一个单元的 additions.intro 要写基础档内容，并补全后三档");
   if ((direct || a.probeOnly) && ready(a)) {
     const result = atomic(database.sqlite, () => apply(database, id, a, at, messageId, true));
     ctx.emit({ type: "study_setup", sessionId: id });
@@ -1089,12 +1173,30 @@ function restore(database: Database, id: string, current: Arrangement, at: numbe
   return { applied: true, continueTurn: true, arrangement: a };
 }
 
+export function challengeLevel(depth: StudyDepth = "solid", unit?: StudyUnitDraft) {
+  return unit?.exercise?.difficulty ?? (depth === "advanced" ? 5 : 4);
+}
+
 export function arrangementSummary(a: Arrangement) {
   const level = a.levels[a.selected];
   const key = a.active || level.now[0];
   const unit = a.units.find((u) => u.id === key);
+  const action =
+    a.mode === "challenge"
+      ? `首题直接出难度 ${challengeLevel(a.selected, unit)} 的正式训练题。`
+      : a.mode === "practice"
+        ? unit
+          ? `本次剩 ${level.now.length} 个单元，每单元一道正式题，可连续同法，本题 ${unit.exercise?.type}，${unit.exercise?.retest ? `另有一次 ${unit.exercise.retest} 复验` : "不另加复验"}。`
+          : "本次题量已满，停止出题并收尾。"
+        : a.mode === "refresh"
+          ? a.probeOnly
+            ? "只测不讲，收尾只报告。"
+            : level.probe.count
+              ? "只测本次待测细点。"
+              : "直接复习，不测底。"
+          : "";
   const next = unit ? `${a.active ? "进行中" : "下一项"} ${key}（${unit.goal}）。` : "";
-  return `学习安排已确认，${STUDY_MODES[a.mode]}，${a.selected}，本次约 ${a.targetMinutes ?? displayStudyMinutes(level.nowMinutes)} 分钟，测底 ${level.probe.count} 题。按当前计划继续，不再确认范围或计划。${next}${a.probeOnly ? "只做测底。" : ""}${a.mode === "paper-review" && a.selected === "intro" ? "只批改，简短总结，不出题。" : ""}${a.mode === "explain" && a.selected === "intro" ? "只讲原题，不追加练习。" : ""}`;
+  return `学习安排已确认，${STUDY_MODES[a.mode]}，${a.selected}，本次约 ${a.targetMinutes ?? displayStudyMinutes(level.nowMinutes)} 分钟，测底 ${level.probe.count} 题。按当前计划继续，不再确认范围或计划。${next}${action}${a.mode === "paper-review" && a.selected === "intro" ? "只批改，简短总结，不出题。" : ""}${a.mode === "explain" && a.selected === "intro" ? "只讲原题，不追加练习。" : ""}`;
 }
 
 export function unfinishedArrangement(database: Database, id: string) {
@@ -1200,6 +1302,15 @@ export function advanceUnit(ctx: ToolContext, key: string, status: string, detai
     a.active = "";
     const next = reflowArrangement(database, id, a, at);
     const pending = next.levels[next.selected].now;
+    if (a.mode === "practice") {
+      const c = practiceCounts(database, a);
+      return (
+        `已出 ${c.issued} 道正式题，作答 ${c.answered} 道，答对 ${c.correct} 道，另复验 ${c.retests} 道。` +
+        (pending.length
+          ? `本次还剩 ${pending.length} 道，用 plan_update 开始 ${pending[0]}。`
+          : "本次题量已满，停止出题并收尾。")
+      );
+    }
     return pending.length
       ? `已更新。重估后本次剩 ${pending.length} 个完整单元，接下来用 plan_update 开始 ${pending[0]}。`
       : "本次没有能再开始的完整单元。只复验已学内容或收尾，到点等学生选择。";

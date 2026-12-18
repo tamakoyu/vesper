@@ -148,12 +148,13 @@ function priorConclusions(database: Database, evidence: Evidence[]) {
     for (const [index, row] of rows.entries()) {
       const scope = (JSON.parse(row.state ?? "null") as WidgetState | null)?.scope;
       const payload = JSON.parse(row.payload) as WidgetPayload;
-      if (payload.purpose === "learning") continue;
+      if (payload.purpose === "learning" && !payload.probeCap && !scope?.reasons) continue;
       const auto = automaticPoints(evidenceForScope(local, row, rows[index + 1]));
       for (const id of new Set(payload.scope?.flatMap((g) => g.points.map((p) => p.id)))) {
         const reason = scope?.reasons?.[id];
         const original = reason?.eventId ? byEvent.get(reason.eventId) : undefined;
         const explicit =
+          !reason?.automatic &&
           !reason?.carried &&
           !reason?.unmeasured &&
           !(reason?.session && reason.session !== sessionId) &&
@@ -314,4 +315,52 @@ export function pointPriors(
       ];
     }),
   );
+}
+
+/** 在作答、批改或改判落库后同步当前范围。自动项能从原始事件重建，不压过人工修正。 */
+export function saveDiagnosticEvidence(database: Database, widgetId: string) {
+  const db = database.sqlite;
+  const card = db.prepare("SELECT rowid AS seq,session_id FROM widgets WHERE id=?").get(widgetId);
+  if (!card) return;
+  const session = String(card.session_id);
+  const rows = scopeRows(database, session);
+  const index = rows.findLastIndex((r) => r.seq < Number(card.seq));
+  const row = rows[index];
+  if (!row || row.answered_at === null) return;
+  const scope = (JSON.parse(row.state ?? "null") as WidgetState | null)?.scope;
+  if (!scope) return;
+  const payload = JSON.parse(row.payload) as WidgetPayload;
+  const automatic = automaticPoints(
+    evidenceForScope(answerEvidence(database, session), row, rows[index + 1]),
+  );
+  const reasons = scope.reasons ?? {};
+  const marks = scope.marks;
+  for (const group of payload.scope ?? [])
+    for (const { id } of group.points) {
+      const prior = reasons[id];
+      const found = automatic.get(id);
+      if (prior?.automatic) {
+        delete marks[id];
+        delete reasons[id];
+      } else if (
+        marks[id] &&
+        !prior?.carried &&
+        !prior?.unmeasured &&
+        (!prior?.eventId || (prior.eventId === found?.e.id && prior.result === found.e.result))
+      )
+        continue;
+      if (!found) continue;
+      const { mark, e } = found;
+      if (scope.route?.warmup?.includes(id) && isWrong(e)) continue;
+      marks[id] = mark;
+      reasons[id] = {
+        automatic: true,
+        eventId: e.id,
+        result: e.result,
+        text: e.unknown ? "这题选了不会" : "本次作答",
+      };
+    }
+  db.prepare(
+    `UPDATE widgets SET state=json_set(state,'$.scope.marks',json(?),'$.scope.reasons',json(?)) WHERE id=?`,
+  ).run(JSON.stringify(marks), JSON.stringify(reasons), row.id);
 }

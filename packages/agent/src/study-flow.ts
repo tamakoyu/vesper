@@ -1,6 +1,7 @@
 import { DIAGNOSTIC_DRILLS, POINT_BY_ID, pointsFor, type StudySetup } from "@vesper/core";
 import { type Database, type MessagePart, readQuestionKnowledge } from "@vesper/db";
 import { readArrangement, supportsArrangement } from "./study-arrangement.ts";
+import { practiceCounts } from "./study-tasks.ts";
 import type { Phase, ToolContext, ToolDef } from "./types.ts";
 
 const questions = new Set(["ask_question", "open_question", "open_probe"]);
@@ -174,6 +175,19 @@ function alternative(flow: Flow) {
 
 export function studyDenial(ctx: ToolContext, name: string, args: Record<string, unknown>) {
   const arranged = arrangementFlow(ctx.database, ctx.sessionId);
+  if (!arranged && (diagnosis.has(name) || (name === "set_phase" && args.phase === "diagnose"))) {
+    const row = ctx.database.sqlite
+      .prepare("SELECT setup FROM sessions WHERE id=?")
+      .get(ctx.sessionId);
+    const setup = JSON.parse(String(row?.setup ?? "null")) as StudySetup | null;
+    if (
+      setup?.version === 2 &&
+      setup.mode &&
+      setup.mode !== "learn" &&
+      (setup.mode !== "refresh" || setup.probe === "none")
+    )
+      return "本次不测底，请按学习情况直接讲解或练习。";
+  }
   if (!permitted(arranged, name, args))
     return arranged
       ? "此操作不符合学习安排。按已确认的安排继续，未安排时先提交教学内容或批改表。"
@@ -188,14 +202,23 @@ export function studyDenial(ctx: ToolContext, name: string, args: Record<string,
     arranged.phase !== "diagnose" &&
     questions.has(name) &&
     !arranged.a.active &&
-    !(name === "open_probe" && args.stage === "transfer")
+    !(arranged.a.mode !== "practice" && name === "open_probe" && args.stage === "transfer")
   ) {
     const next = arranged.a.levels[arranged.a.selected].now[0];
+    if (!next && arranged.a.mode === "practice") return "本次正式题已出满，停止出题，直接收尾。";
     return next
       ? `请用 plan_update 开始 ${next} 再出题。`
       : "本次没有可开始的完整单元，只复验已学内容或收尾。";
   }
   if (arranged && name === "plan_update") {
+    if (
+      arranged.a?.mode === "practice" &&
+      arranged.a.active &&
+      args.status !== "doing" &&
+      args.nodeId === arranged.a.active &&
+      !practiceCounts(ctx.database, arranged.a).current
+    )
+      return "本单元还没有正式题。用 next_question 选题，答完再结束单元。";
     const node = ctx.database.sqlite
       .prepare(
         "SELECT n.status FROM plan_nodes n JOIN plans p ON p.id=n.plan_id WHERE p.active=1 AND p.session_id=? AND n.id=p.id||':'||?",
@@ -282,6 +305,12 @@ function permitted(state: ArrangementFlow, name: string, args?: Record<string, u
   const { a, phase, waiting, mode } = state;
   const started = a?.confirmed && !a.paused;
   if (name === "plan_init" || name === "show_scope") return false;
+  if (name === "next_question")
+    return (
+      !!started && !!a.active && (phase === "practice" || phase === "teach" || phase === "review")
+    );
+  if (started && (a.mode === "practice" || phase === "diagnose") && name === "record_question")
+    return false;
   if (!started && ["scope_report", "mark_taught"].includes(name)) return false;
   if (
     started &&
@@ -314,7 +343,8 @@ function permitted(state: ArrangementFlow, name: string, args?: Record<string, u
     diagnosis.has(name)
   ) {
     if (!started) return false;
-    if (diagnosis.has(name) && phase !== "diagnose") return false;
+    if (diagnosis.has(name) && (phase !== "diagnose" || a.probe === "none" || mode !== "refresh"))
+      return false;
     if (
       (questions.has(name) || name === "record_question") &&
       (phase === "settle" ||

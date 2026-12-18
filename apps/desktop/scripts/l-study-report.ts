@@ -24,7 +24,7 @@ interface Widget {
   message_id: string;
   seq: number;
   created_at: number;
-  payload: { phase?: string; step?: boolean; arrangement?: StudyArrangement };
+  payload: { phase?: string; step?: boolean; retest?: boolean; arrangement?: StudyArrangement };
   state: { tasks?: StudyTaskRecord[]; arrangement?: StudyArrangement };
 }
 interface Usage {
@@ -253,7 +253,7 @@ function readSession(db: DatabaseSync, s: Session, filter: Filter) {
   const questions = widgets.filter(isQuestion);
   const question = questions[0];
   const formalQuestions = questions.filter(
-    (w) => !w.payload.step && w.payload.phase !== "diagnose",
+    (w) => !w.payload.step && !w.payload.retest && w.payload.phase !== "diagnose",
   ).length;
   const lecture = messages.find(teaching);
   const card = widgets.find(isArrangement);
@@ -378,7 +378,7 @@ function readSession(db: DatabaseSync, s: Session, filter: Filter) {
   };
 }
 
-export function collectStats(db: DatabaseSync, filter: Filter = {}) {
+export function collectStats(db: DatabaseSync, filter: Filter = {}, replay = false) {
   const rows = db
     .prepare(`SELECT id,created_at,setup,date(created_at/1000,'unixepoch','localtime') AS date
     FROM sessions WHERE parent_id IS NULL AND archived_from IS NULL ORDER BY created_at DESC`)
@@ -401,6 +401,19 @@ export function collectStats(db: DatabaseSync, filter: Filter = {}) {
   const mean = (values: number[]) => (values.length ? sum(values) / values.length : null);
   return {
     sessions,
+    // 只在合成回放输出原文，常规统计不导出会话内容。
+    toolErrors: replay
+      ? found.flatMap((s) =>
+          s.calls
+            .filter((c) => c.failure)
+            .map((c) => ({
+              seq: c.seq,
+              id: c.id,
+              name: c.name,
+              error: [...(c.output ?? "")].slice(0, 300).join(""),
+            })),
+        )
+      : undefined,
     firstQuestions: {
       count: firstQuestions.length,
       totals,
@@ -571,6 +584,10 @@ export function markdown(report: ReturnType<typeof collectStats>) {
       t.adjacent,
       t.identical,
     );
+  }
+  if (report.toolErrors?.length) {
+    table("消息序号", "调用 ID", "工具", "报错原文（前 300 字）");
+    for (const e of report.toolErrors) row(e.seq, e.id, e.name, e.error);
   }
   return lines.join("\n");
 }

@@ -25,7 +25,8 @@ import {
   widgets,
 } from "@vesper/db";
 import { asc, eq, sql } from "drizzle-orm";
-import { supportsArrangement } from "./study-arrangement.ts";
+import { saveDiagnosticEvidence } from "./scope-evidence.ts";
+import { readArrangement, supportsArrangement } from "./study-arrangement.ts";
 import type { Phase, WidgetKind, WidgetPayload, WidgetState, WidgetView } from "./types.ts";
 
 type WidgetRow = typeof widgets.$inferSelect;
@@ -131,9 +132,13 @@ export async function createWidget(
   const passive = w.kind === "scope" && w.payload.purpose === "learning";
   const status = passive ? "answered" : "open";
   const id = newId(now);
+  const a = w.questionId ? readArrangement(database, w.sessionId) : null;
   const payload = w.questionId
     ? {
         ...w.payload,
+        ...(a?.confirmed && a.mode === "practice" && a.active
+          ? { practiceId: a.id, unitId: a.active }
+          : {}),
         phase: (database.sqlite.prepare("SELECT phase FROM sessions WHERE id = ?").get(w.sessionId)
           ?.phase ?? null) as Phase | null,
       }
@@ -208,6 +213,13 @@ async function saveState(
     })
     .where(eq(widgets.id, w.id))
     .run();
+  if (
+    w.payload.phase === "diagnose" &&
+    state.result &&
+    !w.payload.step &&
+    (extra.eventId || w.eventId)
+  )
+    saveDiagnosticEvidence(database, w.id);
   return {
     ...w,
     state,
@@ -532,7 +544,7 @@ export async function answerWidget(
     const followUp = step
       ? "只补讲这一步，帮他从卡住的地方接下去。"
       : diagnosing
-        ? "单点结论已自动记录，多点题没有步骤就保留待验证，不要重复 scope_mark。一句话说后面专门讲，用 next_probe 继续。"
+        ? "单点结论已自动记录，多点题没有步骤就保留待验证，不要重复 scope_mark。一句话记下卡点，用 next_probe 继续，若已收尾则不加题。只测不讲时不承诺补讲。"
         : "按「答错之后」里「他选了『不会』」完整讲。";
     return {
       widget,
