@@ -1,5 +1,5 @@
 /** 学习会话引擎对外的类型：推给界面的事件、控件、计划图，以及工具的定义方式。 */
-import type { AnswerResult, FigureBlock, StudyDepth, StudyKind } from "@vesper/core";
+import type { AnswerResult, FigureBlock, StudyDepth, StudyKind, StudyMode } from "@vesper/core";
 import type { Database, PHASES } from "@vesper/db";
 import type { TokenUsage } from "@vesper/models";
 
@@ -107,13 +107,17 @@ export interface WidgetPayload {
   /** 题干（选择 / 填空 / 解答）或问题（确认） */
   stem: string;
   options?: { key: string; text: string }[];
+  /** 点选和开场白矛盾时，仅服务端能发起这次选择。 */
+  modeChoice?: true;
   /** 讲解后的确认问题可请求画图 */
   explain?: boolean;
   /** 「真题 · 2024 数学一 第 3 题」「AI 出题」这类来源说明 */
   source?: string;
   drill?: { id: string; stage: "probe" | "transfer" };
   adaptation?: { id: string; source: string; change: string };
-  /** 测底范围的主题 */
+  /** 旧范围缺省为诊断用途。 */
+  purpose?: "learning" | "diagnosis";
+  /** 范围的主题 */
   title?: string;
   /** 按考纲补齐的专题名，用于接着上次摸底 */
   topic?: string;
@@ -186,6 +190,7 @@ export interface ScopeRoute {
     laterMinutes: number;
     teachingMinutes: number;
     completed: string[];
+    compressible?: string[];
     assumedTime?: true;
     resume?: RouteContinuation;
   };
@@ -350,4 +355,53 @@ export interface ToolDef<A = Record<string, unknown>> {
   /** 界面上那一行「工具调用」的说明，比如「从题库取了一道题 · 2024 数学一 第 3 题」 */
   summary: (args: A) => string;
   run: (ctx: ToolContext, args: A) => Promise<ToolResult>;
+}
+
+/** L2 先约定控件与执行记录的数据边界。安排版本用于两端提交时的并发校验。 */
+export interface StudyUnit {
+  id: string;
+  kind: "lesson" | "question" | "correction" | "probe" | "summary";
+  goal: string;
+  pointIds: string[];
+  leaves: string[];
+  materials: string[];
+  required: string[];
+  optional: string[];
+  completion: string;
+  levels: Record<
+    StudyDepth,
+    {
+      content: string;
+      minutes: { teaching: number; guided: number; practice: number; correction: number };
+    }
+  >;
+}
+
+export interface StudyArrangement {
+  version: number;
+  mode: StudyMode;
+  units: StudyUnit[];
+  levels: Record<
+    StudyDepth,
+    {
+      minutes: number;
+      now: string[];
+      later: string[];
+      nowMinutes: number;
+      laterMinutes: number;
+    }
+  >;
+  recommended: StudyDepth;
+  selected?: StudyDepth;
+}
+
+export interface StudyTaskRecord {
+  sessionId: string;
+  arrangementVersion: number;
+  unitId: string;
+  status: "todo" | "doing" | "done" | "skipped" | "weak";
+  baseSeconds: number;
+  actualSeconds: number;
+  answerIds: string[];
+  resumeMessageId?: string;
 }

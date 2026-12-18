@@ -38,6 +38,13 @@ const topicSetup = { kind: "topic", depth: "solid" } satisfies StudySetup;
 const questionSetup = { kind: "question", depth: "intro" } satisfies StudySetup;
 const mathConcept = "教我变限积分求导，从零学，不用测底";
 const cases: ReplayCase[] = [
+  {
+    name: "l-determinant",
+    subject: "数学",
+    text: "带我学一下行列式相关章节，在笔记里已经有相关内容，按那个来教就可以",
+    setup: { kind: "chapter-study", depth: "intro", minutes: 120 },
+    script: ["correct", "unknown", "correct", "correct"],
+  },
   { name: "math-concept-ok", subject: "数学", text: mathConcept, setup: topicSetup, script: [] },
   {
     name: "math-concept-stuck",

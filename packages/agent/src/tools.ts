@@ -62,6 +62,7 @@ import {
   provenLeaves,
   resolveLeaf,
 } from "./settle.ts";
+import { studyDenial, studyFlow } from "./study-flow.ts";
 import {
   type GradingRow,
   type GradingRowState,
@@ -814,7 +815,9 @@ export function buildTools(): ToolDef[] {
                 (r, i) => `${i + 1}. ${r.signal}（方法：${r.methods.map(name).join("、") || "—"}）`,
               ),
             })),
-            下一步: "用 open_question 出给学生；判分时 route 填学生走的第几条",
+            下一步: studyFlow(ctx.database, ctx.sessionId)
+              ? "先讲清主考细点，讲过后才可用 open_question 检查。判分时 route 填学生走的第几条。"
+              : "用 open_question 出给学生；判分时 route 填学生走的第几条",
           },
         };
       },
@@ -924,6 +927,14 @@ export function buildTools(): ToolDef[] {
       },
       summary: () => "问了一个确认问题",
       run: async (ctx, a: { question: string; options: string[]; explain?: boolean }) => {
+        const flow = studyFlow(ctx.database, ctx.sessionId);
+        if (flow) {
+          // 确认控件没有答案字段，也不能让模型把题目伪装成确认。
+          a =
+            flow.phase === "plan"
+              ? { question: "就按这个计划开始吗？", options: ["就按这个来", "调整计划"] }
+              : { question: "接下来怎么安排？", options: ["换一个点", "今天先到这，结算"] };
+        }
         const opts = (a.options ?? []).map(str).filter(Boolean).slice(0, 3);
         if (!opts.length) return { output: "至少给一个选项", isError: true };
         const widget = await createWidget(
@@ -1220,6 +1231,7 @@ export function buildTools(): ToolDef[] {
           if (scope.choices.length && !scope.leaves.length)
             return { output: { 范围选项: scope.choices, 下一步: "确认一个范围后再查。" } };
           if (scope.leaves.length > 1) {
+            const learning = !!studyFlow(ctx.database, ctx.sessionId);
             const bank = readQuestionKnowledge(ctx.database.sqlite, { subject: subject || "数学" });
             const counts = questionCounts(bank);
             const stats = pointStats(
@@ -1233,7 +1245,7 @@ export function buildTools(): ToolDef[] {
                 相关解法候选: topicMethods(scope.points.map((p) => p.id)),
                 细知识点: scope.points.map((p) => {
                   const tested = counts.tested.get(p.id) ?? 0;
-                  const diag = tested ? undefined : pointDiagnostics(bank, p.id);
+                  const diag = learning || tested ? undefined : pointDiagnostics(bank, p.id);
                   return {
                     id: p.id,
                     考点: p.leaf,
@@ -1247,8 +1259,9 @@ export function buildTools(): ToolDef[] {
                     ...(diag?.review ? { 缺口核查: diag.review } : {}),
                   };
                 }),
-                下一步:
-                  "show_scope 的 topic 填此专题名，服务端会补齐全部核心点。缺主考题的点有单步诊断时用 open_probe 测，没有的按缺口核查说明处理。",
+                下一步: learning
+                  ? "用 show_scope 生成学习路线，先讲定义和必要前置，不测底。"
+                  : "show_scope 的 topic 填此专题名，服务端会补齐全部核心点。缺主考题的点有单步诊断时用 open_probe 测，没有的按缺口核查说明处理。",
               },
             };
           }
@@ -1813,7 +1826,7 @@ export function buildTools(): ToolDef[] {
     {
       name: "plan_init",
       description:
-        "画出这次的学习路线（计划图）。有路线时，按 scope_report 的「计划优先」安排这次尚未掌握的点；学生明确要求的点可以加入。重新规划时也用它，旧的计划保留但不再显示。",
+        "画出这次的学习路线（计划图）。有路线时，按 scope_report 的「计划优先」安排这次尚未掌握的点；从零学习包括标为压缩讲解的点，节点都要填 pointIds。学生明确要求的点可以加入。重新规划时也用它，旧的计划保留但不再显示。",
       parameters: {
         type: "object",
         properties: {
@@ -1860,7 +1873,11 @@ export function buildTools(): ToolDef[] {
         if (!nodes.length) return { output: "至少一个节点", isError: true };
         const ids = new Set(nodes.map((n) => n.id));
         // 一条前置都没给，计划图就只是一排散点（真模型试讲时出现过）：退回去重画
-        if (nodes.length >= 3 && !nodes.some((n) => (n.after ?? []).some((f) => ids.has(f))))
+        if (
+          !studyFlow(ctx.database, ctx.sessionId) &&
+          nodes.length >= 3 &&
+          !nodes.some((n) => (n.after ?? []).some((f) => ids.has(f)))
+        )
           return {
             output:
               "每个节点（第一个除外）都要用 after 写前置节点 id。并列的节点挂在同一个前置下面，画成有分叉的图，最后几支汇到「真题综合」。重新调用 plan_init。",
@@ -2014,10 +2031,13 @@ export function buildTools(): ToolDef[] {
   ];
   const questionTools = new Set(["open_question", "ask_question", "open_probe"]);
   return tools.map((tool) => {
-    if (!questionTools.has(tool.name) && tool.name !== "grade_answer") return tool;
     return {
       ...tool,
       run: async (ctx, args) => {
+        const denied = studyDenial(ctx, tool.name, args);
+        if (denied) return { output: denied, isError: true };
+        if (!questionTools.has(tool.name) && tool.name !== "grade_answer")
+          return tool.run(ctx, args);
         const diagnosing = scopeSession(ctx.database, ctx.sessionId).phase === "diagnose";
         if (diagnosing && questionTools.has(tool.name)) {
           const status = await diagnosisProgress(ctx.database, ctx.sessionId);

@@ -106,3 +106,56 @@ it.each([false, true])(
     expect(answered).not.toContain("画图讲一下");
   },
 );
+
+it("学习路线没有测底确认，诊断与旧范围保留原来的确认", () => {
+  const scope: WidgetView = {
+    ...question,
+    kind: "scope",
+    questionId: null,
+    payload: {
+      stem: "就测这些吗？",
+      title: "行列式",
+      scope: [{ role: "core", name: "定义", leaf: "a", points: [{ id: "a", name: "行列式定义" }] }],
+    },
+    state: {
+      scope: {
+        marks: {},
+        route: {
+          kind: "chapter-study",
+          minutes: 120,
+          depth: "intro",
+          now: ["a"],
+          later: [],
+          pins: {},
+          details: {
+            budget: 120,
+            totalMinutes: 6,
+            queue: ["a"],
+            done: [],
+            completed: [],
+            share: 0,
+            sessionsLeft: 0,
+            thisMinutes: 6,
+            laterMinutes: 0,
+            teachingMinutes: 6,
+          },
+        },
+      },
+    },
+  };
+  for (const ipad of [true, false]) {
+    mocks.ipad = ipad;
+    const learning = render({
+      ...scope,
+      status: "answered",
+      payload: { ...scope.payload, purpose: "learning" },
+    });
+    expect(learning).toContain("学习路线");
+    expect(learning).toContain("行列式定义");
+    expect(learning).not.toMatch(/测底|就测这些|已确认|直接问/);
+    expect(render(scope)).toContain("就测这些");
+    expect(render({ ...scope, payload: { ...scope.payload, purpose: "diagnosis" } })).toContain(
+      "就测这些",
+    );
+  }
+});

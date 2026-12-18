@@ -87,3 +87,25 @@ it("只用核心点判范围重合，交集至少达到较大范围的一半", (
     routeOverlap({ ...payload(["a"]), topic: "定积分" }, { ...payload(["b"]), topic: "定积分" }),
   ).toBe(true);
 });
+
+it("学习路线入门不删未被真题直接考过的前置，已会压缩且不占诊断时间", () => {
+  const route = buildRoute({
+    ...base,
+    purpose: "learning",
+    depth: "intro",
+    points: ["a", "b", "c", "d"],
+    prereqs: { a: ["b"] },
+    importance: { a: imp(40), b: imp(0), c: imp(0), d: imp(1) },
+    tiers: { b: "known" },
+    minutes: 15,
+  });
+  expect(route).toMatchObject({
+    queue: ["b", "a", "c", "d"],
+    now: ["b", "a", "c"],
+    later: ["d"],
+    compressible: ["b"],
+    done: [],
+    thisMinutes: 15,
+    teachingMinutes: 15,
+  });
+});

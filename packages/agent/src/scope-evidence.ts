@@ -148,6 +148,7 @@ function priorConclusions(database: Database, evidence: Evidence[]) {
     for (const [index, row] of rows.entries()) {
       const scope = (JSON.parse(row.state ?? "null") as WidgetState | null)?.scope;
       const payload = JSON.parse(row.payload) as WidgetPayload;
+      if (payload.purpose === "learning") continue;
       const auto = automaticPoints(evidenceForScope(local, row, rows[index + 1]));
       for (const id of new Set(payload.scope?.flatMap((g) => g.points.map((p) => p.id)))) {
         const reason = scope?.reasons?.[id];

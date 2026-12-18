@@ -3,7 +3,7 @@
  * 状态在内存里，每 30 秒和状态变化时写进 study_time（重启最多丢 30 秒）。
  * 一段连续计时一行，换阶段、换计划节点、跨天切段，这样每个节点实际花多久也有了。
  */
-import { newId, pointMinutes, type StudyKind, type StudySetup } from "@vesper/core";
+import { newId, pointMinutes, routeKind, type StudyKind, type StudySetup } from "@vesper/core";
 import type { Database, SessionTimer } from "@vesper/db";
 import { WIDGET_ASKS } from "./types.ts";
 
@@ -701,7 +701,7 @@ export class StudyTimer {
     const setup = JSON.parse(String(row?.setup ?? "null")) as StudySetup | null;
     return (
       ids.length *
-      pointMinutes("none", setup?.kind ?? "chapter-study", setup?.depth ?? "solid", factor)
+      pointMinutes("none", routeKind(setup) ?? "chapter-study", setup?.depth ?? "solid", factor)
     );
   }
 
@@ -713,7 +713,7 @@ export class StudyTimer {
     return paceFactor(
       this.deps.database,
       (row?.subject as string | null) ?? null,
-      setup?.kind ?? "chapter-study",
+      routeKind(setup) ?? "chapter-study",
     );
   }
 
@@ -771,7 +771,7 @@ export function paceFactor(database: Database, subject: string | null, kind: Stu
          FROM plan_nodes n JOIN plans p ON p.id = n.plan_id JOIN sessions s ON s.id = p.session_id
          JOIN study_time t ON t.node_id = n.id
         WHERE n.status IN ('done', 'weak') AND s.subject IS ?
-          AND (coalesce(json_extract(s.setup, '$.kind'), 'chapter-study') = 'chapter-review') = ?
+          AND (coalesce(json_extract(s.setup, '$.mode'), json_extract(s.setup, '$.kind'), 'chapter-study') IN ('refresh','chapter-review')) = ?
         GROUP BY n.id HAVING sum(t.seconds) >= 60 AND json_array_length(n.point_ids) > 0
         ORDER BY max(t.ended_at) DESC LIMIT ${PACE_POINTS}`,
     )
@@ -783,7 +783,8 @@ export function paceFactor(database: Database, subject: string | null, kind: Stu
       // 不到一分钟就标完的是跳过的，不算速度
       if (!ids?.length || Number(r.seconds) < 60) return [];
       const expected =
-        ids.length * pointMinutes("none", setup?.kind ?? "chapter-study", setup?.depth ?? "solid");
+        ids.length *
+        pointMinutes("none", routeKind(setup) ?? "chapter-study", setup?.depth ?? "solid");
       return ids.map(() => Number(r.seconds) / 60 / expected);
     })
     .slice(0, PACE_POINTS)

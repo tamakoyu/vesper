@@ -18,8 +18,10 @@ import {
 import {
   ANSWER_RESULTS,
   type AnswerResult,
+  isStudySetup,
   normalizeAppearance,
-  type StudySetup,
+  normalizeStudySetup,
+  setupForControls,
 } from "@vesper/core";
 import { type Database, SettingsRepo, STUDY_SETUP_KEY } from "@vesper/db";
 import {
@@ -513,9 +515,15 @@ export async function createApp(opts: AppOptions): Promise<App> {
     return chat.listSessions();
   });
   app.get("/api/routes", async () => listUnfinishedRoutes(opts.database));
-  app.get("/api/study-setup", async () =>
-    settings.get<{ setup?: StudySetup | null }>(STUDY_SETUP_KEY, {}),
-  );
+  app.get<{ Querystring: { version?: string } }>("/api/study-setup", async (req) => {
+    const saved = await settings.get<{ setup?: unknown } | null>(STUDY_SETUP_KEY);
+    const setup = saved?.setup;
+    if (!isStudySetup(setup)) return {};
+    return {
+      setup:
+        req.query.version === "2" && setup ? normalizeStudySetup(setup) : setupForControls(setup),
+    };
+  });
   app.patch<{ Params: { id: string }; Body: { title?: string } }>(
     "/api/sessions/:id",
     async (req, reply) => {

@@ -1,8 +1,10 @@
 import {
+  type LegacyStudySetup,
   STUDY_SETUP,
   type StudyDepth,
   type StudyKind,
   type StudySetup,
+  setupForControls,
   studyDepthLabel,
   studySetupLabel,
 } from "@vesper/core";
@@ -50,8 +52,8 @@ export function StudySetupOptions({
   const estimate = depth ? estimates?.[depth] : undefined;
 
   // 点已选的那一项或「智能判断」，这一行回到智能判断（不指定）
-  function toggle<K extends keyof StudySetup>(key: K, value?: Required<StudySetup>[K]) {
-    const next = { ...setup };
+  function toggle<K extends keyof LegacyStudySetup>(key: K, value?: Required<LegacyStudySetup>[K]) {
+    const next: LegacyStudySetup = { ...setupForControls(setup) };
     if (value === undefined || next[key] === value) delete next[key];
     else next[key] = value;
     onChange(Object.keys(next).length ? next : null);
