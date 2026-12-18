@@ -12,6 +12,7 @@ import {
   fauxAssistantMessage,
   fauxProvider,
   fauxText,
+  formatUserAgent,
   getSupportedThinkingLevels,
   isContextOverflow,
   type Model,
@@ -306,7 +307,11 @@ export class ModelService {
     if (credential?.type !== (id === CHATGPT_PROVIDER ? "oauth" : "api_key")) return;
     const token = (await this.models.getAuth(id))?.auth.apiKey;
     if (!token) throw new Error("没有可用的登录凭据");
-    const headers: Record<string, string> = { authorization: `Bearer ${token}` };
+    // 和 pi-ai 发对话请求时的 User-Agent 一样，免得被当成来路不明的脚本拦下
+    const headers: Record<string, string> = {
+      authorization: `Bearer ${token}`,
+      "user-agent": formatUserAgent(),
+    };
     if (id === CHATGPT_PROVIDER) {
       const account = accountIdFromToken(token);
       if (account) headers["chatgpt-account-id"] = account;

@@ -644,7 +644,9 @@ describe("模型设置", () => {
     await vi.waitFor(() =>
       expect(catalogFetch).toHaveBeenCalledExactlyOnceWith(
         "https://api.deepseek.com/models",
-        expect.objectContaining({ headers: { authorization: "Bearer fixture-new" } }),
+        expect.objectContaining({
+          headers: expect.objectContaining({ authorization: "Bearer fixture-new" }),
+        }),
       ),
     );
     expect(await list()).toContain("deepseek-v5-pro");

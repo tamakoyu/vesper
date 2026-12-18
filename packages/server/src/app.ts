@@ -253,8 +253,10 @@ export async function createApp(opts: AppOptions): Promise<App> {
     pending.clear();
     models
       .refreshCatalog(providers.length ? { force: true, providers } : undefined)
-      .then(({ changed, errors }) => {
+      .then(async ({ changed, errors }) => {
         if (Object.keys(errors).length) app.log.warn({ errors }, "模型列表刷新失败");
+        // 桌面版不开日志：最近一次的结果存进设置，拉不到新模型时能查原因
+        await settings.set("models.catalogStatus", { at: Date.now(), errors });
         if (changed) hub.broadcast({ type: "models.changed" });
       })
       .catch((err) => app.log.warn({ err }, "模型列表刷新失败"))

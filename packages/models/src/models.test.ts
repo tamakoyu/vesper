@@ -738,7 +738,9 @@ describe("内置提供商的在线模型目录", () => {
     ]) {
       expect(fetch).toHaveBeenCalledWith(
         url,
-        expect.objectContaining({ headers: { authorization: `Bearer ${key}` } }),
+        expect.objectContaining({
+          headers: expect.objectContaining({ authorization: `Bearer ${key}` }),
+        }),
       );
     }
     expect(catalog.save).toHaveBeenCalledTimes(1);
