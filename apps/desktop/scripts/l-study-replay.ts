@@ -1,0 +1,52 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { cases, replay } from "./l-study-cases.ts";
+import { markdown } from "./l-study-report.ts";
+import { finish, openReplayModel } from "./replay-model.ts";
+
+async function run() {
+  const { values } = parseArgs({
+    options: {
+      case: { type: "string" },
+      "dry-run": { type: "boolean" },
+      "max-turns": { type: "string" },
+    },
+  });
+  const selected = cases.filter((c) => !values.case || c.name === values.case);
+  if (!selected.length) throw new Error(`可选用例 ${cases.map((c) => c.name).join("、")}`);
+  const maxTurns = Number(values["max-turns"] ?? 16);
+  if (!Number.isSafeInteger(maxTurns) || maxTurns < 1) throw new Error("--max-turns 必须为正整数");
+  const output = mkdtempSync(join(tmpdir(), "vesper-l-replay-"));
+  console.log("回放目录", output);
+  const dry = !!values["dry-run"];
+  const model = await openReplayModel(dry);
+  model.source.close();
+  let failed = false;
+  for (const c of selected) {
+    try {
+      const { stats, failures, transcript } = await replay(c, model, dry, maxTurns);
+      const status = failures.join("、") || "通过";
+      const file = join(output, c.name);
+      writeFileSync(`${file}.md`, [transcript, status, markdown(stats)].join("\n\n"), {
+        mode: 0o600,
+      });
+      writeFileSync(
+        `${file}.json`,
+        JSON.stringify({ name: c.name, model: model.ref.model, failures, ...stats }, null, 2),
+        { mode: 0o600 },
+      );
+      console.log(c.name, status);
+      if (failures.length) failed = true;
+    } catch (error) {
+      failed = true;
+      console.error(c.name, String(error));
+    }
+  }
+  return failed ? 1 : 0;
+}
+run().then(finish, (error) => {
+  console.error(String(error));
+  return finish(1);
+});
