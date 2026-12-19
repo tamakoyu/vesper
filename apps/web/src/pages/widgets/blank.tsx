@@ -110,7 +110,7 @@ export function Blank({ w, open, act }: { w: WidgetView; open: boolean; act: Wid
         {w.status === "open" && <PaperPanel paper={paper} />}
       </div>
       {st?.pending ? (
-        <Judging />
+        <Judging w={w} act={act} />
       ) : st?.result ? (
         <GradedFoot
           w={w}

@@ -181,8 +181,24 @@ export function GradedFoot({
   );
 }
 
-/** 「已交上去，夕星在判分」：交了填空 / 解答、模型还没 grade_answer 时 */
-export function JudgingNote() {
+/**
+ * 交了填空 / 解答、模型还没 grade_answer 时：回合在跑才显示判分中。
+ * 断网、报错或重开应用后回合已经没了，说明断了并给重新判分。
+ */
+export function JudgingNote({ w, act }: { w: WidgetView; act: WidgetActions }) {
+  const { regrade } = act;
+  if (!act.busy)
+    return regrade ? (
+      <>
+        <span role="status">判分中断了，你的答案还在</span>
+        <span className="sp" />
+        <button type="button" className="btn sec sm" onClick={() => regrade(w)}>
+          重新判分
+        </button>
+      </>
+    ) : (
+      <span>这道题没有判分</span>
+    );
   return (
     <span className="judging" role="status">
       <svg className="spin" viewBox="0 0 16 16" aria-hidden="true">
@@ -202,10 +218,10 @@ export function JudgingNote() {
   );
 }
 
-export function Judging() {
+export function Judging(props: { w: WidgetView; act: WidgetActions }) {
   return (
     <div className="ctl-f">
-      <JudgingNote />
+      <JudgingNote {...props} />
     </div>
   );
 }

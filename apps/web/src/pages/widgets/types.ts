@@ -11,6 +11,10 @@ export interface WidgetActions {
   sessionId: string | undefined;
   /** 能不能作答：只读存档、这一回合还没结束时不能 */
   canAnswer: boolean;
+  /** 这一回合还在跑。没在跑却有没判完的作答，说明判分断了 */
+  busy: boolean;
+  /** 接着判没判完的作答；只读存档没有 */
+  regrade?: (w: WidgetView) => void;
   canExplainWithFigure: boolean;
   drawQuestion?: (w: WidgetView) => void;
   answer: (

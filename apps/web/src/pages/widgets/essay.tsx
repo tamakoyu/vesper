@@ -65,7 +65,7 @@ export function IpadEssay({ w, open, act }: { w: WidgetView; open: boolean; act:
             state?.stepAction ? (
               <StepActionResult w={w} />
             ) : state?.pending || !w.questionId ? (
-              <JudgingNote />
+              <JudgingNote w={w} act={act} />
             ) : null
           ) : w.status === "expired" ? (
             <span>这道题没有作答</span>
@@ -303,7 +303,7 @@ export function Essay({ w, open, act }: { w: WidgetView; open: boolean; act: Wid
         <div className="ctl-f">
           {answered ? (
             st?.pending || !w.questionId ? (
-              <JudgingNote />
+              <JudgingNote w={w} act={act} />
             ) : null
           ) : (
             <>

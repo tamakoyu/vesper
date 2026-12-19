@@ -15,6 +15,7 @@ vi.mock("./api.ts", () => ({
 vi.mock("./data.ts", () => ({ useQuestion: mocks.useQuestion }));
 vi.mock("./paper-channel.ts", () => ({ useWidgetPaper: () => undefined }));
 vi.mock("./rich-text.tsx", () => ({
+  RichText: ({ text }: { text: string }) => <p>{text}</p>,
   InlineRich: ({
     text,
     questionId,
@@ -48,7 +49,12 @@ const question: WidgetView = {
 };
 
 function render(w: WidgetView, settings: Partial<WidgetActions> = {}) {
-  const act = { canAnswer: true, canExplainWithFigure: true, ...settings } as WidgetActions;
+  const act = {
+    canAnswer: true,
+    busy: false,
+    canExplainWithFigure: true,
+    ...settings,
+  } as WidgetActions;
   return renderToStaticMarkup(<Widget w={w} act={act} onViewAnswer={vi.fn()} />);
 }
 
@@ -317,4 +323,22 @@ it("只在本档收尾的结算卡提供下一步，保留确认和笔记按钮"
   arrangement.completed.link = { ...link, depth: "advanced" };
   expect(show()).toContain("综合训练");
   expect(show()).not.toContain("接着提高");
+});
+
+it.each(["blank", "essay"] as const)("%s 交了没判完：回合在跑才转圈，断了给重新判分", (kind) => {
+  const w: WidgetView = {
+    ...question,
+    kind,
+    status: "answered",
+    payload: { stem: "题干" },
+    state: { text: "三", pending: true },
+  };
+  expect(render(w, { busy: true, regrade: vi.fn() })).toContain("夕星在判分");
+  const stopped = render(w, { regrade: vi.fn() });
+  expect(stopped).not.toContain("夕星在判分");
+  expect(stopped).toContain("判分中断了，你的答案还在");
+  expect(stopped).toMatch(/>重新判分<\/button>/);
+  const archived = render(w);
+  expect(archived).toContain("这道题没有判分");
+  expect(archived).not.toContain("重新判分");
 });

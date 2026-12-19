@@ -218,7 +218,7 @@ export function useArrangement(
   }, [unanswered]);
   const showResume = unanswered
     ? offscreen === unanswered
-    : closing || conv.live?.error || c?.pendingGrade;
+    : closing || (conv.live?.error && !c?.pendingGrade);
   const controls = actions && current && (
     <>
       {previous?.paused && (

@@ -332,7 +332,7 @@ export function useConversation(
    * 上一回合中途出错后点「重试」：让模型从断开的地方接着回（学生的话、做完的步骤都已经在库里，不重发）。
    * 连接还没恢复时消息先排队，连上就发。
    */
-  function retry(): boolean {
+  const retry = useCallback((): boolean => {
     if (!id || isBusy() || readOnly) return false;
     const requestId = newRequestId();
     localRequest.current = requestId;
@@ -342,7 +342,7 @@ export function useConversation(
     optsRef.current.onActivity?.();
     socket.send({ type: "session.resume", requestId, sessionId: id });
     return true;
-  }
+  }, [id, readOnly, isBusy]);
 
   function stop() {
     if (ownLive)
@@ -431,6 +431,19 @@ export function useConversation(
     () => ({
       sessionId: id,
       canAnswer: !readOnly && !busy,
+      busy,
+      ...(readOnly
+        ? {}
+        : {
+            regrade: (w: WidgetView) => {
+              // 后面已经出了新题时，上一回合算回完了，不能接着回，要发一句话补判
+              const list = viewRef.current?.widgets ?? [];
+              const at = list.findIndex((x) => x.id === w.id);
+              if (list.slice(at + 1).some((x) => x.status === "open"))
+                send(`这道题还没判分，请先判（控件 ${w.id}）：${w.payload.stem}`);
+              else retry();
+            },
+          }),
       canExplainWithFigure: !!view && !readOnly && allowsFigureRequest(view.subject),
       ...(!readOnly && (view?.subject === "数学" || view?.subject === "408")
         ? {
@@ -502,7 +515,7 @@ export function useConversation(
         }
       },
     }),
-    [id, readOnly, busy, view, send, answer, correct, widgets, command],
+    [id, readOnly, busy, view, send, retry, answer, correct, widgets, command],
   );
 
   const updateScope = useCallback(
