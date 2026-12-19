@@ -6,7 +6,6 @@
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import type { AssistantMessage, Context, Message, Tool, ToolCall } from "@earendil-works/pi-ai";
 import {
   type AnswerResult,
@@ -64,6 +63,7 @@ import {
   readImageBase64,
   readTextFile,
 } from "./files.ts";
+import { isNoteTool, notesAllowed } from "./note-access.ts";
 import {
   checkVault,
   cleanNotePath,
@@ -102,7 +102,8 @@ import { closingInstructions, studySummary } from "./study-summary.ts";
 import { recordTaskAnswer, tasksFor, updateTask } from "./study-tasks.ts";
 import type { StudyTimer } from "./study-time.ts";
 import { questionCalls, teachingBeforeCard } from "./teaching.ts";
-import { runBatch, ToolTurn } from "./tool-turn.ts";
+import { checkInput } from "./tool-input.ts";
+import { proceed, runBatch, ToolTurn } from "./tool-turn.ts";
 import { buildTools, loadPlan } from "./tools.ts";
 import type {
   NoteDraft,
@@ -137,7 +138,7 @@ export function sessionTitle(text: string): string {
 
 export interface EngineDeps {
   database: Database;
-  models: ModelService;
+  models: ModelService & { readonly notesRestricted?: boolean };
   settings: SettingsRepo;
   now?: () => number;
   /** 一回合里最多调几轮模型（防止工具调用停不下来），默认 12 */
@@ -1427,14 +1428,6 @@ export class SessionEngine {
       );
     const needsFigure = () => drawRequested && !figureCount && !drawRetried;
     let brief: string | undefined;
-    // 同一学生回合含恢复和并行调用。拒绝重复而非回放大段题面，保留第一次核对结果。
-    const searches = currentParts.flatMap((p) =>
-      p.type === "tool_call" && p.name === "bank_search" ? [p.input] : [],
-    );
-    const selectionTools = new Set(["bank_search", "bank_get", "next_question", "next_probe"]);
-    let selected = currentParts.some(
-      (p) => p.type === "tool_result" && !p.isError && p.name && selectionTools.has(p.name),
-    );
     const openMessages = current.length ? this.waitingMessages(sessionId, true) : new Set<string>();
     const turn = new ToolTurn(current, openMessages);
     // 直接恢复也可能绕过 prepareResume。上次已出卡时，连首次重试请求也省去。
@@ -1449,13 +1442,19 @@ export class SessionEngine {
       /^(?:请|帮我|给我)?(?:讲|解释|对比|演示|为什么)/.test(
         inputText.startsWith("【设置】") ? this.opening(sessionId) : inputText,
       );
+    const allowNotes = notesAllowed(
+      this.deps.database,
+      sessionId,
+      this.deps.models.notesRestricted,
+    );
     const permissions = () =>
       studyPermissions(this.deps.database, sessionId, this.tools, {
         branch: isBranch,
         manualDraw: drawRequested,
         directLesson,
         firstTurn: turnStart === 0,
-        selected,
+        selected: turn.selected,
+        allowNotes,
       });
     const needsControl = (a: Arrangement, phase: Phase | null) =>
       a?.confirmed &&
@@ -1524,6 +1523,7 @@ export class SessionEngine {
     // 中断后重试同一学生回合，已触发过的补请求不再重复。
     let nudged = currentParts.some((p) => p.type === "provider_message" && p.studyNudge);
     let remind = false;
+    let lastLesson = false;
     for (let step = 0; step < maxSteps; step++) {
       let context: Context;
       const { phase, flow, state, load, tools } = permissions();
@@ -1544,6 +1544,7 @@ export class SessionEngine {
             this.now(),
             this.deps.filesDir,
             !!state,
+            allowNotes,
           );
         } else brief = "";
         context = yield* this.modelContext(
@@ -1564,6 +1565,9 @@ export class SessionEngine {
           message: opts.signal?.aborted ? "已停止" : (err as Error).message,
         };
       }
+      if (turn.remindLesson) context.systemPrompt += `\n${proceed}`;
+      if (turn.continueLesson) context.tools = tools.filter((t) => !turn.skipRead(t.name));
+      if (lastLesson) context.tools = [];
       remind = false;
       let final: AssistantMessage | undefined;
       let failed = false;
@@ -1741,6 +1745,7 @@ export class SessionEngine {
         messageId,
         now: this.now,
         emit: (e) => pending.push(e),
+        allowNotes,
         ...(brief ? { studyBrief: brief } : {}),
         ...(this.deps.filesDir ? { filesDir: this.deps.filesDir } : {}),
         figureCount: () => figureCount,
@@ -1765,6 +1770,7 @@ export class SessionEngine {
         yield { type: "tool", id: c.id, name: c.name, summary: this.summary(c), status: "running" };
       let interruptedPaper = false;
       const execute = async (c: ToolCall): Promise<ToolResult> => {
+        if (lastLesson) return { output: proceed };
         if (interruptedPaper) return { isError: true, output: "批改表已保存，先恢复讲评安排。" };
         const live = permissions();
         if (!tools.some((t) => t.name === c.name) || !live.tools.some((t) => t.name === c.name)) {
@@ -1789,33 +1795,25 @@ export class SessionEngine {
           return { output: HOLD_DRAW, isError: true };
         }
         if (hold.has(c.id)) return { output: holdNote(why as string, c.name), isError: true };
-        if (c.name === "bank_search") {
-          if (searches.some((input) => isDeepStrictEqual(input, c.arguments)))
-            return {
-              isError: true,
-              output: "【不允许】本回合已查过相同参数。沿用首次结果。确需补查时请更正条件。",
-            };
-          searches.push(c.arguments);
-        }
-        if (!isBranch && selectionTools.has(c.name)) {
-          // 同批 set_phase 也会改变出题阶段，按执行时状态判定。原题核对、批卷不受练习次数限制。
-          const mode = live.load.mode;
-          const choosing =
-            live.phase === "practice" ||
+        const schema = live.tools.find((t) => t.name === c.name);
+        if (!schema || c.argumentsError)
+          return { isError: true, output: "【参数错误】参数期望合法 JSON 对象，实际无法解析。" };
+        const checked = checkInput(schema, c.arguments);
+        if (checked.error) return checked.error;
+        const call = { ...c, arguments: checked.args };
+        const saved = turn.before(c, live.phase);
+        if (saved) return saved;
+        // 同一批里 set_phase 可能已改变阶段，按执行时状态判断。
+        const mode = live.load.mode;
+        const choosing =
+          !isBranch &&
+          (live.phase === "practice" ||
             live.phase === "diagnose" ||
             (live.phase === "teach" && mode !== "explain") ||
             mode === "challenge" ||
             mode === "practice" ||
-            c.name.startsWith("next_");
-          if (choosing && selected)
-            return {
-              isError: true,
-              output:
-                "【不允许】本题已选过一次。核对现有题面后直接 open_question，缺合适题就 ask_question 自编。测底收到收尾时停止。",
-            };
-          if (choosing) selected = true;
-        }
-        return turn.before(c, live.phase) ?? this.exec(ctx, c);
+            c.name.startsWith("next_"));
+        return turn.query(c, choosing, () => this.exec(ctx, call));
       };
       const results = await runBatch(
         calls,
@@ -1904,6 +1902,15 @@ export class SessionEngine {
         yield { type: "error", message: REPEATED_FAILURE };
         return;
       }
+      // 最后只再给一次无工具讲解机会，即使供应商忽略工具列表也有界。
+      if (step === maxSteps - 1 && turn.continueLesson) {
+        if (!lastLesson) {
+          lastLesson = true;
+          step--;
+          continue;
+        }
+        break;
+      }
       if (step === maxSteps - 1 && holdForFigure.size) step--;
       if (step === maxSteps - 1)
         yield { type: "error", message: "这一回合调用工具太多次，先停下了。再发一句话可以继续。" };
@@ -1920,7 +1927,13 @@ export class SessionEngine {
     // LearnHarness 导入的旧会话：kaoyan_ 前缀的工具按同名的新工具写摘要，其余旧工具用中文说明
     const legacy = LEGACY_TOOL_SUMMARY[c.name] ?? c.name;
     // 旧的 plan_init 参数是 mermaid 文本，和现在的不一样
-    if (c.name === "plan_init" && "mermaid" in (c.arguments ?? {})) return legacy;
+    if (
+      c.name === "plan_init" &&
+      c.arguments &&
+      typeof c.arguments === "object" &&
+      "mermaid" in c.arguments
+    )
+      return legacy;
     const t = this.byName.get(c.name) ?? this.byName.get(c.name.replace(/^kaoyan_/, ""));
     try {
       const text = t ? t.summary(c.arguments as never) : "";
@@ -1935,9 +1948,11 @@ export class SessionEngine {
     if (!t) return { output: `没有这个工具：${c.name}`, isError: true };
     if (c.argumentsError)
       return {
-        output: `【参数错误】请按工具定义重写合法 JSON，${c.argumentsError}`,
+        output: "【参数错误】参数期望合法 JSON 对象，实际无法解析。",
         isError: true,
       };
+    const checked = checkInput(t, c.arguments);
+    if (checked.error) return checked.error;
     try {
       if (
         this.deps.timer &&
@@ -1950,12 +1965,22 @@ export class SessionEngine {
         ["plan_update", "set_phase", "propose_study", "log_paper", "settle"].includes(c.name) &&
         supportsArrangement(ctx.database, ctx.sessionId);
       if (timed) this.deps.timer?.checkpoint(ctx.sessionId);
-      const result = await t.run(ctx, structuredClone(c.arguments) as never);
+      const result = await t.run(ctx, checked.args);
       if (timed) this.deps.timer?.locationChanged(ctx.sessionId);
       return result;
     } catch (err) {
-      const prefix = c.name === "propose_study" ? "【参数错误】" : "出错了：";
-      return { output: prefix + (err as Error).message, isError: true };
+      // 仅转交业务校验给出的中文反馈，驱动错误、SQL 和 JS 异常不进入模型历史。
+      const detail =
+        err instanceof Error &&
+        err.constructor === Error &&
+        !("code" in err) &&
+        /[一-龥]/.test(err.message) &&
+        !/SQLITE|failed query|syntax error|TypeError|ReferenceError/i.test(err.message) &&
+        !err.cause
+          ? err.message
+          : "执行失败，请核对输入或按现有材料继续。";
+      if (detail !== (err as Error)?.message) console.error(`工具 ${c.name} 执行失败`, err);
+      return { output: (c.name === "propose_study" ? "【参数错误】" : "") + detail, isError: true };
     }
   }
 
@@ -2083,11 +2108,18 @@ export class SessionEngine {
     if (!session || session.archivedFrom) throw new Error("会话不可用");
     const systemPrompt =
       (await this.systemPrompt(sessionId, load)) +
+      (load.allowNotes === false ? "\n本轮不用笔记，不查阅或引用笔记，按其他现有材料继续。" : "") +
       (nudged
         ? "\n上段讲解已展示，不要复述。还没推进单元。按本次流程处理，已达完成条件就用 plan_update，确实还缺练习才发题卡。"
         : "");
+    const allowNotes = load.allowNotes !== false;
     let summary = session.summary;
-    let history = await this.history(sessionId, summary ? session.summaryUpTo : null, turnStart);
+    let history = await this.history(
+      sessionId,
+      summary ? session.summaryUpTo : null,
+      turnStart,
+      allowNotes,
+    );
     // 与原始附件同级，绝不把笔记内容放进系统指令或写回会话。
     const first = history[0]?.message;
     if (brief && first?.role === "user") {
@@ -2146,6 +2178,7 @@ export class SessionEngine {
     sessionId: string,
     after: number | null,
     turnStart: number,
+    allowNotes: boolean,
   ): Promise<HistoryEntry[]> {
     const rows = await this.db
       .select()
@@ -2154,6 +2187,9 @@ export class SessionEngine {
       .orderBy(asc(messages.seq))
       .all();
     const out: HistoryEntry[] = [];
+    const files = new Set(
+      rows.flatMap((r) => r.parts.flatMap((p) => (p.type === "file" ? [p.name] : []))),
+    );
     let lastAssistantHadRaw = false;
     for (const r of rows) {
       const push = (message: Message, captions?: ReadonlyMap<string, string>) =>
@@ -2169,6 +2205,7 @@ export class SessionEngine {
         const visible = r.parts.filter(
           (p) =>
             p.type !== "file" &&
+            (allowNotes || p.type !== "command" || p.name !== "notes-written") &&
             !(r.seq < turnStart && p.type === "command" && p.name === DRAW_RETRY),
         );
         const time = r.parts.flatMap((p) => (p.type === "time" ? [p.text] : []));
@@ -2207,6 +2244,24 @@ export class SessionEngine {
         lastAssistantHadRaw = !!raw;
         if (raw?.type !== "provider_message") continue;
         const message = raw.message as AssistantMessage;
+        if (!allowNotes && Array.isArray(message.content)) {
+          message.content = message.content.flatMap((part): AssistantMessage["content"] => {
+            if (part.type !== "toolCall") return [part];
+            if (isNoteTool(part.name))
+              return [{ ...part, name: "notes_unavailable", arguments: {} }];
+            if (part.name === "propose_study" && Array.isArray(part.arguments?.units)) {
+              for (const u of part.arguments.units)
+                if (u && typeof u === "object" && "materials" in u && Array.isArray(u.materials)) {
+                  u.materials = u.materials.filter(
+                    (ref: unknown) =>
+                      typeof ref === "string" &&
+                      (ref === "原话" || /^图片\d+$/.test(ref) || files.has(ref)),
+                  );
+                }
+            }
+            return [part];
+          });
+        }
         if (
           !Array.isArray(message.content) ||
           !message.content.some((c) => c.type === "toolCall" && c.name === DRAW_FIGURE)
@@ -2227,15 +2282,31 @@ export class SessionEngine {
         }
       } else if (r.role === "tool" && lastAssistantHadRaw) {
         for (const p of r.parts)
-          if (p.type === "tool_result" && (r.seq > turnStart || p.name !== DRAW_FIGURE))
+          if (p.type === "tool_result" && (r.seq > turnStart || p.name !== DRAW_FIGURE)) {
+            const hidden = !allowNotes && isNoteTool(p.name);
+            const hidePaths =
+              !allowNotes &&
+              p.name === "propose_study" &&
+              p.isError &&
+              String(p.output).includes(".md");
             push({
               role: "toolResult",
               toolCallId: p.id,
-              toolName: p.name ?? "",
-              content: [{ type: "text", text: String(p.output) }],
+              toolName: hidden ? "notes_unavailable" : (p.name ?? ""),
+              content: [
+                {
+                  type: "text",
+                  text: hidden
+                    ? "本轮不用笔记，按现有材料继续。"
+                    : hidePaths
+                      ? "仅可引用当前允许的材料。"
+                      : String(p.output),
+                },
+              ],
               isError: !!p.isError,
               timestamp: t,
             });
+          }
       }
     }
     return out;

@@ -24,6 +24,8 @@ import {
 } from "@vesper/db";
 import type { ModelService } from "@vesper/models";
 import type { ImageRef } from "../files.ts";
+import { scoreProblem } from "../score-input.ts";
+import { decimalValue } from "../tool-input.ts";
 import { sameAnswer } from "../tools.ts";
 import { askJson, ModelUnavailable } from "./llm.ts";
 import { atomic } from "./study-days.ts";
@@ -529,7 +531,9 @@ export async function gradeOne(
   ans: Answer | undefined,
   signal?: AbortSignal,
 ): Promise<GradedItem> {
-  const max = q.score || 1;
+  const max = q.score ?? 1;
+  const problem = scoreProblem("correct", null, max);
+  if (problem) throw new Error(problem);
   const given = ans ?? {};
   if (CHOICE_TYPES.includes(q.type) && q.options?.length) {
     const expected = correctChoiceOf(q);
@@ -572,7 +576,10 @@ ${(q.options ?? []).map((o) => `${o.key}. ${o.text}`).join("\n")}
       images: [...q.figures.map((p) => ({ path: p, mime: "image/jpeg" })), ...images],
       ...(signal ? { signal } : {}),
     });
-    const score = Math.max(0, Math.min(max, Number(res.score) || 0));
+    const score = decimalValue(res.score);
+    if (res.correct === true && score === 0) throw new Error("判对与零分矛盾");
+    if (typeof score !== "number" || !Number.isFinite(score) || score < 0 || score > max)
+      throw new Error(`score 应为 0 到 ${max} 的有限数`);
     const result: AnswerResult =
       res.correct && score >= max * 0.99 ? "correct" : score <= 0 ? "wrong" : "partial";
     return {
@@ -866,6 +873,8 @@ export async function correctItem(
     const before = evaluateNow(sqlite, now);
     const { mode, label } = practiceSource(row.mode);
     const score = Math.round(it.max * SCORE_OF[result] * 10) / 10;
+    const problem = scoreProblem(result, score, it.max);
+    if (problem) throw new Error(problem);
     if (it.eventId)
       sqlite
         .prepare("UPDATE answer_events SET result = ?, score = ?, note = ? WHERE id = ?")

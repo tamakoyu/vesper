@@ -175,7 +175,7 @@ const paperRows = [
     maxScore: 10,
     score: 0,
     note: "少乘半径",
-    errorType: "方法错误",
+    errorType: "方法选择",
     diagnosis: "半径积分被写成积分 1。",
   },
   {

@@ -150,15 +150,22 @@ export function searchNotes(root: string, query: string, limit = 10, subject?: s
   const terms = [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))];
   if (!terms.length) return [];
   const hits: { path: string; score: number }[] = [];
+  let failure: unknown;
+  let readable = false;
+  const read = (path: string) => {
+    try {
+      const text = readNote(root, path);
+      readable = true;
+      return text;
+    } catch (err) {
+      failure = err;
+      return null;
+    }
+  };
   for (const path of listNotes(root)) {
     const folder = path.split("/")[0] ?? "";
     if (subject && NOTE_SUBJECTS.includes(folder) && folder !== subject) continue;
-    let text: string;
-    try {
-      text = (readNote(root, path) ?? "").toLowerCase();
-    } catch {
-      continue;
-    }
+    const text = (read(path) ?? "").toLowerCase();
     let score = 0;
     for (const term of terms) {
       if (positions(path.toLowerCase(), term).length) score += 6;
@@ -166,17 +173,16 @@ export function searchNotes(root: string, query: string, limit = 10, subject?: s
     }
     if (score) hits.push({ path, score });
   }
-  return hits
+  const found = hits
     .sort((a, b) => b.score - a.score)
     .slice(0, limit)
     .flatMap((hit) => {
-      try {
-        const text = readNote(root, hit.path);
-        return text === null ? [] : [{ ...hit, ...preview(text, terms) }];
-      } catch {
-        return [];
-      }
+      const text = read(hit.path);
+      return text === null ? [] : [{ ...hit, ...preview(text, terms) }];
     });
+  // 个别文件读不了就跳过。全都读不了是故障，不能当成笔记里没有。
+  if (failure && !readable) throw failure;
+  return found;
 }
 
 export interface NoteSelection {
@@ -186,6 +192,8 @@ export interface NoteSelection {
   index?: boolean;
   query?: string;
 }
+
+export const NOTE_MISS = "【没有结果】笔记里没有找到，按现有材料继续，不要说笔记有记载。";
 
 export function notePage(text: string, a: NoteSelection) {
   if (
@@ -216,12 +224,20 @@ export function notePage(text: string, a: NoteSelection) {
     };
   const { headings, marks } = noteIndex(text);
   const matches = a.heading ? headings.filter((h) => h.title === a.heading) : [];
-  if (a.heading && matches.length !== 1)
+  const miss = () => ({
+    output:
+      NOTE_MISS +
+      (text.length <= 2400
+        ? headings.length
+          ? `本篇目录：${JSON.stringify(headings.slice(0, 32).map((h) => [h.at, h.title]))}`
+          : `本篇开头：${text.slice(0, 300)}`
+        : ""),
+  });
+  if (a.heading && !matches.length) return miss();
+  if (matches.length > 1)
     return {
       isError: true,
-      output: matches.length
-        ? `【证据不足】同名标题位于 ${matches.slice(0, 10).map((h) => h.at)}。改用 offset 指定位置。`
-        : "【没有结果】请用 index=true 读目录，复制标题或位置。",
+      output: `【证据不足】同名标题位于 ${matches.slice(0, 10).map((h) => h.at)}。改用 offset 指定位置。`,
     };
   if (a.index) {
     const entries = [
@@ -235,11 +251,11 @@ export function notePage(text: string, a: NoteSelection) {
   const h = matches[0];
   const start = Math.max(offset, h?.at ?? 0);
   const end = (h && headings.find((n) => n.at > h.at && n.depth <= h.depth)?.at) ?? text.length;
-  if (start >= end) return { isError: true, output: "【没有结果】已到末尾，读目录选择其他位置。" };
+  if (start >= end) return { output: "【没有结果】已到末尾，后面没有内容了。" };
   const next = Math.min(start + 2400, end);
   const terms = a.query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
   if (terms.length && !terms.some((term) => positions(text.toLowerCase(), term).length))
-    return { isError: true, output: "【没有结果】关键词未命中，改用 index=true 看目录。" };
+    return miss();
   if (!h && a.offset === undefined && (terms.length || text.length > 2400))
     return {
       output: {

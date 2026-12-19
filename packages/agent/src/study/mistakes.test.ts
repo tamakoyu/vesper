@@ -90,6 +90,9 @@ describe("错题本", () => {
 
     // 纠正：判对改成错
     correctRedo(sqlite, id, r.eventId, "wrong");
+    expect(
+      sqlite.prepare("SELECT score FROM answer_events WHERE id=?").get(r.eventId)?.score,
+    ).toBeNull();
     expect(sqlite.prepare("SELECT result FROM answer_events WHERE id = ?").get(r.eventId)).toEqual({
       result: "wrong",
     });

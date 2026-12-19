@@ -359,7 +359,7 @@ it("专项的自编题无分值也按对错算正确率，重复错误和待复�
     if (i)
       await call("log_mistake", {
         widgetId: last.id,
-        errorType: "计算错误",
+        errorType: "计算失误",
         diagnosis: "换元漏负号",
       });
     await call("plan_update", { nodeId: key, status: "done" });

@@ -7,6 +7,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { type AnswerResult, fsrs, newId } from "@vesper/core";
 import { type Database, type ImportedReviewItem, MistakesRepo } from "@vesper/db";
 import type { ImageRef } from "../files.ts";
+import { correctedScore } from "../score-input.ts";
 import { askJson } from "./llm.ts";
 import {
   type Answer,
@@ -211,9 +212,13 @@ export function correctRedo(
   now = Date.now(),
 ) {
   if (eventId) {
+    const event = sqlite
+      .prepare("SELECT score,max_score FROM answer_events WHERE id=? AND mistake_id=?")
+      .get(eventId, mistakeId);
+    if (!event) throw new Error("找不到这道错题的重做记录");
     sqlite
-      .prepare("UPDATE answer_events SET result = ?, note = ? WHERE id = ? AND mistake_id = ?")
-      .run(result, "学生纠正了判分", eventId, mistakeId);
+      .prepare("UPDATE answer_events SET result=?,score=?,note=? WHERE id=? AND mistake_id=?")
+      .run(result, correctedScore(result, event), "学生纠正了判分", eventId, mistakeId);
     return eventId;
   }
   const m = sqlite.prepare("SELECT question_id FROM mistakes WHERE id = ?").get(mistakeId) as

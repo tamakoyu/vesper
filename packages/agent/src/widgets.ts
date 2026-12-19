@@ -6,6 +6,7 @@
  * 「你来一步」的评判只保存在控件状态里。
  */
 import {
+  ANSWER_RESULTS,
   type AnswerResult,
   allowsFigureRequest,
   DRAW_LABEL,
@@ -26,6 +27,7 @@ import {
 import { asc, eq, sql } from "drizzle-orm";
 import { gradingSummary, markReviewed, paperResult, reviewTarget } from "./paper-review.ts";
 import { saveDiagnosticEvidence } from "./scope-evidence.ts";
+import { correctedScore, scoreProblem } from "./score-input.ts";
 import { atomic } from "./study/study-days.ts";
 import { readArrangement, reviseReview, supportsArrangement } from "./study-arrangement.ts";
 import { recordTaskAnswer } from "./study-tasks.ts";
@@ -33,7 +35,12 @@ import type { Phase, WidgetKind, WidgetPayload, WidgetState, WidgetView } from "
 
 type WidgetRow = typeof widgets.$inferSelect;
 
-export const toView = (r: WidgetRow): WidgetView => {
+export const toView = (
+  r: Pick<
+    WidgetRow,
+    "id" | "kind" | "messageId" | "questionId" | "payload" | "state" | "status" | "eventId"
+  >,
+): WidgetView => {
   const legacy = fromLearnHarness(r);
   return {
     id: r.id,
@@ -118,7 +125,7 @@ export function fromLearnHarness(r: {
   };
 }
 
-export async function createWidget(
+export function createWidget(
   database: Database,
   w: {
     sessionId: string;
@@ -130,7 +137,7 @@ export async function createWidget(
     state?: WidgetState | null;
   },
   now = Date.now(),
-): Promise<WidgetView> {
+): WidgetView {
   const passive = w.kind === "scope" && w.payload.purpose === "learning";
   const status = passive ? "answered" : "open";
   const id = newId(now);
@@ -148,9 +155,9 @@ export async function createWidget(
           ?.phase ?? null) as Phase | null,
       }
     : w.payload;
-  await database.db
-    .insert(widgets)
-    .values({
+  runSync(
+    database.sqlite,
+    database.db.insert(widgets).values({
       id,
       sessionId: w.sessionId,
       messageId: w.messageId,
@@ -162,8 +169,8 @@ export async function createWidget(
       eventId: null,
       createdAt: new Date(now),
       answeredAt: passive ? new Date(now) : null,
-    })
-    .run();
+    }),
+  );
   return {
     id,
     kind: w.kind,
@@ -185,6 +192,20 @@ function requireWritableWidget(database: Database, widgetId: string) {
       .get(widgetId)
   )
     throw new Error("存档会话只读");
+}
+
+export function widgetSync(database: Database, id: string) {
+  const r = database.sqlite
+    .prepare(
+      "SELECT id,kind,message_id AS messageId,question_id AS questionId,payload,state,status,event_id AS eventId FROM widgets WHERE id=?",
+    )
+    .get(id);
+  if (!r) return;
+  return toView({
+    ...r,
+    payload: JSON.parse(String(r.payload)),
+    state: JSON.parse(String(r.state)),
+  } as WidgetRow);
 }
 
 export async function getWidget(database: Database, id: string): Promise<WidgetView | undefined> {
@@ -302,6 +323,8 @@ function record(
     mistake?: { errorType?: string | null; diagnosis?: string | null; topic?: string | null };
   },
 ) {
+  const problem = scoreProblem(r.result, r.score, r.maxScore);
+  if (problem) throw new Error(problem);
   const questionId = w.questionId as string;
   const eventId = new AnswersRepo(database.db).recordSync(database.sqlite, {
     questionId,
@@ -724,7 +747,10 @@ function missedDrillBefore(database: Database, w: WidgetView, sessionId: string)
 }
 
 /** 模型判填空 / 解答（grade_answer）。 */
-export async function gradeWidget(
+export async function gradeWidget(...args: Parameters<typeof gradeWidgetSync>) {
+  return gradeWidgetSync(...args);
+}
+export function gradeWidgetSync(
   database: Database,
   widgetId: string,
   g: {
@@ -735,22 +761,24 @@ export async function gradeWidget(
     route?: NonNullable<WidgetState["route"]>;
   },
   now = Date.now(),
-): Promise<WidgetView> {
-  const w = await getWidget(database, widgetId);
+): WidgetView {
+  const w = widgetSync(database, widgetId);
   if (!w) throw new Error("找不到这个控件");
   requireWritableWidget(database, widgetId);
   if (!w.state?.pending) throw new Error("这道题不需要判，或者已经判过了");
+  const info = database.sqlite
+    .prepare(
+      `SELECT w.session_id, d.level, q.score FROM widgets w LEFT JOIN questions q ON w.question_id=q.id LEFT JOIN question_difficulty d ON q.id=d.question_id WHERE w.id=?`,
+    )
+    .get(widgetId);
+  const session = String(info?.session_id);
+  const difficulty = info?.level as number | null;
+  const maxScore = g.maxScore ?? (g.score != null ? (info?.score as number | null) : null);
+  const problem = scoreProblem(g.result, g.score, maxScore);
+  if (problem) throw new Error(problem);
   const { pending: _p, ...rest } = w.state;
   if (w.payload.step)
     return saveState(database, w, { ...rest, result: g.result, feedback: g.feedback });
-  const session = (
-    await database.db
-      .select({ s: widgets.sessionId })
-      .from(widgets)
-      .where(eq(widgets.id, widgetId))
-      .get()
-  )?.s as string;
-  const { difficulty } = await questionInfo(database, w.questionId as string);
   const state = w.state;
   return atomic(database.sqlite, () => {
     const eventId = record(database, w, session, {
@@ -761,7 +789,7 @@ export async function gradeWidget(
       inkId: state.inkId ?? null,
       durationMs: state.durationMs,
       score: g.score ?? null,
-      maxScore: g.maxScore ?? null,
+      maxScore,
       feedback: g.feedback,
       difficulty,
     });
@@ -772,7 +800,7 @@ export async function gradeWidget(
         ...rest,
         result: g.result,
         score: g.score ?? null,
-        maxScore: g.maxScore ?? null,
+        maxScore,
         feedback: g.feedback,
         ...(g.route ? { route: g.route } : {}),
       },
@@ -792,18 +820,19 @@ const RESULT_NAME: Record<AnswerResult, string> = {
 /** 改一条作答事件的结果：改成错的进错题本，改成对的把这道题从错题本里归档。拾星由作答事件重算。 */
 function correctEvent(
   database: Database,
-  e: { eventId: string; questionId: string; result: AnswerResult; score?: number | null },
+  e: {
+    eventId: string;
+    questionId: string;
+    result: AnswerResult;
+    score: number | null;
+    maxScore?: number | null;
+  },
   now: number,
 ) {
   const db = database.sqlite;
-  if (e.score === undefined)
-    db.prepare("UPDATE answer_events SET result=? WHERE id=?").run(e.result, e.eventId);
-  else
-    db.prepare("UPDATE answer_events SET result=?,score=? WHERE id=?").run(
-      e.result,
-      e.score,
-      e.eventId,
-    );
+  db.prepare(
+    "UPDATE answer_events SET result=?,score=?,max_score=coalesce(?,max_score) WHERE id=?",
+  ).run(e.result, e.score, e.maxScore ?? null, e.eventId);
   if (e.result === "wrong" || e.result === "careless")
     new MistakesRepo(database.db).logSync(db, {
       questionId: e.questionId,
@@ -812,10 +841,10 @@ function correctEvent(
       at: now,
     });
   else
-    db.prepare("UPDATE mistakes SET archived=1 WHERE question_id=? AND first_event_id=?").run(
-      e.questionId,
-      e.eventId,
-    );
+    db.prepare(`UPDATE mistakes SET archived=1 WHERE question_id=? AND first_event_id=?
+      AND NOT EXISTS (SELECT 1 FROM answer_events a JOIN widgets w ON w.event_id=a.id
+       WHERE a.question_id=mistakes.question_id AND a.result IN ('wrong','careless')
+       AND w.state->>'$.diagnosticUnknown' IS NOT 1)`).run(e.questionId, e.eventId);
 }
 
 /**
@@ -830,7 +859,8 @@ export async function correctWidget(
   row?: string,
   suppliedScore?: number | null,
 ) {
-  const w = await getWidget(database, widgetId);
+  if (!ANSWER_RESULTS.includes(result)) throw new Error("判分结果不合法");
+  const w = widgetSync(database, widgetId);
   if (!w) throw new Error("找不到这个控件");
   requireWritableWidget(database, widgetId);
   if (w.kind === "grading") {
@@ -844,13 +874,6 @@ export async function correctWidget(
       const r = rows[i];
       const st = state.rows?.[i];
       if (!r || !st || !state.rows) throw new Error(`批改表里没有第 ${row ?? ""} 题`);
-      if (
-        suppliedScore != null &&
-        (!Number.isFinite(suppliedScore) ||
-          suppliedScore < 0 ||
-          suppliedScore > (r.maxScore ?? Infinity))
-      )
-        throw new Error("得分不能小于零或超过满分");
       const ai = st.ai ?? { result: st.result, score: st.score };
       // 旧批改表没有保存题型，沿用关联题目的题型。
       const type =
@@ -872,9 +895,21 @@ export async function correctWidget(
                 : objectiveWrong
                   ? 0
                   : null;
+      if (score != null && r.maxScore == null) {
+        const bank = database.sqlite
+          .prepare("SELECT score FROM questions WHERE id=?")
+          .get(r.questionId);
+        if (typeof bank?.score === "number") r.maxScore = bank.score;
+      }
+      const problem = scoreProblem(result, score, r.maxScore);
+      if (problem) throw new Error(problem);
       if (st.result === result && st.score === score)
         return { widget: { ...w, state }, note: null };
-      correctEvent(database, { eventId: st.eventId, questionId: r.questionId, result, score }, now);
+      correctEvent(
+        database,
+        { eventId: st.eventId, questionId: r.questionId, result, score, maxScore: r.maxScore },
+        now,
+      );
       state.rows[i] = {
         ...st,
         result,
@@ -885,8 +920,8 @@ export async function correctWidget(
       state.gradingSummary = gradingSummary(rows, state.rows);
       const widget = { ...w, state };
       database.sqlite
-        .prepare("UPDATE widgets SET state=? WHERE id=?")
-        .run(JSON.stringify(state), widgetId);
+        .prepare("UPDATE widgets SET state=?,payload=? WHERE id=?")
+        .run(JSON.stringify(state), JSON.stringify(widget.payload), widgetId);
       if (st.result !== result) reviseReview(database, String(saved?.session_id), widget, i, now);
       return {
         widget,
@@ -899,9 +934,23 @@ export async function correctWidget(
     throw new Error("这道题还没判，不用纠正");
   const before = w.state.result;
   if (before === result) return { widget: w, note: null };
-  if (w.eventId && !w.payload.step)
-    correctEvent(database, { eventId: w.eventId, questionId: w.questionId as string, result }, now);
-  const widget = saveState(database, w, { ...w.state, result, corrected: true });
+  const widget = atomic(database.sqlite, () => {
+    const state = { ...w.state, result, corrected: true };
+    if (w.eventId && !w.payload.step) {
+      const event = database.sqlite
+        .prepare("SELECT score,max_score FROM answer_events WHERE id=?")
+        .get(w.eventId);
+      if (!event) throw new Error("找不到作答记录");
+      const score = correctedScore(result, event);
+      correctEvent(
+        database,
+        { eventId: w.eventId, questionId: w.questionId as string, result, score },
+        now,
+      );
+      if ("score" in state) state.score = score;
+    }
+    return saveState(database, w, state);
+  });
   return {
     widget,
     note: `【纠正】${w.payload.step ? "这是你来一步，不计分。" : ""}学生把这道题的判分从「${RESULT_NAME[before]}」改成了「${RESULT_NAME[result]}」，以学生为准。`,

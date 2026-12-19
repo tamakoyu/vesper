@@ -20,6 +20,7 @@ export {
   saveTextFile,
   TEXT_TYPES,
 } from "./files.ts";
+export { isNoteTool } from "./note-access.ts";
 export * from "./note-files.ts";
 export { checkVault, listNotes, loadSpec, notePath } from "./notes.ts";
 export { buildSystemPrompt, RULES } from "./prompt.ts";

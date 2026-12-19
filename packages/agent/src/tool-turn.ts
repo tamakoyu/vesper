@@ -89,12 +89,112 @@ const duplicate = "【参数错误】相同参数已被拒绝";
 const same = (e: Entry, c: ToolCall) =>
   e.name === c.name && isDeepStrictEqual(e.input, c.arguments);
 
+const selectable = new Set(["bank_search", "bank_get", "next_question", "next_probe"]);
+const reusable = new Set(["notes_read", "notes_search", "bank_search", "exam_focus"]);
+const reservedReply = "【不允许】本题已选过一次或正在并行选题。若未拿到题面，下一批可重试。";
+const repeatedRead = "已读过，沿用上面的结果";
+const repeatedSearch = "本回合已查过相同参数，沿用上面的结果";
+export const proceed = "直接按现有材料讲解，不再查询。没有笔记依据就不要说笔记有记载。";
+
+function hasQuestion(name: string, output: string) {
+  if (!selectable.has(name) || name === "bank_search") return false;
+  try {
+    const data = JSON.parse(output);
+    return !!(
+      data?.stem?.trim() ||
+      data?.候选题?.some((q: { 题干?: string }) => q.题干?.trim()) ||
+      data?.单步诊断?.some((d: { 题面?: unknown }) => d.题面)
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** 同一个学生回合内，换请求 id、重排参数、断线恢复都不再写一遍。 */
 export class ToolTurn {
   private writes: (Entry & { terminal: boolean })[] = [];
   private previous: Failure[] = [];
   private failures: Failure[] = [];
   private explained = false;
+
+  private seen: Entry[] = [];
+  private pending: (Entry & { result: Promise<ToolResult> })[] = [];
+  private reserved = false;
+  private candidates = new Set<string>();
+  private idleReads = 0;
+  selected = false;
+
+  get continueLesson() {
+    return this.idleReads >= 3;
+  }
+  get remindLesson() {
+    return this.idleReads >= 2;
+  }
+  skipRead(name: string) {
+    return this.continueLesson && reusable.has(name);
+  }
+
+  // 同批先预留。只有返回可用题面才真正占用，恢复时也由 record 根据同一返回值判断。
+  async query(c: ToolCall, choosing: boolean, run: () => Promise<ToolResult>): Promise<ToolResult> {
+    if (reusable.has(c.name)) {
+      const earlier = this.pending.find((e) => same(e, c));
+      if (earlier) {
+        const result = await earlier.result;
+        return result.isError ? result : this.repeat(c.name);
+      }
+      if (this.seen.some((e) => same(e, c))) return this.repeat(c.name);
+    }
+    const reserve = choosing && selectable.has(c.name);
+    if (reserve) {
+      if (this.reserved) return { isError: true, output: reservedReply };
+      if (this.selected)
+        return {
+          isError: true,
+          output:
+            "【不允许】本题已选过一次。核对现有题面后直接 open_question，缺合适题就 ask_question 自编。测底收到收尾时停止。",
+        };
+      if (
+        this.candidates.size &&
+        !(c.name === "bank_get" && this.candidates.has(String(c.arguments.id)))
+      )
+        return {
+          isError: true,
+          output:
+            "【不允许】刚才 bank_search 已给出候选。用 bank_get 取其中一道，都不合适就 ask_question 自编。",
+        };
+      this.reserved = true;
+    }
+    try {
+      const result = run();
+      if (reusable.has(c.name))
+        this.pending.push({ name: c.name, input: c.arguments, output: "", result });
+      const done = await result;
+      if (reserve && !done.isError)
+        this.choose(
+          c.name,
+          typeof done.output === "string" ? done.output : JSON.stringify(done.output),
+        );
+      return done;
+    } finally {
+      if (reserve) this.reserved = false;
+      this.pending = this.pending.filter((e) => !same(e, c));
+    }
+  }
+
+  /** 选题阶段拿到候选或题面才占用机会，讲原题时的核对不算。 */
+  private choose(name: string, output: string) {
+    if (hasQuestion(name, output)) this.selected = true;
+    if (name === "bank_search" && !output.startsWith("【没有结果】"))
+      this.candidates = new Set(
+        output
+          .split("\n")
+          .flatMap((line) => (line.includes(" · ") ? [line.split(" · ")[0] ?? ""] : [])),
+      );
+  }
+
+  private repeat(name: string) {
+    return { output: name === "bank_search" ? repeatedSearch : repeatedRead };
+  }
 
   constructor(
     history: { id: string; role: string; parts: MessagePart[] }[],
@@ -112,6 +212,7 @@ export class ToolTurn {
       for (const p of row.parts) {
         if (p.type !== "tool_result") continue;
         const c = calls.get(p.id);
+        if (c && !p.isError) this.choose(c.name, String(p.output));
         if (c)
           this.record(
             c.name,
@@ -152,6 +253,12 @@ export class ToolTurn {
 
   record(name: string, input: unknown, output: string, failed: boolean, terminal = false) {
     if (!failed) {
+      if (reusable.has(name)) {
+        const repeat = output === repeatedRead || output === repeatedSearch || output === proceed;
+        const miss = output.startsWith("【没有结果】");
+        this.idleReads = miss || repeat ? this.idleReads + 1 : 0;
+        if (!repeat) this.seen.push({ name, input, output });
+      } else this.idleReads = 0;
       if (
         !reads.has(name) &&
         !["scope_report", "next_probe", "draw_figure", "log_paper"].includes(name)
@@ -159,7 +266,8 @@ export class ToolTurn {
         this.writes.push({ name, input, output, terminal });
       return;
     }
-    if (output.startsWith("【先讲解】")) return;
+    this.idleReads = 0;
+    if (output === reservedReply || output.startsWith("【先讲解】")) return;
     const last = this.previous.find(
       (e) =>
         e.name === name &&

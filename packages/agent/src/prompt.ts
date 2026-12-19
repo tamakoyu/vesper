@@ -108,7 +108,10 @@ export function buildSystemPrompt(
     }
   }
   if (questions || lesson) sections.push(part("rules/answers"));
-  if (profile.names.has("notes_read")) {
+  if (
+    profile.names.has("notes_read") ||
+    (ctx.load?.allowNotes === false && profile.names.has("find_points"))
+  ) {
     const resources = part("rules/resources");
     sections.push(
       overrides["rules/resources"] !== undefined

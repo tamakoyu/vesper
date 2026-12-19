@@ -22,7 +22,6 @@ import {
   AnswersRepo,
   coverage,
   type Database,
-  mistakes,
   planEdges,
   planNodes,
   plans,
@@ -32,6 +31,7 @@ import {
   questions,
   questionTags,
   readQuestionKnowledge,
+  runSync,
   ScoreRepo,
   SettingsRepo,
   sessionPhases,
@@ -39,7 +39,15 @@ import {
 } from "@vesper/db";
 import { and, asc, eq } from "drizzle-orm";
 import { bankReference, matchReference } from "./bank-reference.ts";
-import { checkVault, type NoteSelection, notePage, readNote, searchNotes } from "./notes.ts";
+import { isNoteTool, notesAllowed } from "./note-access.ts";
+import {
+  checkVault,
+  NOTE_MISS,
+  type NoteSelection,
+  notePage,
+  readNote,
+  searchNotes,
+} from "./notes.ts";
 import { choiceKey, ERROR_TYPES, logPaper, SUBJECTS } from "./paper-review.ts";
 import { nextProbe } from "./probe.ts";
 import { bankDenial, nextQuestion, trainingDenial } from "./question-selection.ts";
@@ -60,6 +68,7 @@ import {
   toolsOfLeaf,
 } from "./scope.ts";
 import { pointPriors } from "./scope-evidence.ts";
+import { scoreProblem } from "./score-input.ts";
 import {
   lastMessageAt,
   leafCatalog,
@@ -68,6 +77,7 @@ import {
   provenLeaves,
   resolveLeaf,
 } from "./settle.ts";
+import { atomic } from "./study/study-days.ts";
 import {
   advanceUnit,
   proposeStudy,
@@ -77,18 +87,21 @@ import {
 import { studyDenial, studyFlow } from "./study-flow.ts";
 import { latestAssessment, studySummary } from "./study-summary.ts";
 import { tasksFor, updateTask } from "./study-tasks.ts";
+import { checkInput } from "./tool-input.ts";
 import {
   PHASE_NAMES,
   type Phase,
   type PlanView,
   SETTLE_LEVELS,
+  type SessionEvent,
   type SettleItem,
   type SettleLevel,
   type ToolContext,
   type ToolDef,
+  type ToolResult,
   type WidgetKind,
 } from "./types.ts";
-import { createWidget, gradeWidget } from "./widgets.ts";
+import { createWidget, gradeWidgetSync } from "./widgets.ts";
 
 const PHASE_IDS = Object.keys(PHASE_NAMES) as Phase[];
 const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -132,26 +145,49 @@ const kindOfType = (type: string): WidgetKind =>
 
 type Row = Record<string, unknown>;
 
+// 事务内只执行同步操作，拒绝返回也回滚。提交前不向界面暴露任何更新。
+function writeTool(context: ToolContext, write: (ctx: ToolContext) => ToolResult): ToolResult {
+  const events: SessionEvent[] = [];
+  let rejected: ToolResult | undefined;
+  try {
+    const result = atomic(context.database.sqlite, () => {
+      const r = write({ ...context, emit: (e) => events.push(e) });
+      if (r.isError) {
+        rejected = r;
+        throw new Error("取消工具写入");
+      }
+      return r;
+    });
+    for (const e of events) context.emit(e);
+    return result;
+  } catch (err) {
+    if (rejected) return rejected;
+    throw err;
+  }
+}
+
 /** 一回合里的所有工具。 */
 /** 切换阶段：改会话、记一条阶段记录、推给界面（消息流里的「进入 X · 理由」） */
-async function enterPhase(ctx: ToolContext, phase: Phase, reason: string) {
+function enterPhase(ctx: ToolContext, phase: Phase, reason: string) {
   const at = new Date(ctx.now());
-  await ctx.database.db
-    .update(sessions)
-    .set({ phase, updatedAt: at })
-    .where(eq(sessions.id, ctx.sessionId))
-    .run();
-  await ctx.database.db
-    .insert(sessionPhases)
-    .values({
+  runSync(
+    ctx.database.sqlite,
+    ctx.database.db
+      .update(sessions)
+      .set({ phase, updatedAt: at })
+      .where(eq(sessions.id, ctx.sessionId)),
+  );
+  runSync(
+    ctx.database.sqlite,
+    ctx.database.db.insert(sessionPhases).values({
       id: newId(ctx.now()),
       sessionId: ctx.sessionId,
       phase,
       messageId: ctx.messageId,
       reason,
       at,
-    })
-    .run();
+    }),
+  );
   ctx.emit({ type: "phase", phase, reason });
 }
 
@@ -221,6 +257,30 @@ function usedRoute(database: Database, widgetId: string, index: number, partName
   return { part: part.part, index, signal: route.signal, methods: route.methods, skipped };
 }
 
+function questionProblem(a: {
+  type: string;
+  stem: string;
+  answer: string;
+  options?: { key: string; text: string }[];
+}) {
+  if (!a.stem.trim() || !a.answer.trim())
+    return failure("参数错误", "stem、answer 期望非空文字，实际有空白。");
+  const kind = kindOfType(str(a.type));
+  if ((kind === "choice" || kind === "multi") && !(a.options?.length && a.options.length >= 2))
+    return { output: "选择题要给至少两个选项", isError: true };
+  if (kind === "choice" || kind === "multi") {
+    const keys = (a.options ?? []).map((o) => String(o.key).trim().toUpperCase());
+    const answer = choiceKey(a.answer);
+    if (
+      !answer ||
+      (kind === "choice" && answer.length !== 1) ||
+      ![...answer].every((k) => keys.includes(k)) ||
+      new Set(keys).size !== keys.length ||
+      !(a.options ?? []).every((o) => /^[A-E]$/.test(o.key) && str(o.text).trim())
+    )
+      return { output: "请检查选项编号、内容和答案：正确答案必须对应已列出的选项", isError: true };
+  }
+}
 async function issueQuestion(
   ctx: ToolContext,
   a: {
@@ -244,21 +304,9 @@ async function issueQuestion(
   const step = a.step === true;
   if (!step && !Number.isFinite(a.difficulty))
     return { output: "请填写难度档 difficulty（1–5）", isError: true };
-  const kind = kindOfType(str(a.type));
-  if ((kind === "choice" || kind === "multi") && !(a.options?.length && a.options.length >= 2))
-    return { output: "选择题要给至少两个选项", isError: true };
-  if (kind === "choice" || kind === "multi") {
-    const keys = (a.options ?? []).map((o) => String(o.key).trim().toUpperCase());
-    const answer = choiceKey(a.answer);
-    if (
-      !answer ||
-      (kind === "choice" && answer.length !== 1) ||
-      ![...answer].every((k) => keys.includes(k)) ||
-      new Set(keys).size !== keys.length ||
-      !(a.options ?? []).every((o) => /^[A-E]$/.test(o.key) && str(o.text).trim())
-    )
-      return { output: "请检查选项编号、内容和答案：正确答案必须对应已列出的选项", isError: true };
-  }
+  const invalid = questionProblem(a);
+  if (invalid) return invalid;
+  const kind = kindOfType(a.type);
   let provenance: { id: string; source: string; change: string } | undefined;
   if (a.originalId) {
     const [original] = readQuestionKnowledge(ctx.database.sqlite, {
@@ -272,75 +320,81 @@ async function issueQuestion(
       change: str(a.change).trim(),
     };
   }
-  const at = new Date(ctx.now());
-  const id = newId(ctx.now());
-  await ctx.database.db
-    .insert(questions)
-    .values({
-      id,
-      subject: str(a.subject) || "其他",
-      source: "会话",
-      type: str(a.type) || "解答",
-      stem: str(a.stem),
-      options: a.options?.length ? a.options : null,
-      answer: str(a.answer),
-      analysis: str(a.analysis) || null,
-      answerSource: "AI",
-      analysisSource: a.analysis ? "AI" : null,
-      topics: a.topic ? [a.topic] : [],
-      sessionId: ctx.sessionId,
-      adaptedFrom: provenance
-        ? { source: provenance.source, originalId: provenance.id, change: provenance.change }
-        : str(a.adaptedFrom).trim()
-          ? { source: str(a.adaptedFrom).trim() }
-          : null,
-      createdAt: at,
-    })
-    .run();
-  const difficulty = step ? null : clampD(a.difficulty);
-  if (difficulty !== null) {
-    await ctx.database.db
-      .insert(questionDifficulty)
-      .values({ questionId: id, level: difficulty, standard: 2, by: "ai", at })
-      .run();
-    const pts = pointsFor(a.pointIds, str(a.subject), `${str(a.topic)} ${str(a.stem)}`);
-    for (const p of pts)
-      await ctx.database.db
-        .insert(questionPoints)
-        .values({ questionId: id, pointId: p, relation: "tested", at, by: "ai" })
-        .onConflictDoNothing()
-        .run();
-  }
-  const widget = await createWidget(
-    ctx.database,
-    {
-      sessionId: ctx.sessionId,
-      messageId: ctx.messageId,
-      kind,
-      questionId: id,
-      payload: {
+  return writeTool(ctx, (ctx) => {
+    const at = new Date(ctx.now());
+    const id = newId(ctx.now());
+    runSync(
+      ctx.database.sqlite,
+      ctx.database.db.insert(questions).values({
+        id,
+        subject: str(a.subject) || "其他",
+        source: "会话",
+        type: str(a.type) || "解答",
         stem: str(a.stem),
-        ...(a.options?.length ? { options: a.options } : {}),
-        ...(a.retest === true || a.drill?.stage === "transfer" ? { retest: true as const } : {}),
-        ...(a.drill ? { drill: a.drill } : {}),
-        ...(provenance ? { adaptation: provenance } : {}),
-        source: provenance
-          ? `改编自 ${provenance.source}`
-          : a.adaptedFrom
-            ? `改编自 ${a.adaptedFrom}`
-            : "AI 出题",
-        ...(difficulty === null ? { step: true } : { difficulty }),
+        options: a.options?.length ? a.options : null,
+        answer: str(a.answer),
+        analysis: str(a.analysis) || null,
+        answerSource: "AI",
+        analysisSource: a.analysis ? "AI" : null,
+        topics: a.topic ? [a.topic] : [],
+        sessionId: ctx.sessionId,
+        adaptedFrom: provenance
+          ? { source: provenance.source, originalId: provenance.id, change: provenance.change }
+          : str(a.adaptedFrom).trim()
+            ? { source: str(a.adaptedFrom).trim() }
+            : null,
+        createdAt: at,
+      }),
+    );
+    const difficulty = step ? null : clampD(a.difficulty);
+    if (difficulty !== null) {
+      runSync(
+        ctx.database.sqlite,
+        ctx.database.db
+          .insert(questionDifficulty)
+          .values({ questionId: id, level: difficulty, standard: 2, by: "ai", at }),
+      );
+      const pts = pointsFor(a.pointIds, str(a.subject), `${str(a.topic)} ${str(a.stem)}`);
+      for (const p of pts)
+        runSync(
+          ctx.database.sqlite,
+          ctx.database.db
+            .insert(questionPoints)
+            .values({ questionId: id, pointId: p, relation: "tested", at, by: "ai" })
+            .onConflictDoNothing(),
+        );
+    }
+    const widget = createWidget(
+      ctx.database,
+      {
+        sessionId: ctx.sessionId,
+        messageId: ctx.messageId,
+        kind,
+        questionId: id,
+        payload: {
+          stem: str(a.stem),
+          ...(a.options?.length ? { options: a.options } : {}),
+          ...(a.retest === true || a.drill?.stage === "transfer" ? { retest: true as const } : {}),
+          ...(a.drill ? { drill: a.drill } : {}),
+          ...(provenance ? { adaptation: provenance } : {}),
+          source: provenance
+            ? `改编自 ${provenance.source}`
+            : a.adaptedFrom
+              ? `改编自 ${a.adaptedFrom}`
+              : "AI 出题",
+          ...(difficulty === null ? { step: true } : { difficulty }),
+        },
       },
-    },
-    ctx.now(),
-  );
-  ctx.emit({ type: "widget", widget });
-  return {
-    output: a.drill
-      ? { widgetId: widget.id, drill: a.drill, 题干: a.stem, 题源: provenance, 状态: "等待作答" }
-      : `已出给学生（控件 ${widget.id}），等作答。`,
-    terminal: true,
-  };
+      ctx.now(),
+    );
+    ctx.emit({ type: "widget", widget });
+    return {
+      output: a.drill
+        ? { widgetId: widget.id, drill: a.drill, 题干: a.stem, 题源: provenance, 状态: "等待作答" }
+        : `已出给学生（控件 ${widget.id}），等作答。`,
+      terminal: true,
+    };
+  });
 }
 
 export function buildTools(): ToolDef[] {
@@ -530,12 +584,13 @@ export function buildTools(): ToolDef[] {
                 .map((m) => m.row)
             : rows;
         if (!matches.length)
-          return failure(
-            "没有结果",
-            year || no
-              ? "没找到对应出处。核对卷别和题号，有题面可按原材料继续，出处待确认。"
-              : "没有匹配题，请按已有资料继续。需要练习时可自编，不填出处。",
-          );
+          return {
+            output:
+              "【没有结果】" +
+              (year || no
+                ? "没找到对应出处。核对卷别和题号，有题面可按原材料继续，出处待确认。"
+                : "没有匹配题，请按已有资料继续。需要练习时可自编，不填出处。"),
+          };
         const ambiguous =
           year && no && new Set(matches.map((r) => [r.subject, r.paper].join("/"))).size > 1;
         const hint = ambiguous
@@ -675,7 +730,12 @@ export function buildTools(): ToolDef[] {
             description: "标准答案：选择题写字母（多选写 AC），填空写结果，解答写关键步骤和结果",
           },
           analysis: { type: "string", description: "解析，按「解题过程怎么写」" },
-          difficulty: { type: "number", description: "难度档 1–5，普通题必填" },
+          difficulty: {
+            type: "integer",
+            minimum: 1,
+            maximum: 5,
+            description: "难度档 1–5，普通题必填",
+          },
           retest: { type: "boolean", description: "无提示复验填 true，专项不占正式题数" },
           step: {
             type: "boolean",
@@ -699,7 +759,7 @@ export function buildTools(): ToolDef[] {
     {
       name: "map_routes",
       description:
-        "记录需要独立作答的题库外原题。先完整解出，按小问列主考细点和各条合理解法的识别信号、方法和必要前置。只用目录里的 id，对不上留空。返回本会话的题目 id。",
+        "记录需要独立作答的题库外原题。先完整解出，按小问列主考细点和各条合理解法的识别信号、方法和必要前置。只用目录里的 id，每问给 1–2 个主考细点和至少一条解法，对不上时整题不写入。返回本会话的题目 id。",
       parameters: {
         type: "object",
         properties: {
@@ -767,84 +827,93 @@ export function buildTools(): ToolDef[] {
         },
       ) => {
         const subject = str(a.subject);
-        const bad = (a.parts ?? [])
-          .flatMap((p) => [
-            ...(p.targets ?? []),
-            ...(p.routes ?? []).flatMap((r) => [...(r.methods ?? []), ...(r.requires ?? [])]),
-          ])
-          .filter((id) => POINT_BY_ID.get(id)?.subject !== subject);
-        if (bad.length)
-          return {
-            output: `这些不是${subject}目录里的细知识点 id：${[...new Set(bad)].join("、")}。请沿用资料中的完整 id，缺失且能查询时再用 find_points`,
-            isError: true,
-          };
-        const parts = (a.parts ?? []).filter((p) => p.targets?.length && p.routes?.length);
-        if (!parts.length || parts.some((p) => p.targets.length > 2))
-          return {
-            output: "每个小问写 1–2 个主考细点和至少一条解法",
-            isError: true,
-          };
-        const at = new Date(ctx.now());
-        const id = newId(ctx.now());
-        await ctx.database.db
-          .insert(questions)
-          .values({
-            id,
-            subject,
-            source: "会话",
-            type: str(a.type) || "解答",
-            stem: str(a.stem),
-            options: a.options?.length ? a.options : null,
-            answer: str(a.answer),
-            analysis: str(a.analysis) || null,
-            answerSource: "AI",
-            analysisSource: "AI",
-            topics: [],
-            sessionId: ctx.sessionId,
-            createdAt: at,
-          })
-          .run();
-        for (const t of new Set(parts.flatMap((p) => p.targets)))
-          await ctx.database.db
-            .insert(questionPoints)
-            .values({ questionId: id, pointId: t, relation: "tested", at, by: "ai" })
-            .onConflictDoNothing()
-            .run();
-        await ctx.database.db
-          .insert(questionTags)
-          .values({
-            questionId: id,
-            kind: "routes",
-            value: JSON.stringify({
-              parts: parts.map((p) => ({
-                part: str(p.part) || "整题",
-                targets: p.targets,
-                routes: p.routes.map((r) => ({
-                  signal: str(r.signal),
-                  methods: r.methods ?? [],
-                  requires: r.requires ?? [],
-                  ...(r.steps?.length ? { steps: r.steps } : {}),
-                })),
-              })),
+        const invalid = questionProblem(a);
+        if (invalid) return invalid;
+        if (!a.analysis.trim()) return failure("参数错误", "analysis 期望完整解答，实际为空。");
+        const parts = a.parts;
+        if (!parts.length) return failure("参数错误", "parts 期望至少一个小问，实际为 0 个。");
+        const issues = parts.flatMap((p, i) => {
+          const errors: string[] = [];
+          if (!p.part.trim()) errors.push("part 为空");
+          if (!p.targets.length || p.targets.length > 2)
+            errors.push(`targets 需要 1–2 个主考细点，实际 ${p.targets.length} 个`);
+          if (!p.routes.length || p.routes.some((r) => !r.signal.trim()))
+            errors.push("routes 至少一条解法，signal 不能为空");
+          const bad = [
+            ...p.targets,
+            ...p.routes.flatMap((r) => [...r.methods, ...r.requires]),
+          ].filter((id) => POINT_BY_ID.get(id)?.subject !== subject);
+          if (bad.length)
+            errors.push(`不是${subject}目录里的细知识点 id：${[...new Set(bad)].join("、")}`);
+          return errors.length ? [`parts[${i}]（${p.part}）${errors.join("，")}`] : [];
+        });
+        if (issues.length) return failure("参数错误", `${issues.join("。")}。整题未写入。`);
+        return writeTool(ctx, (ctx) => {
+          const at = new Date(ctx.now());
+          const id = newId(ctx.now());
+          runSync(
+            ctx.database.sqlite,
+            ctx.database.db.insert(questions).values({
+              id,
+              subject,
+              source: "会话",
+              type: str(a.type) || "解答",
+              stem: str(a.stem),
+              options: a.options?.length ? a.options : null,
+              answer: str(a.answer),
+              analysis: str(a.analysis) || null,
+              answerSource: "AI",
+              analysisSource: "AI",
+              topics: [],
+              sessionId: ctx.sessionId,
+              createdAt: at,
             }),
-          })
-          .run();
-        const name = (x: string) => POINT_BY_ID.get(x)?.name ?? x;
-        return {
-          output: {
-            题目id: id,
-            解法: parts.map((p) => ({
-              小问: p.part,
-              主考: p.targets.map(name),
-              路线: p.routes.map(
-                (r, i) => `${i + 1}. ${r.signal}（方法：${r.methods.map(name).join("、") || "—"}）`,
-              ),
-            })),
-            下一步: studyFlow(ctx.database, ctx.sessionId)
-              ? "先讲清主考细点，讲过后才可用 open_question 检查。判分时 route 填学生走的第几条。"
-              : "需要独立作答时用 open_question，判分按实际路线填 route",
-          },
-        };
+          );
+          for (const t of new Set(parts.flatMap((p) => p.targets)))
+            runSync(
+              ctx.database.sqlite,
+              ctx.database.db
+                .insert(questionPoints)
+                .values({ questionId: id, pointId: t, relation: "tested", at, by: "ai" })
+                .onConflictDoNothing(),
+            );
+          runSync(
+            ctx.database.sqlite,
+            ctx.database.db.insert(questionTags).values({
+              questionId: id,
+              kind: "routes",
+              value: JSON.stringify({
+                parts: parts.map((p) => ({
+                  part: str(p.part) || "整题",
+                  targets: p.targets,
+                  routes: p.routes.map((r) => ({
+                    signal: str(r.signal),
+                    methods: r.methods ?? [],
+                    requires: r.requires ?? [],
+                    ...(r.steps?.length ? { steps: r.steps } : {}),
+                  })),
+                })),
+              }),
+            }),
+          );
+          const name = (x: string) => POINT_BY_ID.get(x)?.name ?? x;
+          return {
+            output: {
+              题目id: id,
+              解法: parts.map((p) => ({
+                小问: p.part,
+                主考: p.targets.map(name),
+                路线: p.routes.map(
+                  (r, i) =>
+                    `${i + 1}. ${r.signal}（方法：${r.methods.map(name).join("、") || "—"}）`,
+                ),
+              })),
+              下一步: studyFlow(ctx.database, ctx.sessionId)
+                ? "先讲清主考细点，讲过后才可用 open_question 检查。判分时 route 填学生走的第几条。"
+                : "需要独立作答时用 open_question，判分按实际路线填 route",
+            },
+          };
+        });
       },
     },
     {
@@ -1100,8 +1169,7 @@ export function buildTools(): ToolDef[] {
               },
             };
           }
-          if (!leaf)
-            return failure("没有结果", "请用考纲章名或完整计分考点 id，细点请用 find_points。");
+          if (!leaf) return { output: "【没有结果】未匹配考纲范围，按现有材料继续，考频待核实。" };
           const v = get(leaf.id);
           const freq = engine.pointFreq();
           // 学生在每个细知识点上的作答（按题目归到的细知识点算），用来看哪些还没测到
@@ -1335,7 +1403,7 @@ export function buildTools(): ToolDef[] {
                 snippet: snippet.slice(0, 160),
               })),
             }
-          : failure("没有结果", "换章节名搜索，或直接用考纲。");
+          : { output: NOTE_MISS };
       },
     },
     {
@@ -1372,7 +1440,11 @@ export function buildTools(): ToolDef[] {
             "只能读取库内可访问的 Markdown 文件，使用 notes_search 给出的路径。",
           );
         }
-        if (text === null) return failure("没有结果", "没有这篇笔记，用 notes_search 更新路径。");
+        if (text === null)
+          return {
+            output:
+              "【没有结果】没有这篇笔记，路径以 notes_search 返回的为准。没有合适的就按现有材料继续。",
+          };
         return notePage(text, a);
       },
     },
@@ -1650,42 +1722,48 @@ export function buildTools(): ToolDef[] {
       ) => {
         if (!ANSWER_RESULTS.includes(a.result))
           return { output: `结果只能是 ${ANSWER_RESULTS.join(" / ")}`, isError: true };
-        const widgetId = str(a.widgetId);
-        // 补路线也会写入，必须在它之前核对归属和待判状态。
-        const target = ctx.database.sqlite
-          .prepare(
-            "SELECT state->>'$.pending' pending,payload->>'$.step' step FROM widgets WHERE id=? AND session_id=?",
-          )
-          .get(widgetId, ctx.sessionId);
-        if (!target) return failure("不允许", "只能判当前会话的作答。请核对控件 id。");
-        if (!target.pending)
-          return failure("不允许", "这道题不需要判，或者已经判过了。请沿用已有结果。");
-        const step = target.step === 1;
-        let route: ReturnType<typeof usedRoute>;
-        // 题库外的题：学生走了没列出的路线，补上这条并记为他走的路线
-        if (!step && a.addRoute) {
-          const added = appendRoute(ctx.database, widgetId, a.addRoute, a.part);
-          if (typeof added === "string") return { output: added, isError: true };
-          a.route = added;
-        }
-        // 有多条解法的题必须表态学生走的是哪条：没用到的那条的方法不能算作证据
-        if (!step && a.route === undefined) {
-          const routes = teachingPart(ctx.database, widgetId, a.part)?.routes ?? [];
-          if (routes.length >= 2)
-            return {
-              output: `这道题有 ${routes.length} 条教学解法：${routes.map((r, i) => `${i + 1}. ${r.signal}`).join("；")}。对照学生写出的步骤，用 route 填他实际用的是第几条，再调用一次；只交了答案、看不出路线，或他走的路线不在上面时填 route: 0。`,
-              isError: true,
-            };
-        } else if (!step && Number(a.route) !== 0) {
-          route = usedRoute(ctx.database, widgetId, Number(a.route), a.part);
-          if (!route)
-            return {
-              output: "这道题没有对应的教学解法，或解法序号不对；核对序号，看不出路线时填 route: 0",
-              isError: true,
-            };
-        }
-        try {
-          const widget = await gradeWidget(
+        return writeTool(ctx, (ctx) => {
+          const widgetId = str(a.widgetId);
+          // 补路线也会写入，必须在它之前核对归属和待判状态。
+          const target = ctx.database.sqlite
+            .prepare(
+              "SELECT state->>'$.pending' pending,payload->>'$.step' step,(SELECT score FROM questions WHERE id=widgets.question_id) AS maxScore FROM widgets WHERE id=? AND session_id=?",
+            )
+            .get(widgetId, ctx.sessionId);
+          if (!target) return failure("不允许", "只能判当前会话的作答。请核对控件 id。");
+          if (!target.pending)
+            return failure("不允许", "这道题不需要判，或者已经判过了。请沿用已有结果。");
+          const max = a.maxScore ?? (a.score != null ? (target.maxScore as number | null) : null);
+          const problem = scoreProblem(a.result, a.score, max);
+          if (problem) return failure("参数错误", problem);
+          if (a.addRoute && !a.addRoute.signal.trim())
+            return failure("参数错误", "addRoute.signal 期望非空文字，实际为空。");
+          const step = target.step === 1;
+          let route: ReturnType<typeof usedRoute>;
+          // 题库外的题：学生走了没列出的路线，补上这条并记为他走的路线
+          if (!step && a.addRoute) {
+            const added = appendRoute(ctx.database, widgetId, a.addRoute, a.part);
+            if (typeof added === "string") return { output: added, isError: true };
+            a.route = added;
+          }
+          // 有多条解法的题必须表态学生走的是哪条：没用到的那条的方法不能算作证据
+          if (!step && a.route === undefined) {
+            const routes = teachingPart(ctx.database, widgetId, a.part)?.routes ?? [];
+            if (routes.length >= 2)
+              return {
+                output: `这道题有 ${routes.length} 条教学解法：${routes.map((r, i) => `${i + 1}. ${r.signal}`).join("；")}。对照学生写出的步骤，用 route 填他实际用的是第几条，再调用一次；只交了答案、看不出路线，或他走的路线不在上面时填 route: 0。`,
+                isError: true,
+              };
+          } else if (!step && Number(a.route) !== 0) {
+            route = usedRoute(ctx.database, widgetId, Number(a.route), a.part);
+            if (!route)
+              return {
+                output:
+                  "这道题没有对应的教学解法，或解法序号不对；核对序号，看不出路线时填 route: 0",
+                isError: true,
+              };
+          }
+          const widget = gradeWidgetSync(
             ctx.database,
             widgetId,
             {
@@ -1703,9 +1781,7 @@ export function buildTools(): ToolDef[] {
           return {
             output: `已记录：${a.result}${route?.skipped.length ? `；本次未用到的方法保留待验证：${route.skipped.map((id) => id.split("#").pop()).join("、")}` : ""}${a.result === "wrong" || a.result === "careless" ? "，已进错题本，有明确依据才补错因" : ""}`,
           };
-        } catch (err) {
-          return { output: (err as Error).message, isError: true };
-        }
+        });
       },
     },
     {
@@ -1718,7 +1794,7 @@ export function buildTools(): ToolDef[] {
           topic: { type: "string" },
           question: { type: "string" },
           result: { type: "string", enum: ANSWER_RESULTS },
-          difficulty: { type: "number" },
+          difficulty: { type: "integer", minimum: 1, maximum: 5 },
           pointIds: { type: "array", items: { type: "string" } },
           note: { type: "string" },
         },
@@ -1739,6 +1815,8 @@ export function buildTools(): ToolDef[] {
       ) => {
         if (!ANSWER_RESULTS.includes(a.result))
           return { output: `结果只能是 ${ANSWER_RESULTS.join(" / ")}`, isError: true };
+        if (!a.topic.trim() || !a.question.trim())
+          return failure("参数错误", "topic、question 期望非空文字，实际有空白。");
         const arrangement = readArrangement(ctx.database, ctx.sessionId);
         const latest = arrangement
           ? ctx.database.sqlite
@@ -1754,40 +1832,42 @@ export function buildTools(): ToolDef[] {
             ?.responses?.some((r) => r.id === latest && !r.recorded)
         )
           return failure("不允许", "没有新的口头作答。控件、引导和批改表不重复记题。");
-        const at = ctx.now();
-        const id = newId(at);
-        await ctx.database.db
-          .insert(questions)
-          .values({
-            id,
-            subject: str(a.subject),
-            source: "会话",
-            type: "解答",
-            stem: str(a.question),
-            topics: [str(a.topic)],
+        return writeTool(ctx, (ctx) => {
+          const at = ctx.now();
+          const id = newId(at);
+          runSync(
+            ctx.database.sqlite,
+            ctx.database.db.insert(questions).values({
+              id,
+              subject: str(a.subject),
+              source: "会话",
+              type: "解答",
+              stem: str(a.question),
+              topics: [str(a.topic)],
+              sessionId: ctx.sessionId,
+              createdAt: new Date(at),
+            }),
+          );
+          const pts = pointsFor(a.pointIds, str(a.subject), `${str(a.topic)} ${str(a.question)}`);
+          new AnswersRepo(ctx.database.db).recordSync(ctx.database.sqlite, {
+            questionId: id,
+            result: a.result,
+            context: "session",
+            at,
             sessionId: ctx.sessionId,
-            createdAt: new Date(at),
-          })
-          .run();
-        const pts = pointsFor(a.pointIds, str(a.subject), `${str(a.topic)} ${str(a.question)}`);
-        await new AnswersRepo(ctx.database.db).record({
-          questionId: id,
-          result: a.result,
-          context: "session",
-          at,
-          sessionId: ctx.sessionId,
-          messageId: ctx.messageId,
-          difficulty: clampD(a.difficulty),
-          pointIds: pts.length ? pts : null,
-          note: str(a.note) || null,
-          sourceLabel: "学习会话",
-        });
-        if (arrangement)
-          updateTask(ctx.database, arrangement, (t) => {
-            const response = t.responses?.find((r) => r.id === latest);
-            if (response) response.recorded = true;
+            messageId: ctx.messageId,
+            difficulty: clampD(a.difficulty),
+            pointIds: pts.length ? pts : null,
+            note: str(a.note) || null,
+            sourceLabel: "学习会话",
           });
-        return { output: "已记录" };
+          if (arrangement)
+            updateTask(ctx.database, arrangement, (t) => {
+              const response = t.responses?.find((r) => r.id === latest);
+              if (response) response.recorded = true;
+            });
+          return { output: "已记录" };
+        });
       },
     },
     {
@@ -1811,30 +1891,36 @@ export function buildTools(): ToolDef[] {
         ctx,
         a: { widgetId: string; errorType: string; diagnosis: string; topic?: string },
       ) => {
-        const w = ctx.database.sqlite
+        const diagnosis = a.diagnosis.trim();
+        if (!diagnosis) return failure("参数错误", "diagnosis 期望非空文字，实际为空白。");
+        const db = ctx.database.sqlite;
+        const w = db
           .prepare(
-            "SELECT question_id, json_extract(payload, '$.step') AS step FROM widgets WHERE id = ? AND session_id = ?",
+            "SELECT question_id,payload->>'$.step' step FROM widgets WHERE id=? AND session_id=?",
           )
-          .get(str(a.widgetId), ctx.sessionId) as Row | undefined;
-        if (!w?.question_id)
-          return { output: "这个会话里没有这个控件，请核对当前题卡 id。", isError: true };
+          .get(a.widgetId, ctx.sessionId);
+        if (!w) return failure("不允许", "这个会话里没有这个控件，请核对当前题卡 id。");
         if (w.step === 1) return { output: "这是你来一步，不记录错题。" };
-        const m = await ctx.database.db
-          .select()
-          .from(mistakes)
-          .where(eq(mistakes.questionId, String(w.question_id)))
-          .get();
-        if (!m) return { output: "这道题不在错题本里，请沿用实际判定，不补错因。", isError: true };
-        await ctx.database.db
-          .update(mistakes)
-          .set({
-            errorType: str(a.errorType),
-            diagnosis: str(a.diagnosis),
-            ...(a.topic ? { topic: a.topic } : {}),
-          })
-          .where(eq(mistakes.id, m.id))
-          .run();
-        return { output: "已补上错因" };
+        // 同题合并后 first_event_id 仍指向首错。用写入顺序区分同毫秒的重答，
+        // 不能跨过删除重建的首错，也不能用旧卡覆盖后来批卷、练习等来源的错因。
+        const changed = db
+          .prepare(`UPDATE mistakes SET error_type=?,diagnosis=?,topic=coalesce(?,topic)
+ WHERE archived=0 AND question_id=? AND EXISTS (
+ SELECT 1 FROM answer_events e JOIN widgets w ON w.event_id=e.id
+ WHERE w.id=? AND w.session_id=e.session_id AND w.message_id=e.message_id
+ AND w.question_id=e.question_id AND e.question_id=mistakes.question_id AND e.context='session'
+ AND w.state->>'$.result'=e.result AND w.state->>'$.pending' IS NOT 1
+ AND w.payload->>'$.step' IS NOT 1 AND w.state->>'$.diagnosticUnknown' IS NOT 1
+ AND (CASE WHEN mistakes.first_event_id IS NULL THEN e.at>=mistakes.created_at
+      ELSE e.rowid >= (SELECT rowid FROM answer_events WHERE id=mistakes.first_event_id
+                       AND question_id=mistakes.question_id) END)
+ AND e.rowid=(SELECT max(a.rowid) FROM answer_events a
+   WHERE a.question_id=e.question_id AND a.result IN ('wrong','careless')
+   AND NOT EXISTS (SELECT 1 FROM widgets d WHERE d.event_id=a.id AND d.state->>'$.diagnosticUnknown'=1)))`)
+          .run(a.errorType, diagnosis, a.topic || null, w.question_id ?? null, a.widgetId);
+        return {
+          output: changed.changes ? "已补上错因" : "这张题卡没有对应的当前有效错题，不补错因。",
+        };
       },
     },
 
@@ -1885,10 +1971,35 @@ export function buildTools(): ToolDef[] {
           }[];
         },
       ) => {
-        const nodes = (a.nodes ?? []).filter((n) => n && str(n.id) && str(n.label));
+        const nodes = a.nodes;
+        if (nodes.some((n) => !n.id.trim() || !n.label.trim()))
+          return failure("参数错误", "nodes 的 id、label 期望非空文字，实际有空白。");
         if (!nodes.length)
           return { output: "计划为空，请提供至少一个有目标的节点。", isError: true };
         const ids = new Set(nodes.map((n) => n.id));
+        if (ids.size !== nodes.length)
+          return failure("参数错误", "nodes.id 必须唯一，存在重复 id。");
+        const degree = new Map<string, number>();
+        const children = new Map<string, string[]>();
+        for (const n of nodes) {
+          degree.set(n.id, n.after?.length ?? 0);
+          for (const parent of n.after ?? []) {
+            if (!ids.has(parent))
+              return failure("参数错误", `${n.id}.after 期望已有节点，实际为 ${parent}`);
+            const list = children.get(parent) ?? [];
+            list.push(n.id);
+            children.set(parent, list);
+          }
+        }
+        const queue = nodes.filter((n) => !n.after?.length).map((n) => n.id);
+        for (const id of queue) {
+          for (const next of children.get(id) ?? []) {
+            const count = (degree.get(next) ?? 0) - 1;
+            degree.set(next, count);
+            if (!count) queue.push(next);
+          }
+        }
+        if (queue.length !== nodes.length) return failure("参数错误", "nodes.after 存在循环依赖。");
         // 一条前置都没给，计划图就只是一排散点（真模型试讲时出现过）：退回去重画
         if (
           !studyFlow(ctx.database, ctx.sessionId) &&
@@ -1900,96 +2011,106 @@ export function buildTools(): ToolDef[] {
               "旧计划有三个以上节点但没有有效依赖。请核对 after 的前置短 id。无依赖时合并相关目标后重新调用 plan_init。",
             isError: true,
           };
-        const route = (await currentScope(ctx))?.state?.scope?.route;
-        if (route?.later.length) {
-          const later = new Set(route.later);
-          const requests = ctx.database.sqlite
-            .prepare(`SELECT j.value ->> '$.text' AS text
+        const result = writeTool(ctx, (ctx) => {
+          const route = currentScope(ctx)?.state?.scope?.route;
+          if (route?.later.length) {
+            const later = new Set(route.later);
+            const requests = ctx.database.sqlite
+              .prepare(`SELECT j.value ->> '$.text' AS text
             FROM messages m, json_each(m.parts) j
             WHERE m.session_id=? AND m.role='user' AND j.value ->> '$.type'='text'`)
-            .all(ctx.sessionId)
-            .map((r) => String(r.text ?? ""));
-          const requested = requests.flatMap((request) => request.split(/[，。！？；\n]/));
-          const asked = (id: string) =>
-            route.pins[id] === "now" ||
-            requested.some(
-              (request) =>
-                /想学|想练|先学|先讲|加上|也学|(?:这次|本次|今天)(?:要|请)?(?:学|讲|练|补)/.test(
-                  request,
-                ) &&
-                !/不要|不想|不必|别学|先不/.test(request) &&
-                (request.includes(id) || request.includes(POINT_BY_ID.get(id)?.name ?? id)),
+              .all(ctx.sessionId)
+              .map((r) => String(r.text ?? ""));
+            const requested = requests.flatMap((request) => request.split(/[，。！？；\n]/));
+            const asked = (id: string) =>
+              route.pins[id] === "now" ||
+              requested.some(
+                (request) =>
+                  /想学|想练|先学|先讲|加上|也学|(?:这次|本次|今天)(?:要|请)?(?:学|讲|练|补)/.test(
+                    request,
+                  ) &&
+                  !/不要|不想|不必|别学|先不/.test(request) &&
+                  (request.includes(id) || request.includes(POINT_BY_ID.get(id)?.name ?? id)),
+              );
+            const outside = nodes.flatMap((n) => {
+              const points = n.pointIds ?? [];
+              return points.length && points.every((id) => later.has(id))
+                ? points.filter((id) => !asked(id))
+                : [];
+            });
+            if (outside.length)
+              return {
+                output: {
+                  说明: "这次不排这些点，请按路线的「这次」重画计划。",
+                  以后: [...new Set(outside)],
+                },
+                isError: true,
+              };
+          }
+          const at = new Date(ctx.now());
+          const active = ctx.database.sqlite
+            .prepare("SELECT phase FROM sessions WHERE id=?")
+            .get(ctx.sessionId);
+          if (active?.phase === "diagnose") {
+            const pending = prepareScopePlan(ctx);
+            if (pending) return pending;
+            enterPhase(ctx, "plan", "摸底收尾，安排后续学习");
+          }
+          const planId = newId(ctx.now());
+          runSync(
+            ctx.database.sqlite,
+            ctx.database.db
+              .update(plans)
+              .set({ active: false })
+              .where(eq(plans.sessionId, ctx.sessionId)),
+          );
+          runSync(
+            ctx.database.sqlite,
+            ctx.database.db.insert(plans).values({
+              id: planId,
+              sessionId: ctx.sessionId,
+              title: str(a.title) || "计划",
+              active: true,
+              createdAt: at,
+              updatedAt: at,
+            }),
+          );
+          const STATUSES = ["todo", "doing", "done", "weak"];
+          for (const [ord, n] of nodes.entries())
+            runSync(
+              ctx.database.sqlite,
+              ctx.database.db.insert(planNodes).values({
+                id: `${planId}:${n.id}`,
+                planId,
+                label: str(n.label).slice(0, 24),
+                detail: str(n.detail) || null,
+                pointIds: n.pointIds ?? null,
+                status: (STATUSES.includes(str(n.status)) ? n.status : "todo") as "todo",
+                ord,
+                messageId: null,
+                doneAt: null,
+              }),
             );
-          const outside = nodes.flatMap((n) => {
-            const points = n.pointIds ?? [];
-            return points.length && points.every((id) => later.has(id))
-              ? points.filter((id) => !asked(id))
-              : [];
-          });
-          if (outside.length)
-            return {
-              output: {
-                说明: "这次不排这些点，请按路线的「这次」重画计划。",
-                以后: [...new Set(outside)],
-              },
-              isError: true,
-            };
+          for (const n of nodes)
+            for (const f of n.after ?? [])
+              if (ids.has(f))
+                runSync(
+                  ctx.database.sqlite,
+                  ctx.database.db
+                    .insert(planEdges)
+                    .values({ planId, fromId: `${planId}:${f}`, toId: `${planId}:${n.id}` })
+                    .onConflictDoNothing(),
+                );
+
+          return {
+            output: `计划图已画好（${nodes.length} 个节点）。之后用 plan_update 改节点状态，节点 id 用你给的短 id。${route?.later[0] ? `收尾时可提醒学生下次从「${POINT_BY_ID.get(route.later[0])?.name ?? route.later[0]}」接上。` : ""}`,
+          };
+        });
+        if (!result.isError) {
+          const plan = await loadPlan(ctx.database, ctx.sessionId);
+          if (plan) ctx.emit({ type: "plan", plan });
         }
-        const at = new Date(ctx.now());
-        const active = ctx.database.sqlite
-          .prepare("SELECT phase FROM sessions WHERE id=?")
-          .get(ctx.sessionId);
-        if (active?.phase === "diagnose") {
-          const pending = await prepareScopePlan(ctx);
-          if (pending) return pending;
-          await enterPhase(ctx, "plan", "摸底收尾，安排后续学习");
-        }
-        const planId = newId(ctx.now());
-        await ctx.database.db
-          .update(plans)
-          .set({ active: false })
-          .where(eq(plans.sessionId, ctx.sessionId))
-          .run();
-        await ctx.database.db
-          .insert(plans)
-          .values({
-            id: planId,
-            sessionId: ctx.sessionId,
-            title: str(a.title) || "计划",
-            active: true,
-            createdAt: at,
-            updatedAt: at,
-          })
-          .run();
-        const STATUSES = ["todo", "doing", "done", "weak"];
-        for (const [ord, n] of nodes.entries())
-          await ctx.database.db
-            .insert(planNodes)
-            .values({
-              id: `${planId}:${n.id}`,
-              planId,
-              label: str(n.label).slice(0, 24),
-              detail: str(n.detail) || null,
-              pointIds: n.pointIds ?? null,
-              status: (STATUSES.includes(str(n.status)) ? n.status : "todo") as "todo",
-              ord,
-              messageId: null,
-              doneAt: null,
-            })
-            .run();
-        for (const n of nodes)
-          for (const f of n.after ?? [])
-            if (ids.has(f))
-              await ctx.database.db
-                .insert(planEdges)
-                .values({ planId, fromId: `${planId}:${f}`, toId: `${planId}:${n.id}` })
-                .onConflictDoNothing()
-                .run();
-        const plan = await loadPlan(ctx.database, ctx.sessionId);
-        if (plan) ctx.emit({ type: "plan", plan });
-        return {
-          output: `计划图已画好（${nodes.length} 个节点）。之后用 plan_update 改节点状态，节点 id 用你给的短 id。${route?.later[0] ? `收尾时可提醒学生下次从「${POINT_BY_ID.get(route.later[0])?.name ?? route.later[0]}」接上。` : ""}`,
-        };
+        return result;
       },
     },
     {
@@ -2062,7 +2183,12 @@ export function buildTools(): ToolDef[] {
   return tools.map((tool) => {
     return {
       ...tool,
-      run: async (ctx, args) => {
+      run: async (ctx, input) => {
+        const checked = checkInput(tool, input);
+        if (checked.error) return checked.error;
+        const args = checked.args;
+        if (isNoteTool(tool.name) && !(ctx.allowNotes ?? notesAllowed(ctx.database, ctx.sessionId)))
+          return failure("不允许", "本轮不用笔记，按现有材料继续。");
         const denied = studyDenial(ctx, tool.name, args);
         if (denied) return { output: denied, isError: true };
         if (!questionTools.has(tool.name) && tool.name !== "grade_answer")

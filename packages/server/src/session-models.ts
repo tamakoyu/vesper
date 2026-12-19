@@ -1,27 +1,23 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { isNoteTool } from "@vesper/agent";
 import { ModelService } from "@vesper/models";
 
-const noteTools = new Set([
-  "notes_search",
-  "notes_read",
-  "notes",
-  "notes_unavailable",
-  "vault_search",
-  "vault_read",
-]);
-export const isNoteTool = (name: string | undefined) =>
-  name !== undefined && noteTools.has(name.replace(/^kaoyan_/, ""));
+export { isNoteTool };
 
 /** 局域网回合不能借模型工具访问笔记库。 */
 export class SessionModels extends ModelService {
   private readonly restricted = new AsyncLocalStorage<boolean>();
+
+  get notesRestricted() {
+    return this.restricted.getStore() === true;
+  }
 
   withoutNotes<T>(run: () => T): T {
     return this.restricted.run(true, run);
   }
 
   override async *stream(...[ref, context, opts]: Parameters<ModelService["stream"]>) {
-    if (!this.restricted.getStore() || !context.tools?.some((tool) => isNoteTool(tool.name))) {
+    if (!this.notesRestricted) {
       yield* super.stream(ref, context, opts);
       return;
     }
@@ -29,7 +25,7 @@ export class SessionModels extends ModelService {
       ref,
       {
         ...context,
-        tools: context.tools.filter((tool) => !isNoteTool(tool.name)),
+        tools: (context.tools ?? []).filter((tool) => !isNoteTool(tool.name)),
         messages: context.messages.map((message) => {
           if (message.role === "toolResult" && isNoteTool(message.toolName)) {
             return {
