@@ -244,7 +244,6 @@
 .mx-via > span {
   position: relative;
   padding: 3px 5px;
-  border-radius: 4px;
   background: var(--mx-bg);
 }
 .mx-off {
