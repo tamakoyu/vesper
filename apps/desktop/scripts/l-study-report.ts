@@ -214,7 +214,7 @@ function refreshLesson(messages: Message[], start: number, end: number) {
   }
   const sentences = intro.split(/[。！？!?]+/u).filter((s) => s.trim());
   const task =
-    /^(?:先(?:做|来|试|回忆|独立|看一|测|写|用(?:你|这道))|请|试|独立|自己|你来|我们|这次|本题|这道|直接|只需|不用|不必|写出|算出|做一|回忆|查漏|摸底|测底)/u;
+    /^(?:先(?:做|算(?=(?:一|这|那|下|第|道|个|[0-9]))|来|试|回忆|独立|看一|测|写|用(?:你|这道))|请|试|独立|自己|你来|你独立|(?:交卷|测完|做完|答完)后|我们|这次|本题|这道|直接|只需|不用|不必|写出|算出|做一|回忆|查漏|摸底|测底)/u;
   const explanation = sentences.some(
     (s) =>
       !task.test(s.trim().replace(/^\*+/, "")) &&

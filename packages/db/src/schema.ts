@@ -468,6 +468,8 @@ export type MessagePart =
       text: string;
       /** 服务端记录讲解正文对应的细点，非计分证据。 */
       taught?: string[];
+      /** 讲解所属计划节点。多细点单元只有实际检查的点才进 taught。 */
+      teachingNodeId?: string;
     }
   | { type: "image"; path: string; mime: string }
   | FigureBlock

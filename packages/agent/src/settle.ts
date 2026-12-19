@@ -19,6 +19,7 @@ import {
   loadScoreInputs,
   messages,
   readQuestionKnowledge,
+  runSync,
   sessions,
   settlements,
 } from "@vesper/db";
@@ -168,7 +169,7 @@ export async function lastMessageAt(database: Database, sessionId: string, fallb
 }
 
 /** 确认结算：替换这个会话的旧结算，记下结算时间。 */
-export async function saveSettlement(
+export function saveSettlement(
   database: Database,
   s: {
     sessionId: string;
@@ -183,10 +184,13 @@ export async function saveSettlement(
   },
 ) {
   const changed = s.results.some((r, i) => r !== s.ai[i]);
-  await database.db.delete(settlements).where(eq(settlements.sessionId, s.sessionId)).run();
-  await database.db
-    .insert(settlements)
-    .values({
+  runSync(
+    database.sqlite,
+    database.db.delete(settlements).where(eq(settlements.sessionId, s.sessionId)),
+  );
+  runSync(
+    database.sqlite,
+    database.db.insert(settlements).values({
       id: newId(s.now),
       sessionId: s.sessionId,
       title: s.title,
@@ -197,12 +201,14 @@ export async function saveSettlement(
       version: 3,
       coversUpTo: new Date(s.coversUpTo),
       settledAt: new Date(s.now),
-    })
-    .run();
-  await database.db
-    .update(sessions)
-    .set({ lastSettledAt: new Date(s.now) })
-    .where(eq(sessions.id, s.sessionId))
-    .run();
+    }),
+  );
+  runSync(
+    database.sqlite,
+    database.db
+      .update(sessions)
+      .set({ lastSettledAt: new Date(s.now) })
+      .where(eq(sessions.id, s.sessionId)),
+  );
   return changed;
 }

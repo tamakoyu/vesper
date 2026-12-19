@@ -593,7 +593,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
   app.get<{ Params: { id: string }; Querystring: { supportsArrangement?: string } }>(
     "/api/sessions/:id",
     async (req, reply) => {
-      const view = await engine.getSession(req.params.id);
+      const view = await engine.getSession(req.params.id, req.query.supportsArrangement === "true");
       if (!view) return reply.code(404).send({ error: "会话不存在" });
       if (req.query.supportsArrangement !== "true")
         view.widgets = view.widgets.filter((w) => w.kind !== "arrangement");

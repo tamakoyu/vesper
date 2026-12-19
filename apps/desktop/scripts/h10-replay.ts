@@ -14,6 +14,7 @@ import { letters } from "../../../packages/agent/src/widgets.ts";
 import {
   DIAGNOSTIC_DRILLS,
   GAP_PATTERN,
+  POINTS,
   type StudySetup,
 } from "../../../packages/core/src/index.ts";
 import { migrate, openDatabase, SettingsRepo } from "../../../packages/db/src/index.ts";
@@ -414,7 +415,37 @@ function scriptFaux(models: ModelService, db: DatabaseSync, c: ReplayCase) {
       (d) => d.patternId === GAP_PATTERN && (d.subject ?? "数学") === c.subject,
     ) ?? DIAGNOSTIC_DRILLS.find((d) => d.patternId === GAP_PATTERN);
   assert.ok(drill);
+  const learn = c.setup.kind !== "question";
+  const point = POINTS.find(
+    (p) =>
+      p.subject === c.subject &&
+      (c.subject === "408"
+        ? /遍历/
+        : c.name === "l-determinant"
+          ? /行列式的概念/
+          : /变限积分|积分上限/
+      ).test(p.name),
+  );
+  assert.ok(point, "合成题需要有效的细点");
+  const pointIds = [point.id];
+  db.prepare(
+    "INSERT INTO question_points(question_id,point_id,relation,at,by) VALUES(?,?,'tested',0,'pack')",
+  ).run(fauxQuestion(c.subject), point.id);
+  const phase = (phase: string) => reply(call("set_phase", { phase, reason: "合成回放" }));
   const steps: FauxStep[] = [
+    ...(learn
+      ? [
+          phase("plan"),
+          reply(
+            call("plan_init", {
+              title: point.name,
+              nodes: [{ id: "a", label: point.name, pointIds, status: "doing" }],
+            }),
+          ),
+        ]
+      : []),
+    reply(call("ask_confirm", { question: "可以开始了吗？", options: ["继续", "等等"] })),
+    phase("teach"),
     reply(
       prose("图前正文，保留公式 $x^2$。"),
       call("draw_figure", {
@@ -422,13 +453,15 @@ function scriptFaux(models: ModelService, db: DatabaseSync, c: ReplayCase) {
         caption: "合成图注",
       }),
       prose("图后正文。"),
-      call("ask_confirm", { question: "可以开始了吗？", options: ["继续", "等等"] }),
+      explain,
+      call("open_question", { id: fauxQuestion(c.subject) }),
     ),
-    reply(call("open_question", { id: fauxQuestion(c.subject) })),
+
     reply(
       explain,
       call("ask_question", {
         subject: c.subject,
+        pointIds,
         type: "填空",
         stem: "合成填空题。",
         answer: "4",
@@ -438,12 +471,26 @@ function scriptFaux(models: ModelService, db: DatabaseSync, c: ReplayCase) {
       }),
     ),
     ...(c.script[1] === "unknown" ? [] : [grade("correct")]),
-    reply(explain, call("open_probe", { drillId: drill.id, stage: "probe" })),
+    learn
+      ? reply(
+          explain,
+          call("ask_question", {
+            subject: c.subject,
+            pointIds,
+            type: "解答",
+            stem: "合成迁移题。",
+            answer: "3",
+            analysis: "写出 1+2 的结果。",
+            difficulty: 1,
+          }),
+        )
+      : reply(explain, call("open_probe", { drillId: drill.id, stage: "probe" })),
     grade(c.script[2] ? "wrong" : "correct"),
     reply(
       explain,
       call("ask_question", {
         subject: c.subject,
+        pointIds,
         type: "解答",
         stem: "合成解答题。",
         answer: "4",
@@ -459,15 +506,25 @@ function scriptFaux(models: ModelService, db: DatabaseSync, c: ReplayCase) {
 
 function verifyFaux(path: string, db: DatabaseSync, c: ReplayCase, maxTurns: number) {
   const markdown = readFileSync(path, "utf8");
+  assert.deepEqual(
+    db
+      .prepare(
+        "SELECT j.value->>'$.output' error FROM messages m,json_each(m.parts) j WHERE m.role='tool' AND j.value->>'$.isError'=1",
+      )
+      .all(),
+    [],
+  );
   const markers = [
+    "`ask_confirm`",
     "图前正文，保留公式 $x^2$。",
     "`draw_figure`",
     "图 · 合成图注",
     "图后正文。",
-    "`ask_confirm`",
+    "`open_question`",
   ];
   let previous = -1;
-  for (const marker of markers) {
+  if (maxTurns === 1) assert.doesNotMatch(markdown, /`draw_figure`|`open_question`/);
+  for (const marker of maxTurns === 1 ? markers.slice(0, 1) : markers) {
     const index = markdown.indexOf(marker);
     assert.ok(index > previous, `回放缺少或错排：${marker}`);
     previous = index;
@@ -475,15 +532,31 @@ function verifyFaux(path: string, db: DatabaseSync, c: ReplayCase, maxTurns: num
   assert.match(markdown, /Token 总数：[1-9]\d*\n$/);
   assert.doesNotMatch(markdown, /provider_message/);
   assert.equal((markdown.match(/^## 第 /gm) ?? []).length, Math.min(maxTurns, 6));
+  if (maxTurns < 2) return;
+  assert.match(
+    markdown,
+    c.setup.kind === "question" ? /确认 · 第一个选项\n\n继续/ : /确认 · 第一个选项\n\n就按这个来/,
+  );
   if (maxTurns < 6) return;
-  assert.match(markdown, /确认 · 第一个选项\n\n继续/);
   assert.match(markdown, /ask_question.*stem=合成填空题。.*step=true/);
   assert.match(markdown, /合成回放结束。/);
   assert.match(markdown, /先写 \$2\+2\$，相加得 4。/);
   const answers = db
-    .prepare("SELECT answer_choice, answer_text FROM answer_events ORDER BY rowid")
+    .prepare(`SELECT w.event_id, w.payload->>'$.step' step, w.state->>'$.result' result,
+      e.answer_choice, CASE WHEN w.payload->>'$.step' THEN
+      CASE WHEN w.state->>'$.unknown' THEN '不会' ELSE w.state->>'$.text' END
+      ELSE e.answer_text END answer_text
+      FROM widgets w LEFT JOIN answer_events e ON e.id=w.event_id
+      WHERE w.question_id IS NOT NULL AND w.status='answered' ORDER BY w.rowid`)
     .all();
   assert.equal(answers.length, 4);
+  assert.equal(db.prepare("SELECT count(*) n FROM answer_events").get()?.n, 3);
+  assert.deepEqual(
+    answers.map((r) => !!r.event_id),
+    [true, false, true, true],
+  );
+  assert.equal(answers[1]?.step, 1);
+  assert.equal(answers[1]?.result, c.script[1] === "unknown" ? "wrong" : "correct");
   for (const [index, row] of answers.entries()) {
     const action = c.script[index] ?? "correct";
     if (action === "unknown") assert.equal(row.answer_text, "不会");

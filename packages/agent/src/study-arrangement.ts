@@ -1328,8 +1328,23 @@ function restore(database: Database, id: string, current: Arrangement, at: numbe
   const messageId = studentCommand(database, id, "【学习安排】批改结束，接回原进度。", at);
   if (!current.paused) db.prepare("UPDATE widgets SET status='expired' WHERE id=?").run(current.id);
   db.prepare("UPDATE plans SET active=(id=?) WHERE session_id=?").run(a.planId ?? "", id);
-  if (current.routeId && !current.paused) a.routeId = newId(at);
-  if (a.routeId) saveWidget(database, id, scopeWidget(a, messageId), at);
+  if (a.routeId && current.routeId && !current.paused) {
+    // 最新路线按创建顺序读取。接回时沿用原来的诊断、改判和重测状态。
+    const prior = db
+      .prepare("SELECT payload,state FROM widgets WHERE id=? AND session_id=?")
+      .get(a.routeId, id);
+    a.routeId = newId(at);
+    const route = scopeWidget(a, messageId);
+    if (prior) {
+      route.payload = { ...JSON.parse(String(prior.payload)), arrangementVersion: a.version };
+      route.state = JSON.parse(String(prior.state));
+    }
+    saveWidget(database, id, route, at);
+  } else if (a.routeId) {
+    db.prepare(
+      "UPDATE widgets SET payload=json_set(payload,'$.arrangementVersion',?) WHERE id=?",
+    ).run(a.version, a.routeId);
+  }
   saveProgress(database, a);
   setSession(database, id, setup, phase, at, messageId, timer);
   const waiting = db

@@ -487,3 +487,13 @@ it("未答题移出消息区才提供回跳，返回可见区域移除，切换�
     vi.unstubAllGlobals();
   }
 });
+
+it("直接开始隐藏卡片，仍可从顶栏修改安排", () => {
+  const a = { ...fixture(), confirmed: true };
+  const item = card(a, "answered");
+  const { actions, content } = controller([
+    { ...item, payload: { ...item.payload, direct: true } },
+  ]);
+  expect(content).toContain("扎实");
+  expect(html(<ArrangementWidget a={a} actions={actions} expired={false} direct />)).toBe("");
+});

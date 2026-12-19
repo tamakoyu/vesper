@@ -457,8 +457,12 @@ it("复习首题前可简述任务，不能先给完整推导，包括 practice 
       return checkOpening("refresh", s);
     };
     db.exec("UPDATE messages SET parts=json_remove(parts,'$[0]') WHERE id='m6'");
+    expect(report("先算一道不带括号的，直接填导数。")).toEqual([]);
+    expect(report("先算外层导数，再乘内层导数。")).toContain("复习首题前已讲解");
     expect(report("先做一道同型题。直接写导数，不用展开。")).toEqual([]);
     expect(report("先用你举的例子热个身，直接写出导数就行。")).toEqual([]);
+    expect(report("你独立写出导数，交卷后我直接给摸底报告。")).toEqual([]);
+    expect(report("你先看外层函数，求导后再乘内层导数。")).toContain("复习首题前已讲解");
     expect(report("先用链式法则求外层导数，再乘内层导数。")).toContain("复习首题前已讲解");
     expect(report("复合函数求导要先求外层导数，再乘内层导数。")).toContain("复习首题前已讲解");
     expect(report("先求外层导数，再乘内层导数。1. 外层导数是 2x。2. 内层是 1。")).toContain(

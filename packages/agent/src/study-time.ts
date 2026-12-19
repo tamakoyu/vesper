@@ -251,14 +251,15 @@ export class StudyTimer {
     clock.awayFrom = why === "idle" || why === "away" ? from : null;
   }
 
-  private openQuestion(sessionId: string) {
+  private openQuestion(sessionId: string, arrangement?: Arrangement | null) {
     return !!this.sqlite
       .prepare(
         `SELECT 1 FROM widgets w JOIN sessions s ON s.id = w.session_id
           WHERE (s.id = ?1 OR s.parent_id = ?1) AND s.archived_from IS NULL
+            AND (w.payload->>'$.arrangementId' IS NULL OR w.payload->>'$.arrangementId' = ?2)
             AND w.status = 'open' AND w.kind IN (${WIDGET_ASKS.map((k) => `'${k}'`).join(",")}) LIMIT 1`,
       )
-      .get(sessionId);
+      .get(sessionId, arrangement?.id ?? null);
   }
 
   /** 一段跨本地午夜时，午夜前后的秒数分别入账。 */
@@ -332,7 +333,7 @@ export class StudyTimer {
     if (
       !clock.busy.size &&
       still >= IDLE_READING &&
-      (!this.openQuestion(sessionId) || still >= IDLE_ANSWERING)
+      (!this.openQuestion(sessionId, row?.a) || still >= IDLE_ANSWERING)
     ) {
       const cutoff = Math.min(slept ? from : at, clock.lastActivity + IDLE_CREDIT);
       this.accrue(sessionId, clock, cutoff, limit);
@@ -593,7 +594,7 @@ export class StudyTimer {
       return null;
     const row = this.timerRow(sessionId);
     const phase = row ? this.where(sessionId, row.a).phase : null;
-    if (!row || row.target === null || phase === "settle" || this.openQuestion(sessionId))
+    if (!row || row.target === null || phase === "settle" || this.openQuestion(sessionId, row?.a))
       return null;
     const { target, timer } = row;
     const minutes = (this.total(clock) - row.offset) / MINUTE;
@@ -704,13 +705,21 @@ export class StudyTimer {
     if (id && clock) this.advance(id, clock);
   }
 
+  // 和结算一样按安排扣除插卷，续学前的有效时间仍归原题。
+  private questionClock(clock: Clock, a?: Arrangement | null) {
+    return this.total(clock) + ((a?.previousSeconds ?? 0) - (a?.offsetSeconds ?? 0)) * SECOND;
+  }
+
   /** 题第一次出现：从这里起算这题用时 */
   questionShown(sessionId: string, widgetId: string) {
     const id = this.on() ? this.root(sessionId) : null;
     if (!id || this.shown.has(widgetId)) return;
     const clock = this.clock(id);
     this.advance(id, clock);
-    this.shown.set(widgetId, { sessionId: id, ms: this.total(clock) });
+    this.shown.set(widgetId, {
+      sessionId: id,
+      ms: this.questionClock(clock, this.timerRow(id)?.a),
+    });
   }
 
   /** 这题用了多久（毫秒，只算在学的时间）；服务重启过就不知道 */
@@ -720,7 +729,10 @@ export class StudyTimer {
     const clock = shown && this.clocks.get(shown.sessionId);
     if (!shown || !clock) return undefined;
     this.advance(shown.sessionId, clock);
-    return Math.max(0, Math.round(this.total(clock) - shown.ms));
+    return Math.max(
+      0,
+      Math.round(this.questionClock(clock, this.timerRow(shown.sessionId)?.a) - shown.ms),
+    );
   }
 
   questionClosed(widgetId: string) {
