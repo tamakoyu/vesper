@@ -1,7 +1,7 @@
 import { DIAGNOSTIC_DRILLS, POINT_BY_ID, pointsFor, type StudySetup } from "@vesper/core";
 import { type Database, type MessagePart, readQuestionKnowledge } from "@vesper/db";
 import { readArrangement, supportsArrangement } from "./study-arrangement.ts";
-import { practiceCounts, tasksFor } from "./study-tasks.ts";
+import { practiceCounts, tasksFor, updateTask } from "./study-tasks.ts";
 import { questionCalls as questions, teachingBeforeCard } from "./teaching.ts";
 import type { Phase, ToolContext, ToolDef } from "./types.ts";
 
@@ -25,12 +25,17 @@ export function studyFlow(database: Database, sessionId: string) {
     db
       .prepare("SELECT id,point_ids FROM plan_nodes WHERE plan_id=? AND status='doing' LIMIT 2")
       .all(String(plan.id));
-  const confirm = db
-    .prepare(
-      "SELECT status FROM widgets WHERE session_id=? AND kind='confirm' ORDER BY status='open' DESC LIMIT 1",
-    )
-    .get(sessionId);
   const arrangement = readArrangement(database, sessionId);
+  const arrangementId = arrangement?.paused ? null : (arrangement?.id ?? null);
+  // 插卷前后的题卡共用会话，只有当前安排的未答题和错题才能阻挡出题或开放补强。
+  const controls = db
+    .prepare(`SELECT
+      max(kind='confirm') AS confirmed,
+      max(status='open') AS waiting,
+      max(question_id IS NOT NULL AND state->>'$.result' IN ('wrong','partial','careless')) AS remedial
+    FROM widgets WHERE session_id=? AND (kind='confirm' OR question_id IS NOT NULL)
+      AND (payload->>'$.arrangementId' IS NULL OR payload->>'$.arrangementId'=?)`)
+    .get(sessionId, arrangementId);
   const node = nodes?.length === 1 ? nodes[0] : undefined;
   const current = (JSON.parse(String(node?.point_ids ?? "[]")) ?? []) as string[];
   // 单元有可见讲解才开放其范围。出题权限不扩大续学和结算的逐点证据。
@@ -39,28 +44,32 @@ export function studyFlow(database: Database, sessionId: string) {
     arrangement && active && node?.id === `${plan?.id}:${active}`
       ? tasksFor(database, arrangement.id).find((t) => t.unitId === active && t.status === "doing")
       : undefined;
+  const nodeId = node ? String(node.id) : undefined;
+  // 旧流程没有任务快照，按完整节点 id 找已落库的讲解。早期记录仅认已留证的细点。
+  const legacyLesson =
+    !arrangement && nodeId
+      ? db
+          .prepare(`SELECT m.id FROM messages m, json_each(m.parts) j
+    WHERE m.session_id=? AND m.role='assistant' AND m.phase='teach' AND j.value->>'$.type'='text'
+    AND j.value->>'$.teachingNodeId'=? ORDER BY m.seq DESC LIMIT 1`)
+          .get(sessionId, nodeId)
+      : undefined;
+  const lessonId = task?.resumeMessageId ?? (legacyLesson ? String(legacyLesson.id) : undefined);
   const allowedPoints = new Set(
-    arrangement
-      ? task?.resumeMessageId
-        ? current
-        : []
-      : db
-          .prepare(`SELECT DISTINCT p.value AS id FROM messages m, json_each(m.parts) j, json_each(j.value,'$.taught') p
-    WHERE m.session_id=? AND m.role='assistant' AND m.phase='teach' AND j.value->>'$.type'='text'`)
-          .all(sessionId)
-          .map((r) => String(r.id)),
+    lessonId
+      ? current
+      : arrangement
+        ? []
+        : db
+            .prepare(`SELECT DISTINCT p.value AS id FROM messages m,json_each(m.parts) j,json_each(j.value,'$.taught') p
+      WHERE m.session_id=? AND m.role='assistant' AND m.phase='teach' AND j.value->>'$.type'='text'
+      AND j.value->>'$.teachingNodeId' IS NULL`)
+            .all(sessionId)
+            .map((r) => String(r.id))
+            .filter((id) => current.includes(id)),
   );
-  const waiting =
-    confirm?.status === "open" ||
-    !!db
-      .prepare(
-        "SELECT 1 FROM widgets WHERE session_id=? AND question_id IS NOT NULL AND status='open' LIMIT 1",
-      )
-      .get(sessionId);
-  const remedial = !!db
-    .prepare(`SELECT 1 FROM widgets WHERE session_id=? AND question_id IS NOT NULL
-    AND json_extract(state,'$.result') IN ('wrong','partial','careless') LIMIT 1`)
-    .get(sessionId);
+  const waiting = !!controls?.waiting;
+  const remedial = !!controls?.remedial;
   const phases: Phase[] = supportsArrangement(database, sessionId)
     ? ["settle"]
     : ["plan", "settle"];
@@ -69,7 +78,8 @@ export function studyFlow(database: Database, sessionId: string) {
   const canAsk = !waiting && (phase === "teach" || phase === "practice") && allowedPoints.size > 0;
   // 开讲前最多一次计划确认。讲后多次尝试仍卡住，可以按 H10 选择换点或收尾。
   const canConfirm =
-    (!confirm && !!plan && phase === "plan" && !allowedPoints.size) || (canAsk && remedial);
+    (!controls?.confirmed && !!plan && phase === "plan" && !allowedPoints.size) ||
+    (canAsk && remedial);
   return {
     phase,
     phases,
@@ -78,7 +88,8 @@ export function studyFlow(database: Database, sessionId: string) {
     waiting,
     current,
     allowedPoints,
-    arranged: !!arrangement,
+    nodeId,
+    lessonId,
     planned: !!plan,
     remedial,
   };
@@ -88,27 +99,34 @@ type Flow = NonNullable<ReturnType<typeof studyFlow>>;
 /** 只在已有讲解节点的回复上留依据。计划、思考、题卡之后的文字及未存完整的流都不算。 */
 export function markTeaching(flow: Flow | undefined, parts: MessagePart[]) {
   if (flow?.phase !== "teach" || flow.waiting || !flow.current.length) return;
-  const { visible, body, first } = teachingBeforeCard(parts);
-  if (!visible || !first) return;
-  // 多细点时，安排卡用随讲解提交的题目细点留证，不为了开放出题把整个单元记成已讲。
-  if (flow.arranged && flow.current.length > 1) {
-    const card = parts.find((p) => p.type === "tool_call" && questions.has(p.name));
-    const ids =
-      card?.type === "tool_call" && card.name === "ask_question"
-        ? (card.input as { pointIds?: unknown })?.pointIds
-        : undefined;
-    if (Array.isArray(ids) && ids.every((id) => flow.current.includes(id)))
-      first.taught = flow.current.filter((id) => ids.includes(id));
-    return;
-  }
-  first.taught = flow.current.filter((id) => {
-    const point = POINT_BY_ID.get(id);
-    return (
-      point &&
-      (flow.current.length === 1 ||
-        [point.name, ...point.aliases].some((term) => body.includes(term)))
-    );
-  });
+  const { visible, first } = teachingBeforeCard(parts);
+  if (!visible || !first || !flow.nodeId) return;
+  first.teachingNodeId = flow.nodeId;
+  if (flow.current.length === 1) first.taught = flow.current;
+}
+
+/** 同条里可能先拒绝数次再成功，只有实际发出的题才给多细点讲解留证。 */
+export function markCheckedPoints(ctx: ToolContext, name: string, args: Record<string, unknown>) {
+  const { database, sessionId } = ctx;
+  const flow = studyFlow(database, sessionId);
+  if (!flow?.lessonId || flow.current.length < 2) return;
+  const ids = targets(ctx, name, args);
+  if (!ids.length || ids.some((id) => !flow.current.includes(id))) return;
+  const db = database.sqlite;
+  const row = db
+    .prepare("SELECT parts FROM messages WHERE id=? AND session_id=?")
+    .get(flow.lessonId, sessionId);
+  if (!row) return;
+  const parts = JSON.parse(String(row.parts)) as MessagePart[];
+  const { first } = teachingBeforeCard(parts);
+  if (!first) return;
+  first.taught = [...new Set([...(first.taught ?? []), ...ids])];
+  db.prepare("UPDATE messages SET parts=? WHERE id=?").run(JSON.stringify(parts), flow.lessonId);
+  const a = readArrangement(database, sessionId);
+  if (a)
+    updateTask(database, a, (t) => {
+      t.taught = [...new Set([...(t.taught ?? []), ...ids])];
+    });
 }
 
 export function learningTools(flow: Flow | undefined, tool: ToolDef) {
@@ -185,7 +203,7 @@ function alternative(flow: Flow, arranged: boolean) {
   if (!flow.planned) return "先用 set_phase 进入 plan，show_scope 排路线，plan_init 建计划。";
   if (flow.phase !== "teach") return "用 set_phase 进入 teach，先讲再练。";
   if (!flow.current.length) return "请用 plan_update 开始当前单元，再在正文讲清方法。";
-  return "请先在正文讲清当前单元的方法和例子，再检查相关的 pointIds。";
+  return "本单元还没有可见讲解。请在题卡前用正文讲清方法和例子，再出题。";
 }
 
 export function studyDenial(ctx: ToolContext, name: string, args: Record<string, unknown>) {
@@ -360,17 +378,13 @@ export function studyDenial(ctx: ToolContext, name: string, args: Record<string,
     if (!flow.canAsk) return `尚不能让学生答题。${alternative(flow, !!arranged)}`;
     if (name === "open_probe" && !flow.remedial)
       return "还没有错后补强的依据，请按当前单元继续讲练。";
-    if (
-      flow.arranged &&
-      name === "ask_question" &&
-      (!Array.isArray(args.pointIds) || !args.pointIds.length)
-    )
+    if (name === "ask_question" && (!Array.isArray(args.pointIds) || !args.pointIds.length))
       return "自编题缺少 pointIds。请填当前单元实际考查的完整细点 id，小步也要填。";
     const ids = targets(ctx, name, args);
-    if (!ids.length || ids.some((id) => !flow.allowedPoints.has(id)))
-      return flow.arranged
-        ? "题目细点不在当前单元内。请只选本单元的 pointIds。"
-        : `题目缺少细点或涉及没讲过的内容。${alternative(flow, !!arranged)}`;
+    if (!ids.length) return "题目缺少细点。请换有主考细点的题，或用 ask_question 并填写 pointIds。";
+    if (ids.some((id) => !flow.current.includes(id)))
+      return "题目细点不在当前单元内。请只选本单元的 pointIds。";
+    if (ids.some((id) => !flow.allowedPoints.has(id))) return alternative(flow, !!arranged);
   }
 }
 

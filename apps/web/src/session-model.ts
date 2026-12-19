@@ -33,6 +33,24 @@ export type {
   WidgetView,
 };
 
+/** 等学生作答的控件 */
+const ASK_KINDS = new Set(["choice", "multi", "blank", "essay", "confirm", "scope"]);
+
+export function waitingForAnswer(widgets: Iterable<WidgetView>, arrangement?: Arrangement) {
+  return (
+    !!(arrangement && !arrangement.confirmed) ||
+    [...widgets].some(
+      (w) =>
+        w.status === "open" &&
+        !w.payload.continueStudy &&
+        ASK_KINDS.has(w.kind) &&
+        (!arrangement ||
+          !w.payload.arrangementId ||
+          (!arrangement.paused && w.payload.arrangementId === arrangement.id)),
+    )
+  );
+}
+
 export const PHASE_NAMES: Record<Phase, string> = {
   diagnose: "测底",
   plan: "计划",
@@ -610,9 +628,17 @@ export function arrangementFlags(
 
 /** 断线时服务端可能已经出卡，重新订阅后让完整记录替代截断的流。 */
 export function recoveredAfterDisconnect(live: Live, view?: SessionView) {
-  return (
-    live.error === "电脑连接已断开，请重试" &&
-    view?.id === live.sessionId &&
-    !!view?.widgets.some((w) => w.kind === "arrangement" && w.status !== "expired")
+  if (live.error !== "电脑连接已断开，请重试" || !view || view.id !== live.sessionId) return false;
+  const waiting = (w: WidgetView) =>
+    w.status === "open" &&
+    w.kind !== "grading" &&
+    !(w.kind === "scope" && w.payload.purpose === "learning") &&
+    !w.payload.direct;
+  const received = Object.values(live.widgets).filter(waiting);
+  return view.widgets.some(
+    (w) =>
+      waiting(w) &&
+      (!received.length || received.some((item) => item.id === w.id)) &&
+      view.messages.some((m) => m.id === w.messageId && m.seq > live.baseSeq),
   );
 }

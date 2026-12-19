@@ -19,6 +19,7 @@ import {
   MistakesRepo,
   questionDifficulty,
   questions,
+  runSync,
   sessions,
   widgets,
 } from "@vesper/db";
@@ -191,32 +192,49 @@ export async function getWidget(database: Database, id: string): Promise<WidgetV
   return r ? toView(r) : undefined;
 }
 
-export async function listWidgets(database: Database, sessionId: string): Promise<WidgetView[]> {
+export async function listWidgets(
+  database: Database,
+  sessionId: string,
+  includeDirect = false,
+): Promise<WidgetView[]> {
   const rows = await database.db
     .select()
     .from(widgets)
     .where(eq(widgets.sessionId, sessionId))
     .orderBy(asc(widgets.createdAt), sql`widgets.rowid`)
     .all();
-  return rows.map(toView).filter((w) => !w.payload.direct);
+  return rows.map(toView).filter((w) => includeDirect || !w.payload.direct);
 }
 
-async function saveState(
+function saveState(
   database: Database,
   w: WidgetView,
   state: WidgetState,
   extra: { status?: WidgetView["status"]; eventId?: string | null; at?: number } = {},
 ) {
-  await database.db
-    .update(widgets)
-    .set({
-      state,
-      status: extra.status ?? w.status,
-      ...(extra.eventId !== undefined ? { eventId: extra.eventId } : {}),
-      ...(extra.at ? { answeredAt: new Date(extra.at) } : {}),
-    })
-    .where(eq(widgets.id, w.id))
-    .run();
+  if (w.payload.arrangementId && w.status === "open") {
+    const id = database.sqlite
+      .prepare("SELECT session_id FROM widgets WHERE id=?")
+      .get(w.id)?.session_id;
+    const current = readArrangement(database, String(id));
+    if (current?.paused || current?.id !== w.payload.arrangementId)
+      throw new Error("请先接回这道题的学习安排");
+  }
+  const result = runSync(
+    database.sqlite,
+    database.db
+      .update(widgets)
+      .set({
+        state,
+        status: extra.status ?? w.status,
+        ...(extra.eventId !== undefined ? { eventId: extra.eventId } : {}),
+        ...(extra.at ? { answeredAt: new Date(extra.at) } : {}),
+      })
+      .where(
+        sql`${widgets.id}=${w.id} AND ${widgets.status}=${w.status} AND ${widgets.eventId} IS ${w.eventId} AND (${w.state?.pending ? 1 : 0}=0 OR ${widgets.state}->>'$.pending'=1)`,
+      ),
+  );
+  if (!result.changes) throw new Error("这道题已经处理过了");
   if (w.payload.arrangementId && w.payload.unitId && (extra.eventId || state.skipped)) {
     const row = database.sqlite.prepare("SELECT session_id FROM widgets WHERE id=?").get(w.id);
     const a = readArrangement(database, String(row?.session_id));
@@ -263,7 +281,7 @@ async function questionInfo(database: Database, questionId: string) {
 }
 
 /** 记一条作答；答错或粗心错同时进错题本。返回作答事件 id。 */
-export async function record(
+function record(
   database: Database,
   w: { questionId: string | null; messageId: string },
   sessionId: string,
@@ -285,7 +303,7 @@ export async function record(
   },
 ) {
   const questionId = w.questionId as string;
-  const eventId = await new AnswersRepo(database.db).record({
+  const eventId = new AnswersRepo(database.db).recordSync(database.sqlite, {
     questionId,
     result: r.result,
     context: "session",
@@ -304,7 +322,7 @@ export async function record(
     sourceLabel: "学习会话",
   });
   if (!r.skipMistake && (r.result === "wrong" || r.result === "careless"))
-    await new MistakesRepo(database.db).log({
+    new MistakesRepo(database.db).logSync(database.sqlite, {
       questionId,
       eventId,
       learnerAnswer: r.choice ?? r.text ?? null,
@@ -318,7 +336,7 @@ export async function record(
 }
 
 /** 共用会话题的作答流程，引导练习只保存控件状态。 */
-async function recordWidgetAnswer(
+function recordWidgetAnswer(
   database: Database,
   w: WidgetView,
   sessionId: string,
@@ -349,17 +367,17 @@ export interface WidgetAnswer {
 }
 
 /** 手写的笔迹存进 ink 表，作答记录指向它；没手写返回 undefined */
-async function saveInk(
+function saveInk(
   database: Database,
   answer: WidgetAnswer,
   images: { path: string; mime: string }[],
   now: number,
-): Promise<string | undefined> {
+): string | undefined {
   if (!answer.ink || !images.length) return undefined;
   const inkId = newId(now);
-  await database.db
-    .insert(ink)
-    .values({
+  runSync(
+    database.sqlite,
+    database.db.insert(ink).values({
       id: inkId,
       strokes: answer.ink.strokes,
       width: Math.round(answer.ink.width),
@@ -367,8 +385,8 @@ async function saveInk(
       imagePath: images[0]?.path ?? null,
       device: "desktop",
       createdAt: new Date(now),
-    })
-    .run();
+    }),
+  );
   return inkId;
 }
 
@@ -390,7 +408,6 @@ export async function answerWidget(
   if (w.kind === "arrangement") throw new Error("请带版本提交学习安排");
   if (w.status !== "open") throw new Error("这道题已经答过了");
   const step = w.payload.step === true;
-  const noteStart = step ? "【作答】这是你来一步，不计分。" : "【作答】";
   const session = (
     await database.db
       .select({ s: widgets.sessionId })
@@ -406,12 +423,7 @@ export async function answerWidget(
       throw new Error("这个控件不能请求补讲");
     if (action === "draw" && !allowsFigureRequest(s.subject))
       throw new Error("这个控件不能请求画图");
-    const widget = await saveState(
-      database,
-      w,
-      { stepAction: action },
-      { status: "answered", at: now },
-    );
+    const widget = saveState(database, w, { stepAction: action }, { status: "answered", at: now });
     const stem = w.payload.stem.replace(/\s+/g, " ").slice(0, 60);
     const context = `他在这道「你来一步」（控件 ${w.id}：${stem}）上点了`;
     return {
@@ -426,7 +438,7 @@ export async function answerWidget(
   if (answer.skip === true) {
     if (step || !["choice", "multi", "blank", "essay"].includes(w.kind))
       throw new Error("这个控件不能跳过");
-    const widget = await saveState(database, w, { skipped: true }, { status: "answered", at: now });
+    const widget = saveState(database, w, { skipped: true }, { status: "answered", at: now });
     const stem = w.payload.stem.replace(/\s+/g, " ").slice(0, 60);
     return {
       widget,
@@ -444,7 +456,7 @@ export async function answerWidget(
       !allowsFigureRequest(s.subject)
     )
       throw new Error("这个控件不能请求画图");
-    const widget = await saveState(
+    const widget = saveState(
       database,
       w,
       { choice: [DRAW_LABEL], draw: true },
@@ -471,7 +483,7 @@ export async function answerWidget(
         "UPDATE widgets SET state=json_remove(state,'$.choice') WHERE session_id=? AND kind='grading' AND state->>'$.choice[0]' IS NOT NULL",
       )
       .run(session);
-    const widget = await saveState(database, w, { ...w.state, choice: [no] });
+    const widget = saveState(database, w, { ...w.state, choice: [no] });
     return {
       widget,
       note: `【批改】已选第 ${row.no} 题（${row.point}，学生答 ${row.answer || "空"}，正确答案 ${row.correct}，判为${RESULT_NAME[st.result]}）。`,
@@ -511,12 +523,7 @@ export async function answerWidget(
         note: `【作答】测底范围「${w.payload.title ?? ""}」：${pick}`,
       };
     }
-    const widget = await saveState(
-      database,
-      w,
-      { choice: [pick] },
-      { status: "answered", at: now },
-    );
+    const widget = saveState(database, w, { choice: [pick] }, { status: "answered", at: now });
     if (w.payload.continueStudy)
       return { widget, note: "【继续】从刚才停下的地方按本次安排继续，不重复讲解。" };
     return { widget, note: `【作答】确认问题「${w.payload.stem}」：${pick}` };
@@ -525,18 +532,36 @@ export async function answerWidget(
   const { q, difficulty } = await questionInfo(database, w.questionId as string);
   if (!q) throw new Error("题目不见了");
 
+  // 控件状态、笔迹、作答事件和错题必须一起提交。并发输掉的提交由 saveState 拒绝并回滚。
+  return atomic(database.sqlite, () =>
+    saveAnswer(database, w, session, answer, now, seesImages, q, difficulty),
+  );
+}
+
+function saveAnswer(
+  database: Database,
+  w: WidgetView,
+  session: string,
+  answer: WidgetAnswer,
+  now: number,
+  seesImages: boolean,
+  q: typeof questions.$inferSelect,
+  difficulty: number | null,
+) {
+  const step = w.payload.step === true;
+  const noteStart = step ? "【作答】这是你来一步，不计分。" : "【作答】";
   if (answer.unknown === true) {
     if (!["choice", "multi", "blank", "essay"].includes(w.kind))
       throw new Error("这个控件不能选「不会」");
     const text = (answer.text ?? "").trim().slice(0, 4000);
     const images = answer.images ?? [];
-    const inkId = await saveInk(database, answer, images, now);
+    const inkId = saveInk(database, answer, images, now);
     const score = q.score ? 0 : null;
     const diagnosing =
       !step &&
       database.sqlite.prepare("SELECT phase FROM sessions WHERE id=?").get(session)?.phase ===
         "diagnose";
-    const eventId = await recordWidgetAnswer(database, w, session, {
+    const eventId = recordWidgetAnswer(database, w, session, {
       result: "wrong",
       skipMistake: diagnosing,
       at: now,
@@ -549,7 +574,7 @@ export async function answerWidget(
       durationMs: answer.durationMs,
     });
     const correct = w.kind === "choice" || w.kind === "multi" ? letters(q.answer) : undefined;
-    const widget = await saveState(
+    const widget = saveState(
       database,
       w,
       {
@@ -584,9 +609,9 @@ export async function answerWidget(
     const thinking = (answer.text ?? "").trim().slice(0, 4000);
     // 思路也可以在白板上手写（草稿），交上来的是图
     const images = answer.images ?? [];
-    const inkId = await saveInk(database, answer, images, now);
+    const inkId = saveInk(database, answer, images, now);
     const result: AnswerResult = pick.join("") === key.join("") ? "correct" : "wrong";
-    const eventId = await recordWidgetAnswer(database, w, session, {
+    const eventId = recordWidgetAnswer(database, w, session, {
       result,
       at: now,
       choice: pick.join(""),
@@ -599,7 +624,7 @@ export async function answerWidget(
       durationMs: answer.durationMs,
     });
     // 选择题可以附一段思路（题目下面的「写思路」框），讲评时看得出是蒙的还是哪一步想岔了
-    const widget = await saveState(
+    const widget = saveState(
       database,
       w,
       {
@@ -633,19 +658,22 @@ export async function answerWidget(
   const images = answer.images ?? [];
   if (!text && !images.length) throw new Error("还没写答案");
   const retried = missedDrillBefore(database, w, session);
+  const inkId = saveInk(database, answer, images, now);
   if (!step && w.kind === "blank" && q.answer && normBlank(text) === normBlank(q.answer)) {
     const result: AnswerResult = retried ? "hinted" : "correct";
-    const eventId = await record(database, w, session, {
+    const eventId = record(database, w, session, {
       result,
       at: now,
       text,
+      photoPath: images[0]?.path ?? null,
+      inkId: inkId ?? null,
       difficulty,
       durationMs: answer.durationMs,
     });
-    const widget = await saveState(
+    const widget = saveState(
       database,
       w,
-      { text, result },
+      { text, result, ...(images.length ? { images } : {}), ...(inkId ? { inkId } : {}) },
       { status: "answered", eventId, at: now },
     );
     const review = w.payload.drill
@@ -658,8 +686,7 @@ export async function answerWidget(
         : `【作答】填空题：写了「${text}」，和标准答案一致，已判对并记录。${review}`,
     };
   }
-  const inkId = await saveInk(database, answer, images, now);
-  const widget = await saveState(
+  const widget = saveState(
     database,
     w,
     {
@@ -724,31 +751,34 @@ export async function gradeWidget(
       .get()
   )?.s as string;
   const { difficulty } = await questionInfo(database, w.questionId as string);
-  const eventId = await record(database, w, session, {
-    result: g.result,
-    at: now,
-    text: w.state.text ?? "",
-    photoPath: w.state.images?.[0]?.path ?? null,
-    inkId: w.state.inkId ?? null,
-    durationMs: w.state.durationMs,
-    score: g.score ?? null,
-    maxScore: g.maxScore ?? null,
-    feedback: g.feedback,
-    difficulty,
-  });
-  return saveState(
-    database,
-    w,
-    {
-      ...rest,
+  const state = w.state;
+  return atomic(database.sqlite, () => {
+    const eventId = record(database, w, session, {
       result: g.result,
+      at: now,
+      text: state.text ?? "",
+      photoPath: state.images?.[0]?.path ?? null,
+      inkId: state.inkId ?? null,
+      durationMs: state.durationMs,
       score: g.score ?? null,
       maxScore: g.maxScore ?? null,
       feedback: g.feedback,
-      ...(g.route ? { route: g.route } : {}),
-    },
-    { eventId },
-  );
+      difficulty,
+    });
+    return saveState(
+      database,
+      w,
+      {
+        ...rest,
+        result: g.result,
+        score: g.score ?? null,
+        maxScore: g.maxScore ?? null,
+        feedback: g.feedback,
+        ...(g.route ? { route: g.route } : {}),
+      },
+      { eventId },
+    );
+  });
 }
 
 const RESULT_NAME: Record<AnswerResult, string> = {
@@ -871,7 +901,7 @@ export async function correctWidget(
   if (before === result) return { widget: w, note: null };
   if (w.eventId && !w.payload.step)
     correctEvent(database, { eventId: w.eventId, questionId: w.questionId as string, result }, now);
-  const widget = await saveState(database, w, { ...w.state, result, corrected: true });
+  const widget = saveState(database, w, { ...w.state, result, corrected: true });
   return {
     widget,
     note: `【纠正】${w.payload.step ? "这是你来一步，不计分。" : ""}学生把这道题的判分从「${RESULT_NAME[before]}」改成了「${RESULT_NAME[result]}」，以学生为准。`,

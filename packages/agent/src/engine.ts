@@ -31,6 +31,7 @@ import {
   type MessagePart,
   messages,
   questions,
+  runSync,
   SCORE_SETTING_KEYS,
   type SettingsRepo,
   STUDY_SETUP_KEY,
@@ -81,7 +82,9 @@ import {
 import { buildSystemPrompt } from "./prompt.ts";
 import { currentScope, prepareScopePlan, scopeSession, withScopeAuto } from "./scope.ts";
 import { checkResults, leafCatalog, previewSettlement, saveSettlement } from "./settle.ts";
+import { atomic } from "./study/study-days.ts";
 import {
+  type Arrangement,
   arrangementCommand,
   arrangementSummary,
   openingParts,
@@ -93,12 +96,12 @@ import {
   unfinishedArrangement,
 } from "./study-arrangement.ts";
 import { attachmentText, openingSubject, studyBrief } from "./study-brief.ts";
-import { learningSetup, markTeaching } from "./study-flow.ts";
+import { learningSetup, markCheckedPoints, markTeaching } from "./study-flow.ts";
 import { type LoadContext, studyPermissions } from "./study-load.ts";
 import { closingInstructions, studySummary } from "./study-summary.ts";
-import { recordTaskAnswer, updateTask } from "./study-tasks.ts";
+import { recordTaskAnswer, tasksFor, updateTask } from "./study-tasks.ts";
 import type { StudyTimer } from "./study-time.ts";
-import { teachingBeforeCard } from "./teaching.ts";
+import { questionCalls, teachingBeforeCard } from "./teaching.ts";
 import { runBatch, ToolTurn } from "./tool-turn.ts";
 import { buildTools, loadPlan } from "./tools.ts";
 import type {
@@ -370,7 +373,7 @@ export class SessionEngine {
       if (s.archivedFrom) return yield { type: "error", message: "这是只读的存档会话，不能接着聊" };
       if (setup !== undefined && s.parentId)
         return yield { type: "error", message: "在主线会话里修改学习设置" };
-      if (enabled) this.expireContinue(sessionId);
+      this.expireContinue(sessionId);
       if (enabled) rememberQuantityLimit(this.deps.database, sessionId, text);
       this.deps.timer?.start(sessionId);
       const sent = await this.append(
@@ -1165,11 +1168,14 @@ export class SessionEngine {
       this.now(),
     );
     const st = w.state?.settle;
-    await this.db
-      .update(widgets)
-      .set({ state: { ...w.state, settle: { ai: st?.ai ?? res, results: res, preview } } })
-      .where(eq(widgets.id, widgetId))
-      .run();
+    const saved = runSync(
+      this.deps.database.sqlite,
+      this.db
+        .update(widgets)
+        .set({ state: { ...w.state, settle: { ai: st?.ai ?? res, results: res, preview } } })
+        .where(and(eq(widgets.id, widgetId), eq(widgets.status, "open"))),
+    );
+    if (!saved.changes) throw new Error("这张结算表已经确认过了");
     return preview;
   }
 
@@ -1187,34 +1193,48 @@ export class SessionEngine {
       this.now(),
     );
     const ai = w.state?.settle?.ai ?? res;
-    const changed = await saveSettlement(this.deps.database, {
-      sessionId: s.id,
-      title: s.title,
-      subject: s.subject,
-      items,
-      results: res,
-      ai,
-      summary: w.payload.stem,
-      coversUpTo,
-      now: this.now(),
+    const { sqlite } = this.deps.database;
+    return atomic(sqlite, () => {
+      const state = { ...w.state, settle: { ai, results: res, preview, settledAt: this.now() } };
+      const saved = runSync(
+        sqlite,
+        this.db
+          .update(widgets)
+          .set({ state, status: "answered", answeredAt: new Date(this.now()) })
+          .where(and(eq(widgets.id, widgetId), eq(widgets.status, "open"))),
+      );
+      if (!saved.changes) throw new Error("这张结算表已经确认过了");
+      const changed = saveSettlement(this.deps.database, {
+        sessionId: s.id,
+        title: s.title,
+        subject: s.subject,
+        items,
+        results: res,
+        ai,
+        summary: w.payload.stem,
+        coversUpTo,
+        now: this.now(),
+      });
+      const diffs = items
+        .map((it, i) => (res[i] !== ai[i] ? `${it.name}：${ai[i]} → ${res[i]}` : ""))
+        .filter(Boolean);
+      const seq = Number(
+        sqlite
+          .prepare("SELECT coalesce(max(seq),-1)+1 n FROM messages WHERE session_id=?")
+          .get(s.id)?.n,
+      );
+      runSync(
+        sqlite,
+        this.messageInsert(s.id, seq, s.phase, "user", [
+          {
+            type: "command",
+            name: "settled",
+            text: `【结算】学生确认了结算，拾星 ${preview.before} → ${preview.after}。${changed ? `学生改了评估：${diffs.join("；")}。以学生为准。` : ""}`,
+          },
+        ]),
+      );
+      return { ...w, state, status: "answered" as const };
     });
-    const state = { ...w.state, settle: { ai, results: res, preview, settledAt: this.now() } };
-    await this.db
-      .update(widgets)
-      .set({ state, status: "answered", answeredAt: new Date(this.now()) })
-      .where(eq(widgets.id, widgetId))
-      .run();
-    const diffs = items
-      .map((it, i) => (res[i] !== ai[i] ? `${it.name}：${ai[i]} → ${res[i]}` : ""))
-      .filter(Boolean);
-    await this.append(s.id, "user", [
-      {
-        type: "command",
-        name: "settled",
-        text: `【结算】学生确认了结算，拾星 ${preview.before} → ${preview.after}。${changed ? `学生改了评估：${diffs.join("；")}。以学生为准。` : ""}`,
-      },
-    ]);
-    return { ...w, state, status: "answered" };
   }
 
   private async settleWidget(widgetId: string) {
@@ -1239,7 +1259,7 @@ export class SessionEngine {
   }
 
   /** 会话页要的全部：消息（按块）、控件、计划图、当前阶段。 */
-  async getSession(sessionId: string): Promise<SessionView | null> {
+  async getSession(sessionId: string, includeDirect = false): Promise<SessionView | null> {
     const s = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
     if (!s || s.archivedFrom === DELETED_SESSION) return null;
     const rows = await this.db
@@ -1328,7 +1348,7 @@ export class SessionEngine {
       widgets: withScopeAuto(
         this.deps.database,
         sessionId,
-        await listWidgets(this.deps.database, sessionId),
+        await listWidgets(this.deps.database, sessionId, includeDirect),
       ),
       plan: await loadPlan(this.deps.database, sessionId),
     };
@@ -1437,8 +1457,61 @@ export class SessionEngine {
         firstTurn: turnStart === 0,
         selected,
       });
+    const needsControl = (a: Arrangement, phase: Phase | null) =>
+      a?.confirmed &&
+      !a.paused &&
+      phase !== "settle" &&
+      a.active &&
+      !a.done.includes(a.active) &&
+      !((a.mode === "explain" || a.mode === "paper-review") && a.selected === "intro") &&
+      !this.deps.database.sqlite
+        .prepare(
+          "SELECT 1 FROM widgets WHERE session_id=? AND status='open' AND (question_id IS NOT NULL OR kind IN ('confirm','arrangement','scope','settle')) AND (payload->>'$.arrangementId' IS NULL OR payload->>'$.arrangementId'=?) LIMIT 1",
+        )
+        .get(sessionId, a.id);
+    const continueCard = (messageId: string, arrangementId?: string) =>
+      createWidget(
+        this.deps.database,
+        {
+          sessionId,
+          messageId,
+          kind: "confirm",
+          questionId: null,
+          payload: {
+            stem: "接着学",
+            continueStudy: true,
+            ...(arrangementId ? { arrangementId } : {}),
+            options: [{ key: "A", text: "继续" }],
+          },
+        },
+        this.now(),
+      );
+    // 同一学生回合里有出题失败，才在耗尽工具或重复失败时接管。重试也读已存的返回。
+    let rejectedQuestion = currentParts.some(
+      (p) => p.type === "tool_result" && p.isError && p.name && questionCalls.has(p.name),
+    );
+    const afterRejection = async (messageId?: string) => {
+      if (!messageId || !rejectedQuestion || isBranch) return;
+      const { flow, state, phase } = permissions();
+      const a = state?.a;
+      if (a) {
+        if (
+          !needsControl(a, phase) ||
+          !tasksFor(this.deps.database, a.id).some(
+            (t) => t.unitId === a.active && t.resumeMessageId,
+          )
+        )
+          return;
+      } else if (!flow?.canAsk || !flow.lessonId || this.waitingMessages(sessionId, true).size)
+        return;
+      return continueCard(messageId, a?.id);
+    };
     if (turn.stalled) {
-      yield { type: "error", message: REPEATED_FAILURE };
+      const card = await afterRejection(current.findLast((r) => r.role === "assistant")?.id);
+      if (card) {
+        yield { type: "widget", widget: card };
+        yield { type: "done", usage };
+      } else yield { type: "error", message: REPEATED_FAILURE };
       return;
     }
     let retryOverflow = false;
@@ -1596,17 +1669,8 @@ export class SessionEngine {
         !needsFigure() &&
         final.stopReason === "stop" &&
         !isBranch &&
-        a?.confirmed &&
-        !a.paused &&
-        phase !== "settle" &&
-        a.active &&
-        !a.done.includes(a.active) &&
-        !((a.mode === "explain" || a.mode === "paper-review") && a.selected === "intro") &&
-        !this.deps.database.sqlite
-          .prepare(
-            "SELECT 1 FROM widgets WHERE session_id=? AND status='open' AND (question_id IS NOT NULL OR kind IN ('confirm','arrangement','scope','settle')) AND (payload->>'$.arrangementId' IS NULL OR payload->>'$.arrangementId'=?) LIMIT 1",
-          )
-          .get(sessionId, a.id);
+        a &&
+        needsControl(a, phase);
       parts.push({
         type: "provider_message",
         message: final,
@@ -1647,29 +1711,18 @@ export class SessionEngine {
       if (!calls.length) {
         yield* deferred;
         if (!needsFigure()) {
-          if (!missingControl) break;
+          if (!missingControl) {
+            const card = await afterRejection(messageId);
+            if (card) yield { type: "widget", widget: card };
+            break;
+          }
           if (!nudged) {
             nudged = true;
             remind = true;
             if (step === maxSteps - 1) step--;
             continue;
           }
-          const widget = await createWidget(
-            this.deps.database,
-            {
-              sessionId,
-              messageId,
-              kind: "confirm",
-              questionId: null,
-              payload: {
-                stem: "接着学",
-                continueStudy: true,
-                arrangementId: a.id,
-                options: [{ key: "A", text: "继续" }],
-              },
-            },
-            this.now(),
-          );
+          const widget = await continueCard(messageId, a.id);
           yield { type: "widget", widget };
           break;
         }
@@ -1798,6 +1851,11 @@ export class SessionEngine {
           .set({ parts: withDrawings })
           .where(eq(messages.id, messageId))
           .run();
+      for (const [i, c] of calls.entries()) {
+        if (!questionCalls.has(c.name)) continue;
+        if (results[i]?.isError) rejectedQuestion = true;
+        else if (flow && results[i]?.terminal) markCheckedPoints(ctx, c.name, c.arguments);
+      }
       // 在向客户端交付完成事件前保存配对返回，断开后可从工具结果继续。
       await this.append(
         sessionId,
@@ -1834,6 +1892,13 @@ export class SessionEngine {
       if (interruptedPaper) {
         yield { type: "error", message: "批改表已保存，重试可继续生成讲评安排。" };
         return;
+      }
+      if (turn.stalled || (step === maxSteps - 1 && !holdForFigure.size)) {
+        const card = await afterRejection(messageId);
+        if (card) {
+          yield { type: "widget", widget: card };
+          break;
+        }
       }
       if (turn.stalled) {
         yield { type: "error", message: REPEATED_FAILURE };
@@ -1904,11 +1969,13 @@ export class SessionEngine {
 
   private async systemPrompt(sessionId: string, load: LoadContext) {
     const s = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
+    const enabled = supportsArrangement(this.deps.database, sessionId);
+    const arrangement = enabled ? readArrangement(this.deps.database, sessionId) : null;
+    // 暂存原题和已经接回的讲评题仍在历史中，不能让模型等学生去答不可操作的题。
     const open = this.deps.database.sqlite
-      .prepare(
-        "SELECT count(*) AS n FROM widgets WHERE session_id = ? AND status = 'open' AND kind != 'grading'",
-      )
-      .get(sessionId) as { n: number };
+      .prepare(`SELECT count(*) AS n FROM widgets WHERE session_id=? AND status='open' AND kind!='grading'
+        AND (payload->>'$.arrangementId' IS NULL OR payload->>'$.arrangementId'=?)`)
+      .get(sessionId, arrangement?.paused ? null : (arrangement?.id ?? null)) as { n: number };
     const overrides = await this.deps.settings.get<Record<string, string>>("prompts.overrides", {});
     const controls = setupForControls(s?.setup);
     // 若旧控件不能表达所选模式或自定义时长，提示词保留完整设置。
@@ -1917,8 +1984,6 @@ export class SessionEngine {
       ((s.setup.mode && !controls?.kind) || s.setup.minutes !== controls?.minutes)
         ? s.setup
         : controls;
-    const enabled = supportsArrangement(this.deps.database, sessionId);
-    const arrangement = enabled ? readArrangement(this.deps.database, sessionId) : null;
     const closing =
       s?.phase === "settle" && arrangement
         ? studySummary(this.deps.database, sessionId)

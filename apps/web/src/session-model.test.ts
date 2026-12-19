@@ -19,6 +19,7 @@ import {
   threadItems,
   visitedPhases,
   type WidgetView,
+  waitingForAnswer,
 } from "./session-model.ts";
 
 const widget = (over: Partial<WidgetView> = {}): WidgetView => ({
@@ -627,4 +628,45 @@ it("接回原安排保留原先走过的阶段，排除插卷的批改和结算"
     ...visitedPhases(steps, { id: "paper", mode: "paper-review" } as Arrangement, cards),
   ]).toEqual(["review", "settle"]);
   expect(visitedPhases(steps).has("settle")).toBe(true);
+});
+
+it("旧安排不能让断线中的新回合丢掉重试入口", () => {
+  const dropped = applyEvent(
+    startLive("r", "s1", 1),
+    { type: "error", message: "电脑连接已断开，请重试" },
+    null,
+  );
+  const prior = widget({ kind: "arrangement", status: "answered" });
+  expect(recoveredAfterDisconnect(dropped, { ...view, widgets: [prior] })).toBe(false);
+});
+
+it("题卡和继续控件已落库，断线重连后显示本回合新控件", () => {
+  const dropped = applyEvent(
+    startLive("r", "s1", 0),
+    { type: "error", message: "电脑连接已断开，请重试" },
+    null,
+  );
+  for (const fresh of [
+    widget(),
+    widget({ kind: "confirm", payload: { stem: "接着学", continueStudy: true } }),
+  ]) {
+    expect(
+      recoveredAfterDisconnect(dropped, {
+        ...view,
+        widgets: [widget({ id: "old", kind: "arrangement", status: "answered" }), fresh],
+      }),
+    ).toBe(true);
+  }
+  expect(
+    recoveredAfterDisconnect(dropped, { ...view, widgets: [widget({ kind: "grading" })] }),
+  ).toBe(false);
+});
+
+it("插卷暂停但还没有批改表时，原题不可答也不能挡住补充材料", () => {
+  const original = widget({ payload: { stem: "原题", arrangementId: "base" } });
+  const a = { id: "base", confirmed: true, paused: { phase: "teach" } } as Arrangement;
+  expect(waitingForAnswer([original], a)).toBe(false);
+  expect(waitingForAnswer([original, widget({ kind: "confirm", questionId: null })], a)).toBe(true);
+  expect(waitingForAnswer([original], { id: "base", confirmed: true } as Arrangement)).toBe(true);
+  expect(waitingForAnswer([original], { id: "paper", confirmed: true } as Arrangement)).toBe(false);
 });

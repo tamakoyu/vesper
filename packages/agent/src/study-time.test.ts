@@ -507,12 +507,17 @@ describe("确认学习安排后的计时", () => {
     if (!a) throw new Error("缺少安排");
     return a;
   };
-  function submit(minutes?: number, depth?: "solid") {
+  function submit(minutes?: number, depth?: "solid", probe?: "none") {
     timer.checkpoint("s");
     const { arrangement } = submitArrangement(
       database,
       "s",
-      { version: current().version, ...(minutes ? { minutes } : {}), ...(depth ? { depth } : {}) },
+      {
+        version: current().version,
+        ...(minutes ? { minutes } : {}),
+        ...(depth ? { depth } : {}),
+        ...(probe ? { probe } : {}),
+      },
       at,
     );
     timer.locationChanged("s");
@@ -669,6 +674,78 @@ describe("确认学习安排后的计时", () => {
     expect(current().levels.intro.now).toEqual(["u2", "u3"]);
     expect(tasks().map((t) => t.actualSeconds)).toEqual([60, 60]);
   });
+  it.each(["refresh", "practice", "challenge"] as const)(
+    "%s 等安排不走表，缩短目标后到点只扣有效用时",
+    async (mode) => {
+      await propose(3, mode);
+      await pass(2 * M, input);
+      expect(seconds()).toBe(0);
+      submit(30, "solid", mode === "refresh" ? "none" : undefined);
+      await pass(M, input);
+      const a = submit(5);
+      expect(a.targetMinutes).toBe(5);
+      await pass(5 * M, input);
+      await timer.checkDue("s");
+      expect(timer.state("s")).toMatchObject({
+        seconds: 300,
+        paused: "target",
+        due: { kind: "time", targetMinutes: 5 },
+      });
+    },
+  );
+  it("查漏中缩到排不下完整单元，保留后续单元和已用时间，收尾不再叠到点卡", async () => {
+    await propose(3, "refresh");
+    submit(30, "solid");
+    expect(database.sqlite.prepare("SELECT phase FROM sessions WHERE id='s'").get()?.phase).toBe(
+      "diagnose",
+    );
+    await pass(M, input);
+    const a = submit(5);
+    expect(a.levels.solid).toMatchObject({
+      now: [],
+      later: ["u0", "u1", "u2"],
+      probe: { count: 0 },
+    });
+    expect(seconds()).toBe(60);
+    expect(a.targetMinutes).toBe(3);
+    expect(database.sqlite.prepare("SELECT phase FROM sessions WHERE id='s'").get()?.phase).toBe(
+      "settle",
+    );
+    await pass(5 * M, input);
+    await timer.checkDue("s");
+    expect(timer.state("s")).toMatchObject({ seconds: 180, paused: "target", due: null });
+  });
+  it.each(["learn", "refresh", "practice", "challenge", "explain", "paper-review"] as const)(
+    "%s 到点重开仍可调出到点卡，加时后不计离开时间",
+    async (mode) => {
+      if (mode === "paper-review") {
+        enable(mode, "请批改讲评");
+        arrangeGrading(ctx(), { ...answer("paper"), kind: "grading" }, [
+          { no: "1", type: "填空", result: "wrong", errorType: "概念" },
+        ]);
+      } else await propose(1, mode);
+      const a = submit(30, "solid", mode === "refresh" ? "none" : undefined);
+      const target = a.targetMinutes ?? 0;
+      expect(target).toBeGreaterThan(0);
+      await pass(target * M, input);
+      await timer.checkDue("s");
+      expect(timer.state("s")?.due?.kind).toBe("time");
+      timer.flush();
+      at += 8 * 60 * M;
+      timer = make();
+      timer.activity("s", "ipad", "view");
+      expect(timer.state("s")).toMatchObject({ seconds: target * 60, paused: "target" });
+      await timer.checkDue("s", true);
+      expect(timer.state("s")?.due).toMatchObject({ targetMinutes: target, kind: "time" });
+      expect(timer.extend("s", 15)).toBe(target + 15);
+      await pass(M, input);
+      expect(timer.state("s")).toMatchObject({
+        seconds: target * 60 + 60,
+        running: true,
+        due: null,
+      });
+    },
+  );
   it("原题到点有题未答，交卷和回复结束后出卡，延长从已用时间算", async () => {
     await propose(1, "explain", "只讲这道");
     database.sqlite.exec("DELETE FROM plans; DELETE FROM widgets WHERE kind='scope'");
@@ -686,6 +763,51 @@ describe("确认学习安排后的计时", () => {
     await pass(M, input);
     expect(seconds()).toBe(900);
   });
+  it("插卷不让暂停中的原题挡住讲评到点，接回原题扣掉讲评用时", async () => {
+    await propose(2, "learn", "直接开始");
+    const route = current().routeId ?? "";
+    database.sqlite
+      .prepare("UPDATE widgets SET state=json_set(state,'$.scope.marks.test','weak') WHERE id=?")
+      .run(route);
+    widget("original");
+    database.sqlite
+      .prepare(
+        "UPDATE widgets SET payload=json_set(payload,'$.arrangementId',?) WHERE id='original'",
+      )
+      .run(current().id);
+    timer.questionShown("s", "original");
+    await pass(M, input);
+    timer.checkpoint("s");
+    database.sqlite
+      .prepare(
+        "INSERT INTO messages(id,session_id,seq,role,parts,created_at) VALUES('paper','s',1,'user','[]',?)",
+      )
+      .run(at);
+    pauseForPaper(database, "s", "批改新试卷", "paper", at);
+    timer.locationChanged("s");
+    arrangeGrading(ctx(), { ...answer("paper"), kind: "grading" }, [
+      { no: "1", type: "填空", result: "wrong", errorType: "概念" },
+    ]);
+    const paper = submit(30);
+    const target = paper.targetMinutes ?? 0;
+    expect(target).toBeGreaterThan(0);
+    await pass(target * M, input);
+    await timer.checkDue("s");
+    expect.soft(timer.state("s")?.due?.kind).toBe("time");
+    submitArrangement(database, "s", { version: current().version, restore: true }, at);
+    timer.locationChanged("s");
+    await pass(M, input);
+    expect(seconds()).toBe(120);
+    expect
+      .soft(
+        database.sqlite
+          .prepare("SELECT state->>'$.scope.marks.test' mark FROM widgets WHERE id=?")
+          .get(current().routeId ?? "")?.mark,
+      )
+      .toBe("weak");
+    expect(timer.questionTime("original")).toBe(2 * M);
+  });
+
   it("临时判卷等待与选卡不入账，讲评独立起表，恢复原安排不重复计时", async () => {
     await propose(2, "learn", "直接开始");
     await pass(3 * M, input);

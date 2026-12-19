@@ -211,3 +211,48 @@ it("旧批改表点题号不算讲过，只有所选行对应的你来一步通�
     database.close();
   }
 });
+
+it.each(["写入失败", "重复判分", "答对时附图"])("会话填空 · %s", async (kind) => {
+  const d = openDatabase(":memory:");
+  try {
+    migrate(d.sqlite);
+    d.sqlite.exec(`INSERT INTO sessions(id,title,updated_at) VALUES('s','学习',0);
+      INSERT INTO questions(id,subject,source,type,stem,answer) VALUES('q','数学','习题','填空','合成题','3')`);
+    const { id } = await createWidget(d, {
+      sessionId: "s",
+      messageId: "m",
+      kind: "blank",
+      questionId: "q",
+      payload: { stem: "合成题" },
+    });
+    const count = () => d.sqlite.prepare("SELECT count(*) n FROM answer_events").get()?.n;
+    if (kind === "写入失败") {
+      d.sqlite.exec(
+        "CREATE TRIGGER bad BEFORE UPDATE ON widgets BEGIN SELECT RAISE(ABORT,'模拟中断'); END",
+      );
+      await expect(answerWidget(d, id, { unknown: true })).rejects.toThrow(
+        /模拟中断|update "widgets"/,
+      );
+      expect(count()).toBe(0);
+      expect(d.sqlite.prepare("SELECT count(*) n FROM mistakes").get()?.n).toBe(0);
+      d.sqlite.exec("DROP TRIGGER bad");
+      await answerWidget(d, id, { unknown: true });
+    } else if (kind === "重复判分") {
+      await answerWidget(d, id, { text: "我的过程" });
+      const grade = () => gradeWidget(d, id, { result: "wrong", feedback: "复核" });
+      const results = await Promise.allSettled([grade(), grade()]);
+      expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
+      expect((await getWidget(d, id))?.state?.text).toBe("我的过程");
+    } else {
+      const images = [{ path: "draft.png", mime: "image/png" }];
+      await answerWidget(d, id, { text: "3", images });
+      expect((await getWidget(d, id))?.state?.images).toEqual(images);
+      expect(d.sqlite.prepare("SELECT photo_path FROM answer_events").get()?.photo_path).toBe(
+        "draft.png",
+      );
+    }
+    expect(count()).toBe(1);
+  } finally {
+    d.close();
+  }
+});

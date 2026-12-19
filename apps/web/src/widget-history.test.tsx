@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
+import { fixture } from "./arrangement-fixture.ts";
 import type { WidgetActions } from "./pages/widgets/types.ts";
 import { Widget } from "./pages/widgets/widget.tsx";
 import type { WidgetView } from "./session-model.ts";
@@ -211,4 +212,34 @@ it("无知识点的路线只列用时，连用时也没有就隐藏整张卡", (
   expect(route(147)).toContain("2 小时 25 分");
   expect(route(27)).toContain("27 分钟");
   expect(route(0)).toBe("");
+});
+
+it.each([false, true])("插卷中原题保留并禁用，接回后原选项恢复可答（iPad %s）", (ipad) => {
+  mocks.ipad = ipad;
+  const a = { ...fixture(), confirmed: true };
+  const original = { ...question, payload: { ...question.payload, arrangementId: a.id } };
+  const option = (current: typeof a) => {
+    const html = render(original, {
+      arrangement: {
+        current,
+        busy: false,
+        saving: false,
+        sessionId: "s",
+        progress: null,
+        submit: vi.fn(),
+        refresh: vi.fn(),
+        choose: vi.fn(),
+      },
+    });
+    const first = html.match(/<button [^>]*class="opt"[^>]*>/)?.[0];
+    expect(first).toBeTruthy();
+    return first;
+  };
+  expect(
+    option({ ...a, paused: { phase: "teach", setup: { version: 2 }, timer: null } }),
+  ).toContain('aria-disabled="true"');
+  expect(
+    option({ ...fixture("paper-review"), id: "paper", confirmed: true, previousId: a.id }),
+  ).toContain('aria-disabled="true"');
+  expect(option(a)).not.toContain('aria-disabled="true"');
 });

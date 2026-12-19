@@ -16,6 +16,15 @@ export interface Database {
   close(): void;
 }
 
+/** 同步事务中复用 Drizzle 构造的写入，避免 await 让另一个请求插进来。 */
+export function runSync(
+  sqlite: DatabaseSync,
+  query: { toSQL(): { sql: string; params: unknown[] } },
+) {
+  const { sql, params } = query.toSQL();
+  return sqlite.prepare(sql).run(...(params as SQLInputValue[]));
+}
+
 function createDrizzle(sqlite: DatabaseSync) {
   const execute = (sql: string, params: unknown[], method: Parameters<AsyncRemoteCallback>[2]) => {
     const stmt = sqlite.prepare(sql);

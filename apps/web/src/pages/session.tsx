@@ -13,7 +13,13 @@ import { type FileRef, type ImageRef, uploadImage, uploadTextFile } from "../ima
 import { prefersReduced, Tabs, toast } from "../motion.tsx";
 import { useStoredFlag } from "../prefs.ts";
 import { useModels, useSessions } from "../queries.ts";
-import { lastContentAt, PHASE_NAMES, phaseTrack, visitedPhases } from "../session-model.ts";
+import {
+  lastContentAt,
+  PHASE_NAMES,
+  phaseTrack,
+  visitedPhases,
+  waitingForAnswer,
+} from "../session-model.ts";
 import { openSettings } from "../settings-dialog.tsx";
 import { useStudyTimer } from "../study-timer.ts";
 import { timerVisible } from "../study-timer-text.ts";
@@ -37,9 +43,6 @@ import {
 } from "./timeline.tsx";
 
 type SideTab = "plan" | "route" | "branch";
-
-/** 等学生作答的控件 */
-const ASK_KINDS = new Set(["choice", "multi", "blank", "essay", "confirm", "scope"]);
 
 const narrow = () => matchMedia("(max-width: 1180px)").matches;
 
@@ -94,15 +97,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const selectedTab =
     sideTab && (sideTab !== "route" || scope) ? sideTab : showDiagnosis ? "route" : "plan";
   // 有题在等作答：问题在题目卡片里问，不出「补充一句」
-  const waiting =
-    !!(arrangement && !arrangement.confirmed) ||
-    [...conv.widgets.values()].some(
-      (w) =>
-        w.status === "open" &&
-        !w.payload.continueStudy &&
-        ASK_KINDS.has(w.kind) &&
-        (!arrangement || !w.payload.arrangementId || w.payload.arrangementId === arrangement.id),
-    );
+  const waiting = waitingForAnswer(conv.widgets.values(), arrangement);
   const branches = useMemo(() => view?.branches ?? [], [view?.branches]);
   const visited = useMemo(
     () => visitedPhases(conv.items, arrangement, conv.widgets),

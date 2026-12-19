@@ -1271,6 +1271,21 @@ describe("sessionTitle", () => {
   });
 });
 
+it("直接开始后，支持安排的客户端重连能读到顶栏修改及插卷接回所需的安排", async () => {
+  const database = openDatabase(":memory:");
+  const f = await make(undefined, database);
+  database.sqlite.exec(`INSERT INTO sessions(id,title,subject,updated_at) VALUES('s','直接开始','数学',0);
+    INSERT INTO messages(id,session_id,seq,role,parts) VALUES('m','s',0,'user','[{"type":"command","name":"study-arrangement-v1","text":""}]');
+    INSERT INTO widgets(id,session_id,message_id,kind,status,payload,state)
+    VALUES('a','s','m','arrangement','answered','{"direct":true}','{"arrangement":{"id":"a","version":2,"confirmed":true}}')`);
+  const view = async (flag: string) =>
+    (await f.inject({ url: `/api/sessions/s${flag}`, headers: h })).json();
+  expect((await view("")).widgets).toEqual([]);
+  expect((await view("?supportsArrangement=true")).widgets).toMatchObject([
+    { id: "a", payload: { direct: true }, state: { arrangement: { confirmed: true } } },
+  ]);
+});
+
 it("学习安排仅显式开启，预览不调模型，双端并发提交只开讲一次并通知会话", async () => {
   const database = openDatabase(":memory:");
   const f = await make(undefined, database);
