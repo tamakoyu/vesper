@@ -1,6 +1,10 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { exactPoints, type StudyMode, type StudyUnitDraft } from "@vesper/core";
-import { type Database, migrate, openDatabase } from "@vesper/db";
+import { type Database, migrate, openDatabase, SettingsRepo } from "@vesper/db";
 import { afterEach, expect, it } from "vitest";
+import { NoteTurn } from "./note-session.ts";
 import { listUnfinishedRoutes } from "./route-data.ts";
 import { currentScope } from "./scope.ts";
 import {
@@ -249,4 +253,78 @@ it("题目讲解纠正错误推荐，四档仍可手动选择，solid 已预算�
   expect(a?.units[0]?.levels.intro.minutes.practice).toBe(0);
   for (const depth of ["intro", "solid", "deep", "advanced"] as const)
     expect(preview({ version: 1, depth }).selected).toBe(depth);
+});
+
+it("材料只认本会话实际给过的路径，兼容旧搜索和旧阅读，受限时全部拒绝", async () => {
+  const { ctx, propose } = setup();
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "n3-material-")));
+  try {
+    await new SettingsRepo(d.db).set("notes.vaultPath", root);
+    mkdirSync(join(root, "数学"));
+    const paths = [
+      "数学/老搜索.md",
+      "数学/老阅读.md",
+      "数学/新搜索.md",
+      "数学/开场.md",
+      "数学/单元.md",
+    ];
+    for (const p of paths)
+      writeFileSync(join(root, p), p === "数学/单元.md" ? "单元证据" : "普通内容");
+    const add = (n: number, role: string, parts: unknown[]) =>
+      d.sqlite
+        .prepare("INSERT INTO messages(id,session_id,seq,role,parts) VALUES (?,'s',?,?,?)")
+        .run(`item${n}`, n, role, JSON.stringify(parts));
+    add(1, "assistant", [
+      { type: "tool_call", name: "notes_read", id: "r", input: { path: "数学/老阅读" } },
+    ]);
+    add(2, "tool", [
+      {
+        type: "tool_result",
+        name: "notes_search",
+        id: "s",
+        output: JSON.stringify([{ path: paths[0], snippet: "旧" }]),
+      },
+      {
+        type: "tool_result",
+        name: "notes_read",
+        id: "r",
+        output: JSON.stringify({ 正文: "原文" }),
+      },
+      {
+        type: "tool_result",
+        name: "notes_search",
+        id: "n",
+        output: JSON.stringify({ status: "hit", blocks: [{ path: paths[2], body: "原句" }] }),
+      },
+    ]);
+    const turn = new NoteTurn(d, "s", root, 0);
+    const opening = turn.opening(
+      JSON.stringify({ 笔记: [{ path: paths[3], version: "a", 重点: [] }] }),
+      400,
+    );
+    add(3, "assistant", [{ type: "provider_message", message: {}, noteReceipt: opening.receipt }]);
+    const u = { ...unit("唯一"), goal: "单元证据" };
+    const a = {
+      id: "a",
+      units: [u],
+      active: u.id,
+      mode: "learn",
+      confirmed: true,
+      selected: "intro",
+      done: [],
+    } as unknown as NonNullable<ReturnType<typeof readArrangement>>;
+    const delivery = turn.forUnit(a, "数学", 400);
+    expect(delivery.text).toContain("单元证据");
+    add(4, "assistant", [{ type: "provider_message", message: {}, noteReceipt: delivery.receipt }]);
+    const next = new NoteTurn(d, "s", root, 5);
+    expect(next.forUnit({ ...a, id: "b" }, "数学", 400).text).not.toContain("单元证据");
+    await expect(propose([{ ...u, materials: ["数学/猜的.md"] }])).rejects.toThrow(/超出范围/);
+    Object.assign(ctx, { allowNotes: false });
+    await expect(propose([{ ...u, materials: paths }])).rejects.toThrow(/超出范围/);
+    Object.assign(ctx, { allowNotes: true });
+    await propose([{ ...u, materials: paths }]);
+    expect(readArrangement(d, "s")?.units[0]?.materials).toEqual(paths);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

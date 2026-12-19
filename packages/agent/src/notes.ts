@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expandHomePath } from "@vesper/core/platform-paths";
+import { noteIndex } from "./note-blocks.ts";
 import { vaultFile, vaultNotes, vaultRelative } from "./note-files.ts";
 
 export const NOTE_SUBJECTS = ["数学", "408", "英语", "政治"];
@@ -30,12 +31,11 @@ export function checkVault(root: string | undefined): string {
   return realpathSync(path);
 }
 
-/** 笔记库里全部 .md（相对路径，按路径排），最多 3000 篇 */
+/** 笔记库里全部 .md（相对路径，按路径排） */
 export function listNotes(root: string): string[] {
   const out: string[] = [];
   for (const path of vaultNotes(checkVault(root))) {
     out.push(path);
-    if (out.length >= 3000) break;
   }
   return out;
 }
@@ -46,20 +46,6 @@ export function readNote(root: string, rel: string): string | null {
 }
 
 export const hashText = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 16);
-
-/** 位置沿用 JS 字符串的 UTF-16 偏移。先扫完整篇，目录和正文分别翻页。 */
-function noteIndex(text: string) {
-  const headings = [...text.matchAll(/^ {0,3}(#{1,6})[ \t]+(.+)/gm)].map((m) => ({
-    at: m.index,
-    title: m[2]?.trim() ?? "",
-    depth: m[1]?.length ?? 1,
-  }));
-  const marks = [...text.matchAll(/★|==[^\n]+?==/g)].map((m) => ({
-    at: m.index,
-    kind: m[0] === "★" ? "★" : "==",
-  }));
-  return { headings, marks };
-}
 
 const sample = <T>(rows: T[], n: number) =>
   rows.length <= n ? rows : [...rows.slice(0, n - 1), ...rows.slice(-1)];
@@ -195,7 +181,9 @@ export function notePage(text: string, a: NoteSelection) {
       output: `【参数错误】标题和关键词用文字，offset 填 0 至 ${text.length} 的整数。`,
     };
   const { headings, marks } = noteIndex(text);
-  const matches = a.heading ? headings.filter((h) => h.title === a.heading) : [];
+  const matches = a.heading
+    ? headings.filter((h) => h.title === a.heading || h.section === a.heading)
+    : [];
   const miss = () => ({
     output:
       NOTE_MISS +
@@ -226,7 +214,10 @@ export function notePage(text: string, a: NoteSelection) {
   if (start >= end) return { output: "【没有结果】已到末尾，后面没有内容了。" };
   const next = Math.min(start + 2400, end);
   const terms = a.query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
-  if (terms.length && !terms.some((term) => positions(text.toLowerCase(), term).length))
+  if (
+    terms.length &&
+    !terms.some((term) => positions(text.slice(start, end).toLowerCase(), term).length)
+  )
     return miss();
   if (!h && a.offset === undefined && (terms.length || text.length > 2400))
     return {

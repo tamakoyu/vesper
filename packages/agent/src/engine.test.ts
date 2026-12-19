@@ -31,7 +31,7 @@ import {
   ScoreRepo,
   SettingsRepo,
 } from "@vesper/db";
-import { MemorySecretStore, ModelService } from "@vesper/models";
+import { contentTokens, MemorySecretStore, ModelService } from "@vesper/models";
 import { afterEach, describe, expect, it } from "vitest";
 import { needsExplanation, SessionEngine } from "./engine.ts";
 import { saveImage, saveTextFile } from "./files.ts";
@@ -4446,4 +4446,146 @@ describe("工具回合完整性", () => {
     expect(ev.some((e) => e.type === "widget")).toBe(false);
     expect(one("SELECT count(*) n FROM questions WHERE source='会话'").n).toBe(0);
   });
+});
+
+it("直接读到的路径可加入学习安排，换单元零补查，原文只在当轮用户资料", async () => {
+  const { engine, models } = await setup();
+  sessionDir = mkdtempSync(join(tmpdir(), "n3-turn-"));
+  mkdirSync(join(sessionDir, "数学/线代/公式速查"), { recursive: true });
+  const path = "数学/线代/公式速查/01-行列式.md";
+  writeFileSync(
+    join(sessionDir, path),
+    "# 行列式\n排列与符号\n\n## 计算\n|式|条件|\n|---|---|\n|\\begin{vmatrix}a&b\\\\c&d\\end{vmatrix}=ad-bc|仅合成样例|",
+  );
+  await new SettingsRepo(d.db).set("notes.vaultPath", sessionDir);
+  const proposal = {
+    title: "行列式",
+    mode: "learn",
+    recommended: "solid",
+    reason: "由浅入深",
+    units: ["排列与符号", "二阶行列式"].map((goal, i) => ({
+      goal,
+      id: `n${i}`,
+      kind: "lesson",
+      pointIds: [exactPoints("数学", ["行列式的概念"])[0]?.id ?? ""],
+      materials: [path],
+      required: [],
+      optional: [],
+      completion: goal,
+      additions: { intro: "理解", solid: "计算", deep: "变式", advanced: "综合" },
+    })),
+  };
+  const tool = (name: string, input: Parameters<typeof fauxToolCall>[1]) =>
+    fauxAssistantMessage([fauxToolCall(name, input)], { stopReason: "toolUse" });
+  models.scriptFaux([
+    tool("notes_read", { path: path.slice(0, -3), index: true }),
+    tool("propose_study", proposal),
+  ]);
+  const ev = await drain(
+    engine.send({
+      text: "按笔记学数学",
+      subject: "数学",
+      setup: { version: 2, mode: "learn" },
+      supportsArrangement: true,
+    }),
+  );
+  const id = (ev[0] as { sessionId: string }).sessionId;
+  expect(readArrangement(d, id)?.units.length, JSON.stringify(ev)).toBe(2);
+  expect(ev).toContainEqual(
+    expect.objectContaining({
+      type: "tool",
+      status: "done",
+      note: expect.objectContaining({ status: "hit" }),
+    }),
+  );
+  submitArrangement(d, id, { version: 1, minutes: 60 });
+  let checked = false;
+  let userMaterials = "";
+  models.scriptFaux([
+    (ctx) => {
+      expect(JSON.stringify(ctx.messages.filter((m) => m.role === "user"))).toContain("排列与符号");
+      expect(JSON.stringify(ctx.messages)).not.toContain("仅合成样例");
+      return fauxAssistantMessage(
+        [
+          fauxText(
+            "先辨别排列中的逆序。任取一对数，如果前面的数比后面的大，就为逆序数贡献一，依次相加就有了总数。",
+          ),
+          fauxToolCall("plan_update", { nodeId: "n0", status: "done" }),
+        ],
+        { stopReason: "toolUse" },
+      );
+    },
+    tool("plan_update", { nodeId: "n1", status: "doing" }),
+    (ctx) => {
+      expect(JSON.stringify(ctx.messages.filter((m) => m.role === "user"))).toContain("仅合成样例");
+      expect(getCurrentSystemPrompt(ctx.messages)).not.toContain("仅合成样例");
+      checked = true;
+      userMaterials = JSON.stringify(ctx.messages.filter((m) => m.role === "user"));
+      return tool("set_phase", { phase: "teach", reason: "开始讲解" });
+    },
+    fauxAssistantMessage("", { stopReason: "error", errorMessage: "模拟中断" }),
+  ]);
+  const next = await drain(engine.resume(id));
+  expect(checked, JSON.stringify(next)).toBe(true);
+  expect(next.at(-1)?.type).toBe("error");
+  const resumed = new SessionEngine({ database: d, models, settings: new SettingsRepo(d.db) });
+  expect(await resumed.prepareResume(id)).toBeNull();
+  models.scriptFaux([
+    (ctx) => {
+      expect(JSON.stringify(ctx.messages.filter((m) => m.role === "user"))).toBe(userMaterials);
+      return fauxAssistantMessage("现在算行列式。");
+    },
+    fauxAssistantMessage("继续。"),
+  ]);
+  const recovered = await drain(resumed.resume(id));
+  expect(recovered.at(-1)?.type, JSON.stringify(recovered)).toBe("done");
+  expect(next.some((e) => e.type === "tool" && e.name.startsWith("notes_"))).toBe(false);
+  expect(JSON.stringify(d.sqlite.prepare("SELECT parts FROM messages").all())).not.toContain(
+    "仅合成样例",
+  );
+});
+
+it("同批长文共享余量，历史中的旧位置在文件变化后拒绝续读", async () => {
+  const { engine, models } = await setup();
+  sessionDir = mkdtempSync(join(tmpdir(), "n3-batch-"));
+  mkdirSync(join(sessionDir, "数学"));
+  const paths = ["数学/甲.md", "数学/乙.md", "数学/丙.md"];
+  for (const path of paths) writeFileSync(join(sessionDir, path), "长原文".repeat(3000));
+  await new SettingsRepo(d.db).set("notes.vaultPath", sessionDir);
+  models.scriptFaux([
+    fauxAssistantMessage(
+      paths.map((path) => fauxToolCall("notes_read", { path })),
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage("读完。"),
+  ]);
+  const events = await drain(engine.send({ text: "请读这三篇", subject: "数学" }));
+  const id = (events[0] as { sessionId: string }).sessionId;
+  const outputs = d.sqlite
+    .prepare(
+      "SELECT p.value->>'$.output' output FROM messages,json_each(parts) p WHERE role='tool'",
+    )
+    .all()
+    .map((r) => String(r.output));
+  expect(outputs).toHaveLength(3);
+  expect(outputs.reduce((n, s) => n + contentTokens(s), 0)).toBeLessThanOrEqual(2400);
+  for (const s of outputs) expect(JSON.parse(s).cursor).toBeTruthy();
+  const done = events.filter((e) => e.type === "tool" && e.status === "done");
+  expect(JSON.stringify(done)).not.toContain("长原文");
+  expect(done).toContainEqual(
+    expect.objectContaining({ note: expect.objectContaining({ status: "partial" }) }),
+  );
+  const path = "数学/甲.md";
+  writeFileSync(join(sessionDir, path), "新内容".repeat(3000));
+  models.scriptFaux([
+    fauxAssistantMessage(
+      [fauxToolCall("notes_read", { path, offset: JSON.parse(outputs[0] ?? "").end })],
+      { stopReason: "toolUse" },
+    ),
+    (ctx) => {
+      expect(JSON.stringify(ctx.messages.at(-1))).toContain("版本过期");
+      return fauxAssistantMessage("已更新。");
+    },
+  ]);
+  expect((await drain(engine.send({ sessionId: id, text: "接着读" }))).at(-1)?.type).toBe("done");
 });

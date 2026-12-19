@@ -22,6 +22,7 @@ import {
 } from "@vesper/core";
 import { type Database, type MessagePart, STUDY_SETUP_KEY } from "@vesper/db";
 import { notesAllowed } from "./note-access.ts";
+import { noteHistory, sessionVault } from "./note-session.ts";
 import { pointPriors } from "./scope-evidence.ts";
 import { atomic } from "./study/study-days.ts";
 import {
@@ -962,14 +963,17 @@ function confirmedSource(
   };
   if (ctx.allowNotes ?? notesAllowed(database, ctx.sessionId)) {
     if (Array.isArray(brief.笔记)) materials.push(...brief.笔记.map((n) => n.path));
-    for (const r of database.sqlite
-      .prepare(`SELECT part.value->>'$.output' AS output FROM messages m,json_each(m.parts) part
-  WHERE m.session_id=? AND m.role='tool' AND part.value->>'$.name'='notes_search' AND part.value->>'$.isError' IS NOT 1`)
-      .all(ctx.sessionId)) {
-      if (!String(r.output).startsWith("[")) continue;
-      const results = JSON.parse(String(r.output));
-      if (Array.isArray(results))
-        for (const note of results) if (typeof note.path === "string") materials.push(note.path);
+    const root = sessionVault(database);
+    if (root) {
+      const history = noteHistory(database, ctx.sessionId, root);
+      materials.push(...history.paths);
+      if (Array.isArray(input.units))
+        for (const u of input.units) {
+          if (Array.isArray(u?.materials))
+            for (const path of u.materials)
+              if (typeof path === "string" && history.known(path) && !materials.includes(path))
+                materials.push(path);
+        }
     }
   }
   const points = brief.按考纲分组?.flatMap((g) => g.map(([id]) => id));

@@ -372,6 +372,8 @@ export type SessionEvent =
 export interface ToolContext {
   filesDir?: string;
   studyBrief?: string;
+  noteBudget?: number;
+  strictNote?: boolean | string;
   allowNotes?: boolean;
   database: Database;
   sessionId: string;

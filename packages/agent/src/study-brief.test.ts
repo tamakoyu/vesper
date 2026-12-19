@@ -201,3 +201,116 @@ it("保留明确限制，排除没要求学的相近专题", async () => {
   expect(data.笔记).toContain("不用笔记");
   expect(data.要求).toEqual(["30分钟", "直接开始"]);
 });
+
+it("笔记按块取同章原文，严格限定篇章，目录跳过代码和说明", async () => {
+  const root = mkdtempSync(join(tmpdir(), "n3-"));
+  try {
+    await new SettingsRepo(database.db).set("notes.vaultPath", root);
+    const path = "数学/线代/公式速查/01-行列式.md";
+    const chapter = "数学/线代/01-行列式.md";
+    mkdirSync(join(root, "数学/线代/公式速查"), { recursive: true });
+    const source =
+      "\uFEFF---\r\n# 头\r\n---\r\n# 行列式\r\n## 表\r\n|公式|范围|\r\n|---|---|\r\n|别的|行|\r\n|$\\begin{vmatrix}a&b\\\\c&d\\end{vmatrix}=ad-bc$|全体|\r\n## 说明\r\n普通 ★ 说明\n```c\n# 伪标题\nif(a==b && c==d){}\n```";
+    writeFileSync(join(root, path), source);
+    writeFileSync(
+      join(root, chapter),
+      "# 行列式\n## 性质\n### 知识点\n交换\n## 定义\n### 知识点\n- 二阶：定义原句\n",
+    );
+    const read = async (args: Record<string, unknown>) =>
+      (await call("notes_read", { path, ...args })).output;
+    for (const query of ["二阶行列式", "2×2 行列式"]) {
+      const result = await read({ query });
+      expect(result).toMatchObject({
+        status: "hit",
+        blocks: [
+          {
+            path,
+            body: expect.stringContaining("ad-bc"),
+            header: expect.stringContaining("|公式|范围|"),
+          },
+          { path: chapter, body: expect.stringContaining("定义原句") },
+        ],
+      });
+      const [b] = (result as { blocks: { start: number; end: number; body: string }[] }).blocks;
+      expect(source.slice(b?.start, b?.end)).toBe(b?.body);
+    }
+    expect(JSON.stringify(await read({ index: true }))).not.toMatch(/伪标题|★|==|头/);
+    expect(JSON.stringify(await read({ query: "定义原句", scope: "file" }))).toContain("没有结果");
+    expect(JSON.stringify(await read({ query: "ad − bc", heading: "说明" }))).toContain("没有结果");
+    expect(
+      JSON.stringify(await read({ path: chapter, query: "定义原句", heading: "知识点" })),
+    ).toContain("定义原句");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("只搜学科目录，同义词、公式和对象有边界，续读校验版本", async () => {
+  const root = mkdtempSync(join(tmpdir(), "n3-"));
+  try {
+    await new SettingsRepo(database.db).set("notes.vaultPath", root);
+    for (const name of ["数学", "计划", "408"]) mkdirSync(join(root, name));
+    const path = "数学/推导.md";
+    const body = `$$\r\n${"a_{12} = b \\\\\r\n".repeat(900)}$$`;
+    writeFileSync(
+      join(root, path),
+      `# 不定积分\n反常积分\n范德蒙德\n麦克劳林\n\n行列式\n\n二阶矩阵\n\n${body}`,
+    );
+    writeFileSync(join(root, "计划/计划.md"), "泰勒 定积分 二阶行列式");
+    writeFileSync(join(root, "408/C.md"), "```c\nad-bc\n```");
+    for (const query of ["二阶行列式", "Taylor", "定积分", "ad − bc"])
+      expect(JSON.stringify((await call("notes_search", { query })).output)).toContain("没有结果");
+    for (const query of ["广义积分", "Vandermonde"])
+      expect((await call("notes_search", { query })).output).toMatchObject({ status: "hit" });
+    const first = (await call("notes_search", { query: "a_12" })).output as {
+      cursor: string;
+      blocks: { body: string }[];
+    };
+    expect(first.cursor).toBeTruthy();
+    let result = first,
+      s = "";
+    for (let i = 0; i < 10; i++) {
+      s += result.blocks[0]?.body;
+      if (!result.cursor) break;
+      result = (await call("notes_read", { cursor: result.cursor })).output as typeof first;
+    }
+    expect(s).toBe(body);
+    writeFileSync(join(root, path), "改过");
+    expect((await call("notes_read", { cursor: first.cursor })).output).toContain("版本过期");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("学生限定这篇时同章也不查，明确解除才扩大范围", async () => {
+  const root = mkdtempSync(join(tmpdir(), "n3-only-"));
+  try {
+    await new SettingsRepo(database.db).set("notes.vaultPath", root);
+    const path = "数学/线代/公式速查/01-示例.md";
+    mkdirSync(join(root, "数学/线代/公式速查"), { recursive: true });
+    writeFileSync(join(root, path), "本篇原句");
+    writeFileSync(join(root, "数学/线代/01-示例.md"), "别篇原句");
+    const say = (seq: number, text: string) =>
+      database.sqlite
+        .prepare("INSERT INTO messages(id,session_id,seq,role,parts) VALUES (?,'s',?,'user',?)")
+        .run(`u${seq}`, seq, JSON.stringify([{ type: "text", text }]));
+    say(1, `只看这篇：${path}`);
+    expect((await call("notes_read", { path, query: "本篇原句" })).output).toMatchObject({
+      status: "hit",
+    });
+    expect((await call("notes_read", { path, query: "别篇原句" })).output).toContain("没有结果");
+    expect((await call("notes_search", { query: "别篇原句" })).output).toContain("没有结果");
+    say(2, "现在可以查其他笔记了");
+    expect((await call("notes_read", { path, query: "别篇原句" })).output).toMatchObject({
+      status: "hit",
+    });
+    for (const [i, text] of ["不能只看这篇", "不是只看这篇笔记", "别只用本篇"].entries()) {
+      say(i + 3, text);
+      expect((await call("notes_search", { query: "别篇原句" })).output).toMatchObject({
+        status: "hit",
+      });
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
