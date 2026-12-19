@@ -155,17 +155,6 @@ async function enterPhase(ctx: ToolContext, phase: Phase, reason: string) {
   ctx.emit({ type: "phase", phase, reason });
 }
 
-/** 考点名对不上时告诉模型怎么改：传的是章或专题就列出下面的考点，让它挑一个重查 */
-function pointMissing(subject: string | null | undefined, point: string): string {
-  const scope = topicScope(subject || "数学", point);
-  if (scope.leaves.length > 1)
-    return `「${point}」是一章或一个专题，这个工具一次只看一个考点。从下面挑一个（写名称或 id）再查：${scope.leaves
-      .map((l) => `${l.name}（${l.id}）`)
-      .join("、")}`;
-  if (scope.choices.length) return `找不到考点「${point}」，可能是：${scope.choices.join("、")}`;
-  return `找不到考点「${point}」，换个说法或写考点 id`;
-}
-
 export { sameAnswer } from "./paper-review.ts";
 
 type Knowledge = ReturnType<typeof readQuestionKnowledge>[number];
@@ -373,7 +362,7 @@ export function buildTools(): ToolDef[] {
           },
           reason: {
             type: "string",
-            description: "一句话理由，给学生看，比如「推导看懂了，先用一道填空检验」",
+            description: "一句话理由，给学生看，比如「已讲完用法，用填空检查能否独立应用」",
           },
         },
         required: ["phase", "reason"],
@@ -400,7 +389,7 @@ export function buildTools(): ToolDef[] {
     {
       name: "bank_search",
       description:
-        "仅查出处或研究题库，query 不得为空，仅按有效细点或方法 id 查可省略 query。练习用 next_question，测底用 next_probe，不重复检索。返回题目 id、出处、题型和标签，以及学生做过几次。题干和答案用 bank_get 看。知道出处时直接写出处，比如「2006 数一 第8题」。",
+        "按关键词、出处或细点查题库。只按 id 查时省略 query。返回题号、出处、题型、标签和作答次数。",
       parameters: {
         type: "object",
         properties: {
@@ -451,7 +440,7 @@ export function buildTools(): ToolDef[] {
         )
           return failure(
             "参数错误",
-            "query 不能空，请填具体关键词或出处，如「定积分换元」。按 pointId、methodId 或 patternId 查时省略 query。练习用 next_question。",
+            "query 不能空，请填具体关键词或出处，如「定积分换元」。按 pointId、methodId 或 patternId 查时省略 query。",
           );
         if (
           [a.query, a.pointId, a.patternId, a.methodId].some(
@@ -544,8 +533,8 @@ export function buildTools(): ToolDef[] {
           return failure(
             "没有结果",
             year || no
-              ? "没找到对应出处。核对卷别和题号，有题面可直接讲解，出处待确认。"
-              : "没有匹配题，不再重复查询。练习可用 ask_question 自编，填答案、难度和主考细点，不填出处。",
+              ? "没找到对应出处。核对卷别和题号，有题面可按原材料继续，出处待确认。"
+              : "没有匹配题，请按已有资料继续。需要练习时可自编，不填出处。",
           );
         const ambiguous =
           year && no && new Set(matches.map((r) => [r.subject, r.paper].join("/"))).size > 1;
@@ -579,7 +568,8 @@ export function buildTools(): ToolDef[] {
           .from(questions)
           .where(eq(questions.id, str(a.id)))
           .get();
-        if (!q) return { output: "没有这道题", isError: true };
+        if (!q)
+          return { output: "没有这道题，请核对候选 id，缺原题时按已有材料继续。", isError: true };
         const [knowledge] = readQuestionKnowledge(ctx.database.sqlite, { questionId: q.id });
         const d = await ctx.database.db
           .select()
@@ -616,8 +606,7 @@ export function buildTools(): ToolDef[] {
     /* ── 控件（终止：调用后这一回合结束，等学生作答） ── */
     {
       name: "open_question",
-      description:
-        "把题库里的一道题出给学生（单选 / 多选 / 填空 / 解答控件）。学生作答后服务端自动记录。调用后这一回合结束。",
+      description: "发一道已核对的题库题，等待学生作答。",
       parameters: {
         type: "object",
         properties: {
@@ -633,7 +622,8 @@ export function buildTools(): ToolDef[] {
           .from(questions)
           .where(eq(questions.id, str(a.id)))
           .get();
-        if (!q) return { output: "没有这道题", isError: true };
+        if (!q)
+          return { output: "没有这道题，请核对候选 id，缺原题时按已有材料继续。", isError: true };
         const d = await ctx.database.db
           .select()
           .from(questionDifficulty)
@@ -664,8 +654,7 @@ export function buildTools(): ToolDef[] {
     },
     {
       name: "ask_question",
-      description:
-        "自己出一道题给学生（单选 / 多选 / 填空 / 解答控件）。必须先自己完整解一遍，写清标准答案；普通题还要写难度档。调用后这一回合结束。",
+      description: "发一道自编题或「你来一步」，等待学生作答。",
       parameters: {
         type: "object",
         properties: {
@@ -690,8 +679,7 @@ export function buildTools(): ToolDef[] {
           retest: { type: "boolean", description: "无提示复验填 true，专项不占正式题数" },
           step: {
             type: "boolean",
-            description:
-              "「你来一步」：讲解中让学生做一小步，不计分、不进错题本；只用于讲解途中，检查题不要用。",
+            description: "仅「你来一步」填 true，正式检查省略。",
           },
           topic: { type: "string", description: "考点，学生看得懂的说法" },
           pointIds: {
@@ -711,7 +699,7 @@ export function buildTools(): ToolDef[] {
     {
       name: "map_routes",
       description:
-        "学生给了题库里没有的题（文字或照片）时用。先自己把题完整解一遍，再把小问、每问的主考细点和每条合理解法（识别信号、关键方法、必要前置）对到目录里的细知识点 id（用 find_points 查）。解法要列全：除了你自己用的，学生常走的替代路线（例如数列极限换成函数极限用洛必达、用泰勒展开、反解出显式函数）也各列一条。存成一道本会话的题，返回题目 id；之后用 open_question 出给学生作答。判分时 grade_answer 的 route 按这里的解法序号填，范围图只把学生实际走的那条解法用到的方法算作证据。对不上目录的方法不要硬写，留空。",
+        "记录需要独立作答的题库外原题。先完整解出，按小问列主考细点和各条合理解法的识别信号、方法和必要前置。只用目录里的 id，对不上留空。返回本会话的题目 id。",
       parameters: {
         type: "object",
         properties: {
@@ -787,7 +775,7 @@ export function buildTools(): ToolDef[] {
           .filter((id) => POINT_BY_ID.get(id)?.subject !== subject);
         if (bad.length)
           return {
-            output: `这些不是${subject}目录里的细知识点 id：${[...new Set(bad)].join("、")}。先用 find_points 查到正确的 id`,
+            output: `这些不是${subject}目录里的细知识点 id：${[...new Set(bad)].join("、")}。请沿用资料中的完整 id，缺失且能查询时再用 find_points`,
             isError: true,
           };
         const parts = (a.parts ?? []).filter((p) => p.targets?.length && p.routes?.length);
@@ -854,7 +842,7 @@ export function buildTools(): ToolDef[] {
             })),
             下一步: studyFlow(ctx.database, ctx.sessionId)
               ? "先讲清主考细点，讲过后才可用 open_question 检查。判分时 route 填学生走的第几条。"
-              : "用 open_question 出给学生；判分时 route 填学生走的第几条",
+              : "需要独立作答时用 open_question，判分按实际路线填 route",
           },
         };
       },
@@ -862,7 +850,7 @@ export function buildTools(): ToolDef[] {
     {
       name: "open_probe",
       description:
-        "针对 bank_get 教学标注中已定位的错因，用预先验算的单步题或无提示新题直接测试。stage=probe 隔离错因，掌握后 stage=transfer 验证迁移。摸底时缺主考题的细点，按 exam_focus 给的单步诊断（originalId、drillId）直接出；题库里没有题的细点是自编练习，originalId 不填。同一题前面答错、讲解后再出，做对会记为提示后做对。",
+        "用已有标注的单步题或迁移题。stage=probe 隔离错因，stage=transfer 无提示复验。原单步题讲后重做记为提示后做对。",
       parameters: {
         type: "object",
         properties: {
@@ -902,7 +890,7 @@ export function buildTools(): ToolDef[] {
           if (probes.length && !probes.some((r) => r === "correct" || r === "hinted"))
             return {
               output:
-                "这道单步题学生还没做对。先讲清卡点并确认看懂，再用 stage=probe 出同一单步题；做对后再出迁移题。",
+                "这道单步题学生还没做对。按当前流程讲清卡点。若仍需补强，用 stage=probe 重做原单步题。",
               isError: true,
             };
         }
@@ -951,14 +939,13 @@ export function buildTools(): ToolDef[] {
     },
     {
       name: "ask_confirm",
-      description:
-        "问学生一个问题，让他点选回答（计划要不要调整、接下来做什么；讲解懂没懂用 ask_question 带 step 的「你来一步」检查）。给 1–3 个具体选项，第一个是你推荐的，会显示成主按钮；界面下面还有一个输入框，他可以不选、直接打字问。调用后这一回合结束。",
+      description: "请学生做必要的选择，给 1–3 个具体选项，推荐项放第一。不要让学生自报听懂。",
       parameters: {
         type: "object",
         properties: {
           question: { type: "string" },
           options: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 3 },
-          explain: { type: "boolean", description: "讲完一段内容后问学生看懂了没有时为 true。" },
+          explain: { type: "boolean", description: "旧控件兼容字段，省略。" },
         },
         required: ["question", "options"],
       },
@@ -1273,11 +1260,15 @@ export function buildTools(): ToolDef[] {
     {
       name: "mark_taught",
       description:
-        "记下这次会话讲到了某个考点（讲完一个考点时调用；练过写 practiced，决定跳过写 skipped）。「你来一步」的作答不计为 practiced。下次会话和今日页据此知道讲到哪了。",
+        "记录有考纲依据的进度。只填已有完整考点 id，没有就不调用。讲过用 taught，独立练过用 practiced，跳过用 skipped。小步不算独立练过。",
       parameters: {
         type: "object",
         properties: {
-          point: { type: "string", description: "考点名或考点 id" },
+          point: {
+            type: "string",
+            description:
+              "完整考点 id，复制细点 id 中 # 前的完整路径。不要填题名、方法名或自拟名称。",
+          },
           status: { type: "string", enum: ["taught", "practiced", "skipped"] },
           note: { type: "string", description: "一句话：讲了什么" },
         },
@@ -1289,7 +1280,12 @@ export function buildTools(): ToolDef[] {
         const subject = await sessionSubject(ctx);
         const cat = leafCatalog(ctx.database, subject);
         const leaf = resolveLeaf(cat, str(a.point));
-        if (!leaf) return { output: pointMissing(subject, str(a.point)), isError: true };
+        if (!leaf)
+          return {
+            output:
+              "【参数错误】找不到考点，请复制已有细点 id 中 # 前的完整路径。没有就跳过记录，按本次任务继续。",
+            isError: true,
+          };
         const status = ["taught", "practiced", "skipped"].includes(a.status) ? a.status : "taught";
         await ctx.database.db
           .insert(coverage)
@@ -1391,7 +1387,7 @@ export function buildTools(): ToolDef[] {
         properties: {
           summary: {
             type: "string",
-            description: "一两句话：这次学了什么、哪里还弱、下次先做什么",
+            description: "一两句说明学到什么、哪里还弱，不重复正文",
           },
           items: {
             type: "array",
@@ -1603,7 +1599,7 @@ export function buildTools(): ToolDef[] {
     {
       name: "grade_answer",
       description:
-        "判学生在填空 / 解答控件里的作答（收到「【作答】」后先调用这个，再讲评）。普通题会写进作答记录，答错的自动进错题本。「你来一步」只在卡片上写评判结果。",
+        "只判待判作答。普通题会写进作答记录，答错的自动进错题本。「你来一步」只在卡片上写评判结果。",
       parameters: {
         type: "object",
         properties: {
@@ -1684,7 +1680,7 @@ export function buildTools(): ToolDef[] {
           route = usedRoute(ctx.database, widgetId, Number(a.route), a.part);
           if (!route)
             return {
-              output: "这道题没有对应的教学解法，或解法序号不对；看不出路线时不填 route",
+              output: "这道题没有对应的教学解法，或解法序号不对；核对序号，看不出路线时填 route: 0",
               isError: true,
             };
         }
@@ -1705,7 +1701,7 @@ export function buildTools(): ToolDef[] {
           if (widget.payload.step)
             return { output: `「你来一步」已评判：${a.result}，不计分、不进错题本。` };
           return {
-            output: `已记录：${a.result}${route?.skipped.length ? `；本次未用到的方法保留待验证：${route.skipped.map((id) => id.split("#").pop()).join("、")}` : ""}${a.result === "wrong" || a.result === "careless" ? "，已进错题本，可以用 log_mistake 补错因" : ""}`,
+            output: `已记录：${a.result}${route?.skipped.length ? `；本次未用到的方法保留待验证：${route.skipped.map((id) => id.split("#").pop()).join("、")}` : ""}${a.result === "wrong" || a.result === "careless" ? "，已进错题本，有明确依据才补错因" : ""}`,
           };
         } catch (err) {
           return { output: (err as Error).message, isError: true };
@@ -1802,7 +1798,7 @@ export function buildTools(): ToolDef[] {
         properties: {
           widgetId: { type: "string", description: "那道题的控件 id" },
           errorType: { type: "string", enum: ERROR_TYPES },
-          diagnosis: { type: "string", description: "错在哪一步、学生写的是什么、为什么错" },
+          diagnosis: { type: "string", description: "引用实际写出的首错并解释，原因不明留待核实" },
           topic: {
             type: "string",
             description: "考点，学生看得懂的说法，比如「定积分换元：上下限没跟着换」",
@@ -1820,14 +1816,15 @@ export function buildTools(): ToolDef[] {
             "SELECT question_id, json_extract(payload, '$.step') AS step FROM widgets WHERE id = ? AND session_id = ?",
           )
           .get(str(a.widgetId), ctx.sessionId) as Row | undefined;
-        if (!w?.question_id) return { output: "这个会话里没有这个控件", isError: true };
+        if (!w?.question_id)
+          return { output: "这个会话里没有这个控件，请核对当前题卡 id。", isError: true };
         if (w.step === 1) return { output: "这是你来一步，不记录错题。" };
         const m = await ctx.database.db
           .select()
           .from(mistakes)
           .where(eq(mistakes.questionId, String(w.question_id)))
           .get();
-        if (!m) return { output: "这道题不在错题本里（学生答对了？）", isError: true };
+        if (!m) return { output: "这道题不在错题本里，请沿用实际判定，不补错因。", isError: true };
         await ctx.database.db
           .update(mistakes)
           .set({
@@ -1889,7 +1886,8 @@ export function buildTools(): ToolDef[] {
         },
       ) => {
         const nodes = (a.nodes ?? []).filter((n) => n && str(n.id) && str(n.label));
-        if (!nodes.length) return { output: "至少一个节点", isError: true };
+        if (!nodes.length)
+          return { output: "计划为空，请提供至少一个有目标的节点。", isError: true };
         const ids = new Set(nodes.map((n) => n.id));
         // 一条前置都没给，计划图就只是一排散点（真模型试讲时出现过）：退回去重画
         if (
@@ -1899,7 +1897,7 @@ export function buildTools(): ToolDef[] {
         )
           return {
             output:
-              "每个节点（第一个除外）都要用 after 写前置节点 id。并列的节点挂在同一个前置下面，画成有分叉的图，最后几支汇到「真题综合」。重新调用 plan_init。",
+              "旧计划有三个以上节点但没有有效依赖。请核对 after 的前置短 id。无依赖时合并相关目标后重新调用 plan_init。",
             isError: true,
           };
         const route = (await currentScope(ctx))?.state?.scope?.route;
@@ -2031,7 +2029,11 @@ export function buildTools(): ToolDef[] {
           .from(planNodes)
           .where(eq(planNodes.id, id))
           .get();
-        if (!node) return { output: `计划图里没有节点 ${a.nodeId}`, isError: true };
+        if (!node)
+          return {
+            output: `计划图里没有节点 ${a.nodeId}，请从当前计划选已有短 id。`,
+            isError: true,
+          };
         await ctx.database.db
           .update(planNodes)
           .set({
@@ -2090,8 +2092,10 @@ export function buildTools(): ToolDef[] {
           if (status?.widget.status === "answered") {
             const stop = diagnosisStop(status);
             if (stop) return { output: { 收尾: stop }, isError: true };
-            if (status.attempts.some((q) => q.status === "open" || q.pending))
-              return { output: "请先完成上一道测底题。", isError: true };
+            if (status.attempts.some((q) => q.status === "open"))
+              return { output: "上一道测底题还在等作答，请等学生提交后继续。", isError: true };
+            if (status.attempts.some((q) => q.pending))
+              return { output: "上一道测底题尚未判分，请先用 grade_answer 批改。", isError: true };
             const { widget } = status;
             const route = widget.state?.scope?.route;
             if (

@@ -25,8 +25,15 @@ interface Widget {
   message_id: string;
   seq: number;
   created_at: number;
-  payload: { phase?: string; step?: boolean; retest?: boolean; arrangement?: StudyArrangement };
-  state: { tasks?: StudyTaskRecord[]; arrangement?: StudyArrangement };
+  payload: {
+    continueStudy?: boolean;
+    options?: { text: string }[];
+    phase?: string;
+    step?: boolean;
+    retest?: boolean;
+    arrangement?: StudyArrangement;
+  };
+  state: { stepAction?: string; tasks?: StudyTaskRecord[]; arrangement?: StudyArrangement };
 }
 interface Usage {
   at: number;
@@ -191,6 +198,36 @@ function teaching(m: Message) {
   );
 }
 
+// 首题前允许一两句任务说明。只抓明确的讲解信号，不按是否出现某个知识点名称判。
+function refreshLesson(messages: Message[], start: number, end: number) {
+  let intro = "";
+  for (const m of messages) {
+    if (m.role !== "assistant" || m.seq <= start || m.seq > end) continue;
+    for (const p of m.parts) {
+      if (p.type === "tool_call") {
+        if (m.seq === end && questionCalls.has(p.name)) break;
+        if (p.name === "mark_taught" && (p.input as { status?: string })?.status === "taught")
+          return true;
+      }
+      if (p.type === "text") intro += `${p.text}\n`;
+    }
+  }
+  const sentences = intro.split(/[。！？!?]+/u).filter((s) => s.trim());
+  const task =
+    /^(?:先(?:做|来|试|回忆|独立|看一|测|写|用(?:你|这道))|请|试|独立|自己|你来|我们|这次|本题|这道|直接|只需|不用|不必|写出|算出|做一|回忆|查漏|摸底|测底)/u;
+  const explanation = sentences.some(
+    (s) =>
+      !task.test(s.trim().replace(/^\*+/, "")) &&
+      teachingBeforeCard([{ type: "text", text: `${s}。` }]).visible,
+  );
+  return (
+    explanation ||
+    sentences.length > 2 ||
+    (intro.match(/(?:^|\n)\s*\d+[.、)]\s*/g) ?? []).length >= 2 ||
+    (intro.match(/[=＝]/g) ?? []).length >= 2
+  );
+}
+
 interface Session {
   id: string;
   date: string;
@@ -250,6 +287,35 @@ function readSession(db: DatabaseSync, s: Session, filter: Filter) {
   const lecture = messages.find(teaching);
   const card = widgets.find(isArrangement);
   const scope = widgets.find((w) => w.kind === "scope");
+  const draw = questions.find((w) => w.state.stepAction === "draw");
+  const afterDraw = draw && questions.find((w) => w.seq > draw.seq);
+  const continuedAfterDraw =
+    !!draw &&
+    widgets.some(
+      (w) =>
+        w.seq > draw.seq &&
+        w.seq < (afterDraw?.seq ?? Infinity) &&
+        w.kind === "confirm" &&
+        (w.payload.continueStudy || w.payload.options?.some((o) => o.text === "继续")),
+    );
+  // 以实际返回为准，确认后第一次补查若落空，只检查它之后的请求。
+  const miss = calls.find(
+    (c) => c.name === "find_points" && !c.failure && c.output?.includes('"pointLookupMiss":true'),
+  );
+  const match = card && arrangement(card);
+  const noPoints =
+    mode === "explain" &&
+    card &&
+    !match?.units?.some((u) => u.pointIds.length) &&
+    (match?.pointLookupMiss || miss);
+  const afterMiss =
+    noPoints && card ? calls.filter((c) => c.seq > Math.max(card.seq, miss?.seq ?? -1)) : [];
+  const repeatPointLookup = afterMiss.some((c) => ["find_points", "exam_focus"].includes(c.name));
+  const inventedPoint = afterMiss.some(
+    (c) => c.name === "ask_question" && !!(c.input as { pointIds?: unknown[] })?.pointIds?.length,
+  );
+  const refreshBeforeQuestion =
+    mode === "refresh" && !!question && refreshLesson(messages, card?.seq ?? -1, question.seq);
   const end = {
     seq: Infinity,
     created_at: Math.max(messages.at(-1)?.created_at ?? start, widgets.at(-1)?.created_at ?? start),
@@ -324,11 +390,15 @@ function readSession(db: DatabaseSync, s: Session, filter: Filter) {
   const confirmations = beforeTeach.filter((m) =>
     m.parts.some(
       (p) =>
-        p.type === "answer" &&
-        widgets.some(
-          (w) =>
-            w.id === p.widgetId && (w.kind === "confirm" || w.kind === "scope" || isArrangement(w)),
-        ),
+        (p.type === "command" &&
+          p.name === "arrangement" &&
+          p.text.startsWith("【学习安排】开始学习")) ||
+        (p.type === "answer" &&
+          widgets.some(
+            (w) =>
+              w.id === p.widgetId &&
+              (w.kind === "confirm" || w.kind === "scope" || isArrangement(w)),
+          )),
     ),
   );
 
@@ -386,6 +456,10 @@ function readSession(db: DatabaseSync, s: Session, filter: Filter) {
       questions: questions.length,
       formalQuestions,
       confirmations: confirmations.length,
+      continuedAfterDraw,
+      repeatPointLookup,
+      inventedPoint,
+      refreshBeforeQuestion,
       tools: tools(calls),
     },
   };
@@ -423,7 +497,8 @@ export function collectStats(db: DatabaseSync, filter: Filter = {}, replay = fal
               seq: c.seq,
               id: c.id,
               name: c.name,
-              error: [...(c.output ?? "")].slice(0, 300).join(""),
+              input: [...JSON.stringify(c.input ?? null)].slice(0, 1600).join(""),
+              error: c.output ?? "",
             })),
         )
       : undefined,
@@ -623,7 +698,8 @@ export function markdown(report: ReturnType<typeof collectStats>) {
   }
   if (report.toolErrors?.length) {
     table("消息序号", "调用 ID", "工具", "报错原文（前 300 字）");
-    for (const e of report.toolErrors) row(e.seq, e.id, e.name, e.error);
+    for (const e of report.toolErrors)
+      row(e.seq, e.id, e.name, [...e.error].slice(0, 300).join(""));
   }
   return lines.join("\n");
 }

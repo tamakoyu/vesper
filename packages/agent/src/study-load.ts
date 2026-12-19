@@ -18,7 +18,10 @@ export interface LoadContext {
   branch?: boolean;
   manualDraw?: boolean;
   directLesson?: boolean;
+  firstTurn?: boolean;
   knownPoints?: boolean;
+  pointLookupMiss?: boolean;
+  noLeaf?: boolean;
   beforeExplanation?: boolean;
   selected?: boolean;
   assessment?: boolean;
@@ -108,21 +111,36 @@ export function studyLoad(c: LoadContext) {
       if (!arranged) add(...legacyPlan, ...references, ...scope);
       break;
     default:
+      // 旧会话直接开讲的首个学生回合还没有题卡作答，也不需要建章节路线。
+      // 保留查原题、画图和正式检查。切阶段或收到作答后恢复对应工具。
+      if (!arranged && !phase && c.firstTurn) {
+        add(
+          ...scope,
+          ...references,
+          "ask_confirm",
+          "set_phase",
+          "mark_taught",
+          "ask_question",
+          "open_question",
+        );
+        break;
+      }
       add(...teaching, ...progress, "next_question");
       if (!arranged) add(...scope, "scope_report", "plan_init");
       if (mode === "explain" && arranged) {
-        if (c.beforeExplanation || c.selected) names.delete("next_question");
+        if (c.beforeExplanation || c.selected || c.pointLookupMiss) names.delete("next_question");
         names.delete("record_question");
       }
       if (mode === "paper-review" || task === "review") names.delete("record_question");
       if (mode === "explain" || mode === "paper-review") {
-        if (c.knownPoints) {
+        if (c.knownPoints || c.pointLookupMiss) {
           names.delete("find_points");
           names.delete("exam_focus");
         } else add("exam_focus");
       }
       break;
   }
+  if (c.noLeaf) names.delete("mark_taught");
   if (figure) add(DRAW_FIGURE);
   const questions = [...questionCalls].some((name) => names.has(name));
   // 旧流程允许在一次回复里切阶段、讲解并直接出题。普通开场仍不预加载画图。
@@ -157,7 +175,13 @@ export function studyPermissions(
   database: Database,
   sessionId: string,
   tools: ToolDef[],
-  turn: { branch: boolean; manualDraw: boolean; directLesson: boolean; selected: boolean },
+  turn: {
+    branch: boolean;
+    manualDraw: boolean;
+    directLesson: boolean;
+    firstTurn: boolean;
+    selected: boolean;
+  },
 ) {
   const live = scopeSession(database, sessionId);
   const phase = live.phase as Phase | null;
@@ -173,6 +197,7 @@ export function studyPermissions(
           "SELECT 1 FROM widgets WHERE session_id=? AND kind='grading' AND payload->>'$.paper.more' IS NOT 1 LIMIT 1",
         )
         .get(sessionId);
+  const unit = a?.units.find((u) => u.id === a.active);
   const load: LoadContext = {
     phase,
     mode,
@@ -181,6 +206,7 @@ export function studyPermissions(
     reviewed,
     arranged: !!state,
     manualDraw: turn.manualDraw,
+    firstTurn: turn.firstTurn,
     directLesson: !state && !flow && !phase && turn.directLesson,
     selected: turn.selected,
     assessment:
@@ -195,7 +221,9 @@ export function studyPermissions(
       a.mode === "paper-review" &&
       a.selected === "intro"
     ),
-    knownPoints: !!a?.units.find((u) => u.id === a.active)?.pointIds.length,
+    knownPoints: !!unit?.pointIds.length,
+    noLeaf: !!a?.confirmed && !a.paused && !unit?.leaves.length && !unit?.pointIds.length,
+    pointLookupMiss: !!a?.pointLookupMiss && !a.paused,
   };
   return { phase, flow, state, load, tools: requestTools(tools, load, state, flow) };
 }

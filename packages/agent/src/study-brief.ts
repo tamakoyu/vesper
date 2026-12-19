@@ -21,15 +21,6 @@ import { requiredPoints, routeHistory } from "./route-data.ts";
 import { answerEvidence, DAY_MS, isWrong, pointPriors } from "./scope-evidence.ts";
 import type { ScopeGroup, WidgetState } from "./types.ts";
 
-const actions = {
-  learn: "进入 plan，按笔记和必要前置排学习路线。先讲后练，不测底、不热身。",
-  refresh: "按设置查漏，已有结论直接复用。",
-  challenge: "先做正式训练题，错后补讲。",
-  practice: "按指定方法和题量练习。",
-  explain: "只围绕原题和草稿讲解，出处不明可待确认，不强制练习。",
-  "paper-review": "先看作答并批改，缺分值留待确认，不强制练习。",
-};
-
 /** 只识别文字中明确的材料用途。图片里的笔迹由能看图的主模型判断。 */
 export function questionMaterial(text: string, mode?: StudySetupV2["mode"], images = 0) {
   if (mode === "paper-review") return "试卷作答，区分草稿和最终答案，按题号与小问核对。";
@@ -169,14 +160,7 @@ export async function studyBrief(
     材料用途: original ? questionMaterial(`${text}\n${attached}`, mode, images) : undefined,
     题量: setup.questionCount,
     测底: mode === "refresh" ? (setup.probeOnly ? "只测" : setup.probe) : undefined,
-    允许:
-      arranged && mode === "learn"
-        ? "按笔记和必要前置用 propose_study 安排，先讲后练，不测底、不热身。"
-        : mode === "refresh" && setup.probe === "none"
-          ? "直接复习，不测底"
-          : mode
-            ? actions[mode]
-            : "先核对意图，勿因有图片自动判卷。",
+    允许: !mode ? "按原话和材料判断用途" : !arranged && mode === "learn" ? "先讲后练" : undefined,
     材料: [
       images ? `${images} 张图片，直接看图核对科目、题面和作答` : "",
       attached ? "文本附件" : "",
