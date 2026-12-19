@@ -77,7 +77,7 @@ function textTokens(text: string, json = false) {
   return Math.ceil(quarters / 4);
 }
 
-function contentTokens(text: string) {
+export function contentTokens(text: string) {
   const first = text.trimStart()[0];
   if (first === "{" || first === "[") {
     try {

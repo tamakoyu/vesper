@@ -16,6 +16,7 @@ import {
   localDay,
   newId,
   normalizeStudySetup,
+  noteTrace,
   STUDY_MODES,
   type StudySetup,
   type StudySetupV2,
@@ -52,6 +53,7 @@ import {
   contextMessages,
   contextPlan,
   type HistoryEntry,
+  materialBudget,
   summarize,
   withFigureCaptions,
 } from "./compaction.ts";
@@ -65,7 +67,9 @@ import {
 } from "./files.ts";
 import { isNoteTool, notesAllowed } from "./note-access.ts";
 import { draftNotes, writeNotes } from "./note-draft.ts";
-import { checkVault, cleanNotePath, NOTE_SUBJECTS, notePath } from "./notes.ts";
+import { noteTokens } from "./note-retrieval.ts";
+import { NoteTurn, sessionVault } from "./note-session.ts";
+import { checkVault, cleanNotePath, hashText, NOTE_SUBJECTS, notePath } from "./notes.ts";
 import {
   finishPaper,
   markReviewed,
@@ -1441,6 +1445,8 @@ export class SessionEngine {
       sessionId,
       this.deps.models.notesRestricted,
     );
+    const root = allowNotes ? sessionVault(this.deps.database) : undefined;
+    const notes = root ? new NoteTurn(this.deps.database, sessionId, root, turnStart) : undefined;
     const permissions = () =>
       studyPermissions(this.deps.database, sessionId, this.tools, {
         branch: isBranch,
@@ -1520,6 +1526,8 @@ export class SessionEngine {
     let lastLesson = false;
     for (let step = 0; step < maxSteps; step++) {
       let context: Context;
+      let delivery: ReturnType<NoteTurn["forUnit"]> | undefined;
+      let windowBudget = 0;
       const { phase, flow, state, load, tools } = permissions();
       try {
         if (
@@ -1539,6 +1547,7 @@ export class SessionEngine {
             this.deps.filesDir,
             !!state,
             allowNotes,
+            !!notes?.strict,
           );
         } else brief = "";
         context = yield* this.modelContext(
@@ -1550,9 +1559,31 @@ export class SessionEngine {
           opts,
           retryOverflow,
           turnStart,
-          brief,
           remind,
         );
+        const model = this.deps.models.getModel(ref);
+        if (notes && model) windowBudget = materialBudget(model, context);
+        const user = context.messages.findLast((m) => m.role === "user");
+        if (user?.role === "user" && !isBranch) {
+          let extra = "";
+          if (brief) {
+            delivery = notes?.opening(brief, windowBudget);
+            brief = delivery?.text ?? brief;
+            extra = `【开场资料，仅作参考】${brief}`;
+          } else if (notes && state?.a && (phase === "teach" || phase === "practice")) {
+            delivery = notes.forUnit(state.a, load.subject ?? "", windowBudget);
+            extra = delivery.text;
+          }
+          // 摘要完成后再附到当轮用户材料，避免进入摘要、系统前缀或持久消息。
+          if (extra) {
+            extra += "\n\n";
+            user.content =
+              typeof user.content === "string"
+                ? extra + user.content
+                : [{ type: "text", text: extra }, ...user.content];
+            windowBudget = Math.max(0, windowBudget - noteTokens(extra));
+          }
+        }
       } catch (err) {
         return yield {
           type: "error",
@@ -1672,6 +1703,7 @@ export class SessionEngine {
       parts.push({
         type: "provider_message",
         message: final,
+        ...(delivery?.receipt ? { noteReceipt: delivery.receipt } : {}),
         ...(missingControl && !nudged ? { studyNudge: true } : {}),
       });
       const messageId = await this.append(sessionId, "assistant", parts, {
@@ -1763,6 +1795,7 @@ export class SessionEngine {
       for (const c of shown)
         yield { type: "tool", id: c.id, name: c.name, summary: this.summary(c), status: "running" };
       let interruptedPaper = false;
+      let noteCalls = calls.filter((c) => isNoteTool(c.name)).length;
       const execute = async (c: ToolCall): Promise<ToolResult> => {
         if (lastLesson) return { output: proceed };
         if (interruptedPaper) return { isError: true, output: "批改表已保存，先恢复讲评安排。" };
@@ -1807,6 +1840,21 @@ export class SessionEngine {
             mode === "challenge" ||
             mode === "practice" ||
             c.name.startsWith("next_"));
+        if (notes && isNoteTool(c.name)) {
+          const noteBudget = Math.max(
+            0,
+            Math.min(1200, Math.floor(Math.min(windowBudget, notes.remaining) / noteCalls--)),
+          );
+          notes.remaining -= noteBudget;
+          windowBudget -= noteBudget;
+          const result = await turn.query(c, choosing, () =>
+            this.exec({ ...ctx, noteBudget, strictNote: notes.strict ?? false }, call),
+          );
+          const refund = noteBudget - noteTokens(result.output);
+          notes.remaining += refund;
+          windowBudget += refund;
+          return result;
+        }
         return turn.query(c, choosing, () => this.exec(ctx, call));
       };
       const results = await runBatch(
@@ -1857,18 +1905,23 @@ export class SessionEngine {
           id: c.id,
           name: c.name,
           output: outputText(results[i]?.output ?? ""),
+          ...(root && isNoteTool(c.name) ? { noteVault: hashText(root) } : {}),
           ...(results[i]?.isError ? { isError: true } : {}),
         })),
       );
+      if (calls.some((c) => isNoteTool(c.name))) notes?.refresh(this.deps.database, sessionId);
       for (const [i, c] of calls.entries())
-        if (shown.includes(c))
+        if (shown.includes(c)) {
+          const note = allowNotes ? noteTrace(c.name, c.arguments, results[i]) : undefined;
           yield {
+            ...(note ? { note } : {}),
             type: "tool",
             id: c.id,
             name: c.name,
             summary: this.summary(c),
             status: results[i]?.isError ? "error" : "done",
           };
+        }
       if (withDrawings.length === parts.length) yield* deferred;
       else
         for (const part of withDrawings) {
@@ -2093,7 +2146,6 @@ export class SessionEngine {
     opts: RunOptions,
     force: boolean,
     turnStart: number,
-    brief: string,
     nudged: boolean,
   ): AsyncGenerator<SessionEvent, Context> {
     const model = this.deps.models.getModel(ref);
@@ -2114,15 +2166,6 @@ export class SessionEngine {
       turnStart,
       allowNotes,
     );
-    // 与原始附件同级，绝不把笔记内容放进系统指令或写回会话。
-    const first = history[0]?.message;
-    if (brief && first?.role === "user") {
-      const extra = `【开场资料，仅作参考】${brief}\n\n`;
-      first.content =
-        typeof first.content === "string"
-          ? extra + first.content
-          : [{ type: "text", text: extra }, ...first.content];
-    }
     const cut = contextPlan(model, systemPrompt, tools, history, summary, force);
     const upTo = history[cut - 1]?.seq;
     if (upTo !== undefined) {

@@ -17,7 +17,8 @@ import {
 import { bankReference } from "./bank-reference.ts";
 import { readTextFile } from "./files.ts";
 import { notesAllowed, studentNotePreference } from "./note-access.ts";
-import { checkVault, searchNotes } from "./notes.ts";
+import { openingNotes } from "./note-retrieval.ts";
+import { checkVault } from "./notes.ts";
 import { requiredPoints, routeHistory } from "./route-data.ts";
 import { answerEvidence, DAY_MS, isWrong, pointPriors } from "./scope-evidence.ts";
 import type { ScopeGroup, WidgetState } from "./types.ts";
@@ -116,8 +117,8 @@ function distribution(
 async function notes(database: Database, subject: string, terms: string[]) {
   try {
     const root = checkVault(await new SettingsRepo(database.db).get<string>("notes.vaultPath"));
-    const hits = searchNotes(root, terms.join(" "), 2, subject);
-    return hits.length ? hits.map(({ score: _score, ...hit }) => hit) : "未命中，按考纲或附件继续";
+    const hits = openingNotes(root, subject, terms);
+    return hits.length ? hits : "未命中，按考纲或附件继续";
   } catch {
     return "未设置或无法访问笔记库，按考纲或附件继续";
   }
@@ -132,6 +133,7 @@ export async function studyBrief(
   filesDir?: string,
   arranged = false,
   allowNotes?: boolean,
+  fileOnly = false,
 ) {
   const row = database.sqlite
     .prepare("SELECT subject,setup FROM sessions WHERE id=?")
@@ -265,7 +267,11 @@ export async function studyBrief(
     上次未完: unfinished(database, sessionId, subject, selected, last?.id),
     题库: distribution(database, bank, selected),
   };
-  const 笔记 = enabled ? await notes(database, subject, terms) : "本轮不用笔记";
+  const 笔记 = !enabled
+    ? "本轮不用笔记"
+    : fileOnly
+      ? "仅限学生指定的笔记"
+      : await notes(database, subject, terms);
   const result = JSON.stringify({ ...base, 笔记 });
   if (result.length <= 4800) return result;
   const compact = JSON.stringify({
@@ -281,7 +287,6 @@ export async function studyBrief(
             version: n.version,
             命中: n.命中.slice(0, 2),
             目录: n.目录.slice(0, 3),
-            snippet: n.snippet.slice(0, 100),
             重点: n.重点.map(([at, kind]) => [at, kind]),
           })),
   });

@@ -40,14 +40,9 @@ import {
 import { and, asc, eq } from "drizzle-orm";
 import { bankReference, matchReference } from "./bank-reference.ts";
 import { isNoteTool, notesAllowed } from "./note-access.ts";
-import {
-  checkVault,
-  NOTE_MISS,
-  type NoteSelection,
-  notePage,
-  readNote,
-  searchNotes,
-} from "./notes.ts";
+import { type NoteRequest, retrieveNotes } from "./note-retrieval.ts";
+import { noteHistory, restrictedNote } from "./note-session.ts";
+import { checkVault } from "./notes.ts";
 import { choiceKey, ERROR_TYPES, logPaper, SUBJECTS } from "./paper-review.ts";
 import { nextProbe } from "./probe.ts";
 import { bankDenial, nextQuestion, trainingDenial } from "./question-selection.ts";
@@ -126,6 +121,24 @@ async function vaultOf(ctx: ToolContext) {
     return checkVault(await new SettingsRepo(ctx.database.db).get<string>("notes.vaultPath"));
   } catch {
     return null;
+  }
+}
+
+async function readMaterials(ctx: ToolContext, a: NoteRequest, search: boolean) {
+  if (!a.cursor && !(search ? str(a.query) : str(a.path)).trim())
+    return failure("参数错误", search ? "请给笔记关键词。" : "请给笔记路径。");
+  const root = await vaultOf(ctx);
+  if (!root) return failure("证据不足", "未设置或无法访问笔记库。按考纲或附件继续。");
+  try {
+    const strict = ctx.strictNote ?? restrictedNote(ctx.database, ctx.sessionId) ?? false;
+    let request = search ? (a.cursor ? { cursor: a.cursor } : { query: str(a.query) }) : a;
+    if (!search && a.offset && !a.version && a.path) {
+      const version = noteHistory(ctx.database, ctx.sessionId, root).versionOf(a.path);
+      if (version) request = { ...a, version };
+    }
+    return retrieveNotes(root, request, { budget: ctx.noteBudget ?? 1200, strict });
+  } catch {
+    return failure("不允许", "无法读取笔记，请检查库内路径和权限。");
   }
 }
 
@@ -1373,80 +1386,38 @@ export function buildTools(): ToolDef[] {
     /* ── 笔记库（学生的 Obsidian 仓库） ── */
     {
       name: "notes_search",
-      description: "开场资料缺笔记时按关键词补查，返回路径、版本、命中标题和摘录。",
+      description:
+        "先用已有原文，缺条件才按关键词查学科笔记。返回带出处的原文块，拿到就讲，没有依据不说笔记有记载。查计划、模板、规范时用对应名称加冒号作前缀。",
       parameters: {
         type: "object",
-        properties: { query: { type: "string", description: "关键词，空格分开" } },
-        required: ["query"],
+        properties: {
+          query: { type: "string", description: "关键词" },
+          cursor: { type: "string", description: "续读时只传上次返回的 cursor" },
+        },
       },
-      summary: (a: { query: string }) => `在笔记里找「${a.query}」`,
-      run: async (ctx, a: { query: string }) => {
-        if (!str(a.query).trim()) return failure("参数错误", "请给笔记关键词。");
-        const root = await vaultOf(ctx);
-        if (!root)
-          return failure(
-            "证据不足",
-            "未设置或无法访问笔记库。先按考纲或附件讲，需笔记时请学生在设置里选库。",
-          );
-        let hits: ReturnType<typeof searchNotes>;
-        try {
-          hits = searchNotes(root, str(a.query), 10);
-        } catch {
-          return failure("不允许", "无法读取笔记目录，请检查权限或按考纲继续。");
-        }
-        return hits.length
-          ? {
-              output: hits.map(({ path, snippet, version, 命中 }) => ({
-                path,
-                version,
-                命中: 命中.slice(0, 2),
-                snippet: snippet.slice(0, 160),
-              })),
-            }
-          : { output: NOTE_MISS };
-      },
+      summary: (a: NoteRequest) => (a.cursor ? "续读笔记" : `在笔记里找「${a.query}」`),
+      run: (ctx, a: NoteRequest) => readMaterials(ctx, a, true),
     },
     {
       name: "notes_read",
       description:
-        "按路径看笔记。长文先给目录、重点和摘录。按标题或位置续读，带上 version，nextOffset 是下一页位置。",
+        "先用已有原文，缺条件才按路径读。query 定位原文，本篇证据不足时补同章，scope=file 只看本篇，heading 限本节。拿到就讲，没有依据不说笔记有记载。只传 path 读全文，续读传 cursor 或 version 和 nextOffset 对应的 offset。",
       parameters: {
         type: "object",
         properties: {
           path: { type: "string" },
-          query: { type: "string", description: "摘录关键词" },
-          heading: { type: "string", description: "完整标题，不含 # 前缀" },
+          query: { type: "string", description: "原文关键词" },
+          heading: { type: "string", description: "标题或父标题 / 子标题，不含 # 前缀" },
+          scope: { type: "string", enum: ["file", "chapter"] },
+          cursor: { type: "string" },
           offset: { type: "integer", minimum: 0 },
           version: { type: "string" },
           index: { type: "boolean", description: "分页查全部标题和标记位置" },
         },
-        required: ["path"],
       },
-      summary: (a: { path: string }) => `读了笔记 · ${str(a.path).replace(/\.md$/, "")}`,
-      run: async (ctx, a: NoteSelection & { path: string }) => {
-        if (!str(a.path).trim()) return failure("参数错误", "传 notes_search 给出的路径。");
-        const root = await vaultOf(ctx);
-        if (!root)
-          return failure(
-            "证据不足",
-            "笔记库不可用。按考纲或附件继续，需笔记时请学生在设置里选库。",
-          );
-        let text: string | null;
-        try {
-          text = readNote(root, /\.md$/i.test(a.path) ? a.path : `${a.path}.md`);
-        } catch {
-          return failure(
-            "不允许",
-            "只能读取库内可访问的 Markdown 文件，使用 notes_search 给出的路径。",
-          );
-        }
-        if (text === null)
-          return {
-            output:
-              "【没有结果】没有这篇笔记，路径以 notes_search 返回的为准。没有合适的就按现有材料继续。",
-          };
-        return notePage(text, a);
-      },
+      summary: (a: NoteRequest) =>
+        a.cursor ? "续读笔记" : `读了笔记 · ${str(a.path).replace(/\.md$/, "")}`,
+      run: (ctx, a: NoteRequest) => readMaterials(ctx, a, false),
     },
 
     /* ── 结算 ── */

@@ -55,6 +55,24 @@ function messageSize(m: Message) {
   return 16 + textTokens(body) + images * IMAGE_TOKENS;
 }
 
+function contextBudget(model: Model<string>, systemPrompt: string, tools: Context["tools"]) {
+  const reserve = Math.min(model.maxTokens, Math.ceil(model.contextWindow / 4));
+  return (
+    model.contextWindow -
+    reserve -
+    256 -
+    textTokens(systemPrompt) -
+    textTokens(JSON.stringify(tools ?? []))
+  );
+}
+
+export function materialBudget(model: Model<string>, context: Context) {
+  const remaining =
+    contextBudget(model, context.systemPrompt ?? "", context.tools) -
+    context.messages.reduce((sum, m) => sum + messageSize(m), 0);
+  return Math.max(0, Math.floor(remaining * 0.2));
+}
+
 /** 返回需要折入摘要的历史前缀长度；工具调用和整组结果始终一起保留。 */
 export function contextPlan(
   model: Model<string>,
@@ -64,13 +82,7 @@ export function contextPlan(
   previous: string | null,
   force = false,
 ) {
-  const reserve = Math.min(model.maxTokens, Math.ceil(model.contextWindow / 4));
-  const budget =
-    model.contextWindow -
-    reserve -
-    256 -
-    textTokens(systemPrompt) -
-    textTokens(JSON.stringify(tools ?? []));
+  const budget = contextBudget(model, systemPrompt, tools);
   const sizes = history.map(({ message }) => messageSize(message));
   const summarySize = previous ? messageSize(summaryMessage(previous)) : 0;
   if (!force && sizes.reduce((sum, n) => sum + n, summarySize) <= budget) return 0;

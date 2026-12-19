@@ -1,5 +1,12 @@
 /** 学习会话引擎对外的类型：推给界面的事件、控件、计划图，以及工具的定义方式。 */
-import type { AnswerResult, FigureBlock, StudyDepth, StudyKind, StudyMode } from "@vesper/core";
+import type {
+  AnswerResult,
+  FigureBlock,
+  NoteTrace,
+  StudyDepth,
+  StudyKind,
+  StudyMode,
+} from "@vesper/core";
 import type { Database, PHASES } from "@vesper/db";
 import type { TokenUsage } from "@vesper/models";
 
@@ -351,6 +358,7 @@ export type SessionEvent =
       name: string;
       summary: string;
       status: "running" | "done" | "error";
+      note?: NoteTrace;
     }
   | { type: "widget"; widget: WidgetView; update?: true }
   | { type: "phase"; phase: Phase; reason: string }
@@ -362,6 +370,8 @@ export type SessionEvent =
 export interface ToolContext {
   filesDir?: string;
   studyBrief?: string;
+  noteBudget?: number;
+  strictNote?: boolean | string;
   allowNotes?: boolean;
   database: Database;
   sessionId: string;
