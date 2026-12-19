@@ -36,7 +36,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { needsExplanation, SessionEngine } from "./engine.ts";
 import { saveImage, saveTextFile } from "./files.ts";
 import { studentNotePreference } from "./note-access.ts";
-import { sessionTranscript } from "./notes.ts";
+import { sessionTranscript } from "./note-draft.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import { PROMPTS } from "./prompts.gen.ts";
 import { pointStats } from "./scope.ts";

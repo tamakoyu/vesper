@@ -64,14 +64,8 @@ import {
   readTextFile,
 } from "./files.ts";
 import { isNoteTool, notesAllowed } from "./note-access.ts";
-import {
-  checkVault,
-  cleanNotePath,
-  draftNotes,
-  NOTE_SUBJECTS,
-  notePath,
-  writeNotes,
-} from "./notes.ts";
+import { draftNotes, writeNotes } from "./note-draft.ts";
+import { checkVault, cleanNotePath, NOTE_SUBJECTS, notePath } from "./notes.ts";
 import {
   finishPaper,
   markReviewed,
