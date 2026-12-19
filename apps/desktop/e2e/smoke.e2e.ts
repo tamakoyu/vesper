@@ -81,7 +81,9 @@ test("从左栏打开所有页面，并通过本地假模型完成一轮会话",
     await expect(send).toHaveClass("ret on");
     await send.click();
     await expect(page).toHaveURL(/\/session\/[^/]+$/);
-    const reply = main.getByText("（假模型，不联网）收到：「界面冒烟会话」。", { exact: true });
+    // 假模型回显的是模型收到的全文，后面带着程序附的学习安排说明，只认开头。
+    const reply = main.getByText(/^（假模型，不联网）收到：「界面冒烟会话/);
+    await expect(main.locator(".bub")).toHaveText("界面冒烟会话");
     await expect(reply).toBeVisible();
     await expect(main.getByRole("button", { name: "停止", exact: true })).toHaveCount(0);
 
