@@ -13,12 +13,15 @@ async function run() {
       case: { type: "string" },
       "dry-run": { type: "boolean" },
       "max-turns": { type: "string" },
+      repeat: { type: "string" },
     },
   });
   const selected = cases.filter((c) => !values.case || c.name === values.case);
   if (!selected.length) throw new Error(`可选用例 ${cases.map((c) => c.name).join("、")}`);
   const maxTurns = Number(values["max-turns"] ?? 16);
   if (!Number.isSafeInteger(maxTurns) || maxTurns < 1) throw new Error("--max-turns 必须为正整数");
+  const repeat = Number(values.repeat ?? 1);
+  if (!Number.isSafeInteger(repeat) || repeat < 1) throw new Error("--repeat 必须为正整数");
   const output = mkdtempSync(join(tmpdir(), "vesper-l-replay-"));
   console.log("回放目录", output);
   const dry = !!values["dry-run"];
@@ -55,9 +58,11 @@ async function run() {
   const credential = dry ? null : await model.secrets.get(`credential.${model.ref.provider}`);
   const expires = credential?.startsWith("{") ? JSON.parse(credential).expires : undefined;
   const fresh = typeof expires !== "number" || expires > Date.now() + 15 * 60_000;
-  const queue = [...selected].sort(
-    (a, b) => Number(b.mode === "practice") - Number(a.mode === "practice"),
-  );
+  const queue = Array.from({ length: repeat }, (_, i) =>
+    selected.map((c) => (repeat > 1 ? { ...c, name: `${c.name}-${i + 1}` } : c)),
+  )
+    .flat()
+    .sort((a, b) => Number(b.mode === "practice") - Number(a.mode === "practice"));
   await Promise.all(
     Array.from({ length: !dry && fresh ? 3 : 1 }, async () => {
       for (let c = queue.shift(); c; c = queue.shift()) await one(c);
