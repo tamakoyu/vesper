@@ -186,6 +186,9 @@ it.each(["数学", "408", "英语", "政治"])("%s 按方法组织讲解，按�
     "换到新方法才写一个二级标题",
     "方法名和用途",
     "为什么现在学",
+    "初学说后面哪里用得上，换法说原来哪里费劲",
+    "先摆出例子再指位置",
+    "关键选择的依据、各部分怎样合成结果",
     "每条回复最多一个标题",
     "讲评、答疑都不加标题",
     "用一个完整例子",
@@ -197,6 +200,7 @@ it.each(["数学", "408", "英语", "政治"])("%s 按方法组织讲解，按�
     "对照原文证据",
     "`> [!important]` 重点框，每条回复最多一个",
     "答对直接讲下一块，不复述、不确认",
+    "沿用答案就接着往下做",
     "只有解法不同或确有值得补充的一点",
     "解决前不引入新方法",
     "题卡批语只写一句",
@@ -231,4 +235,16 @@ it("小步考一个判断，保留错后补讲次数和基础例外", () => {
     "难度从 1 开始",
   ])
     expect(s).toContain(rule);
+});
+
+it("新课进入练习后仍让学生自主选法，保留指定方法的专项练习", () => {
+  const choose = "同题能用多种已学方法，独立题让他自己选";
+  const lesson = buildSystemPrompt(context("learn", "teach"));
+  expect(lesson).toContain(choose);
+  expect(buildSystemPrompt(context("learn", "practice"))).toContain(choose);
+  expect(lesson).toContain("随表现增减，不凑数");
+  expect(lesson).toContain("每回合只引入一个新概念或记号");
+  const practice = buildSystemPrompt(context("practice", "practice"));
+  expect(practice).not.toContain(choose);
+  expect(practice).toContain("可连续练指定方法");
 });
