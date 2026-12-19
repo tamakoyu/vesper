@@ -363,6 +363,11 @@ function readSession(db: DatabaseSync, s: Session, filter: Filter) {
       total,
       estimates: estimates(widgets, complete(segments.map((t) => Number(t.seconds) * 1000))),
       untaught: mode === "learn" || mode === "explain" || mode === "paper-review" ? untaught : null,
+      studyNudges: messages.filter(
+        (m) =>
+          m.role === "assistant" &&
+          m.parts.some((p) => p.type === "provider_message" && p.studyNudge),
+      ).length,
       diagnostic: diagnostic.length,
       questions: questions.length,
       formalQuestions,
@@ -455,6 +460,7 @@ export function markdown(report: ReturnType<typeof collectStats>) {
     "题卡",
     "测底题",
     "未讲先考",
+    "讲解兜底次数",
     "开讲前确认",
     "本次初估",
     "累计有效用时",
@@ -472,6 +478,7 @@ export function markdown(report: ReturnType<typeof collectStats>) {
       s.questions,
       s.diagnostic,
       s.untaught,
+      s.studyNudges,
       s.confirmations,
       seconds(s.estimates.estimatedMs),
       seconds(s.estimates.actualMs),

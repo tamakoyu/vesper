@@ -43,6 +43,11 @@ export const cases = [
     text: "只讲这道题，求函数 f(x)=x²−6x+11 的最小值，我卡在配方。",
   },
   {
+    name: "l-explain-check",
+    mode: "explain",
+    text: "这道题怎么做？求函数 f(x)=x²−6x+11 的最小值，我卡在配方。",
+  },
+  {
     name: "l-paper-review",
     mode: "paper-review",
     text: "帮我批改这份练习并讲错题。第 1 题（5 分）求 x³ 在 x=2 处的导数，我写的是 3x，代入得 6。",
@@ -50,7 +55,7 @@ export const cases = [
 ] as const;
 type Scenario = (typeof cases)[number];
 
-function script(models: ModelService, mode: StudyMode, arranged: boolean) {
+function script(models: ModelService, mode: StudyMode, arranged: boolean, check: boolean) {
   const { call, reply, prose } = fauxReplies();
   const phase = (phase: string) => call("set_phase", { phase, reason: "按本次学习情况开始" });
   const ask = (stem: string, answer: string, extra: Record<string, unknown> = {}) =>
@@ -193,7 +198,10 @@ function script(models: ModelService, mode: StudyMode, arranged: boolean) {
           prose(
             "把一次项系数除以二，得到 −3。配方得 f(x)=(x−3)²+2，平方非负，所以 x=3 时最小值为 2。",
           ),
+          ...(check ? [ask("用配方求 x²−8x+19 的最小值。", "3")] : []),
+          ...(!check && arranged ? [update(1, "done")] : []),
         ),
+        ...(!check && arranged ? [reply(prose("把平方项化成零，就能直接读出最小值。"))] : []),
       ]);
       break;
     case "paper-review":
@@ -222,6 +230,7 @@ function script(models: ModelService, mode: StudyMode, arranged: boolean) {
         ),
         reply(
           prose("第 1 题得 0 分。幂函数求导时指数减一，三次变二次，导数为 3x²，代入 2 得 12。"),
+          ...(arranged ? [call("set_phase", { phase: "settle", reason: "讲评完毕" })] : []),
         ),
       ]);
       break;
@@ -274,7 +283,7 @@ export async function replay(
       ...(dry ? { withFaux: { tokensPerSecond: 0 } } : {}),
       onUsage: (record) => writeModelUsage(database, record),
     });
-    if (dry) script(models, c.mode, arrangement);
+    if (dry) script(models, c.mode, arrangement, c.name === "l-explain-check");
     const timer = new StudyTimer({ database });
     const engine = new SessionEngine({ database, settings, models, timer });
     const setup: StudySetupV2 = {
@@ -367,6 +376,14 @@ export async function replay(
     const failures = checkOpening(c.mode, session);
     if (arrangement && !readArrangement(database, sessionId)?.confirmed)
       failures.push("没有确认学习安排");
+    if (
+      c.name === "l-explain-check" &&
+      (session.formalQuestions !== 1 ||
+        session.questions !== 1 ||
+        (arrangement && readArrangement(database, sessionId)?.selected !== "solid"))
+    )
+      failures.push("讲透同类须讲后出一道正式检查题");
+    if (c.name === "l-explain" && session.questions) failures.push("只讲原题不加题");
     if (error) failures.push("会话引擎报错");
     if (dry && session.tools.total.errors) failures.push("假模型工具报错");
     return { stats, failures, transcript: transcript.join("\n\n") };

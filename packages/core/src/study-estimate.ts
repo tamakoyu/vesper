@@ -220,6 +220,8 @@ export interface StudyEstimateInput
     probeSpent?: number;
     probeCount?: number;
     done?: readonly string[];
+    /** 续学时重排跳过的前置，不撤销此前已经开始的后续单元。 */
+    reopened?: readonly string[];
     active?: { id: string; remaining: number };
   };
 }
@@ -470,7 +472,11 @@ export function estimateStudy(input: StudyEstimateInput) {
   for (const unit of units) {
     if (unit.id !== active?.id && !completed.has(unit.id)) continue;
     for (const id of unit.required) {
-      if (!completed.has(id) && !(mode === "refresh" && byId.get(id)?.tier === "known"))
+      if (
+        !completed.has(id) &&
+        !progress?.reopened?.includes(id) &&
+        !(mode === "refresh" && byId.get(id)?.tier === "known")
+      )
         throw new Error(`${unit.id} 进度缺少已完成前置：${id}`);
     }
   }

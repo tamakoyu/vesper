@@ -28,7 +28,7 @@ async function run() {
   const model = await openReplayModel(dry);
   model.source.close();
   let failed = false;
-  const one = async (c: (typeof cases)[number]) => {
+  const one = async (c: (typeof cases)[number], name: string) => {
     try {
       const { stats, failures, transcript } = await replay(
         c,
@@ -38,20 +38,20 @@ async function run() {
         !!values.arrangement,
       );
       const status = failures.join("、") || "通过";
-      const file = join(output, c.name);
+      const file = join(output, name);
       writeFileSync(`${file}.md`, [transcript, status, markdown(stats)].join("\n\n"), {
         mode: 0o600,
       });
       writeFileSync(
         `${file}.json`,
-        JSON.stringify({ name: c.name, model: model.ref.model, failures, ...stats }, null, 2),
+        JSON.stringify({ name, model: model.ref.model, failures, ...stats }, null, 2),
         { mode: 0o600 },
       );
-      console.log(c.name, status);
+      console.log(name, status, `讲解兜底 ${stats.sessions[0]?.studyNudges ?? 0} 次`);
       if (failures.length) failed = true;
     } catch (error) {
       failed = true;
-      console.error(c.name, String(error));
+      console.error(name, String(error));
     }
   };
   // 用例各有自己的内存库，真模型最多三个一起跑。登录凭据快过期时逐个跑，避免同时刷新互相作废。
@@ -59,13 +59,13 @@ async function run() {
   const expires = credential?.startsWith("{") ? JSON.parse(credential).expires : undefined;
   const fresh = typeof expires !== "number" || expires > Date.now() + 15 * 60_000;
   const queue = Array.from({ length: repeat }, (_, i) =>
-    selected.map((c) => (repeat > 1 ? { ...c, name: `${c.name}-${i + 1}` } : c)),
+    selected.map((c) => ({ c, name: repeat > 1 ? `${c.name}-${i + 1}` : c.name })),
   )
     .flat()
-    .sort((a, b) => Number(b.mode === "practice") - Number(a.mode === "practice"));
+    .sort((a, b) => Number(b.c.mode === "practice") - Number(a.c.mode === "practice"));
   await Promise.all(
     Array.from({ length: !dry && fresh ? 3 : 1 }, async () => {
-      for (let c = queue.shift(); c; c = queue.shift()) await one(c);
+      for (let job = queue.shift(); job; job = queue.shift()) await one(job.c, job.name);
     }),
   );
   return failed ? 1 : 0;

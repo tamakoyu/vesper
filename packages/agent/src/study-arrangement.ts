@@ -25,6 +25,7 @@ import { pointPriors } from "./scope-evidence.ts";
 import { atomic } from "./study/study-days.ts";
 import {
   practiceCounts,
+  saveTasks,
   startTask,
   taskPace,
   tasksFor,
@@ -56,6 +57,7 @@ type Options = Pick<StudySetupV2, "depth" | "minutes" | "probe" | "probeOnly" | 
 export interface ArrangementChange extends Options {
   version: number;
   restore?: boolean;
+  resume?: { arrangementId: string; unitId: string };
 }
 export interface Arrangement extends StudyArrangement, Options {
   id: string;
@@ -84,6 +86,9 @@ export interface Arrangement extends StudyArrangement, Options {
   /** 插入试卷和接回原安排时，排除另一份安排已经使用的时间。 */
   offsetSeconds?: number;
   fixedQuantity?: boolean;
+  skipped?: string[];
+  reopened?: string[];
+  previousSeconds?: number;
 }
 type Proposal = {
   title: string;
@@ -98,7 +103,7 @@ const questionType = { type: "string", enum: ["choice", "multi", "blank", "essay
 export const proposeStudy: ToolDef<Proposal> = {
   name: "propose_study",
   description:
-    "按开场资料一次提交教学单元，按教学顺序给稳定短 id、目标、细点、材料、必需和可选前置、完成条件与四档新增内容。推荐一档并说明理由。专项用 kind=question，每题 exercise.type 必填，同法可重复，goal 写明不同题面。其余一般用 lesson。程序估时、切分和建计划，不报分钟，不再确认。批卷用 log_paper。",
+    "按开场资料一次提交教学单元，按教学顺序给稳定短 id、目标、细点、材料、必需和可选前置、完成条件与四档新增内容。推荐一档并说明理由。专项用 kind=question，每题 exercise.type 必填，同法可重复，goal 写明不同题面。其余一般用 lesson。题目讲解用一个 lesson，默认推荐 solid，先讲原题再出正好一道同考法的正式检查题，明确只讲原题才用 intro，不带题。程序估时、切分和建计划，不报分钟，不再确认。批卷用 log_paper。",
   parameters: {
     type: "object",
     properties: {
@@ -202,7 +207,12 @@ export function readArrangement(database: Database, id: string): Arrangement | n
 
 export function arrangementProgress(database: Database, id: string) {
   const a = readArrangement(database, id);
-  return a?.confirmed ? progression(database, id, a) : null;
+  if (!a?.confirmed) return null;
+  const progress = progression(database, id, a);
+  const skipped = tasksFor(database, a.id)
+    .filter((t) => t.excluded === "skip" || t.status === "skipped")
+    .map((t) => t.unitId);
+  return { ...progress, done: progress.done.filter((k) => !skipped.includes(k)), skipped };
 }
 
 function options(a: Options): Options {
@@ -296,7 +306,10 @@ function progression(database: Database, id: string, a: Base) {
       ) / 60
     : 0;
   const spent = Math.max(0, sessionSeconds(database, id) - (a.offsetSeconds ?? 0)) / 60;
-  return { spent, done, active, used };
+  const prior = active
+    ? tasksFor(database, a.id).find((t) => t.unitId === active)?.priorSeconds
+    : 0;
+  return { spent, done, active, used: Math.max(0, used - (prior ?? 0) / 60) };
 }
 
 type Base = Pick<
@@ -327,6 +340,9 @@ type Base = Pick<
       | "offsetSeconds"
       | "paceFactor"
       | "fixedQuantity"
+      | "reopened"
+      | "previousSeconds"
+      | "skipped"
       | "gradingWaitMs"
     >
   > &
@@ -339,6 +355,7 @@ function calculate(
   a: Base,
   patch: Options,
   allowedNow?: string[],
+  resumeProgress?: ReturnType<typeof progression>,
 ): Arrangement {
   const choice = { ...options(a), ...options(patch) };
   if (a.graded) {
@@ -354,7 +371,7 @@ function calculate(
   if (!isStudySetup({ version: 2, mode: a.mode, ...setup })) throw new Error("学习设置无效");
   if (questionNos !== undefined && !a.graded) throw new Error("只有批改表能选题号");
   const selected = choice.depth ?? a.selected ?? a.recommended;
-  const { done, spent, active, used } = progression(database, id, a);
+  const { done, spent, active, used } = resumeProgress ?? progression(database, id, a);
   if (a.graded && selected === "intro" && (active || done.length))
     throw new Error("已经开始讲评，不能切回只批改");
   if (choice.probeOnly && (active || done.length)) throw new Error("已经开讲，不能切回只做测底");
@@ -407,7 +424,7 @@ function calculate(
     materials: a.materials,
   };
   // 结束测底后不能二次预留。尚在测底时，本次累计已经包含刚才测过的部分。
-  const probing = a.confirmed && a.mode === "refresh";
+  const probing = a.confirmed && a.mode === "refresh" && choice.probe !== "none";
   const probeSpent = probing
     ? Math.min(
         spent,
@@ -435,6 +452,7 @@ function calculate(
       probeSpent,
       probeCount,
       done,
+      ...(a.reopened ? { reopened: a.reopened } : {}),
       ...(allowedNow ? { allowedNow } : {}),
       ...(active ? { active: { id: active, remaining } } : {}),
     },
@@ -475,6 +493,7 @@ export function previewArrangement(database: Database, id: string, change: Arran
   const a = readArrangement(database, id);
   if (!a) throw new Error("还没有学习安排");
   if (!checkVersion(a, change) || a.paused) return a;
+  if (change.resume !== undefined) return prepareContinuation(database, id, a, change).next;
   return calculate(database, id, a, change);
 }
 
@@ -489,7 +508,9 @@ function scopeWidget(a: Arrangement, messageId: string): WidgetView {
       : [...a.done, ...level.now],
   );
   const later = points(level.later).filter((p) => !now.includes(p));
-  const done = points(a.done).filter((p) => !points(level.now).includes(p));
+  const done = points(a.done.filter((k) => !a.skipped?.includes(k))).filter(
+    (p) => !points(level.now).includes(p),
+  );
   const groups = new Map<string, ScopeGroup>();
   for (const id of [...now, ...later]) {
     const p = POINT_BY_ID.get(id);
@@ -714,6 +735,7 @@ function apply(
   at: number,
   messageId: string,
   direct = false,
+  resuming = false,
 ) {
   if (!a.confirmed && !ready(a)) throw new Error("没有可开始的完整单元，请调整时间、范围或档位");
   const { setup, phase } = session(database, id);
@@ -749,7 +771,8 @@ function apply(
     ...(a.questionCount ? { questionCount: a.questionCount } : {}),
   };
   if (!resultOnly && (first || hasPlan(database, a)))
-    writePlan(database, id, a, at, diagnosing, first);
+    writePlan(database, id, a, at, diagnosing, first || resuming);
+  else if (resuming && !a.active) a.active = level.now[0] ?? "";
   const route = resultOnly ? null : writeRoute(database, id, a, messageId, at, first);
   setSession(database, id, updated, next, at, messageId);
   database.sqlite
@@ -758,7 +781,10 @@ function apply(
     )
     .run(STUDY_SETUP_KEY, JSON.stringify({ setup: updated }), at);
   if (first) saveCard(database, id, a, messageId, at, direct);
-  else saveProgress(database, a);
+  else {
+    saveProgress(database, a);
+    if (resuming) startTask(database, id, a);
+  }
   return { route, phase: next };
 }
 
@@ -790,6 +816,7 @@ export function submitArrangement(
     if (!current) throw new Error("还没有学习安排");
     if (!checkVersion(current, change))
       return { applied: false, continueTurn: false, arrangement: current };
+    if (change.resume !== undefined) return resumeStudy(database, id, current, change, at);
     if (change.restore === true) return restore(database, id, current, at);
     if (current.paused) throw new Error("请先完成批改");
     const a = calculate(database, id, current, change);
@@ -850,7 +877,7 @@ export function openingOptions(text: string, mode: StudyMode) {
     mode === "practice" &&
     text.match(/(?<![第一二三四五六七八九十两\d])([一二三四五六七八九十两\d]+)\s*(?:道|题)/);
   const only =
-    (mode === "explain" && /只讲(?:这[一]?道|这题|[一1]道|原题)/.test(text)) ||
+    (mode === "explain" && /(?<!不|别|不要|不用)只讲(?:这[一]?道|这题|[一1]道|原题)/.test(text)) ||
     (mode === "paper-review" && /只(?:批改|判卷|打分)|不用讲评|不要讲评/.test(text));
   const depth: StudyDepth | undefined = only
     ? "intro"
@@ -1004,7 +1031,7 @@ function propose(
   const { setup, subject } = session(database, id);
   const previous = readArrangement(database, id);
   if (previous && (!previous.paused || !paper)) throw new Error("已有学习安排，请在原安排上修改");
-  const { title, reason, mode, recommended } = input;
+  const { title, mode } = input;
   if (
     !Object.hasOwn(STUDY_MODES, mode) ||
     (setup.mode && setup.mode !== mode) ||
@@ -1014,19 +1041,29 @@ function propose(
       `mode 请填 ${setup.mode ?? "learn、refresh、challenge、practice 或 explain"}，批改用 log_paper`,
     );
   if (typeof title !== "string" || !title.trim()) throw new Error("title 请填非空标题");
-  if (typeof reason !== "string" || !reason.trim()) throw new Error("reason 请说明推荐这档的理由");
-  if (!STUDY_DEPTHS.includes(recommended))
+  if (typeof input.reason !== "string" || !input.reason.trim())
+    throw new Error("reason 请说明推荐这档的理由");
+  if (!STUDY_DEPTHS.includes(input.recommended))
     throw new Error("recommended 请填 intro、solid、deep 或 advanced");
   const parts = openingParts(database, id, !!previous);
   const text = parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
   const { choice, direct } = openingOptions(text, mode);
+  const recommended = mode === "explain" ? (choice.depth ?? "solid") : input.recommended;
+  const reason =
+    mode === "explain"
+      ? recommended === "intro"
+        ? "只讲原题，不追加练习。"
+        : "先讲原题，再用一道同考法的正式题检查能否独立运用。"
+      : input.reason;
   const resultOnly = paper && (setup.probeOnly || !paper.graded.some((q) => q.cause));
   if (resultOnly) choice.depth = "intro";
   if (mode === "refresh" && setup.probeOnly && setup.probe === "none")
     throw new Error("probeOnly=true 时 probe 请选 quick 或 full");
   const data = paper
     ? { ...paper, source: paperReviewUnits(paper.graded), materials: paper.graded.map((q) => q.id) }
-    : confirmedSource(ctx, input, parts, subject);
+    : confirmedSource(ctx, { ...input, recommended }, parts, subject);
+  if (mode === "explain" && recommended === "solid" && data.source.length !== 1)
+    throw new Error("原题及同考法检查题放在同一个 lesson，用四档增量区分，不拆成多个单元。");
   const at = ctx.now();
   const a = calculate(
     database,
@@ -1253,7 +1290,12 @@ function restore(database: Database, id: string, current: Arrangement, at: numbe
   if (a.routeId) saveWidget(database, id, scopeWidget(a, messageId), at);
   saveProgress(database, a);
   setSession(database, id, setup, phase, at, messageId, timer);
-  return { applied: true, continueTurn: true, arrangement: a };
+  const waiting = db
+    .prepare(
+      "SELECT 1 FROM widgets WHERE session_id=? AND question_id IS NOT NULL AND status='open' AND (payload->>'$.arrangementId' IS NULL OR payload->>'$.arrangementId'=?) LIMIT 1",
+    )
+    .get(id, a.id);
+  return { applied: true, continueTurn: !waiting, arrangement: a };
 }
 
 export function challengeLevel(depth: StudyDepth = "solid", unit?: StudyUnitDraft) {
@@ -1290,13 +1332,19 @@ export function arrangementSummary(a: Arrangement, grading?: WidgetView) {
               : "直接复习，不测底。"
           : "";
   const nos = reviewNos(unit?.review?.questionIds ?? [], a.selected, grading);
+  const explained = new Set(
+    grading?.payload.rows?.filter((_, i) => grading.state?.rows?.[i]?.explained).map((r) => r.no),
+  );
+  const unspoken = nos.filter((no) => !explained.has(no));
   const review =
     a.mode === "paper-review"
       ? [
           unit?.review
-            ? nos.length
-              ? `本组仅讲第 ${nos.join("、")} 题，细点 ${unit.pointIds.join("、") || "见批改表"}。同一错因合讲一次，正确题仅在全部讲评档对照。`
-              : "本组已改判为全对，直接结束该组。"
+            ? unspoken.length
+              ? `本组仅讲第 ${unspoken.join("、")} 题，细点 ${unit.pointIds.join("、") || "见批改表"}。同一错因合讲一次，正确题仅在全部讲评档对照。`
+              : nos.length
+                ? "本组已经讲过，不重复。按档位巩固或结束该组。"
+                : "本组已改判为全对，直接结束该组。"
             : "",
           "按批改表和学生纠正讲解，资料不全才补查。不要重复记分。",
           a.previousId ? "批改或讲评结束提醒可从学习安排接回原进度。" : "",
@@ -1305,7 +1353,11 @@ export function arrangementSummary(a: Arrangement, grading?: WidgetView) {
   const next = unit
     ? `${a.active ? "进行中" : "下一项"} ${key}${unit.review ? "" : `（${unit.goal}）`}。`
     : "";
-  return `学习安排已确认，${STUDY_MODES[a.mode]}，${a.selected}，本次约 ${a.targetMinutes ?? displayStudyMinutes(level.nowMinutes)} 分钟，测底 ${level.probe.count} 题。按当前计划继续，不再确认范围或计划。${next}${action}${review}${a.mode === "paper-review" && a.selected === "intro" ? "只批改，简短总结，不出题。" : ""}${a.mode === "explain" && a.selected === "intro" ? "只讲原题，不追加练习。" : ""}`;
+  const check =
+    a.mode === "explain" && a.selected === "solid"
+      ? "讲透同类。讲完原题只出一道同考法的正式检查题，时间已包含。判完讲清首错后结束单元，不加题。"
+      : "";
+  return `学习安排已确认，${check}${STUDY_MODES[a.mode]}，${a.selected}，本次约 ${a.targetMinutes ?? displayStudyMinutes(level.nowMinutes)} 分钟，测底 ${level.probe.count} 题。按当前计划继续，不再确认范围或计划。${next}${action}${review}${a.mode === "paper-review" && a.selected === "intro" ? "只批改，简短总结，不出题。" : ""}${a.mode === "explain" && a.selected === "intro" ? "只讲原题，不追加练习。" : ""}`;
 }
 
 export function unfinishedArrangement(database: Database, id: string) {
@@ -1368,9 +1420,9 @@ export function advanceUnit(ctx: ToolContext, key: string, status: string, detai
     if (
       db
         .prepare(
-          "SELECT 1 FROM widgets WHERE session_id=? AND question_id IS NOT NULL AND (status='open' OR state->>'$.pending'=1)",
+          "SELECT 1 FROM widgets WHERE session_id=? AND question_id IS NOT NULL AND (status='open' OR state->>'$.pending'=1) AND (payload->>'$.arrangementId' IS NULL OR payload->>'$.arrangementId'=?)",
         )
-        .get(id)
+        .get(id, current.id)
     )
       throw new Error("先完成当前题的作答和批改。");
     const start = status === "doing";
@@ -1384,14 +1436,17 @@ export function advanceUnit(ctx: ToolContext, key: string, status: string, detai
           ? `请按顺序开始 ${level.now[0]}。`
           : "剩余时间不够完整单元，只复验或收尾。",
       );
+    const skipped =
+      !start && tasksFor(database, a.id).some((t) => t.unitId === key && t.excluded === "skip");
+    if (skipped) a.skipped = [...(a.skipped ?? []), key];
     if (hasPlan(database, a)) {
       db.prepare(
         "UPDATE plan_nodes SET status=?, message_id=?, detail=coalesce(?,detail),done_at=? WHERE id=?",
       ).run(
-        status,
+        skipped ? "weak" : status,
         ctx.messageId,
         detail || null,
-        status === "done" ? at : null,
+        !skipped && status === "done" ? at : null,
         `${a.planId}:${key}`,
       );
       db.prepare("UPDATE plans SET updated_at=? WHERE id=?").run(at, a.planId ?? "");
@@ -1424,4 +1479,199 @@ export function advanceUnit(ctx: ToolContext, key: string, status: string, detai
       ? `已更新。重估后本次剩 ${pending.length} 个完整单元，接下来用 plan_update 开始 ${pending[0]}。`
       : "本次没有能再开始的完整单元。只复验已学内容或收尾，到点等学生选择。";
   });
+}
+
+/** 从同一份安排构造入口与提交结果。保留原会话，便于接回题卡、附件、批改行、未判作答。 */
+function continuationDraft(database: Database, id: string, a: Arrangement, minutes = a.minutes) {
+  if (
+    !a.confirmed ||
+    a.paused ||
+    a.probeOnly ||
+    (a.mode === "paper-review" && a.selected === "intro")
+  )
+    return;
+  const { subject } = session(database, id);
+  const tasks = tasksFor(database, a.id);
+  const progress = progression(database, id, a);
+  const skipped = new Set([
+    ...(a.skipped ?? []),
+    ...tasks.filter((t) => t.status === "skipped" || t.excluded === "skip").map((t) => t.unitId),
+  ]);
+  const done = progress.done.filter((k) => !skipped.has(k));
+  const active = skipped.has(progress.active) ? "" : progress.active;
+  const offsetSeconds = sessionSeconds(database, id);
+  const next = calculate(
+    database,
+    id,
+    {
+      ...a,
+      skipped: [],
+      reopened: [...new Set([...(a.reopened ?? []), ...skipped])],
+      offsetSeconds,
+      previousSeconds: (a.previousSeconds ?? 0) + progress.spent * 60,
+      paceFactor: taskPace(database, subject, a.mode),
+    },
+    { depth: a.selected, probe: "none", ...(minutes !== undefined ? { minutes } : {}) },
+    undefined,
+    { done, active, spent: 0, used: active ? progress.used : 0 },
+  );
+  const level = next.levels[next.selected];
+  const pending = [...level.now, ...level.later];
+  const unitId = pending[0];
+  if (!unitId) return;
+  const answers = database.sqlite
+    .prepare(`SELECT id,payload->>'$.unitId' unit,state->>'$.result' result FROM widgets
+    WHERE session_id=? AND payload->>'$.arrangementId'=? AND status='answered' AND event_id IS NOT NULL AND payload->>'$.priorAttempt' IS NOT 1 ORDER BY rowid`)
+    .all(id, a.id);
+  const weak = tasks.filter((t) => t.status === "weak").map((t) => t.unitId);
+  const completed = done.filter((k) => !weak.includes(k));
+  const independent = completed.filter((key) =>
+    answers.some((r) => r.unit === key && r.result === "correct"),
+  );
+  const reviewed = a.gradingId
+    ? database.sqlite
+        .prepare(
+          `SELECT r.value->>'$.no' no, json_extract(w.state,'$.rows['||r.key||'].explained') explained,json_extract(w.state,'$.rows['||r.key||'].result') result FROM widgets w,json_each(w.payload,'$.rows') r WHERE w.id=?`,
+        )
+        .all(a.gradingId)
+    : [];
+  const byId = new Map(next.units.map((u) => [u.id, u]));
+  const byTask = new Map(tasks.map((t) => [t.unitId, t]));
+  const units = pending.map((key) => {
+    const u = byId.get(key);
+    const t = byTask.get(key);
+    const taught = skipped.has(key) ? [] : (t?.taught ?? []);
+    return {
+      unitId: key,
+      goal: u?.goal,
+      answered: answers
+        .filter((r) => r.unit === key)
+        .map((r) => ({ widgetId: String(r.id), result: String(r.result) })),
+      questionNos: u?.review?.questionIds.filter(
+        (no) =>
+          !reviewed.some(
+            (r) =>
+              r.no === no && (r.explained || (a.selected !== "deep" && r.result === "correct")),
+          ),
+      ),
+      status: skipped.has(key)
+        ? "skipped"
+        : key !== active
+          ? "todo"
+          : t?.resumeMessageId
+            ? taught.length && u?.pointIds.every((p) => taught.includes(p))
+              ? "unverified"
+              : "partial"
+            : "doing",
+      taught,
+      remainingPoints: u?.pointIds.filter((p) => !taught.includes(p)),
+      resumeMessageId: skipped.has(key) ? undefined : t?.resumeMessageId,
+    };
+  });
+  const open = database.sqlite
+    .prepare(`SELECT id,status,state->>'$.pending' pending,payload->>'$.phase' phase FROM widgets
+    WHERE session_id=? AND (question_id IS NOT NULL OR kind='confirm') AND (status='open' OR state->>'$.pending'=1)
+    AND payload->>'$.continueStudy' IS NOT 1 AND (payload->>'$.arrangementId' IS NULL OR payload->>'$.arrangementId'=?) ORDER BY rowid DESC LIMIT 1`)
+    .get(id, a.id);
+  const entry = {
+    sessionId: id,
+    arrangementId: a.id,
+    version: a.version,
+    mode: a.mode,
+    depth: a.selected,
+    unitId,
+    completed,
+    independent,
+    weak,
+    units,
+    remainingMinutes: displayStudyMinutes(level.minutes),
+    ...(open ? { widgetId: String(open.id), pendingGrade: !!open.pending } : {}),
+  };
+  return { next, entry, skipped, open };
+}
+
+export function studyContinuation(database: Database, id: string) {
+  const a = readArrangement(database, id);
+  return a ? continuationDraft(database, id, a)?.entry : undefined;
+}
+
+function prepareContinuation(
+  database: Database,
+  id: string,
+  a: Arrangement,
+  change: ArrangementChange,
+) {
+  const draft = continuationDraft(database, id, a, change.minutes);
+  if (
+    !draft ||
+    change.resume?.arrangementId !== a.id ||
+    change.resume.unitId !== draft.entry.unitId
+  )
+    throw new Error("续学位置已变化，请刷新学习安排");
+  if (!draft.next.levels[a.selected].now.length) throw new Error("时间不足，请调整本次可用时间");
+  return draft;
+}
+
+function resumeStudy(
+  database: Database,
+  id: string,
+  a: Arrangement,
+  change: ArrangementChange,
+  at: number,
+) {
+  const { next, entry, skipped, open } = prepareContinuation(database, id, a, change);
+  const db = database.sqlite;
+  const unit = entry.units[0];
+  db.prepare(
+    "UPDATE widgets SET status='expired' WHERE session_id=? AND status='open' AND kind='confirm' AND payload->>'$.continueStudy'=1",
+  ).run(id);
+  const resumeText = unit?.resumeMessageId
+    ? "接着已展示的讲解继续，已讲细点不重复。已讲完就直接检查或推进。"
+    : "从未完成的部分继续。";
+  const tail = unit?.resumeMessageId
+    ? database.sqlite
+        .prepare(`SELECT group_concat(p.value->>'$.text','') body FROM messages m,json_each(m.parts) p
+   WHERE m.session_id=? AND m.id=? AND p.value->>'$.type'='text'`)
+        .get(id, unit.resumeMessageId)?.body
+    : null;
+  const messageId = studentCommand(
+    database,
+    id,
+    `【续学】沿用原安排，从单元 ${entry.unitId} 继续。不重新摸底或热身。${resumeText}进度 ${JSON.stringify(unit)}。${tail ? `上次已讲到「${String(tail).slice(-500)}」，只接着讲未完成的部分，不重复已答题。` : ""}${open?.pending ? `先批改控件 ${open.id} 已提交的作答。` : ""}`,
+    at,
+  );
+  const tasks = tasksFor(database, a.id);
+  for (const key of skipped) {
+    db.prepare("UPDATE plan_nodes SET status='todo',done_at=NULL WHERE id=?").run(
+      `${a.planId}:${key}`,
+    );
+    db.prepare(
+      `UPDATE widgets SET payload=json_set(payload,'$.priorAttempt',1) WHERE session_id=? AND payload->>'$.unitId'=? AND coalesce(payload->>'$.arrangementId',payload->>'$.practiceId')=?`,
+    ).run(id, key, a.id);
+    const task = tasks.find((t) => t.unitId === key);
+    if (task) {
+      task.status = "todo";
+      task.priorSeconds = Number(
+        db
+          .prepare("SELECT sum(seconds) s FROM study_time WHERE session_id=? AND node_id=?")
+          .get(id, `${a.planId ?? a.id}:${key}`)?.s ?? 0,
+      );
+      task.actualSeconds = 0;
+      delete task.finishedAt;
+      delete task.excluded;
+      delete task.overrun;
+      delete task.taught;
+      delete task.teachingIds;
+      delete task.responses;
+      delete task.resumeMessageId;
+    }
+  }
+  if (skipped.size) saveTasks(database, a.id, tasks);
+  // 已发的题卡保留原 phase 和作答归属。即便是测底题也只答原题，不再开启测底。
+  apply(database, id, next, at, messageId, false, true);
+  return {
+    applied: true,
+    continueTurn: open?.status !== "open",
+    arrangement: next,
+  };
 }

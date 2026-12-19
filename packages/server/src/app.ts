@@ -17,6 +17,8 @@ import {
   saveImage,
   saveTextFile,
   setScopeRoutePin,
+  studyContinuation,
+  studySummary,
   submitArrangement,
   TEXT_TYPES,
 } from "@vesper/agent";
@@ -510,6 +512,8 @@ export async function createApp(opts: AppOptions): Promise<App> {
   app.get<{ Params: { id: string } }>("/api/sessions/:id/arrangement", async (req) => ({
     arrangement: readArrangement(opts.database, req.params.id),
     progress: arrangementProgress(opts.database, req.params.id),
+    continuation: studyContinuation(opts.database, req.params.id),
+    closing: studySummary(opts.database, req.params.id),
   }));
   app.post<ArrangementRequest>("/api/sessions/:id/arrangement/preview", async (req, reply) => {
     try {

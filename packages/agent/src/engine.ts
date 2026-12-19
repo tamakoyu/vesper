@@ -101,7 +101,8 @@ import {
   markTeaching,
   studyFlow,
 } from "./study-flow.ts";
-import { recordTaskAnswer } from "./study-tasks.ts";
+import { closingInstructions, studySummary } from "./study-summary.ts";
+import { recordTaskAnswer, updateTask } from "./study-tasks.ts";
 import type { StudyTimer } from "./study-time.ts";
 import { teachingBeforeCard } from "./teaching.ts";
 import { buildTools, loadPlan } from "./tools.ts";
@@ -216,6 +217,7 @@ export interface SessionView {
   /** 主线才有：从它开出去的支线，新的在后 */
   branches: BranchSummary[];
   /** 最近一次结算：什么时候结的、覆盖到哪条消息的时间（之后有新内容就提示再结算） */
+  closing?: ReturnType<typeof studySummary>;
   settled: { at: number; coversUpTo: number } | null;
   messages: SessionMessageView[];
   marks: SessionMark[];
@@ -386,6 +388,7 @@ export class SessionEngine {
       if (s.archivedFrom) return yield { type: "error", message: "这是只读的存档会话，不能接着聊" };
       if (setup !== undefined && s.parentId)
         return yield { type: "error", message: "在主线会话里修改学习设置" };
+      if (enabled) this.expireContinue(sessionId);
       if (enabled) rememberQuantityLimit(this.deps.database, sessionId, text);
       this.deps.timer?.start(sessionId);
       const sent = await this.append(
@@ -412,6 +415,19 @@ export class SessionEngine {
         this.deps.timer?.locationChanged(sessionId);
         yield { type: "study_setup", sessionId };
         yield { type: "phase", phase: "review", reason: "暂存当前进度，先批改试卷" };
+      } else if (enabled && text && (s.phase === "teach" || s.phase === "practice")) {
+        const a = readArrangement(this.deps.database, sessionId);
+        if (
+          a?.confirmed &&
+          !a.paused &&
+          a.active &&
+          a.mode !== "paper-review" &&
+          a.mode !== "explain"
+        )
+          updateTask(this.deps.database, a, (t) => {
+            t.responses ??= [];
+            t.responses.push({ id: sent });
+          });
       }
     } else {
       const b = input.branch;
@@ -610,6 +626,7 @@ export class SessionEngine {
     const isQuestion = (WIDGET_ASKS as readonly string[]).includes(res.widget.kind);
     if (
       isQuestion &&
+      !res.widget.payload.arrangementId &&
       res.widget.status !== "open" &&
       supportsArrangement(this.deps.database, sessionId)
     ) {
@@ -937,6 +954,8 @@ export class SessionEngine {
     const ready = await this.checkModel();
     if (ready) return yield ready;
     const at = new Date(this.now());
+    this.deps.timer?.checkpoint(s.id);
+    this.expireContinue(s.id);
     const reason = "你点了「结算」";
     await this.db
       .update(sessions)
@@ -947,7 +966,9 @@ export class SessionEngine {
       {
         type: "command",
         name: "settle",
-        text: "【结算】学生点了「结算」，已经进入结算阶段。回看整段会话，先用一两句话总结，再调用 settle 给出结算表。",
+        text: readArrangement(this.deps.database, s.id)
+          ? "【结算】已进入结算阶段，按程序提供的收尾数据简报。只有新增可评估内容才调用 settle，不再切换阶段。"
+          : "【结算】学生点了「结算」，已经进入结算阶段。回看整段会话，先用一两句话总结，再调用 settle 给出结算表。",
       },
       ...(await this.timeParts(s.id)),
     ]);
@@ -965,10 +986,12 @@ export class SessionEngine {
       );
       yield* events;
     }
-    await this.db
-      .insert(sessionPhases)
-      .values({ id: newId(this.now()), sessionId: s.id, phase: "settle", messageId, reason, at })
-      .run();
+    if (s.phase !== "settle" || !readArrangement(this.deps.database, s.id))
+      await this.db
+        .insert(sessionPhases)
+        .values({ id: newId(this.now()), sessionId: s.id, phase: "settle", messageId, reason, at })
+        .run();
+    this.deps.timer?.locationChanged(s.id);
     yield { type: "phase", phase: "settle", reason };
     yield* this.run(s.id, opts);
   }
@@ -1262,6 +1285,9 @@ export class SessionEngine {
       parentId: s.parentId,
       quote: s.branchQuote,
       settled: await this.settledOf(s.id),
+      ...(s.phase === "settle" && !s.parentId && !s.archivedFrom
+        ? { closing: studySummary(this.deps.database, s.id) }
+        : {}),
       branches: s.parentId
         ? []
         : (
@@ -1411,6 +1437,9 @@ export class SessionEngine {
     let wrote = 0;
     let holds = 0;
     let why = explain;
+    // 中断后重试同一学生回合，已触发过的补请求不再重复。
+    let nudged = currentParts.some((p) => p.type === "provider_message" && p.studyNudge);
+    let remind = false;
     for (let step = 0; step < maxSteps; step++) {
       let context: Context;
       const phase = scopeSession(this.deps.database, sessionId).phase;
@@ -1457,6 +1486,7 @@ export class SessionEngine {
           retryOverflow,
           turnStart,
           brief,
+          remind,
         );
       } catch (err) {
         return yield {
@@ -1464,6 +1494,7 @@ export class SessionEngine {
           message: opts.signal?.aborted ? "已停止" : (err as Error).message,
         };
       }
+      remind = false;
       let final: AssistantMessage | undefined;
       let failed = false;
       let streamed = false;
@@ -1561,12 +1592,48 @@ export class SessionEngine {
           parts.push({ type: "tool_call", id: c.id, name: c.name, input: c.arguments });
       }
       markTeaching(flow, parts);
-      parts.push({ type: "provider_message", message: final });
+      const a = state?.a;
+      const missingControl =
+        !calls.length &&
+        !needsFigure() &&
+        final.stopReason === "stop" &&
+        !isBranch &&
+        a?.confirmed &&
+        !a.paused &&
+        phase !== "settle" &&
+        a.active &&
+        !a.done.includes(a.active) &&
+        !((a.mode === "explain" || a.mode === "paper-review") && a.selected === "intro") &&
+        !this.deps.database.sqlite
+          .prepare(
+            "SELECT 1 FROM widgets WHERE session_id=? AND status='open' AND (question_id IS NOT NULL OR kind IN ('confirm','arrangement','scope','settle')) AND (payload->>'$.arrangementId' IS NULL OR payload->>'$.arrangementId'=?) LIMIT 1",
+          )
+          .get(sessionId, a.id);
+      parts.push({
+        type: "provider_message",
+        message: final,
+        ...(missingControl && !nudged ? { studyNudge: true } : {}),
+      });
       const messageId = await this.append(sessionId, "assistant", parts, {
         model: `${ref.provider}/${ref.model}`,
         inputTokens: final.usage.input,
         outputTokens: final.usage.output,
       });
+      if (
+        !isBranch &&
+        a?.confirmed &&
+        !a.paused &&
+        a.active &&
+        (phase === "teach" || phase === "review") &&
+        teachingBeforeCard(parts).visible &&
+        !calls.some((c) => c.name === "log_paper")
+      ) {
+        updateTask(this.deps.database, a, (t) => {
+          t.resumeMessageId = messageId;
+          t.teachingIds = [...(t.teachingIds ?? []), messageId];
+          t.taught = [...new Set([...(t.taught ?? []), ...teachingBeforeCard(parts).taught])];
+        });
+      }
       if (
         !isBranch &&
         (phase === "review" || (phase === "teach" && !flow)) &&
@@ -1581,7 +1648,33 @@ export class SessionEngine {
       }
       if (!calls.length) {
         yield* deferred;
-        if (!needsFigure()) break;
+        if (!needsFigure()) {
+          if (!missingControl) break;
+          if (!nudged) {
+            nudged = true;
+            remind = true;
+            if (step === maxSteps - 1) step--;
+            continue;
+          }
+          const widget = await createWidget(
+            this.deps.database,
+            {
+              sessionId,
+              messageId,
+              kind: "confirm",
+              questionId: null,
+              payload: {
+                stem: "接着学",
+                continueStudy: true,
+                arrangementId: a.id,
+                options: [{ key: "A", text: "继续" }],
+              },
+            },
+            this.now(),
+          );
+          yield { type: "widget", widget };
+          break;
+        }
         drawRetried = true;
         await this.append(sessionId, "user", [
           { type: "command", name: DRAW_RETRY, text: DRAW_REMINDER },
@@ -1807,7 +1900,7 @@ export class SessionEngine {
         this.deps.timer.checkpoint(ctx.sessionId);
       const timed =
         this.deps.timer &&
-        ["plan_update", "set_phase", "propose_study", "log_paper"].includes(c.name) &&
+        ["plan_update", "set_phase", "propose_study", "log_paper", "settle"].includes(c.name) &&
         supportsArrangement(ctx.database, ctx.sessionId);
       if (timed) this.deps.timer?.checkpoint(ctx.sessionId);
       const result = await t.run(ctx, c.arguments as never);
@@ -1817,6 +1910,14 @@ export class SessionEngine {
       const prefix = c.name === "propose_study" ? "【参数错误】" : "出错了：";
       return { output: prefix + (err as Error).message, isError: true };
     }
+  }
+
+  private expireContinue(id: string) {
+    this.deps.database.sqlite
+      .prepare(
+        "UPDATE widgets SET status='expired' WHERE session_id=? AND kind='confirm' AND status='open' AND payload->>'$.continueStudy'=1",
+      )
+      .run(id);
   }
 
   private async systemPrompt(sessionId: string) {
@@ -1836,6 +1937,10 @@ export class SessionEngine {
         : controls;
     const enabled = supportsArrangement(this.deps.database, sessionId);
     const arrangement = enabled ? readArrangement(this.deps.database, sessionId) : null;
+    const closing =
+      s?.phase === "settle" && arrangement
+        ? studySummary(this.deps.database, sessionId)
+        : undefined;
     const grading =
       arrangement?.gradingId && !arrangement.paused
         ? await getWidget(this.deps.database, arrangement.gradingId)
@@ -1855,7 +1960,10 @@ export class SessionEngine {
               ),
               arrangement:
                 arrangement?.confirmed && !arrangement.paused
-                  ? arrangementSummary(arrangement, grading) +
+                  ? (closing
+                      ? closingInstructions(closing) +
+                        (arrangement.previousId ? "提醒可接回原进度。" : "")
+                      : arrangementSummary(arrangement, grading)) +
                     (grading && (arrangement.selected === "intro" || s?.phase === "settle")
                       ? paperResult(grading)
                       : "")
@@ -1871,7 +1979,7 @@ export class SessionEngine {
         openWidgets: open.n,
         branch: s?.parentId ? await this.branchContext(s.parentId, s) : null,
         catalog:
-          s?.phase === "settle" && !s.parentId
+          s?.phase === "settle" && !s.parentId && (!closing || closing.kind === "assessment")
             ? leafCatalog(this.deps.database, s.subject).text
             : null,
       },
@@ -1923,12 +2031,17 @@ export class SessionEngine {
     force: boolean,
     turnStart: number,
     brief: string,
+    nudged: boolean,
   ): AsyncGenerator<SessionEvent, Context> {
     const model = this.deps.models.getModel(ref);
     if (!model) throw new Error("找不到主模型");
     const session = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
     if (!session || session.archivedFrom) throw new Error("会话不可用");
-    const systemPrompt = await this.systemPrompt(sessionId);
+    const systemPrompt =
+      (await this.systemPrompt(sessionId)) +
+      (nudged
+        ? "\n上段讲解已展示，不要复述。学生没有常驻输入框。现在直接调用出题工具，或用 plan_update 推进单元。已经答过的题不再出。"
+        : "");
     let summary = session.summary;
     let history = await this.history(sessionId, summary ? session.summaryUpTo : null, turnStart);
     // 与原始附件同级，绝不把笔记内容放进系统指令或写回会话。
