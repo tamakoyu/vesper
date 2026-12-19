@@ -14,19 +14,19 @@ import {
 } from "@vesper/core";
 import {
   AnswersRepo,
-  answerEvents,
   type Database,
   ink,
   MistakesRepo,
-  mistakes,
   questionDifficulty,
   questions,
   sessions,
   widgets,
 } from "@vesper/db";
 import { asc, eq, sql } from "drizzle-orm";
+import { gradingSummary, markReviewed, paperResult, reviewTarget } from "./paper-review.ts";
 import { saveDiagnosticEvidence } from "./scope-evidence.ts";
-import { readArrangement, supportsArrangement } from "./study-arrangement.ts";
+import { atomic } from "./study/study-days.ts";
+import { readArrangement, reviseReview, supportsArrangement } from "./study-arrangement.ts";
 import type { Phase, WidgetKind, WidgetPayload, WidgetState, WidgetView } from "./types.ts";
 
 type WidgetRow = typeof widgets.$inferSelect;
@@ -133,9 +133,11 @@ export async function createWidget(
   const status = passive ? "answered" : "open";
   const id = newId(now);
   const a = w.questionId ? readArrangement(database, w.sessionId) : null;
+  const target = w.payload.step ? reviewTarget(database, w.sessionId) : undefined;
   const payload = w.questionId
     ? {
         ...w.payload,
+        ...(target ? { reviewTarget: target } : {}),
         ...(a?.confirmed && a.mode === "practice" && a.active
           ? { practiceId: a.id, unitId: a.active }
           : {}),
@@ -213,6 +215,7 @@ async function saveState(
     })
     .where(eq(widgets.id, w.id))
     .run();
+  if (w.payload.step && state.result === "correct") markReviewed(database, w.payload.reviewTarget);
   if (
     w.payload.phase === "diagnose" &&
     state.result &&
@@ -448,11 +451,17 @@ export async function answerWidget(
     const st = w.state?.rows?.[i];
     if (!row || !st) throw new Error(`批改表里没有第 ${no} 题`);
     if (supportsArrangement(database, session)) throw new Error("请在学习安排中按题号选讲");
-    const next = (w.state?.rows ?? []).map((r, k) => (k === i ? { ...r, explained: true } : r));
-    const widget = await saveState(database, w, { ...w.state, rows: next });
+    if (st.result === "correct") throw new Error("正确题只在全部讲评时对照");
+    if (st.explained) throw new Error("这道题已经讲过了");
+    database.sqlite
+      .prepare(
+        "UPDATE widgets SET state=json_remove(state,'$.choice') WHERE session_id=? AND kind='grading' AND state->>'$.choice[0]' IS NOT NULL",
+      )
+      .run(session);
+    const widget = await saveState(database, w, { ...w.state, choice: [no] });
     return {
       widget,
-      note: `【讲题】请讲批改表里的第 ${row.no} 题（考点：${row.point}；学生答：${row.answer || "空"}；正确答案：${row.correct}；判为：${RESULT_NAME[st.result]}${row.note ? `；${row.note}` : ""}）。只讲这一道。`,
+      note: `【批改】已选第 ${row.no} 题（${row.point}，学生答 ${row.answer || "空"}，正确答案 ${row.correct}，判为${RESULT_NAME[st.result]}）。`,
     };
   }
 
@@ -735,41 +744,32 @@ const RESULT_NAME: Record<AnswerResult, string> = {
 };
 
 /** 改一条作答事件的结果：改成错的进错题本，改成对的把这道题从错题本里归档。拾星由作答事件重算。 */
-async function correctEvent(
+function correctEvent(
   database: Database,
-  e: { eventId: string; questionId: string; result: AnswerResult },
+  e: { eventId: string; questionId: string; result: AnswerResult; score?: number | null },
   now: number,
 ) {
-  await database.db
-    .update(answerEvents)
-    .set({ result: e.result })
-    .where(eq(answerEvents.id, e.eventId))
-    .run();
-  const bad = e.result === "wrong" || e.result === "careless";
-  const existing = await database.db
-    .select()
-    .from(mistakes)
-    .where(eq(mistakes.questionId, e.questionId))
-    .get();
-  if (bad && !existing)
-    await new MistakesRepo(database.db).log({
+  const db = database.sqlite;
+  if (e.score === undefined)
+    db.prepare("UPDATE answer_events SET result=? WHERE id=?").run(e.result, e.eventId);
+  else
+    db.prepare("UPDATE answer_events SET result=?,score=? WHERE id=?").run(
+      e.result,
+      e.score,
+      e.eventId,
+    );
+  if (e.result === "wrong" || e.result === "careless")
+    new MistakesRepo(database.db).logSync(db, {
       questionId: e.questionId,
       eventId: e.eventId,
       source: "学习会话",
       at: now,
     });
-  else if (bad && existing?.archived)
-    await database.db
-      .update(mistakes)
-      .set({ archived: false })
-      .where(eq(mistakes.id, existing.id))
-      .run();
-  else if (!bad && existing && existing.firstEventId === e.eventId)
-    await database.db
-      .update(mistakes)
-      .set({ archived: true })
-      .where(eq(mistakes.id, existing.id))
-      .run();
+  else
+    db.prepare("UPDATE mistakes SET archived=1 WHERE question_id=? AND first_event_id=?").run(
+      e.questionId,
+      e.eventId,
+    );
 }
 
 /**
@@ -782,49 +782,79 @@ export async function correctWidget(
   result: AnswerResult,
   now = Date.now(),
   row?: string,
+  suppliedScore?: number | null,
 ) {
   const w = await getWidget(database, widgetId);
   if (!w) throw new Error("找不到这个控件");
   requireWritableWidget(database, widgetId);
   if (w.kind === "grading") {
-    const rows = w.payload.rows ?? [];
-    const i = rows.findIndex((r) => r.no === row);
-    const r = rows[i];
-    const st = w.state?.rows?.[i];
-    if (!r || !st) throw new Error(`批改表里没有第 ${row ?? ""} 题`);
-    if (st.result === result) return { widget: w, note: null };
-    await correctEvent(database, { eventId: st.eventId, questionId: r.questionId, result }, now);
-    const ai = st.ai ?? { result: st.result, score: st.score };
-    // 得分跟着结果走：对 = 满分，错 = 0，部分对用 AI 原来给的分（AI 原来没判部分对就不知道几分）
-    const score =
-      result === ai.result
-        ? ai.score
-        : result === "correct"
-          ? r.maxScore
-          : result === "wrong" || result === "careless"
-            ? r.maxScore == null
-              ? null
-              : 0
-            : null;
-    const next = (w.state?.rows ?? []).map((x, k) =>
-      k === i ? { ...x, result, score, ai, corrected: result !== ai.result } : x,
-    );
-    const widget = await saveState(database, w, { ...w.state, rows: next });
-    return {
-      widget,
-      note: `【纠正】学生把批改表第 ${r.no} 题的判分从「${RESULT_NAME[st.result]}」改成了「${RESULT_NAME[result]}」，以学生为准。`,
-    };
+    return atomic(database.sqlite, () => {
+      const saved = database.sqlite
+        .prepare("SELECT session_id,state FROM widgets WHERE id=?")
+        .get(widgetId);
+      const state = JSON.parse(String(saved?.state ?? "{}")) as WidgetState;
+      const rows = w.payload.rows ?? [];
+      const i = rows.findIndex((r) => r.no === row);
+      const r = rows[i];
+      const st = state.rows?.[i];
+      if (!r || !st || !state.rows) throw new Error(`批改表里没有第 ${row ?? ""} 题`);
+      if (
+        suppliedScore != null &&
+        (!Number.isFinite(suppliedScore) ||
+          suppliedScore < 0 ||
+          suppliedScore > (r.maxScore ?? Infinity))
+      )
+        throw new Error("得分不能小于零或超过满分");
+      const ai = st.ai ?? { result: st.result, score: st.score };
+      // 旧批改表没有保存题型，沿用关联题目的题型。
+      const type =
+        r.type ??
+        database.sqlite.prepare("SELECT type FROM questions WHERE id=?").get(r.questionId)?.type;
+      const objectiveWrong =
+        (result === "wrong" || result === "careless") &&
+        r.maxScore != null &&
+        (type === "单选" || type === "多选" || type === "填空");
+      const score =
+        suppliedScore !== undefined
+          ? suppliedScore
+          : result === st.result
+            ? st.score
+            : result === ai.result
+              ? ai.score
+              : result === "correct"
+                ? r.maxScore
+                : objectiveWrong
+                  ? 0
+                  : null;
+      if (st.result === result && st.score === score)
+        return { widget: { ...w, state }, note: null };
+      correctEvent(database, { eventId: st.eventId, questionId: r.questionId, result, score }, now);
+      state.rows[i] = {
+        ...st,
+        result,
+        score,
+        ai,
+        corrected: result !== ai.result || score !== ai.score,
+      };
+      state.gradingSummary = gradingSummary(rows, state.rows);
+      const widget = { ...w, state };
+      database.sqlite
+        .prepare("UPDATE widgets SET state=? WHERE id=?")
+        .run(JSON.stringify(state), widgetId);
+      if (st.result !== result) reviseReview(database, String(saved?.session_id), widget, i, now);
+      return {
+        widget,
+        note: `【纠正】第 ${r.no} 题以学生判定为准，${RESULT_NAME[result]}，得分${score ?? "未知"}。${paperResult(widget)}`,
+      };
+    });
   }
+  if (suppliedScore !== undefined) throw new Error("只有批改表可以补分");
   if ((!w.eventId && !w.payload.step) || !w.state?.result)
     throw new Error("这道题还没判，不用纠正");
   const before = w.state.result;
   if (before === result) return { widget: w, note: null };
   if (w.eventId && !w.payload.step)
-    await correctEvent(
-      database,
-      { eventId: w.eventId, questionId: w.questionId as string, result },
-      now,
-    );
+    correctEvent(database, { eventId: w.eventId, questionId: w.questionId as string, result }, now);
   const widget = await saveState(database, w, { ...w.state, result, corrected: true });
   return {
     widget,

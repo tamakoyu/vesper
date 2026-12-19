@@ -78,6 +78,11 @@ export interface SettlePreview {
 
 /** 批改表的一行（讲题阶段判完卷） */
 export interface GradingRow {
+  /** 稳定行号含卷面小问，跨页同一行只记一次。 */
+  type?: string;
+  diagnosis?: string;
+  errorType?: string;
+  pointIds?: string[];
   /** 卷面题号 */
   no: string;
   /** 考点，学生看得懂的说法 */
@@ -96,7 +101,7 @@ export interface GradingRowState {
   result: AnswerResult;
   score: number | null;
   eventId: string;
-  /** 「讲这道」点过了 */
+  /** 已有讲解正文或对应的「你来一步」已通过 */
   explained?: boolean;
   corrected?: boolean;
   /** AI 原来的判分（第一次纠正时记下，改回去时恢复原来的得分） */
@@ -136,6 +141,14 @@ export interface WidgetPayload {
   phase?: Phase | null;
   /** 批改表：每道题一行 */
   rows?: GradingRow[];
+  paper?: {
+    version: string;
+    batches: string[];
+    more: boolean;
+    arranged: boolean;
+    submittedAt: number;
+  };
+  reviewTarget?: { gradingId: string; nos: string[] };
   /** 结算表 */
   settle?: { items: SettleItem[]; coversUpTo: number; studySeconds?: number };
   /** 笔记草稿 */
@@ -262,6 +275,12 @@ export interface WidgetState {
   inkId?: string;
   /** 批改表每一行的结果（和 payload.rows 一一对应） */
   rows?: GradingRowState[];
+  gradingSummary?: {
+    known: number | null;
+    unknown: number;
+    total: number | null;
+    causes: Record<string, number>;
+  };
   /** 结算：AI 给的评估、学生改过的评估、预览的分数变化；确认后记下时间和最终分数 */
   settle?: {
     ai: SettleLevel[];
@@ -338,6 +357,7 @@ export type SessionEvent =
 
 /** 工具执行时能用的东西 */
 export interface ToolContext {
+  filesDir?: string;
   studyBrief?: string;
   database: Database;
   sessionId: string;

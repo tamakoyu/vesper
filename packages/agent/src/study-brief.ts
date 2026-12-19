@@ -30,6 +30,18 @@ const actions = {
   "paper-review": "先看作答并批改，缺分值留待确认，不强制练习。",
 };
 
+/** 只识别文字中明确的材料用途。图片里的笔迹由能看图的主模型判断。 */
+export function questionMaterial(text: string, mode?: StudySetupV2["mode"], images = 0) {
+  if (mode === "paper-review") return "试卷作答，区分草稿和最终答案，按题号与小问核对。";
+  if (/没(?:有|写)?草稿|无草稿|没做过/.test(text))
+    return "原题，无草稿时从目标和题眼讲，不猜学生写过哪一步。";
+  if (/草稿|我(?:写|算|推|做到|解到)|我的(?:步骤|解法|思路)/.test(text))
+    return "原题和学生草稿，从第一处错或卡点接着讲，不记作答。";
+  if (images)
+    return "分开识别题面、草稿和试卷作答。结合原话判断用途，只有题面就讲原题，确有歧义才问一次。";
+  return "原题，无草稿时从目标和题眼讲，不猜学生写过哪一步。";
+}
+
 export function openingSubject(text: string) {
   const explicit = bankReference(text).subject;
   if (explicit) return explicit;
@@ -154,6 +166,7 @@ export async function studyBrief(
     科目: subject || "待确认",
     学习情况: mode ? STUDY_MODES[mode] : "按原话和材料判断",
     要求: limits,
+    材料用途: original ? questionMaterial(`${text}\n${attached}`, mode, images) : undefined,
     题量: setup.questionCount,
     测底: mode === "refresh" ? (setup.probeOnly ? "只测" : setup.probe) : undefined,
     允许:

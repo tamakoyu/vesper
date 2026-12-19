@@ -71,6 +71,13 @@ import {
   notePath,
   writeNotes,
 } from "./notes.ts";
+import {
+  finishPaper,
+  markReviewed,
+  paperResult,
+  pendingPaper,
+  reviewTarget,
+} from "./paper-review.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import { currentScope, prepareScopePlan, scopeSession, withScopeAuto } from "./scope.ts";
 import { checkResults, leafCatalog, previewSettlement, saveSettlement } from "./settle.ts";
@@ -96,6 +103,7 @@ import {
 } from "./study-flow.ts";
 import { recordTaskAnswer } from "./study-tasks.ts";
 import type { StudyTimer } from "./study-time.ts";
+import { teachingBeforeCard } from "./teaching.ts";
 import { buildTools, loadPlan } from "./tools.ts";
 import type {
   NoteDraft,
@@ -219,6 +227,7 @@ const outputText = (o: ToolResult["output"]) => (typeof o === "string" ? o : JSO
 
 /** 支线追问里不给的工具：支线不推进主线的阶段和计划 */
 const MAIN_ONLY = new Set([
+  "log_paper",
   "propose_study",
   "set_phase",
   "plan_init",
@@ -434,7 +443,21 @@ export class SessionEngine {
       if (!parent && !input.subject && subject === "其他" && files.length)
         subject = openingSubject(attachmentText(parts, this.deps.filesDir).slice(0, 2000));
       const initialSetup = normalizeStudySetup(setup, text);
-      if (enabled && initialSetup.probeOnly && (setup?.version !== 2 || !setup.probe))
+      if (
+        enabled &&
+        !initialSetup.mode &&
+        input.paperForReview &&
+        (files.length || images.length)
+      ) {
+        initialSetup.mode = "paper-review";
+        initialSetup.probe = "none";
+      }
+      if (
+        enabled &&
+        initialSetup.mode === "refresh" &&
+        initialSetup.probeOnly &&
+        (setup?.version !== 2 || !setup.probe)
+      )
         initialSetup.probe = "full";
       const insert = this.db.insert(sessions).values({
         id: sessionId,
@@ -540,13 +563,14 @@ export class SessionEngine {
       try {
         const id = await this.sessionOfWidget(widgetId);
         const a = readArrangement(this.deps.database, id);
-        const no = answer.choice?.[0];
-        if (!a || a.gradingId !== widgetId || !no) throw new Error("请使用当前批改表的题号");
+        const nos = answer.choice;
+        if (!a || a.gradingId !== widgetId || !nos?.length)
+          throw new Error("请使用当前批改表的题号");
         this.deps.timer?.checkpoint(id);
         const result = submitArrangement(
           this.deps.database,
           id,
-          { version: answer.arrangementVersion, questionNos: [no], depth: "solid" },
+          { version: answer.arrangementVersion, questionNos: nos, depth: "solid" },
           this.now(),
         );
         this.deps.timer?.locationChanged(id);
@@ -576,7 +600,7 @@ export class SessionEngine {
       return yield { type: "error", message: (err as Error).message };
     }
     if (res.widget.status !== "open") this.deps.timer?.questionClosed(widgetId);
-    yield { type: "widget", widget: res.widget };
+    if (res.widget.kind !== "grading") yield { type: "widget", widget: res.widget };
     const sessionId = await this.sessionOfWidget(widgetId);
     if (res.widget.kind === "scope" || res.widget.payload.phase === "diagnose") {
       const scope = await currentScope({ database: this.deps.database, sessionId });
@@ -608,7 +632,8 @@ export class SessionEngine {
             previous.mode === selected ? previous : { version: 2, mode: selected },
             this.opening(sessionId),
           );
-        if (choice?.probeOnly && previous.mode !== selected) choice.probe = "full";
+        if (choice?.mode === "refresh" && choice.probeOnly && previous.mode !== selected)
+          choice.probe = "full";
       } else if (previous?.version === 2 && (mode === "learn" || mode === "refresh")) {
         const { probe: _probe, probeOnly: _only, ...rest } = previous;
         choice = normalizeStudySetup({ ...rest, mode }, this.opening(sessionId));
@@ -694,9 +719,7 @@ export class SessionEngine {
             `SELECT DISTINCT message_id AS id FROM widgets w WHERE session_id = ?
               AND (kind != 'scope' OR payload->>'$.purpose' IS NOT 'learning')
               AND payload->>'$.direct' IS NOT 1
-              AND (kind!='grading' OR NOT EXISTS(
-                SELECT 1 FROM widgets a WHERE a.session_id=w.session_id AND a.kind='arrangement'
-                AND a.state->>'$.arrangement.gradingId'=w.id AND a.payload->>'$.direct'=1))`,
+              AND kind!='grading'`,
           )
           .all(sessionId) as { id: string }[]
       ).map((r) => r.id),
@@ -718,7 +741,11 @@ export class SessionEngine {
     const caller = rows[drop.length + 1];
     if (last.role === "tool" && caller?.role === "assistant" && withWidget.has(caller.id))
       return "这一回合已经回完了，不用重试";
-    if (last.role === "assistant") {
+    const savedPaper =
+      last.role === "assistant" &&
+      !withWidget.has(last.id) &&
+      pendingPaper(this.deps.database, sessionId, last.id);
+    if (last.role === "assistant" && !savedPaper) {
       // 正常结束的回复：出了控件在等作答，或者没再调工具
       const done = withWidget.has(last.id) || !last.parts.some((p) => p.type === "tool_call");
       if (done) return "这一回合已经回完了，不用重试";
@@ -741,6 +768,47 @@ export class SessionEngine {
       .where(eq(messages.sessionId, sessionId))
       .orderBy(desc(messages.seq))
       .get();
+    const pending = pendingPaper(
+      this.deps.database,
+      sessionId,
+      last?.role === "assistant" ? last.id : undefined,
+    );
+    if (pending) {
+      const events: SessionEvent[] = [];
+      const result = finishPaper(
+        {
+          database: this.deps.database,
+          sessionId,
+          messageId: pending.messageId,
+          now: this.now,
+          emit: (e) => events.push(e),
+        },
+        pending,
+      );
+      if (last?.id === pending.messageId && last.role === "assistant") {
+        const results = last.parts.flatMap((p): MessagePart[] =>
+          p.type === "tool_call"
+            ? [
+                {
+                  type: "tool_result",
+                  id: p.id,
+                  name: p.name,
+                  output:
+                    p.name === "log_paper" ? result.output : "中断前的返回未保存，不要重复写入。",
+                },
+              ]
+            : [],
+        );
+        if (results.length) await this.append(sessionId, "tool", results);
+      }
+      this.deps.timer?.locationChanged(sessionId);
+      yield { type: "widget", widget: pending, update: true };
+      yield* events;
+      if (result.terminal) {
+        yield { type: "done", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+        return;
+      }
+    }
     const ans = last?.role === "user" ? last.parts.find((p) => p.type === "answer") : undefined;
     let explain: string | undefined;
     if (ans?.type === "answer") {
@@ -755,13 +823,19 @@ export class SessionEngine {
   }
 
   /** 学生纠正判分：改作答记录和错题本，留一句话给模型下一回合看到。不马上调用模型。 */
-  async correct(widgetId: string, result: AnswerResult, row?: string): Promise<WidgetView> {
+  async correct(
+    widgetId: string,
+    result: AnswerResult,
+    row?: string,
+    score?: number | null,
+  ): Promise<WidgetView> {
     const { widget, note } = await correctWidget(
       this.deps.database,
       widgetId,
       result,
       this.now(),
       row,
+      score,
     );
     if (note)
       await this.append(await this.sessionOfWidget(widgetId), "user", [
@@ -1481,7 +1555,8 @@ export class SessionEngine {
           parts.push({ type: "reasoning", text: c.thinking });
         else if (c.type === "text" && c.text) {
           parts.push({ type: "text", text: c.text });
-          wrote += c.text.replace(/\s/g, "").length;
+          if (!parts.some((p) => p.type === "tool_call" && ASK_TOOLS.has(p.name)))
+            wrote += c.text.replace(/\s/g, "").length;
         } else if (c.type === "toolCall")
           parts.push({ type: "tool_call", id: c.id, name: c.name, input: c.arguments });
       }
@@ -1492,6 +1567,18 @@ export class SessionEngine {
         inputTokens: final.usage.input,
         outputTokens: final.usage.output,
       });
+      if (
+        !isBranch &&
+        (phase === "review" || (phase === "teach" && !flow)) &&
+        teachingBeforeCard(parts).visible &&
+        !calls.some((c) => c.name === "log_paper")
+      ) {
+        const reviewed = markReviewed(
+          this.deps.database,
+          reviewTarget(this.deps.database, sessionId),
+        );
+        if (reviewed) yield { type: "widget", widget: reviewed, update: true };
+      }
       if (!calls.length) {
         yield* deferred;
         if (!needsFigure()) break;
@@ -1511,6 +1598,7 @@ export class SessionEngine {
         now: this.now,
         emit: (e) => pending.push(e),
         ...(brief ? { studyBrief: brief } : {}),
+        ...(this.deps.filesDir ? { filesDir: this.deps.filesDir } : {}),
         figureCount: () => figureCount,
       };
       // 答错后模型常把讲解只写进思考（学生看不到）就直接出「看懂了吗」。正文没讲解时把控件退回去，
@@ -1598,6 +1686,7 @@ export class SessionEngine {
               "set_phase",
               "plan_init",
               "grade_answer",
+              "log_paper",
               "next_probe",
             ].includes(c.name),
         );
@@ -1662,6 +1751,13 @@ export class SessionEngine {
         })),
       );
       if (results.some((r) => r.terminal)) break;
+      if (
+        calls.some((c) => c.name === "log_paper") &&
+        pendingPaper(this.deps.database, sessionId)
+      ) {
+        yield { type: "error", message: "批改表已保存，重试可继续生成讲评安排。" };
+        return;
+      }
       if (step === maxSteps - 1 && holdForFigure.size) step--;
       if (step === maxSteps - 1)
         yield { type: "error", message: "这一回合调用工具太多次，先停下了。再发一句话可以继续。" };
@@ -1740,6 +1836,10 @@ export class SessionEngine {
         : controls;
     const enabled = supportsArrangement(this.deps.database, sessionId);
     const arrangement = enabled ? readArrangement(this.deps.database, sessionId) : null;
+    const grading =
+      arrangement?.gradingId && !arrangement.paused
+        ? await getWidget(this.deps.database, arrangement.gradingId)
+        : undefined;
     return buildSystemPrompt(
       {
         phase: s?.phase ?? null,
@@ -1749,14 +1849,18 @@ export class SessionEngine {
           ? {
               gradingOnly: !!(
                 arrangement?.confirmed &&
+                !arrangement.paused &&
                 arrangement.mode === "paper-review" &&
                 arrangement.selected === "intro"
               ),
               arrangement:
                 arrangement?.confirmed && !arrangement.paused
-                  ? arrangementSummary(arrangement)
+                  ? arrangementSummary(arrangement, grading) +
+                    (grading && (arrangement.selected === "intro" || s?.phase === "settle")
+                      ? paperResult(grading)
+                      : "")
                   : s?.setup?.version === 2 && s.setup.mode === "paper-review"
-                    ? "先判卷。看清题目和作答，独立解题再判分，字迹不清先问。只调用一次 log_paper。"
+                    ? "先判卷。看清题目和作答，独立解题再判分，字迹不清先问。用 log_paper 一次交齐，超过 80 行才分批。"
                     : "复用开场资料，用 propose_study 提交教学内容。",
             }
           : {}),

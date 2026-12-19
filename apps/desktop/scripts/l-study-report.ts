@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
+import { questionCalls, teachingBeforeCard } from "../../../packages/agent/src/teaching.ts";
 import {
   type StudyArrangement,
   type StudyTaskRecord,
@@ -182,21 +183,10 @@ function estimates(widgets: Widget[], actual: number | null) {
 }
 
 function teaching(m: Message) {
-  if (m.role !== "assistant" || m.phase !== "teach") return false;
-  let body = "";
-  for (const p of m.parts) {
-    if (p.type === "tool_call") break;
-    if (p.type !== "text") continue;
-    if (p.taught?.length) return true;
-    body += p.text.trim();
-  }
-  // 旧库没有 taught。只看学生能看到的正文，排除独立过渡语、计划预告和提问。
   return (
-    body.length >= 12 &&
-    /[。；！.!＝=]/.test(body) &&
-    !/^(?:好[的啊]?[，。！,!]?)?(?:现在|接下来|下面|我们|咱们|先|这节|今天).{0,24}(?:开始|准备|要学|来学|来讲|计划|安排|试试|做道)[^。；！.!＝=]*[。！.!]?$/u.test(
-      body,
-    )
+    m.role === "assistant" &&
+    (m.phase === "teach" || m.phase === "review") &&
+    teachingBeforeCard(m.parts).visible
   );
 }
 
@@ -343,10 +333,14 @@ function readSession(db: DatabaseSync, s: Session, filter: Filter) {
       continue;
     }
     for (const p of m.parts) {
-      if (p.type === "text" && m.role === "assistant" && m.phase === "teach") {
+      if (
+        p.type === "text" &&
+        m.role === "assistant" &&
+        (m.phase === "teach" || m.phase === "review")
+      ) {
         for (const id of p.taught ?? []) taught.add(id);
       }
-      if (!cards.length || p.type !== "tool_call" || p.name !== "ask_question") continue;
+      if (!cards.length || p.type !== "tool_call" || !questionCalls.has(p.name)) continue;
       const call = calls.find((c) => c.seq === m.seq && c.id === p.id);
       if (call?.failure) continue;
       const ids = (p.input as { pointIds?: string[] } | null)?.pointIds;

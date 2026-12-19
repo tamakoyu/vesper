@@ -2,9 +2,9 @@ import { DIAGNOSTIC_DRILLS, POINT_BY_ID, pointsFor, type StudySetup } from "@ves
 import { type Database, type MessagePart, readQuestionKnowledge } from "@vesper/db";
 import { readArrangement, supportsArrangement } from "./study-arrangement.ts";
 import { practiceCounts } from "./study-tasks.ts";
+import { questionCalls as questions, teachingBeforeCard } from "./teaching.ts";
 import type { Phase, ToolContext, ToolDef } from "./types.ts";
 
-const questions = new Set(["ask_question", "open_question", "open_probe"]);
 const diagnosis = new Set(["next_probe", "scope_mark"]);
 
 export function learningSetup(setup?: StudySetup | null) {
@@ -63,30 +63,11 @@ export function studyFlow(database: Database, sessionId: string) {
 }
 type Flow = NonNullable<ReturnType<typeof studyFlow>>;
 
-/** 只在已有讲解节点的回复上留依据。计划、思考、调用之后的文字及未存完整的流都不算。 */
+/** 只在已有讲解节点的回复上留依据。计划、思考、题卡之后的文字及未存完整的流都不算。 */
 export function markTeaching(flow: Flow | undefined, parts: MessagePart[]) {
   if (flow?.phase !== "teach" || flow.waiting || !flow.current.length) return;
-  const text = [];
-  for (const p of parts) {
-    if (p.type === "tool_call") break;
-    if (p.type === "text") text.push(p);
-  }
-  const first = text[0];
-  const body = text
-    .map((p) => p.text)
-    .join("")
-    .replace(/\s/g, "");
-  // 允许一两句压缩讲解，排除过渡语、测底邀请和只提问的回复。
-  if (
-    !first ||
-    body.length < 12 ||
-    /(?:先|来|做个|做道).{0,8}(?:测测|摸底|测底|热身|测一下|测一测)/.test(body) ||
-    /^(?:好[的啊]?[，。！,!]?)?(?:现在|接下来|下面|我们|咱们|先|这节|今天).{0,24}(?:开始|准备|要学|来学|来讲|学完|试试|做一|做道|能做)[^。；！.!＝=]*[。！.!]?$/u.test(
-      body,
-    ) ||
-    !/[。；！.!＝=]/.test(body)
-  )
-    return;
+  const { visible, body, first } = teachingBeforeCard(parts);
+  if (!visible || !first) return;
   // 同一节点可能包含多个点，不因讲了其中一点就开放整个节点的检查题。
   first.taught = flow.current.filter((id) => {
     const point = POINT_BY_ID.get(id);
@@ -175,6 +156,32 @@ function alternative(flow: Flow) {
 
 export function studyDenial(ctx: ToolContext, name: string, args: Record<string, unknown>) {
   const arranged = arrangementFlow(ctx.database, ctx.sessionId);
+  if (
+    !arranged &&
+    name === "record_question" &&
+    ctx.database.sqlite
+      .prepare("SELECT 1 FROM sessions WHERE id=? AND phase='review'")
+      .get(ctx.sessionId)
+  )
+    return "批改表已逐题记录，不重复记作答。";
+  if (
+    arranged?.a?.gradingId &&
+    !arranged.a.paused &&
+    (name === "mark_taught" || (name === "plan_update" && args.status === "done"))
+  ) {
+    const a = arranged.a;
+    const ids = a.units.find((u) => u.id === a.active)?.review?.questionIds;
+    if (
+      ids?.length &&
+      ctx.database.sqlite
+        .prepare(`SELECT 1 FROM widgets w,json_each(w.payload,'$.rows') r
+      WHERE w.id=? AND r.value->>'$.no' IN (SELECT value FROM json_each(?))
+      AND json_extract(w.state,'$.rows['||r.key||'].explained') IS NOT 1
+      AND (json_extract(w.state,'$.rows['||r.key||'].result')!='correct' OR ?='deep') LIMIT 1`)
+        .get(a.gradingId ?? "", JSON.stringify(ids), a.selected)
+    )
+      return "当前错因组还没有讲解。先在正文讲清第一处错和改法，再结束单元。";
+  }
   if (!arranged && (diagnosis.has(name) || (name === "set_phase" && args.phase === "diagnose"))) {
     const row = ctx.database.sqlite
       .prepare("SELECT setup FROM sessions WHERE id=?")
@@ -192,7 +199,7 @@ export function studyDenial(ctx: ToolContext, name: string, args: Record<string,
     return arranged
       ? "此操作不符合学习安排。按已确认的安排继续，未安排时先提交教学内容或批改表。"
       : "没有这个工具：propose_study";
-  if (arranged && name === "ask_confirm" && !arranged.a?.confirmed) {
+  if (arranged && name === "ask_confirm" && (!arranged.a?.confirmed || arranged.a.paused)) {
     if (args.reason !== "scope" && args.reason !== "material")
       return "仅在范围不明确或材料看不清时才能澄清，请用 reason 指明原因。";
     return;
@@ -290,12 +297,23 @@ export function arrangementFlow(database: Database, id: string) {
     )
     .get(id);
   const clarified =
-    !a &&
+    (!a || !!a.paused) &&
     !!database.sqlite
       .prepare(
-        "SELECT 1 FROM widgets WHERE session_id=? AND kind='confirm' AND status='answered' AND payload->>'$.modeChoice' IS NOT 1 LIMIT 1",
+        "SELECT 1 FROM widgets WHERE session_id=? AND kind='confirm' AND status='answered' AND payload->>'$.modeChoice' IS NOT 1 AND created_at>=? LIMIT 1",
       )
-      .get(id);
+      .get(
+        id,
+        a?.paused
+          ? Number(
+              database.sqlite
+                .prepare(
+                  "SELECT max(at) AS at FROM session_phases WHERE session_id=? AND phase='review'",
+                )
+                .get(id)?.at ?? 0,
+            )
+          : 0,
+      );
   return { a, phase: row?.phase, mode: row?.mode, waiting, clarified };
 }
 type ArrangementFlow = ReturnType<typeof arrangementFlow>;
@@ -305,6 +323,14 @@ function permitted(state: ArrangementFlow, name: string, args?: Record<string, u
   const { a, phase, waiting, mode } = state;
   const started = a?.confirmed && !a.paused;
   if (name === "plan_init" || name === "show_scope") return false;
+  if (
+    started &&
+    (a.mode === "paper-review" || a.mode === "explain") &&
+    a.selected === "intro" &&
+    (name === "next_question" || name === "record_question")
+  )
+    return false;
+  if (mode === "paper-review" && name === "record_question") return false;
   if (name === "next_question")
     return (
       !!started && !!a.active && (phase === "practice" || phase === "teach" || phase === "review")
@@ -365,6 +391,19 @@ function permitted(state: ArrangementFlow, name: string, args?: Record<string, u
 export function arrangementTool(state: ArrangementFlow, t: ToolDef) {
   if (!permitted(state, t.name)) return;
   if (!state) return t;
+  if (state.a?.gradingId && !state.a.paused) {
+    if (t.name === "find_points" || t.name === "exam_focus")
+      return {
+        ...t,
+        description: "仅当批改表缺少讲解必需的资料时补查。优先使用所选题目的已有考点。",
+      };
+    if (t.name === "map_routes")
+      return { ...t, description: "仅用于尚未记过的题。批改表中的原题不得重复建题。" };
+    if (t.name === "coverage")
+      return { ...t, description: "仅在学生另问掌握情况时按同层 id 查询。" };
+    if (t.name === "open_probe")
+      return { ...t, description: "仅在安排需要时用已有标注做单步检查。" };
+  }
   if (t.name === "set_phase" && state.mode !== "learn") {
     const schema = t.parameters as { properties: object };
     const phases = ["teach", "practice", "review", "settle"].filter((phase) =>
@@ -398,9 +437,9 @@ export function arrangementTool(state: ArrangementFlow, t: ToolDef) {
     return {
       ...t,
       description:
-        "逐题提交判卷结果。错题用 diagnosis 写具体错因，同一错因用相同表述。程序先出批改表，再按错因安排讲评，不再问从哪题开始。",
+        "核对所有页后一次提交本批作答。同题不同小问用 part 区分，错题用 diagnosis 写具体首错，同一错因用相同表述。先出估分表，再由程序按错因安排讲评。全对或只批改时简报结果直接结束。",
     };
-  if (t.name === "ask_confirm" && !state.a?.confirmed) {
+  if (t.name === "ask_confirm" && (!state.a?.confirmed || state.a.paused)) {
     const schema = t.parameters as { properties: object; required: string[] };
     return {
       ...t,

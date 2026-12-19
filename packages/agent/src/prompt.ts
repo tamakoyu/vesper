@@ -59,14 +59,19 @@ export function buildSystemPrompt(
     ctx.branch
       ? part("branch")
       : ctx.gradingOnly
-        ? "只批改。简短总结已批改的结果，可提醒学生纠正判分。不再选题、出题或重复结算。"
-        : ctx.arrangement && (!ctx.phase || ["plan", "review"].includes(ctx.phase))
-          ? part("phases/plan")
-          : learning && (!ctx.phase || ctx.phase === "diagnose")
-            ? "## 从零学习开场\n复用开场资料，依次用 set_phase 进入 plan、show_scope 排学习路线、plan_init 建计划。禁止测底和热身。"
-            : ctx.phase
-              ? part(`phases/${ctx.phase}`)
-              : "## 现在的阶段：还没开始\n\n先弄清学生这次想学什么、学到哪了，再决定从测底、讲解还是练习开始，用 `set_phase` 进入。",
+        ? "只批改或全对。简报结果、估分、未知题数和错因分布，提醒可纠正。未知分不补零。有暂存安排就提醒可接回。到此结束，不安排讲评或结算。"
+        : ctx.phase === "review" ||
+            (!ctx.phase && ctx.setup?.version === 2 && ctx.setup.mode === "paper-review")
+          ? part("phases/review")
+          : ctx.phase === "teach" && ctx.setup?.version === 2 && ctx.setup.mode === "explain"
+            ? part("phases/explain")
+            : ctx.arrangement && (!ctx.phase || ctx.phase === "plan")
+              ? part("phases/plan")
+              : learning && (!ctx.phase || ctx.phase === "diagnose")
+                ? "## 从零学习开场\n复用开场资料，依次用 set_phase 进入 plan、show_scope 排学习路线、plan_init 建计划。禁止测底和热身。"
+                : ctx.phase
+                  ? part(`phases/${ctx.phase}`)
+                  : "## 现在的阶段：还没开始\n\n先弄清学生这次想学什么、学到哪了，再决定从测底、讲解还是练习开始，用 `set_phase` 进入。",
   );
 
   const info: string[] = [`- 今天：${ctx.today}`];
@@ -95,7 +100,10 @@ export function buildSystemPrompt(
     info.push(`- 这次的学习设置：${studySetupLabel(ctx.setup, true)}`);
   if (ctx.arrangement && ctx.setup?.version === 2 && ctx.setup.mode)
     info.push(`学习情况 ${ctx.setup.mode}`);
-  if (!ctx.branch) info.push(`- 当前阶段：${ctx.phase ? PHASE_NAMES[ctx.phase] : "还没开始"}`);
+  if (!ctx.branch)
+    info.push(
+      `- 当前阶段：${ctx.phase === "review" ? "批改" : ctx.phase ? PHASE_NAMES[ctx.phase] : "还没开始"}`,
+    );
   if (ctx.openWidgets) info.push(`- 还有 ${ctx.openWidgets} 个控件学生没作答，先等他答完再出新题`);
   if (ctx.branch) {
     const b = ctx.branch;

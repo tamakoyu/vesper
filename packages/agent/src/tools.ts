@@ -40,6 +40,7 @@ import {
 import { and, asc, eq } from "drizzle-orm";
 import { bankReference, matchReference } from "./bank-reference.ts";
 import { checkVault, type NoteSelection, notePage, readNote, searchNotes } from "./notes.ts";
+import { choiceKey, ERROR_TYPES, logPaper, SUBJECTS } from "./paper-review.ts";
 import { nextProbe } from "./probe.ts";
 import { bankDenial, nextQuestion, trainingDenial } from "./question-selection.ts";
 import {
@@ -66,16 +67,9 @@ import {
   provenLeaves,
   resolveLeaf,
 } from "./settle.ts";
-import {
-  advanceUnit,
-  arrangeGrading,
-  proposeStudy,
-  supportsArrangement,
-} from "./study-arrangement.ts";
+import { advanceUnit, proposeStudy, supportsArrangement } from "./study-arrangement.ts";
 import { studyDenial, studyFlow } from "./study-flow.ts";
 import {
-  type GradingRow,
-  type GradingRowState,
   PHASE_NAMES,
   type Phase,
   type PlanView,
@@ -86,11 +80,9 @@ import {
   type ToolDef,
   type WidgetKind,
 } from "./types.ts";
-import { createWidget, getWidget, gradeWidget, record } from "./widgets.ts";
+import { createWidget, getWidget, gradeWidget } from "./widgets.ts";
 
 const PHASE_IDS = Object.keys(PHASE_NAMES) as Phase[];
-const ERROR_TYPES = ["概念不清", "方法选择", "计算失误", "审题错误", "知识盲区", "其他"] as const;
-const SUBJECTS = ["数学", "408", "英语", "政治"] as const;
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 function failure(kind: "参数错误" | "没有结果" | "证据不足" | "不允许" | "版本过期", next: string) {
   return { isError: true, output: `【${kind}】${next}` };
@@ -155,15 +147,6 @@ async function enterPhase(ctx: ToolContext, phase: Phase, reason: string) {
   ctx.emit({ type: "phase", phase, reason });
 }
 
-/** 选择题答案（只有 A–E 字母时）规范成「AC」这样；不是选择题答案返回空 */
-function choiceKey(v: unknown): string {
-  const t = String(v ?? "")
-    .replace(/[\s,，、]/g, "")
-    .toUpperCase();
-  return /^[A-E]{1,5}$/.test(t) ? [...new Set(t)].sort().join("") : "";
-}
-
-/** 两个答案写法不同但其实一样（空格、$、\pi 和 π、\frac 的大括号这类差别） */
 /** 考点名对不上时告诉模型怎么改：传的是章或专题就列出下面的考点，让它挑一个重查 */
 function pointMissing(subject: string | null | undefined, point: string): string {
   const scope = topicScope(subject || "数学", point);
@@ -175,26 +158,7 @@ function pointMissing(subject: string | null | undefined, point: string): string
   return `找不到考点「${point}」，换个说法或写考点 id`;
 }
 
-export function sameAnswer(a: string, b: string): boolean {
-  const norm = (s: string) =>
-    s
-      .replace(/\\pi/g, "π")
-      .replace(/\\(cdot|times)/g, "·")
-      .replace(/\\(left|right|displaystyle|,|;|!)/g, "")
-      .replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, "($1)/($2)")
-      .replace(/[−–]/g, "-")
-      .replace(/[\s${}]/g, "")
-      .replace(/[（(]([^()（）]*)[)）]/g, "$1")
-      .toLowerCase();
-  // 学生答案常带着过程（「…=2π·4=8π」「…，结果 8π」）：看最后是不是落在这个结果上
-  const last = (s: string) => s.split("=").at(-1) ?? s;
-  const y = norm(last(b));
-  if (!y) return false;
-  const x = norm(a);
-  if (x === norm(b) || norm(last(a)) === y) return true;
-  // 结尾一样，且前面不是还连着数字、字母、正负号（18π、-8π 不算 8π）
-  return x.endsWith(y) && !/[0-9a-zπ.+\-^_/·]$/.test(x.slice(0, -y.length));
-}
+export { sameAnswer } from "./paper-review.ts";
 
 type Knowledge = ReturnType<typeof readQuestionKnowledge>[number];
 
@@ -397,7 +361,7 @@ export function buildTools(): ToolDef[] {
             type: "string",
             enum: PHASE_IDS,
             description:
-              "diagnose 测底 / plan 计划 / teach 讲解 / practice 练习 / review 讲题 / settle 结算",
+              "diagnose 测底 / plan 计划 / teach 讲解 / practice 练习 / review 批改 / settle 结算",
           },
           reason: {
             type: "string",
@@ -420,7 +384,7 @@ export function buildTools(): ToolDef[] {
           }
         }
         await enterPhase(ctx, a.phase, str(a.reason));
-        return { output: `已进入${PHASE_NAMES[a.phase]}阶段` };
+        return { output: `已进入${a.phase === "review" ? "批改" : PHASE_NAMES[a.phase]}阶段` };
       },
     },
 
@@ -1022,260 +986,7 @@ export function buildTools(): ToolDef[] {
       },
     },
 
-    /* ── 讲题：判卷 ── */
-    {
-      name: "log_paper",
-      description:
-        "讲题阶段判完学生发来的卷子 / 练习照片后调用：每道题一行，服务端逐题记作答、错题带错因进错题本，并给学生一张批改表（每行能纠正、能点「讲这道」）。不结束这一回合：调用后接着简短说结果，问从哪道讲起。",
-      parameters: {
-        type: "object",
-        properties: {
-          title: {
-            type: "string",
-            description: "批改表标题，比如「2024 数学一 · 选择填空」「模拟卷第一部分」",
-          },
-          subject: { type: "string", enum: SUBJECTS },
-          paper: {
-            type: "string",
-            description: "认出是哪套真题就写，比如「2024 数学一」；认不出不填",
-          },
-          rows: {
-            type: "array",
-            description: "卷面上的每道题，按题号顺序",
-            items: {
-              type: "object",
-              properties: {
-                no: { type: "string", description: "卷面题号" },
-                type: { type: "string", enum: ["单选", "多选", "填空", "解答"] },
-                stem: {
-                  type: "string",
-                  description: "题目原文（看不全就写看得见的部分），公式用 LaTeX",
-                },
-                point: { type: "string", description: "考点，写具体" },
-                answer: {
-                  type: "string",
-                  description: "学生写的答案（照片里认出来的）；空着没做写空字符串",
-                },
-                correct: { type: "string", description: "你自己独立解出的正确答案" },
-                result: {
-                  type: "string",
-                  enum: ANSWER_RESULTS,
-                  description:
-                    "correct 对 / partial 部分对 / careless 粗心错 / wrong 错（这里不用 hinted）",
-                },
-                score: { type: "number", description: "这道题得的分（卷面分值已知时）" },
-                maxScore: { type: "number", description: "这道题的卷面分值" },
-                note: {
-                  type: "string",
-                  description: "一句话：错在哪，或者为什么给这个分；全对可以不写",
-                },
-                errorType: { type: "string", enum: ERROR_TYPES, description: "错了才写" },
-                diagnosis: { type: "string", description: "错了才写：第一处出错的步骤" },
-                difficulty: { type: "number", description: "难度档 1–5" },
-                questionId: { type: "string", description: "在题库里找到了原题就写它的 id" },
-                pointIds: { type: "array", items: { type: "string" } },
-              },
-              required: [
-                "no",
-                "type",
-                "stem",
-                "point",
-                "answer",
-                "correct",
-                "result",
-                "difficulty",
-              ],
-            },
-          },
-        },
-        required: ["title", "subject", "rows"],
-      },
-      summary: (a: { title: string; rows: unknown[] }) =>
-        `判完卷 · ${str(a.title)} · ${a.rows?.length ?? 0} 道题`,
-      run: async (
-        ctx,
-        a: {
-          title: string;
-          subject: string;
-          paper?: string;
-          rows: {
-            no: string;
-            type: string;
-            stem: string;
-            point: string;
-            answer: string;
-            correct: string;
-            result: AnswerResult;
-            score?: number;
-            maxScore?: number;
-            note?: string;
-            errorType?: string;
-            diagnosis?: string;
-            difficulty: number;
-            questionId?: string;
-            pointIds?: string[];
-          }[];
-        },
-      ) => {
-        const rows = (a.rows ?? []).filter((r) => r && str(r.no));
-        if (!rows.length) return { output: "至少一道题", isError: true };
-        if (rows.length > 80) return { output: "一次最多 80 道题，分几次判", isError: true };
-        const bad = rows.find((r) => !ANSWER_RESULTS.includes(r.result));
-        if (bad)
-          return {
-            output: `第 ${bad.no} 题的结果只能是 ${ANSWER_RESULTS.join(" / ")}`,
-            isError: true,
-          };
-        const nos = rows.map((r) => str(r.no));
-        if (new Set(nos).size !== nos.length) return { output: "题号有重复", isError: true };
-        // 判卷前先自查两种明显的错（真模型试讲时都出现过），有就退回重判，什么都不写
-        const problems: string[] = [];
-        for (const r of rows) {
-          const qid = str(r.questionId);
-          const bank = qid
-            ? await ctx.database.db
-                .select({ answer: questions.answer })
-                .from(questions)
-                .where(eq(questions.id, qid))
-                .get()
-            : undefined;
-          const key = choiceKey(bank?.answer);
-          const mine = choiceKey(r.correct);
-          if (key && mine && key !== mine)
-            problems.push(`第 ${str(r.no)} 题：题库里这道题的答案是 ${key}，你写的是 ${mine}`);
-          if (
-            (r.result === "wrong" || r.result === "careless") &&
-            str(r.answer) &&
-            sameAnswer(str(r.answer), str(r.correct))
-          )
-            problems.push(
-              `第 ${str(r.no)} 题：学生的答案和你写的正确答案一样，却判了错。重新核对；结果对但过程有错判 partial`,
-            );
-        }
-        if (problems.length)
-          return {
-            output: `没记下，先改这些再调用 log_paper：\n${problems.join("\n")}`,
-            isError: true,
-          };
-        const arranged = supportsArrangement(ctx.database, ctx.sessionId);
-        if (arranged && scopeSession(ctx.database, ctx.sessionId).phase !== "review")
-          await enterPhase(ctx, "review", "批改提交的作答");
-        const subject = str(a.subject) || "其他";
-        const paper = str(a.paper) || null;
-        const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
-
-        const out: { row: GradingRow; state: GradingRowState }[] = [];
-        for (const r of rows) {
-          const at = ctx.now();
-          let qid = str(r.questionId);
-          if (qid) {
-            const hit = await ctx.database.db
-              .select({ id: questions.id })
-              .from(questions)
-              .where(eq(questions.id, qid))
-              .get();
-            if (!hit) qid = "";
-          }
-          if (!qid) {
-            qid = newId(at);
-            await ctx.database.db
-              .insert(questions)
-              .values({
-                id: qid,
-                subject,
-                source: "会话",
-                paper: paper ?? str(a.title),
-                number: str(r.no),
-                type: str(r.type) || "解答",
-                stem: str(r.stem) || `第 ${str(r.no)} 题`,
-                answer: str(r.correct) || null,
-                answerSource: "AI",
-                score: num(r.maxScore),
-                topics: r.point ? [str(r.point)] : [],
-                sessionId: ctx.sessionId,
-                createdAt: new Date(at),
-              })
-              .run();
-            await ctx.database.db
-              .insert(questionDifficulty)
-              .values({
-                questionId: qid,
-                level: clampD(r.difficulty),
-                standard: 2,
-                by: "ai",
-                at: new Date(at),
-              })
-              .run();
-            for (const p of pointsFor(r.pointIds, subject, `${str(r.point)} ${str(r.stem)}`))
-              await ctx.database.db
-                .insert(questionPoints)
-                .values({
-                  questionId: qid,
-                  pointId: p,
-                  relation: "tested",
-                  at: new Date(at),
-                  by: "ai",
-                })
-                .onConflictDoNothing()
-                .run();
-          }
-          const eventId = await record(
-            ctx.database,
-            { questionId: qid, messageId: ctx.messageId },
-            ctx.sessionId,
-            {
-              result: r.result,
-              at,
-              text: str(r.answer),
-              score: num(r.score),
-              maxScore: num(r.maxScore),
-              feedback: str(r.note),
-              difficulty: clampD(r.difficulty),
-              mistake: {
-                errorType: str(r.errorType) || null,
-                diagnosis: str(r.diagnosis) || null,
-                topic: str(r.point) || null,
-              },
-            },
-          );
-          out.push({
-            row: {
-              no: str(r.no),
-              point: str(r.point),
-              answer: str(r.answer),
-              correct: str(r.correct),
-              note: str(r.note),
-              maxScore: num(r.maxScore),
-              questionId: qid,
-            },
-            state: { result: r.result, score: num(r.score), eventId },
-          });
-        }
-        const widget = await createWidget(
-          ctx.database,
-          {
-            sessionId: ctx.sessionId,
-            messageId: ctx.messageId,
-            kind: "grading",
-            questionId: null,
-            payload: {
-              stem: str(a.title) || "批改表",
-              source: paper ?? "学生的卷子",
-              rows: out.map((x) => x.row),
-            },
-            state: { rows: out.map((x) => x.state) },
-          },
-          ctx.now(),
-        );
-        ctx.emit({ type: "widget", widget });
-        if (arranged) return arrangeGrading(ctx, widget, rows);
-        const count = (f: (r: AnswerResult) => boolean) => rows.filter((r) => f(r.result)).length;
-        const wrong = rows.filter((r) => r.result !== "correct").map((r) => r.no);
-        return {
-          output: `批改表已给学生（控件 ${widget.id}）：对 ${count((x) => x === "correct")} 道，部分对 ${count((x) => x === "partial" || x === "hinted")} 道，错 ${count((x) => x === "wrong" || x === "careless")} 道；已逐题记作答，错题已进错题本。没全对的：${wrong.join("、") || "无"}。接下来简短说结果，提醒判得不对可以直接在表里纠正，问从哪道讲起（学生点「讲这道」会发来「【讲题】」消息）。`,
-        };
-      },
-    },
+    logPaper,
 
     /* ── 考点：考得多不多、学得怎样、讲过没有 ── */
     {
