@@ -44,6 +44,10 @@
 }
 
 /* ───────────── 整理到笔记：草稿，确认后才写进笔记库 ───────────── */
+.note-one {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .note-one + .note-one {
   border-top: 1px solid var(--rule);
 }
@@ -168,4 +172,79 @@
   color: var(--signal);
   text-decoration: underline dotted;
   text-underline-offset: 3px;
+}
+
+.note-changes > p {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--ink3);
+}
+.note-change {
+  padding: 10px 0 12px;
+  border-top: 1px solid var(--rule);
+  font-size: 13.5px;
+  line-height: 1.8;
+  max-height: 280px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.note-change > h4 {
+  margin: 0 0 6px;
+  font: 400 12px / 1.6 var(--sans);
+  color: var(--ink3);
+}
+.note-change > h4 b {
+  margin-right: 8px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.note-before,
+.note-after {
+  display: flex;
+  gap: 12px;
+}
+.note-before > span,
+.note-after > span {
+  flex: none;
+  width: 2em;
+  font-size: 12px;
+  line-height: 24px;
+  color: var(--ink3);
+}
+.note-change :is(.rich, pre) {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+}
+.note-change .rich > :last-child {
+  margin-bottom: 0;
+}
+.note-change .rich table {
+  width: max-content;
+}
+.note-change :is(td, th) {
+  overflow-wrap: normal;
+}
+.note-change :is(.note-before, .note-after) > pre {
+  margin: 0;
+  font: 12.5px / 1.8 var(--mono);
+}
+.note-before {
+  color: var(--ink3);
+}
+.note-before + .note-after {
+  margin-top: 4px;
+}
+.note-changes > .btn {
+  display: flex;
+  margin-left: -8px;
+}
+.note-changes > .note-draft {
+  margin-top: 8px;
+}
+@media (any-pointer: coarse) {
+  .note-one .btn,
+  .note-one ~ .ctl-f .btn {
+    min-height: 44px;
+  }
 }

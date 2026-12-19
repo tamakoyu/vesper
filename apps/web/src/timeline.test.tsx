@@ -218,3 +218,227 @@ it.each([true, false])("批改表先到、安排后到，归档和布局变化�
   expect(box().scrollTop).toBe(433);
   close();
 });
+
+const chapter = "数学/线代/01-行列式.md";
+const sheet = "数学/线代/公式速查/01-行列式.md";
+const matrix = "数学/线代/02-矩阵";
+const query = "二阶行列式";
+const section = "行列式 / 2. 常见行列式 / 易错点";
+const source = { path: sheet, section };
+const hit = { status: "partial", blocks: [{ ...source, body: "不展示原文", approx: true }] };
+function read(id: string, output: unknown = hit, path = sheet, word = query, name = "notes_read") {
+  const summary = path ? `读了笔记 · ${path.replace(/\.md$/, "")}` : "在笔记里找";
+  const common = { phase: null, createdAt: 0, seq: 1 };
+  return [
+    {
+      ...common,
+      id: `a-${id}`,
+      role: "assistant",
+      parts: [
+        { type: "tool_call", id, name, summary, input: { path, query: word, version: "隐藏参数" } },
+      ],
+    },
+    {
+      ...common,
+      id: `t-${id}`,
+      role: "tool",
+      parts: [
+        {
+          type: "tool_result",
+          id,
+          name,
+          output: typeof output === "string" ? output : JSON.stringify(output),
+        },
+      ],
+    },
+  ] satisfies SessionView["messages"];
+}
+function noteThread() {
+  const { host, render, close } = mount();
+  const conv = conversation([], true);
+  const openNote = vi.fn();
+  const show = (messages: SessionView["messages"], live?: Conversation["live"]) => {
+    const history = buildTimeline({ messages, widgets: [] as WidgetView[] } as SessionView);
+    render(
+      <Thread conv={{ ...conv, act: { ...conv.act, openNote }, history, live }} extras={extras} />,
+    );
+  };
+  const lines = () =>
+    [...host.querySelectorAll(".tool")].map(
+      (el) => (el.querySelector("summary") ?? el).textContent,
+    );
+  return { host, show, lines, openNote, close };
+}
+
+it("流式查笔记和历史共用一行，只列去重的出处，归档保留展开、焦点和每条支线定位", () => {
+  const { host, show, lines, openNote, close } = noteThread();
+  let live = startLive("r", "s", 0);
+  const call = {
+    type: "tool",
+    name: "notes_read",
+    summary: "读了笔记 · 数学/线代/公式速查/01-行列式",
+    id: "x",
+  } as const;
+  live = applyEvent(live, { ...call, status: "running" }, null);
+  show([], live);
+  expect(host.querySelector('[role="status"]')?.textContent).toBe("正在查笔记 · 行列式速查 …");
+  for (const id of ["x", "y"]) {
+    live = applyEvent(
+      live,
+      { ...call, id, status: "done", note: { status: "partial", query, sources: [source] } },
+      null,
+    );
+  }
+  show([], live);
+  expect(lines()).toEqual(["读了笔记 · 行列式速查 › 常见行列式"]);
+  const row = host.querySelector("details");
+  if (!row) throw Error(host.innerHTML);
+  row.open = true;
+  const link = row.querySelector("a");
+  if (!link) throw Error(row.innerHTML);
+  expect(link.title).toBe("在 Obsidian 里打开");
+  expect(link.tabIndex).toBe(0);
+  link.focus();
+  link.click();
+  expect(openNote).toHaveBeenCalledWith(sheet);
+  const text = row.textContent;
+  show([...read("x"), ...read("y")]);
+  expect(host.querySelector("details") === row && row.open).toBe(true);
+  expect(document.activeElement === link).toBe(true);
+  expect(row.textContent).toBe(text);
+  expect(text).toContain("找「二阶行列式」");
+  expect(text).toContain("数学/线代/公式速查/01-行列式 › 常见行列式");
+  expect(row.querySelectorAll("a")).toHaveLength(1);
+  expect(host.querySelector("pre")).toBeNull();
+  expect(host.textContent).not.toMatch(/不展示原文|隐藏参数/);
+  for (const id of ["x", "y"]) expect(host.querySelector(`[data-mid="a-${id}"]`)).toBeTruthy();
+  close();
+});
+
+it("读笔记区分篇名、章节和速查，超过三篇省略；通用小节取上一级", () => {
+  const { show, lines, host, close } = noteThread();
+  const found = (paths: string[]) =>
+    read(
+      "s",
+      { blocks: paths.map((path) => ({ path, section: "01-行列式" })) },
+      "",
+      "伴随矩阵 行列式",
+      "notes_search",
+    );
+  show(found([chapter]));
+  expect(lines()).toEqual(["读了笔记 · 行列式"]);
+  show(found([chapter, matrix]));
+  expect(lines()).toEqual(["读了 2 篇笔记 · 行列式、矩阵"]);
+  show(found([chapter, sheet, "数学/线代/题型/按行展开.md"]));
+  expect(lines()).toEqual(["读了 3 篇笔记 · 行列式、行列式速查、按行展开"]);
+  show(found([chapter, sheet, matrix, "第四篇"]));
+  expect(lines()).toEqual(["读了 4 篇笔记 · 行列式、行列式速查等"]);
+  expect(host.querySelectorAll("a")).toHaveLength(4);
+  close();
+});
+
+it("空查、读取错误、重复、部分命中和旧记录", () => {
+  const { show, lines, host, close } = noteThread();
+  const miss = read("m", { status: "miss" }, "", "克拉默法则", "notes_search");
+  const error = read("e", "【读取失败】文件打不开");
+  const repeat = read("r", "已读过，沿用上面的结果");
+  show(miss);
+  expect(lines()).toEqual(["笔记里没找到「克拉默法则」"]);
+  show(read("m", [], "", ""));
+  expect(lines()).toEqual(["笔记里没找到相关内容"]);
+  show(error);
+  expect(lines()).toEqual(["没能读取笔记 · 行列式速查"]);
+  show(repeat);
+  expect(lines()).toEqual([]);
+  show([...miss, ...repeat, ...read("h"), ...error]);
+  expect(lines()).toEqual(["读了笔记 · 行列式速查 › 常见行列式"]);
+  expect(host.textContent).toContain("找「克拉默法则」");
+  expect(host.textContent).not.toMatch(/没成功|文件打不开|失败/);
+  show(read("old", "旧记录"));
+  expect(lines()).toEqual(["读了笔记 · 数学/线代/公式速查/01-行列式"]);
+  expect(host.querySelector("pre")?.textContent).toContain("旧记录");
+  const live = applyEvent(
+    startLive("r", "s", 0),
+    {
+      type: "tool",
+      id: "s",
+      name: "notes_search",
+      status: "running",
+      summary: "在笔记里找「行列式」",
+    },
+    null,
+  );
+  show([], live);
+  expect(lines()).toEqual(["正在查笔记 …"]);
+  show([]);
+  expect(host.childElementCount).toBe(0);
+  close();
+});
+
+it("只合并同一回合相邻的笔记，讲解、题卡、阶段、读写工具和学生回复均隔开", () => {
+  const { show, lines, close } = noteThread();
+  const one = {
+    type: "tool" as const,
+    name: "notes_read",
+    summary: "",
+    status: "done" as const,
+    note: { status: "hit" as const, sources: [source] },
+  };
+  for (const between of [
+    { type: "text", delta: "下面看" },
+    { type: "widget", widget: blank },
+    { type: "phase", phase: "teach", reason: "开始" },
+    ...["bank_get", "log_mistake", "grade_answer"].map(
+      (name) => ({ type: "tool", name, id: "b", status: "done", summary: "其他工具" }) as const,
+    ),
+  ] as const) {
+    let live = applyEvent(startLive("r", "s", 0), { ...one, id: "1" }, null);
+    live = applyEvent(live, between, null);
+    live = applyEvent(live, { ...one, id: "2" }, null);
+    show([], live);
+    expect(lines().filter((x) => x?.startsWith("读了笔记"))).toHaveLength(2);
+    if (between.type === "tool" && between.name !== "grade_answer")
+      expect(lines()[1]).toBe("其他工具");
+  }
+  show([
+    ...read("1"),
+    { id: "u", role: "user", parts: [], seq: 2, phase: null, createdAt: 0 },
+    ...read("2"),
+  ]);
+  expect(lines()).toHaveLength(2);
+  close();
+});
+
+it("同篇多次查词分组，相同小节去重；无笔记工具的受限消息不占行", () => {
+  const { show, host, lines, close } = noteThread();
+  const second = { path: sheet.replace(".md", ""), section: "行列式 / 3.2 按行展开 / 做题方法" };
+  show([...read("a"), ...read("b", { blocks: [source, second] }, sheet, "展开")]);
+  expect(lines()).toEqual(["读了笔记 · 行列式速查 › 常见行列式"]);
+  expect([...host.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+    "找「二阶行列式」数学/线代/公式速查/01-行列式 › 常见行列式",
+    "找「展开」数学/线代/公式速查/01-行列式 › 按行展开",
+  ]);
+  show([
+    { role: "assistant", parts: [], id: "a", seq: 2, createdAt: 0, phase: null },
+    { role: "tool", parts: [], id: "b", seq: 3, createdAt: 0, phase: null },
+  ]);
+  expect(host.childElementCount).toBe(0);
+  close();
+});
+
+it("历史消息中隐去的写入仍隔开查询，旧的 kaoyan 工具也能读出处", () => {
+  const { show, lines, close } = noteThread();
+  const legacy = read(
+    "old",
+    [{ path: chapter, 命中: [[1, "2. 行列式的性质 / 知识点"]], snippet: "摘录" }],
+    "",
+    "行列式",
+    "kaoyan_notes_search",
+  );
+  show([...legacy, ...read("w", "已判分", "", "", "grade_answer"), ...read("new")]);
+  expect(lines()).toEqual([
+    "读了笔记 · 行列式 › 行列式的性质",
+    "读了笔记 · 行列式速查 › 常见行列式",
+  ]);
+  close();
+});
