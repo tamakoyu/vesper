@@ -391,6 +391,60 @@ describe("画图讲解", () => {
     );
   });
 
+  it("主线请求画矩阵，错误位置退回重画，支线和笔记保留图中信息", async () => {
+    const { engine, models } = await setup();
+    const panel = {
+      type: "grid",
+      frame: "det",
+      cells: [
+        [2, -3],
+        [5, 4],
+      ],
+      focus: [
+        [1, 1],
+        [2, 2],
+      ],
+      path: [
+        [1, 1],
+        [2, 2],
+      ],
+      caption: "左上乘右下 $2\\times4=8$",
+    };
+    const matrix = { type: "matrix", panels: [panel] };
+    const caption = "主对角线";
+    const plot = fauxToolCall("draw_figure", { figure: matrix, caption });
+    models.scriptFaux([
+      call(
+        fauxToolCall("draw_figure", {
+          figure: { type: "matrix", panels: [{ ...panel, focus: [[1, 3]] }] },
+          caption,
+        }),
+      ),
+      (ctx) => {
+        expect(JSON.stringify(ctx.messages)).toContain("focus 列号");
+        return call(plot);
+      },
+      fauxAssistantMessage("左上乘右下。"),
+    ]);
+    const main = await drain(
+      engine.send({ text: "【画图】二阶行列式怎么展开？", subject: "数学" }),
+    );
+    const id = sessionOf(main);
+    expect(main.filter((e) => e.type === "figure")).toMatchObject([{ figure: matrix, caption }]);
+    const transcript = await sessionTranscript(d, id, async () => []);
+    expect(transcript).toContain("圈出第 1 行第 1 列、第 2 行第 2 列");
+    expect(transcript).toContain(panel.caption);
+    models.scriptFaux([call(plot), fauxAssistantMessage("看这条线。")]);
+    const branch = await drain(
+      engine.send({ branch: { parentId: id, quote: "左上乘右下" }, text: "再画一次" }),
+    );
+    expect(branch.filter((e) => e.type === "figure")).toMatchObject([{ figure: matrix, caption }]);
+    const saved = await engine.getSession(sessionOf(branch));
+    expect(saved?.messages.flatMap((m) => m.parts.filter((p) => p.type === "figure"))).toEqual([
+      { type: "figure", figure: matrix, caption },
+    ]);
+  });
+
   it("压缩和笔记跳过时间行，原始消息和模型保留一次", async () => {
     const { engine, models } = await setup(undefined, true);
     models.scriptFaux([

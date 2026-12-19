@@ -132,3 +132,20 @@ it("子列表独立起号，缩进续行留在原列表项内", () => {
     '<ol start="3"><li>甲<br>续<ol start="6"><li>子</li><li>次</li></ol></li><li>乙<ul><li>一</li><li>二</li></ul></li></ol>',
   );
 });
+
+it("讲解流式等标题整行、表格分隔行和重点框标记，结束后按原文排版", () => {
+  const live = (s: string) => richHtml(s, true).html;
+  expect(live("先看这里。\n## 方法 $a")).toBe("<p>先看这里。</p>");
+  expect(live("## 方法一")).toBe("");
+  expect(live("## 方法一\n")).toBe("<h3>方法一</h3>");
+  expect(richHtml("## 方法一").html).toBe("<h3>方法一</h3>");
+  const head = "| 甲 | 乙 |\n";
+  for (const sep of ["-", "|---|", "|---|:"]) expect(live(head + sep)).not.toContain("<table>");
+  expect(live(`${head}|---|---|`)).toContain("<th>乙</th>");
+  expect(live("甲 | 乙\n---|---\n")).toContain("<table>");
+  const marker = "> [!important]";
+  for (let n = 1; n <= marker.length; n++) expect(live(marker.slice(0, n))).not.toMatch(/\[|&gt;/);
+  expect(live(`${marker} 重点\n> $x`)).toContain('class="callout callout-important"');
+  expect(live("```\n## 示例")).toContain("## 示例");
+  expect(richHtml("## 笔记", true, "note").html).toBe("<h2>笔记</h2>");
+});

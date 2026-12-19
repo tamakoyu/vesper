@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { SessionView, WidgetView } from "@vesper/agent";
+import type { FigureBlock } from "@vesper/core";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -440,5 +441,79 @@ it("历史消息中隐去的写入仍隔开查询，旧的 kaoyan 工具也能�
     "读了笔记 · 行列式 › 行列式的性质",
     "读了笔记 · 行列式速查 › 常见行列式",
   ]);
+  close();
+});
+
+it.each(["主线", "支线"])("iPad %s 的矩阵从流式变成历史，前后正文保持讲解样式", (kind) => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const { host, render, close } = mount();
+  host.dataset.device = "ipad";
+  const conv = conversation([]);
+  const branch = kind === "主线" ? { branchesFrom: () => [], openBranch: vi.fn() } : {};
+  const block: FigureBlock = {
+    type: "figure",
+    figure: {
+      type: "matrix",
+      panels: [
+        {
+          type: "grid",
+          cells: [
+            [1, 2],
+            [3, 4],
+          ],
+          cutCol: 2,
+        },
+      ],
+    },
+    caption: "保留第一列",
+  };
+  let live = startLive("req", "s", 0);
+  live = applyEvent(live, { type: "text", delta: "## 方法一\n" }, null);
+  live = applyEvent(live, { ...block, messageId: "m" }, null);
+  live = applyEvent(live, { type: "text", delta: "看底色。" }, null);
+  const history = buildTimeline({
+    id: "s",
+    title: "矩阵",
+    subject: "数学",
+    setup: null,
+    phase: "teach",
+    readOnly: true,
+    settled: null,
+    parentId: kind === "主线" ? null : "main",
+    quote: null,
+    branches: [],
+    marks: [],
+    plan: null,
+    messages: [
+      {
+        id: "m",
+        seq: 1,
+        role: "assistant",
+        phase: null,
+        createdAt: 0,
+        parts: [{ type: "text", text: "## 方法一\n" }, block, { type: "text", text: "看底色。" }],
+      },
+    ],
+    widgets: [],
+  });
+  for (const state of [
+    { live, history: [], busy: true },
+    { live: undefined, history, busy: false },
+  ]) {
+    vi.mocked(RichText).mockClear();
+    render(<Thread conv={{ ...conv, ...state }} extras={{ ...branch, ...extras }} />);
+    expect(host.querySelectorAll(".mx-keep")).toHaveLength(2);
+    expect(host.querySelector(".mx-zoom")?.getAttribute("aria-label")).toContain("划去第 2 列");
+    expect(vi.mocked(RichText).mock.calls.map(([p]) => [p.className, p.streaming])).toEqual([
+      ["lesson", false],
+      ["lesson", state.busy],
+    ]);
+  }
   close();
 });
