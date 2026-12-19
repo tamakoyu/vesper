@@ -20,11 +20,19 @@ import "../route-tree.css";
 type Place = "now" | "later" | "done";
 type Point = { id: string; name: string };
 
-export function RouteTree({ w, plan }: { w: WidgetView; plan?: PlanView | null | undefined }) {
+export function RouteTree({
+  w,
+  plan,
+  sidebar = false,
+}: {
+  w: WidgetView;
+  plan?: PlanView | null | undefined;
+  sidebar?: boolean;
+}) {
   const scope = w.state?.scope;
   const route = scope?.route;
   const details = route?.details;
-  const { action, pending } = usePointAction(w);
+  const { action, pending, weakPoints } = usePointAction(w);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   if (!route || !details) return null;
 
@@ -38,49 +46,69 @@ export function RouteTree({ w, plan }: { w: WidgetView; plan?: PlanView | null |
       </div>
     ) : null;
   }
-  const order = new Map(route.now.map((id, i) => [id, i + 1]));
-  const later = new Set(route.later);
-  const learned = new Set(details.completed);
+  // 安排路线的 done 会与 now 重叠。整棵树按点归类，弱项即使出现在 completed 里也不打勾。
+  const now = [...new Set(route.now)];
+  const order = new Map(now.map((id, i) => [id, i + 1]));
+  const prior = new Set(details.done);
+  const later = new Set(route.later.filter((id) => !order.has(id) && !prior.has(id)));
+  const all = new Set([...now, ...prior, ...later]);
+  const weakIds = new Set(weakPoints);
+  if (!w.payload.arrangementVersion) {
+    for (const node of plan?.nodes ?? []) {
+      if (node.status === "weak") for (const id of node.pointIds) weakIds.add(id);
+    }
+  }
+  const learned = new Set<string>();
+  for (const id of all) {
+    const mark = pointMark(w, id);
+    if (
+      !weakIds.has(id) &&
+      (prior.has(id) || mark === "known" || mark === "inferred" || mark === "prior-known")
+    )
+      learned.add(id);
+  }
   const current = new Set(
     plan?.nodes.filter((n) => n.status === "doing").flatMap((n) => n.pointIds) ?? [],
   );
   const place = (id: string): Place | undefined =>
-    order.has(id)
-      ? "now"
-      : later.has(id)
-        ? "later"
-        : details.done.includes(id)
-          ? "done"
-          : undefined;
+    order.has(id) ? "now" : later.has(id) ? "later" : prior.has(id) ? "done" : undefined;
 
   // 同一个考点的本身和工具点合成一枝；枝按里面最先学的点排，没有这次的排最后
   const branches = new Map<string, { name: string; tool: boolean; points: Point[] }>();
+  const seen = new Set<string>();
   for (const g of w.payload.scope ?? []) {
     const branch = branches.get(g.leaf) ?? { name: g.name, tool: true, points: [] };
     branch.tool &&= g.role === "tool";
     for (const p of g.points)
-      if (place(p.id) && !branch.points.some((x) => x.id === p.id)) branch.points.push(p);
+      if (place(p.id) && !seen.has(p.id)) {
+        branch.points.push(p);
+        seen.add(p.id);
+      }
     branches.set(g.leaf, branch);
   }
-  const sorting = routeTreeOrder(route.now, route.later);
+  const sorting = routeTreeOrder(now, [...later]);
   const rows = [...branches]
     .filter(([, b]) => b.points.length)
     .sort(([, a], [, b]) => sorting.branches(a, b));
 
-  const total = route.now.length + route.later.length + details.done.length;
-  const nowDone = route.now.filter((id) => learned.has(id)).length;
+  const total = all.size;
+  const thisTime = details.budget === null ? [...all] : now;
+  const completed = new Set(details.completed);
+  const thisDone = thisTime.filter((id) => completed.has(id) && !weakIds.has(id)).length;
+  const remainingLater = [...later].filter((id) => !learned.has(id)).length;
   const bar = [
-    { key: "done", n: details.done.length + nowDone, label: "已会" },
-    { key: "now", n: route.now.length - nowDone, label: "这次" },
-    { key: "later", n: route.later.length, label: "以后" },
+    { key: "done", n: learned.size, label: "已会" },
+    { key: "now", n: total - learned.size - remainingLater, label: "这次" },
+    { key: "later", n: remainingLater, label: "以后" },
   ].filter((x) => x.n > 0);
 
   const leaf = (p: Point, branchId: string) => {
-    const mark = pointMark(w, p.id);
+    const weak = weakIds.has(p.id);
+    const mark = weak ? "weak" : pointMark(w, p.id);
     const where = place(p.id);
-    const known = where === "done" || learned.has(p.id) || mark === "known" || mark === "inferred";
+    const known = learned.has(p.id);
     const confirm = !scope?.marks[p.id] && details.resume?.confirm.includes(p.id);
-    const status = confirm ? "学过，待确认" : mark ? MARK_NAME[mark] : "";
+    const status = weak ? "需巩固" : confirm ? "学过，待确认" : mark ? MARK_NAME[mark] : "";
     const location = known ? "已会" : where === "later" ? "以后" : "这次";
     const reason = scope?.reasons?.[p.id];
     const why = [
@@ -137,9 +165,12 @@ export function RouteTree({ w, plan }: { w: WidgetView; plan?: PlanView | null |
         <b>{w.payload.title || "学习路线"}</b>
         <span>
           整体约 {duration(details.totalMinutes)} ·{" "}
-          {details.budget === null
-            ? `共 ${total} 个点`
-            : `这次${route.now.length ? ` ${route.now.length} 个点` : ""}约 ${duration(details.thisMinutes)}`}
+          {sidebar && thisTime.length
+            ? `这次 ${thisDone} / ${thisTime.length} 个点`
+            : details.budget === null
+              ? `共 ${total} 个点`
+              : `这次${now.length ? ` ${now.length} 个点` : ""}`}
+          {details.budget !== null && `约 ${duration(details.thisMinutes)}`}
           {details.share > 0 && ` · 占近年真题分 ${Math.round(details.share * 100)}%`}
           {details.sessionsLeft > 0 && ` · 大概再 ${details.sessionsLeft} 次`}
         </span>
@@ -167,12 +198,7 @@ export function RouteTree({ w, plan }: { w: WidgetView; plan?: PlanView | null |
           const visible = b.points
             .filter((p) => open || place(p.id) !== "later")
             .sort(sorting.points);
-          const ok = b.points.filter((p) => {
-            const mark = pointMark(w, p.id);
-            return (
-              place(p.id) === "done" || learned.has(p.id) || mark === "known" || mark === "inferred"
-            );
-          }).length;
+          const ok = b.points.filter((p) => learned.has(p.id)).length;
           const pointRows = visible.map((p) => leaf(p, id));
           if (hidden > 0) {
             const firstLater = visible.findIndex((point) => place(point.id) === "later");

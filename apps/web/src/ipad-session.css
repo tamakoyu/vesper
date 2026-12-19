@@ -36,7 +36,7 @@
 [data-device="ipad"] .sess .hbtn {
   flex-shrink: 0;
 }
-[data-device="ipad"] .sess :is(.head-acts, .ctl-f) {
+[data-device="ipad"] .sess .ctl-f {
   flex-wrap: wrap;
 }
 [data-device="ipad"] .sess .m.ai .rich {
@@ -55,11 +55,161 @@
   }
 }
 @media (max-width: 900px) {
-  [data-device="ipad"] .sess .chead .r1 {
+  [data-device="ipad"] .sess .chead:not([data-compact]) .r1 {
     flex-wrap: wrap;
   }
-  [data-device="ipad"] .sess .chead h1 {
+  [data-device="ipad"] .sess .chead:not([data-compact]) h1 {
     flex: 1 0 100%;
+  }
+}
+
+/* 会话顶栏按真实点击区排两行，存档沿用原来的标题和只读说明。 */
+[data-device="ipad"] .sess .chead[data-compact] {
+  padding: 4px 24px;
+  position: relative;
+}
+[data-device="ipad"] .app.nav-off:has(.chead[data-compact]) .nav-show {
+  z-index: 4;
+  top: calc(4px + env(safe-area-inset-top));
+  left: 6px;
+}
+[data-device="ipad"] .chead[data-compact] .r1 {
+  min-height: 44px;
+  gap: 8px;
+}
+[data-device="ipad"] .nav-off .chead[data-compact] .r1 {
+  padding-left: 32px;
+}
+[data-device="ipad"] .chead[data-compact] h1 {
+  min-width: 5em;
+  min-height: 0;
+  font-size: 19px;
+  line-height: 1.5;
+}
+[data-device="ipad"] .chead[data-compact] .head-acts {
+  flex: none;
+  margin: 0;
+}
+[data-device="ipad"] .chead[data-compact] .hbtn {
+  font-size: 15px;
+}
+[data-device="ipad"] .chead[data-compact] .study-setup-meta {
+  flex-wrap: nowrap;
+  margin: 0;
+  min-width: 44px;
+  font-size: 14px;
+  color: var(--ink2);
+}
+[data-device="ipad"] .chead[data-compact] .study-setup-meta > span,
+[data-device="ipad"] .chead[data-compact] .study-setup-trigger {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+}
+[data-device="ipad"] .chead[data-compact] .study-line {
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+}
+[data-device="ipad"] .chead[data-compact] :is(.study-progress, .study-timer) {
+  min-height: 44px;
+  font-size: 14px;
+}
+[data-device="ipad"] .chead[data-compact] + .msgs {
+  padding-inline: 24px;
+}
+[data-device="ipad"] .chead[data-compact] + .msgs .msgs-in {
+  max-width: 820px;
+}
+/* 正文字号存档也一样 */
+[data-device="ipad"]
+  .chead
+  + .msgs
+  .msgs-in
+  :is(.m.ai .rich, .m.me .bub, .ctl .q, .ctl .stem, .ctl-b, .opts .opt):not(.paper-frame *) {
+  font-size: 17px;
+}
+[data-device="ipad"] .chead + .msgs .msgs-in :is(.phase-sw, .m .who, .ctl-h) {
+  font-size: 14px;
+}
+
+/* 差几像素时只省略标题，学科和学习安排保持完整 */
+@media (min-width: 761px) {
+  [data-device="ipad"] .chead[data-compact] h1 {
+    flex-shrink: 1000;
+  }
+  [data-device="ipad"] .chead[data-compact] .study-setup-meta > span {
+    flex: none;
+  }
+}
+@media (max-width: 760px) {
+  [data-device="ipad"] .sess .chead[data-compact] {
+    padding-inline: 12px;
+  }
+  [data-device="ipad"] .nav-off .chead[data-compact] .r1 {
+    padding-left: 44px;
+  }
+  [data-device="ipad"] .chead[data-compact] :is(.r1, .study-line) {
+    gap: 6px;
+  }
+  [data-device="ipad"] .chead[data-compact] .study-setup-meta {
+    gap: 0;
+  }
+  [data-device="ipad"] .chead[data-compact] .ctx-head {
+    position: static;
+  }
+  [data-device="ipad"] .app:not(.nav-off) .chead[data-compact] .side-extra {
+    display: none;
+  }
+  [data-device="ipad"] .app:not(.nav-off) .chead[data-compact] .hbtn {
+    padding-inline: 2px;
+    gap: 2px;
+  }
+  [data-device="ipad"] .chead[data-compact] .ctx-pop {
+    right: 8px;
+    top: 48px;
+    max-width: calc(100% - 16px);
+  }
+  [data-device="ipad"] .chead[data-compact] + .msgs {
+    padding-inline: 12px;
+  }
+}
+@media (max-width: 600px) {
+  [data-device="ipad"] .chead[data-compact] h1 {
+    min-width: 2em;
+  }
+  [data-device="ipad"] .chead[data-compact] .r1 {
+    gap: 2px;
+  }
+  [data-device="ipad"] .chead[data-compact] :is(.side-extra, .head-sep, .hbtn:not(.ctx-ring) svg) {
+    display: none;
+  }
+  [data-device="ipad"] .chead[data-compact] :is(.hbtn, .study-setup-trigger) {
+    justify-content: center;
+    gap: 2px;
+    padding-inline: 2px;
+  }
+}
+@media (max-width: 440px) {
+  [data-device="ipad"] .app:not(.nav-off) .chead[data-compact] .ctx-ring svg {
+    display: none;
+  }
+  [data-device="ipad"] .app:not(.nav-off) .chead[data-compact] {
+    padding-inline: 4px;
+  }
+}
+@container study (width < 360px) {
+  [data-device="ipad"] .chead[data-compact] .study-timer {
+    gap: 2px;
+    line-height: 18px;
+    padding: 0;
+    white-space: normal;
+    text-wrap: balance;
+    word-break: keep-all;
+    max-width: 105px;
   }
 }
 

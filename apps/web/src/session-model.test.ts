@@ -1,5 +1,6 @@
 import type { FigureBlock } from "@vesper/core";
 import { describe, expect, it } from "vitest";
+import { fixture } from "./arrangement-fixture.ts";
 import {
   type Arrangement,
   applyEvent,
@@ -10,17 +11,15 @@ import {
   lastContentAt,
   lastSeq,
   PHASE_NAMES,
-  type Phase,
-  phaseTrack,
   recoveredAfterDisconnect,
   type SessionView,
   solutionQuestionId,
   startLive,
   threadItems,
-  visitedPhases,
   type WidgetView,
   waitingForAnswer,
 } from "./session-model.ts";
+import { sessionProgress } from "./session-progress.ts";
 
 const widget = (over: Partial<WidgetView> = {}): WidgetView => ({
   id: "w1",
@@ -486,45 +485,160 @@ describe("applyEvent", () => {
   });
 });
 
-describe("phaseTrack：阶段条按会话类型变", () => {
-  const ph = (...ps: Phase[]): Item[] =>
-    ps.map((phase, i) => ({ k: "phase", key: `p${i}`, mid: `m${i}`, phase, reason: "" }));
+describe("会话进度", () => {
+  const a = { ...fixture(), confirmed: true };
+  a.levels.solid.now = ["u0", "u1", "u1"];
+  a.levels.solid.later = ["u2"];
+  const progress = { done: ["u0", "u0"], active: "", skipped: [] as string[], used: 0, spent: 0 };
+  const study = { card: { arrangement: a }, snapshot: { arrangement: a, progress } };
+  const plan = {
+    id: "p",
+    title: "旧计划",
+    nodes: (["todo", "done", "doing", "weak"] as const).map((status, i) => ({
+      id: String(i),
+      label: `节点${i}`,
+      pointIds: [],
+      status,
+      detail: null,
+      after: [],
+      messageId: null,
+    })),
+  };
+  const scope = widget({
+    kind: "scope",
+    state: {
+      scope: {
+        marks: {},
+        progress: { asked: 5, answered: 4, cap: 8, left: 6, decided: 2, total: 9 },
+      },
+    },
+  });
 
-  it("还没进阶段：不显示", () => {
-    expect(phaseTrack([], null)).toBeNull();
+  it("单元名自带句号时，提示文字不叠标点", () => {
+    const nodes = plan.nodes.map((n) => ({ ...n, label: "判断符号。" }));
+    const p = sessionProgress({ phase: "teach", plan: { ...plan, nodes } });
+    expect(p?.label).toBe("讲解，判断符号，第 3 / 4 单元，其中 1 个需巩固");
+    expect(p?.goal).toBe("判断符号。");
   });
-  it("从测底开始：完整五格，没讲题", () => {
-    expect(phaseTrack(ph("diagnose"), "diagnose")).toEqual({
-      steps: ["diagnose", "plan", "teach", "practice", "settle"],
-      alt: false,
+  it("没阶段不占行，存档即使有计划图也不显示", () => {
+    expect(sessionProgress({ phase: null })).toBeNull();
+    expect(sessionProgress({ phase: "practice", readOnly: true, plan })).toBeNull();
+  });
+  it("测底以已问题数和上限为准，有计划图也优先开路线", () => {
+    expect(sessionProgress({ ...study, phase: "diagnose", scope, plan })).toMatchObject({
+      label: "测底，第 5 题 · 约 8 题",
+      total: 0,
+      number: "",
+      target: "route",
+    });
+    expect(sessionProgress({ phase: "diagnose" })?.label).toBe("测底");
+  });
+  it("直接练习、回头讲、从批改切练习均只显示真实阶段，流式阶段不等历史落库", () => {
+    for (const phase of ["practice", "teach", "review", "practice", "settle"] as const) {
+      expect(sessionProgress({ phase })).toMatchObject({
+        label: PHASE_NAMES[phase],
+        total: 0,
+        target: null,
+      });
+    }
+    expect(sessionProgress({ phase: "teach", scope })).toMatchObject({
+      target: "route",
+      label: "讲解",
     });
   });
-  it("直接要练题：练习 → 结算", () => {
-    expect(phaseTrack(ph("practice"), "practice")?.steps).toEqual(["practice", "settle"]);
+  it("旧计划优先进行中，弱项算学完，未开始时取首个待学节点", () => {
+    expect(sessionProgress({ phase: "practice", plan, scope })).toMatchObject({
+      label: "练习，节点2，第 3 / 4 单元，其中 1 个需巩固",
+      done: 2,
+      target: "plan",
+    });
+    expect(
+      sessionProgress({ phase: "teach", plan: { ...plan, nodes: plan.nodes.slice(0, 2) } })?.goal,
+    ).toBe("节点0");
+    expect(
+      sessionProgress({ phase: "teach", plan: { ...plan, nodes: plan.nodes.slice(1, 2) } })?.stage,
+    ).toBe("待结算");
   });
-  it("从练习开始又回头讲：讲解也放进来，按主线顺序", () => {
-    expect(phaseTrack(ph("practice", "teach"), "teach")?.steps).toEqual([
-      "teach",
-      "practice",
-      "settle",
+  it("讲练往返只换阶段，临时加单元只增加一格，done 和 now 都去重", () => {
+    for (const phase of ["teach", "practice", "teach"] as const) {
+      expect(sessionProgress({ ...study, phase })).toMatchObject({
+        label: `${PHASE_NAMES[phase]}，阶段1，第 2 / 2 单元`,
+        done: 1,
+        total: 2,
+      });
+    }
+    const added = structuredClone(study);
+    added.card.arrangement.levels.solid.now.push("u2");
+    added.snapshot.progress.active = "u2";
+    expect(sessionProgress({ ...study, phase: "practice" })?.ticks.map((t) => t.state)).toEqual([
+      "done",
+      "cur",
     ]);
-  });
-  it("学习中途发卷子：讲题岔在右边", () => {
-    expect(phaseTrack(ph("teach", "review"), "review")).toEqual({
-      steps: ["teach", "practice", "settle"],
-      alt: true,
+    expect(sessionProgress({ ...added, phase: "practice" })?.ticks.map((t) => t.state)).toEqual([
+      "done",
+      "cur",
+      "todo",
+    ]);
+    expect(sessionProgress({ ...added, phase: "teach" })).toMatchObject({
+      label: "讲解，阶段2，第 2 / 3 单元",
+      done: 1,
+      total: 3,
     });
   });
-  it("一上来发卷子：讲题 → 结算；之后练了就插在中间", () => {
-    expect(phaseTrack(ph("review"), "review")).toEqual({ steps: ["review", "settle"], alt: false });
-    expect(phaseTrack(ph("review", "practice"), "practice")?.steps).toEqual([
-      "review",
-      "practice",
-      "settle",
-    ]);
+  it("跳过从两侧剔除，单单元保留目标，跳过的不算弱项", () => {
+    const skipped = structuredClone(study);
+    skipped.snapshot.progress.skipped.push("u0");
+    const card: NonNullable<WidgetView["state"]> = {
+      arrangement: a,
+      tasks: [
+        {
+          unitId: "u0",
+          status: "weak",
+          sessionId: "s",
+          arrangementVersion: 3,
+          baseSeconds: 0,
+          actualSeconds: 0,
+          answerIds: [],
+        },
+      ],
+    };
+    expect(sessionProgress({ ...skipped, card, phase: "teach" })).toMatchObject({
+      number: "",
+      label: "讲解，阶段1",
+      done: 0,
+      total: 1,
+    });
+    expect(sessionProgress({ ...study, card, phase: "teach" })).toMatchObject({
+      label: "讲解，阶段1，第 2 / 2 单元，其中 1 个需巩固",
+      done: 1,
+    });
   });
-  it("流式回复里刚进的阶段（还没进时间线）也算", () => {
-    expect(phaseTrack([], "review")?.steps).toEqual(["review", "settle"]);
+  it("只算本次，已学完不越界，结算后不再显示待结算", () => {
+    const finished = structuredClone(study);
+    finished.snapshot.progress.done.push("u1");
+    expect(sessionProgress({ ...finished, phase: "settle" })).toMatchObject({
+      stage: "待结算",
+      goal: "这次的单元都学完了",
+      number: "第 2 / 2 单元",
+      done: 2,
+      total: 2,
+    });
+    finished.card.arrangement.levels.solid.later = [];
+    expect(sessionProgress({ ...finished, phase: "practice" })?.stage).toBe("待结算");
+    expect(sessionProgress({ ...finished, phase: "settle", settled: true })?.stage).toBe("已结算");
+  });
+  it("未确认、重连等待和版本乱序都不拿旧计划或空进度冒充首单元", () => {
+    const source = { phase: "teach", plan, ...study } as const;
+    for (const snapshot of [
+      undefined,
+      { arrangement: a, progress: null },
+      { arrangement: { ...a, version: 2 }, progress },
+      { arrangement: { ...a, id: "paper" }, progress },
+    ]) {
+      expect(sessionProgress({ ...source, snapshot })?.label).toBe("讲解");
+    }
+    expect(sessionProgress({ ...source, card: { arrangement: fixture() } })?.label).toBe("讲解");
+    expect(sessionProgress({ phase: "plan", plan, waiting: true })?.label).toBe("计划");
   });
 });
 
@@ -601,33 +715,44 @@ it("批改、安排带初始状态，推送顺序和重连后的记录一致，�
   ).toEqual(["z-grade", "a-card"]);
 });
 
-it("接回原安排保留原先走过的阶段，排除插卷的批改和结算", () => {
-  const steps: Item[] = [
-    { k: "widget", key: "a", mid: "1", widgetId: "a" },
-    { k: "phase", key: "teach", mid: "2", phase: "teach", reason: "" },
-    { k: "phase", key: "practice", mid: "3", phase: "practice", reason: "" },
-    { k: "widget", key: "paper", mid: "4", widgetId: "paper" },
-    { k: "phase", key: "review", mid: "5", phase: "review", reason: "" },
-    { k: "phase", key: "settle", mid: "6", phase: "settle", reason: "" },
-    { k: "widget", key: "route", mid: "7", widgetId: "route" },
-    { k: "phase", key: "teach2", mid: "8", phase: "teach", reason: "" },
-  ];
-  const cards = new Map(
-    ["a", "paper", "route"].map((id) => [
-      id,
-      widget({
-        id,
-        kind: id === "route" ? "scope" : "arrangement",
-        payload: { stem: "", purpose: "learning" },
+it("中途插卷冻结原来的单元，插卷的批改和结算不改变接回后的位置", () => {
+  const a = { ...fixture(), confirmed: true, done: ["u0"], active: "u1" };
+  a.levels.solid.now = ["u1", "u2"];
+  const paused: Arrangement = {
+    ...a,
+    paused: { phase: "teach", timer: null, setup: { version: 2 } },
+  };
+  const paper = { ...fixture("paper-review"), confirmed: true, id: "paper" };
+  for (const phase of ["review", "settle"] as const) {
+    expect(
+      sessionProgress({
+        phase,
+        card: { arrangement: paused },
+        snapshot: { arrangement: paper, progress: null },
       }),
-    ]),
-  );
-  const current = { id: "a", mode: "learn", routeId: "route" } as Arrangement;
-  expect([...visitedPhases(steps, current, cards)]).toEqual(["teach", "practice"]);
-  expect([
-    ...visitedPhases(steps, { id: "paper", mode: "paper-review" } as Arrangement, cards),
-  ]).toEqual(["review", "settle"]);
-  expect(visitedPhases(steps).has("settle")).toBe(true);
+    ).toMatchObject({
+      label: "批改，原来的学习已暂停，第 2 / 3 单元",
+      paused: true,
+      done: 1,
+      total: 3,
+    });
+  }
+  expect(
+    sessionProgress({
+      phase: "teach",
+      card: { arrangement: a },
+      snapshot: {
+        arrangement: a,
+        progress: {
+          done: a.done,
+          active: a.active,
+          used: 0,
+          spent: 0,
+          skipped: [],
+        },
+      },
+    }),
+  ).toMatchObject({ label: "讲解，阶段1，第 2 / 3 单元", paused: false, done: 1, total: 3 });
 });
 
 it("旧安排不能让断线中的新回合丢掉重试入口", () => {
