@@ -117,7 +117,11 @@ function unitLevel(
   const minutes = { teaching: 0, guided: 0, practice: 0, correction: 0 };
   let retest = 0;
   let mastery = u.masteryFactor ?? 1;
-  if (!content || (mode === "refresh" && u.tier === "known")) {
+  if (
+    !content ||
+    (mode === "refresh" && u.tier === "known") ||
+    (mode === "paper-review" && u.review && !u.review.error && depth !== "deep")
+  ) {
     return { content: "", minutes, retestMinutes: 0, rawMinutes: 0, estimatedMinutes: 0 };
   }
   switch (mode) {

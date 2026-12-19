@@ -319,3 +319,36 @@ it("安排卡专项每题一次选题，十题同法，全程不另查题库", a
     plan_update: 19,
   });
 });
+
+it.each(["teach", "review"])("%s 按正文和题卡的先后判断，不被前面的查询截断", (phase) => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    fixture(db);
+    db.prepare("UPDATE sessions SET setup=? WHERE id='s'").run(
+      JSON.stringify({ version: 2, mode: phase === "teach" ? "explain" : "paper-review" }),
+    );
+    const calls = ["find_points", "exam_focus"].map((name) => ({
+      type: "tool_call",
+      id: name,
+      name,
+      input: {},
+    }));
+    const text = { type: "text", text: "你的第一处错在指数。幂函数求导要把指数减一。" };
+    const card = { type: "tool_call", id: "d", name: "ask_question", input: {} };
+    const report = (...parts: unknown[]) => {
+      db.prepare("UPDATE messages SET phase=?,parts=? WHERE id='m6'").run(
+        phase,
+        JSON.stringify([...calls, ...parts]),
+      );
+      return collectStats(db).sessions[0];
+    };
+    expect(report(text, card)).toMatchObject({ untaught: 0, lecture: { elapsedMs: 3000 } });
+    expect(report(card, text)).toMatchObject({ untaught: 1, lecture: null });
+    expect(report({ ...text, type: "reasoning" }, card)).toMatchObject({
+      untaught: 1,
+      lecture: null,
+    });
+  } finally {
+    db.close();
+  }
+});

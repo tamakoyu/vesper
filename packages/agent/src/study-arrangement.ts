@@ -341,12 +341,22 @@ function calculate(
   allowedNow?: string[],
 ): Arrangement {
   const choice = { ...options(a), ...options(patch) };
+  if (a.graded) {
+    if (patch.questionNos && !patch.unitIds) delete choice.unitIds;
+    if (patch.unitIds && !patch.questionNos) delete choice.questionNos;
+    if (choice.probeOnly === true) {
+      choice.depth = "intro";
+      delete choice.probeOnly;
+    }
+  }
   const { questionNos, unitIds, ...setup } = choice;
 
   if (!isStudySetup({ version: 2, mode: a.mode, ...setup })) throw new Error("学习设置无效");
   if (questionNos !== undefined && !a.graded) throw new Error("只有批改表能选题号");
   const selected = choice.depth ?? a.selected ?? a.recommended;
   const { done, spent, active, used } = progression(database, id, a);
+  if (a.graded && selected === "intro" && (active || done.length))
+    throw new Error("已经开始讲评，不能切回只批改");
   if (choice.probeOnly && (active || done.length)) throw new Error("已经开讲，不能切回只做测底");
   let drafts = a.source;
   if (a.graded) {
@@ -355,7 +365,6 @@ function calculate(
       a.graded.map((q) => q.id),
     );
     drafts = paperReviewUnits(a.graded.filter((q) => !nos || nos.has(q.id)));
-    if (nos) for (const u of drafts) u.additions.solid ??= u.goal;
   }
   if (a.mode === "practice") drafts = exerciseUnits(drafts, choice.questionCount ?? drafts.length);
   const chosen = select(
@@ -437,8 +446,14 @@ function calculate(
       : !level.nowMinutes
         ? (choice.minutes ?? null)
         : Math.min(choice.minutes ?? Infinity, displayStudyMinutes(level.nowMinutes));
+  const base = { ...a };
+  if (a.graded) {
+    delete base.questionNos;
+    delete base.unitIds;
+    delete base.probeOnly;
+  }
   return {
-    ...a,
+    ...base,
     ...choice,
     ...estimated,
     selected,
@@ -721,7 +736,8 @@ function apply(
   a.initialMinutes ??= level.nowMinutes;
   a.confirmed = true;
   a.version++;
-  a.routeId ??= newId(at);
+  const resultOnly = a.mode === "paper-review" && a.selected === "intro";
+  if (!resultOnly) a.routeId ??= newId(at);
   const updated: StudySetupV2 = {
     ...setup,
     version: 2,
@@ -732,8 +748,9 @@ function apply(
     probeOnly: a.probeOnly ?? false,
     ...(a.questionCount ? { questionCount: a.questionCount } : {}),
   };
-  if (first || hasPlan(database, a)) writePlan(database, id, a, at, diagnosing, first);
-  const route = writeRoute(database, id, a, messageId, at, first);
+  if (!resultOnly && (first || hasPlan(database, a)))
+    writePlan(database, id, a, at, diagnosing, first);
+  const route = resultOnly ? null : writeRoute(database, id, a, messageId, at, first);
   setSession(database, id, updated, next, at, messageId);
   database.sqlite
     .prepare(
@@ -834,7 +851,7 @@ export function openingOptions(text: string, mode: StudyMode) {
     text.match(/(?<![第一二三四五六七八九十两\d])([一二三四五六七八九十两\d]+)\s*(?:道|题)/);
   const only =
     (mode === "explain" && /只讲(?:这[一]?道|这题|[一1]道|原题)/.test(text)) ||
-    (mode === "paper-review" && /只批改|只判卷/.test(text));
+    (mode === "paper-review" && /只(?:批改|判卷|打分)|不用讲评|不要讲评/.test(text));
   const depth: StudyDepth | undefined = only
     ? "intro"
     : mode === "learn"
@@ -981,7 +998,7 @@ function confirmedSource(
 function propose(
   ctx: ToolContext,
   input: Proposal,
-  paper?: { gradingId: string; graded: GradedStudyQuestion[] },
+  paper?: { gradingId: string; graded: GradedStudyQuestion[]; gradingWaitMs?: number },
 ) {
   const { database, sessionId: id, messageId } = ctx;
   const { setup, subject } = session(database, id);
@@ -1003,6 +1020,8 @@ function propose(
   const parts = openingParts(database, id, !!previous);
   const text = parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
   const { choice, direct } = openingOptions(text, mode);
+  const resultOnly = paper && (setup.probeOnly || !paper.graded.some((q) => q.cause));
+  if (resultOnly) choice.depth = "intro";
   if (mode === "refresh" && setup.probeOnly && setup.probe === "none")
     throw new Error("probeOnly=true 时 probe 请选 quick 或 full");
   const data = paper
@@ -1021,17 +1040,19 @@ function propose(
         limitedWork.test(text),
       ...(paper
         ? {
-            gradingWaitMs: Math.max(
-              0,
-              at -
-                Number(
-                  database.sqlite
-                    .prepare(
-                      "SELECT created_at FROM messages WHERE session_id=? AND role='user' ORDER BY seq DESC LIMIT 1",
-                    )
-                    .get(id)?.created_at ?? at,
-                ),
-            ),
+            gradingWaitMs:
+              paper.gradingWaitMs ??
+              Math.max(
+                0,
+                at -
+                  Number(
+                    database.sqlite
+                      .prepare(
+                        "SELECT created_at FROM messages WHERE session_id=? AND role='user' ORDER BY seq DESC LIMIT 1",
+                      )
+                      .get(id)?.created_at ?? at,
+                  ),
+              ),
           }
         : {}),
       ...(previous ? { offsetSeconds: sessionSeconds(database, id) } : {}),
@@ -1050,10 +1071,10 @@ function propose(
   );
   if (!a.source.some((u) => u.additions.intro) && !paper)
     throw new Error("units 至少一个单元的 additions.intro 要写基础档内容，并补全后三档");
-  if ((direct || a.probeOnly) && ready(a)) {
+  if ((direct || resultOnly || a.probeOnly) && ready(a)) {
     const result = atomic(database.sqlite, () => apply(database, id, a, at, messageId, true));
     ctx.emit({ type: "study_setup", sessionId: id });
-    ctx.emit({ type: "widget", widget: result.route });
+    if (result.route) ctx.emit({ type: "widget", widget: result.route });
     ctx.emit({ type: "phase", phase: result.phase, reason: "按学习安排继续" });
     return { output: arrangementSummary(a) };
   }
@@ -1062,49 +1083,64 @@ function propose(
   return { output: "学习安排已展示，等学生点开始学习。", terminal: true };
 }
 
-export function arrangeGrading(
-  ctx: ToolContext,
-  grading: WidgetView,
-  rows: {
-    no: string;
-    type: string;
-    result: string;
-    errorType?: string;
-    diagnosis?: string;
-    point?: string;
-    pointIds?: string[];
-  }[],
-) {
-  const graded = rows.map((row): GradedStudyQuestion => {
-    const error = row.errorType ?? "";
-    const kind = /计算/.test(error)
-      ? "calculation"
-      : /审题/.test(error)
-        ? "reading"
-        : /概念|知识/.test(error)
-          ? "concept"
-          : "method";
-    const pointIds = [
-      ...new Set(Array.isArray(row.pointIds) ? row.pointIds.filter((p) => POINT_BY_ID.has(p)) : []),
-    ];
-    return {
-      id: String(row.no).trim(),
-      type:
-        row.type === "单选"
-          ? "choice"
-          : row.type === "多选"
-            ? "multi"
-            : row.type === "填空"
-              ? "blank"
-              : "essay",
-      cause:
-        row.result === "correct"
-          ? null
-          : { id: `${kind}:${String(row.diagnosis ?? "").trim() || row.point || row.no}`, kind },
-      pointIds,
-      leaves: [...new Set(pointIds.map((p) => POINT_BY_ID.get(p)?.leaf ?? ""))],
-    };
-  });
+type ReviewInput = {
+  no: string;
+  type: string;
+  result: string;
+  errorType?: string;
+  diagnosis?: string;
+  point?: string;
+  note?: string;
+  pointIds?: string[];
+};
+function reviewRows(w: WidgetView): ReviewInput[] {
+  return (w.payload.rows ?? []).map((row, i) => ({
+    ...row,
+    type: row.type ?? "解答",
+    result: w.state?.rows?.[i]?.result ?? "partial",
+  }));
+}
+
+function gradeForReview(row: ReviewInput): GradedStudyQuestion {
+  const error = row.errorType ?? "";
+  const kind = /计算/.test(error)
+    ? "calculation"
+    : /审题/.test(error)
+      ? "reading"
+      : /概念|知识/.test(error)
+        ? "concept"
+        : "method";
+  const pointIds = [
+    ...new Set(Array.isArray(row.pointIds) ? row.pointIds.filter((p) => POINT_BY_ID.has(p)) : []),
+  ];
+  return {
+    id: String(row.no).trim(),
+    type:
+      row.type === "单选"
+        ? "choice"
+        : row.type === "多选"
+          ? "multi"
+          : row.type === "填空"
+            ? "blank"
+            : "essay",
+    cause:
+      row.result === "correct"
+        ? null
+        : { id: `${kind}:${String(row.diagnosis ?? "").trim() || row.note || row.no}`, kind },
+    pointIds,
+    leaves: [...new Set(pointIds.map((p) => POINT_BY_ID.get(p)?.leaf ?? ""))],
+  };
+}
+
+export function arrangeGrading(ctx: ToolContext, grading: WidgetView, rows = reviewRows(grading)) {
+  const graded = rows.map(gradeForReview);
+  const created = ctx.database.sqlite
+    .prepare("SELECT created_at FROM widgets WHERE id=?")
+    .get(grading.id)?.created_at;
+  const timing =
+    grading.payload.paper && created != null
+      ? { gradingWaitMs: Math.max(0, Number(created) - grading.payload.paper.submittedAt) }
+      : {};
   const wrong = graded.some((q) => q.cause);
   return propose(
     ctx,
@@ -1115,8 +1151,48 @@ export function arrangeGrading(
       recommended: wrong ? "solid" : "intro",
       reason: wrong ? "同一错因合在一起讲，先改错题。" : "这次全对，保留批改结果。",
     },
-    { gradingId: grading.id, graded },
+    { gradingId: grading.id, graded, ...timing },
   );
+}
+
+/** 改判只替换该行。已经开讲的组沿用开始时的快照，未开始的组按新错因重排。 */
+export function reviseReview(
+  database: Database,
+  id: string,
+  w: WidgetView,
+  index: number,
+  at: number,
+) {
+  const a = readArrangement(database, id);
+  const row = reviewRows(w)[index];
+  if (!row || !a?.graded || a.gradingId !== w.id || a.paused) return;
+  const before = a.graded[index];
+  const after = gradeForReview(row);
+  if (!before || before.cause?.id === after.cause?.id) return;
+  const started = a.units.filter((u) => a.done.includes(u.id) || a.active === u.id);
+  if (started.some((u) => u.review?.questionIds.includes(row.no))) return;
+  // 新错因若已有进行中或结束的组，不重复讲同一组。
+  if (after.cause && started.some((u) => u.id === `cause:${after.cause?.id}`)) return;
+  a.graded[index] = after;
+  const prior = a.source;
+  a.source = paperReviewUnits(a.graded);
+  if (a.unitIds) {
+    // 组消失后只保留原选题号，不能退回全选。
+    a.questionNos = prior
+      .filter((u) => a.unitIds?.includes(u.id))
+      .flatMap((u) => u.review?.questionIds ?? []);
+    delete a.unitIds;
+  }
+  const next = calculate(database, id, a, {});
+  if (!next.confirmed && !next.graded?.some((q) => q.cause)) {
+    const end = calculate(database, id, next, { depth: "intro" });
+    apply(database, id, end, at, w.messageId, true);
+    return;
+  }
+  next.version++;
+  if (next.confirmed && hasPlan(database, next)) writePlan(database, id, next, at, false, false);
+  if (next.routeId) writeRoute(database, id, next, w.messageId, at, false);
+  saveProgress(database, next);
 }
 
 export function pauseForPaper(
@@ -1127,13 +1203,20 @@ export function pauseForPaper(
   at: number,
 ) {
   if (
-    /不(?:要|用|想)?批改/.test(text) ||
+    spokenMode(text) === "explain" ||
+    /不(?:要|用|想)?(?:批改|判卷|打分)/.test(text) ||
     (spokenMode(text) !== "paper-review" && !/(?:新|这)(?:一)?(?:张|份)?试卷/.test(text))
   )
     return false;
   return atomic(database.sqlite, () => {
     const a = readArrangement(database, id);
-    if (!a?.confirmed || a.paused || a.mode === "paper-review") return false;
+    if (!a?.confirmed || a.paused) return false;
+    if (
+      a.mode === "paper-review" &&
+      !/(?:新|另)(?:一)?(?:张|份|套)?(?:试卷|卷子|练习)/.test(text) &&
+      text !== "批改"
+    )
+      return false;
     const { setup, phase, timer } = session(database, id);
     a.paused = { setup, phase: phase ?? "teach", timer, atSeconds: sessionSeconds(database, id) };
     a.version++;
@@ -1177,7 +1260,18 @@ export function challengeLevel(depth: StudyDepth = "solid", unit?: StudyUnitDraf
   return unit?.exercise?.difficulty ?? (depth === "advanced" ? 5 : 4);
 }
 
-export function arrangementSummary(a: Arrangement) {
+/** 进行中的单元保留原快照，但讲评范围要遵从最新改判。 */
+export function reviewNos(nos: string[], depth: StudyDepth, grading?: WidgetView) {
+  if (!grading || depth === "deep") return nos;
+  const correct = new Set(
+    grading.payload.rows
+      ?.filter((_, i) => grading.state?.rows?.[i]?.result === "correct")
+      .map((r) => r.no),
+  );
+  return nos.filter((no) => !correct.has(no));
+}
+
+export function arrangementSummary(a: Arrangement, grading?: WidgetView) {
   const level = a.levels[a.selected];
   const key = a.active || level.now[0];
   const unit = a.units.find((u) => u.id === key);
@@ -1195,8 +1289,23 @@ export function arrangementSummary(a: Arrangement) {
               ? "只测本次待测细点。"
               : "直接复习，不测底。"
           : "";
-  const next = unit ? `${a.active ? "进行中" : "下一项"} ${key}（${unit.goal}）。` : "";
-  return `学习安排已确认，${STUDY_MODES[a.mode]}，${a.selected}，本次约 ${a.targetMinutes ?? displayStudyMinutes(level.nowMinutes)} 分钟，测底 ${level.probe.count} 题。按当前计划继续，不再确认范围或计划。${next}${action}${a.mode === "paper-review" && a.selected === "intro" ? "只批改，简短总结，不出题。" : ""}${a.mode === "explain" && a.selected === "intro" ? "只讲原题，不追加练习。" : ""}`;
+  const nos = reviewNos(unit?.review?.questionIds ?? [], a.selected, grading);
+  const review =
+    a.mode === "paper-review"
+      ? [
+          unit?.review
+            ? nos.length
+              ? `本组仅讲第 ${nos.join("、")} 题，细点 ${unit.pointIds.join("、") || "见批改表"}。同一错因合讲一次，正确题仅在全部讲评档对照。`
+              : "本组已改判为全对，直接结束该组。"
+            : "",
+          "按批改表和学生纠正讲解，资料不全才补查。不要重复记分。",
+          a.previousId ? "批改或讲评结束提醒可从学习安排接回原进度。" : "",
+        ].join("")
+      : "";
+  const next = unit
+    ? `${a.active ? "进行中" : "下一项"} ${key}${unit.review ? "" : `（${unit.goal}）`}。`
+    : "";
+  return `学习安排已确认，${STUDY_MODES[a.mode]}，${a.selected}，本次约 ${a.targetMinutes ?? displayStudyMinutes(level.nowMinutes)} 分钟，测底 ${level.probe.count} 题。按当前计划继续，不再确认范围或计划。${next}${action}${review}${a.mode === "paper-review" && a.selected === "intro" ? "只批改，简短总结，不出题。" : ""}${a.mode === "explain" && a.selected === "intro" ? "只讲原题，不追加练习。" : ""}`;
 }
 
 export function unfinishedArrangement(database: Database, id: string) {

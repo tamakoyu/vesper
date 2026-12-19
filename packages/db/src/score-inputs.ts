@@ -162,10 +162,21 @@ export function loadScoreInputs(
     });
   }
   const testedOf = (qid: string) => pointMap[qid]?.tested;
+  // 只处理学生动过的批改行。改回原判时 corrected 为假，但中途改错建的错题仍可能存在。
+  const corrections = new Map(
+    all(
+      sqlite,
+      `SELECT r.value->>'$.eventId' AS id, r.value->>'$.corrected' AS corrected,
+              r.value->>'$.ai.result' AS original
+         FROM widgets w, json_each(w.state,'$.rows') r
+        WHERE w.kind='grading' AND (r.value->>'$.corrected'=1 OR r.value->>'$.ai.result' IS NOT NULL)`,
+    ).map((r) => [String(r.id), r]),
+  );
+  const revised = new Set<string>();
   const mistakes: ScoreMistake[] = all(
     sqlite,
     `SELECT m.*, q.subject, q.source AS q_source, q.topics, q.stem, q.session_id AS q_session,
-            d.level AS q_level, e.session_id AS e_session
+            d.level AS q_level, e.session_id AS e_session, e.result, e.score, e.max_score
        FROM mistakes m JOIN questions q ON q.id = m.question_id
        LEFT JOIN question_difficulty d ON d.question_id = q.id
        LEFT JOIN answer_events e ON e.id = m.first_event_id
@@ -173,6 +184,18 @@ export function loadScoreInputs(
   ).map((r) => {
     const qid = String(r.question_id);
     const loose = r.q_source === "会话";
+    const first = String(r.first_event_id);
+    const correction = loose && corrections.get(first);
+    if (correction) {
+      // 仍判错时沿用首错证据。学生补了可折算的分数才改用得分率，包括单独把分数改为零。
+      const wrong = r.result === "wrong" || r.result === "careless";
+      const rescored =
+        correction.corrected &&
+        r.max_score &&
+        r.score != null &&
+        (Number(r.score) > 0 || correction.original === r.result);
+      if (!wrong || rescored) revised.add(first);
+    }
     return {
       id: String(r.origin_id ?? r.id),
       bankId: loose ? null : qid,
@@ -180,7 +203,8 @@ export function loadScoreInputs(
       topic: String(r.topic ?? json<string[]>(r.topics, [])[0] ?? ""),
       question: String(r.stem ?? ""),
       errorType: str(r.error_type),
-      createdAt: Number(r.created_at),
+      // 拾星用零时间表示没有首错证据，history 里的独立重做仍逐次读取。
+      createdAt: revised.has(first) ? 0 : Number(r.created_at),
       difficulty: loose ? num(r.q_level) : null,
       chatId: str(r.q_session ?? r.e_session),
       source: String(r.source ?? ""),
@@ -189,14 +213,16 @@ export function loadScoreInputs(
     };
   });
 
-  // 会话里逐题记录、不在题库里的题（原 qlog）：错题自己的那次作答和重做不算在这里
+  // 会话里逐题记录、不在题库里的题（原 qlog）：首错由错题本计入，只有改判或补分替换的证据回到这里
   const loose: LooseRecord[] = all(
     sqlite,
     `SELECT e.*, q.subject, q.topics, q.stem FROM answer_events e
        JOIN questions q ON q.id = e.question_id
       WHERE q.source = '会话' AND e.mistake_id IS NULL
-        AND e.id NOT IN (SELECT first_event_id FROM mistakes WHERE first_event_id IS NOT NULL)
+        AND (e.id NOT IN (SELECT first_event_id FROM mistakes WHERE first_event_id IS NOT NULL)
+             OR e.id IN (SELECT value FROM json_each(?)))
       ORDER BY e.rowid`,
+    JSON.stringify([...revised]),
   ).map((r) => ({
     id: String(r.origin_id ?? r.id),
     at: Number(r.at),

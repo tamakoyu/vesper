@@ -611,24 +611,25 @@ export async function createApp(opts: AppOptions): Promise<App> {
     },
   );
   // 纠正判分：AI 判错了，学生改成自己认为对的结果（作答记录和错题本跟着改，拾星重算）
-  app.post<{ Params: { id: string }; Body: { result?: string; row?: string } }>(
-    "/api/widgets/:id/correct",
-    async (req, reply) => {
-      const result = req.body?.result as AnswerResult;
-      if (!ANSWER_RESULTS.includes(result)) return reply.code(400).send({ error: "结果不对" });
-      try {
-        const widget = await engine.correct(
-          req.params.id,
-          result,
-          typeof req.body?.row === "string" ? req.body.row : undefined,
-        );
-        widgetChanged(widget.id);
-        return widget;
-      } catch (err) {
-        return reply.code(400).send({ error: (err as Error).message });
-      }
-    },
-  );
+  app.post<{
+    Params: { id: string };
+    Body: { result?: string; row?: string; score?: number | null };
+  }>("/api/widgets/:id/correct", async (req, reply) => {
+    const result = req.body?.result as AnswerResult;
+    if (!ANSWER_RESULTS.includes(result)) return reply.code(400).send({ error: "结果不对" });
+    try {
+      const widget = await engine.correct(
+        req.params.id,
+        result,
+        typeof req.body?.row === "string" ? req.body.row : undefined,
+        req.body?.score,
+      );
+      widgetChanged(widget.id);
+      return widget;
+    } catch (err) {
+      return reply.code(400).send({ error: (err as Error).message });
+    }
+  });
   app.post<{ Params: { id: string }; Body: { pointId?: unknown; on?: unknown } }>(
     "/api/widgets/:id/retest",
     async (req, reply) => {

@@ -62,7 +62,7 @@ export interface StudySetupV2 extends StudyOptions {
   scope?: "topic" | "chapter" | "question" | "paper";
   probe?: "none" | "quick" | "full";
   questionCount?: number;
-  /** 只做摸底是复习意图。 */
+  /** 复习只测或试卷只批改。 */
   probeOnly?: boolean;
 }
 
@@ -110,7 +110,9 @@ export function isStudySetup(value: unknown): value is StudySetup | null {
           return (
             v2 &&
             typeof entry === "boolean" &&
-            (!entry || (raw.mode === "refresh" && raw.probe !== "none"))
+            (!entry ||
+              raw.mode === "paper-review" ||
+              (raw.mode === "refresh" && raw.probe !== "none"))
           );
         case "questionCount":
           return v2 && raw.mode === "practice" && positive(entry);
@@ -122,6 +124,10 @@ export function isStudySetup(value: unknown): value is StudySetup | null {
 }
 
 export function spokenMode(text: string): StudyMode | undefined {
+  if (/不(?:要|用|想)?(?:批改|判卷|打分)/.test(text))
+    return /讲|怎么做/.test(text) ? "explain" : undefined;
+  if (/批改|帮我打分|判卷|给.{0,6}打分|只打分/.test(text)) return "paper-review";
+  if (/只讲(?:这一?道|原题|这题|[一1]道)/.test(text)) return "explain";
   if (
     /没学过|从零|零基础|带我学|教我|按.{0,8}笔记.{0,12}(?:教|讲)|接着学|继续学|新学|第一次学/.test(
       text,
@@ -134,10 +140,9 @@ export function spokenMode(text: string): StudyMode | undefined {
     )
   )
     return "refresh";
-  if (/批改|帮我打分|判卷/.test(text)) return "paper-review";
   if (/练综合题|拔高训练/.test(text)) return "challenge";
   if (/专项练习|出[一二三四五六七八九十百两\d]+道/.test(text)) return "practice";
-  if (/这道题怎么做|只讲这道/.test(text)) return "explain";
+  if (/这道题怎么做|我的草稿|这道题.{0,10}卡在|讲讲这道题/.test(text)) return "explain";
   if (/学习|新学|自学|没学|入门|教一?下|学一?下|(?:想|要|来|开始)学/.test(text)) return "learn";
   return undefined;
 }

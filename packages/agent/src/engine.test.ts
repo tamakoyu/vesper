@@ -966,7 +966,7 @@ describe("学习会话引擎（假模型）", () => {
           const last = context.messages.at(-1);
           expect(JSON.stringify(last)).toContain("批改表已给学生");
           return fauxAssistantMessage([
-            fauxText("判完了，错了第 2 题，第 12 题少了常数。从第 2 题讲起？"),
+            fauxText("判完了，错了第 2 题，第 12 题少了常数。可以在表里纠正判分。"),
           ]);
         },
       ]);
@@ -998,13 +998,22 @@ describe("学习会话引擎（假模型）", () => {
         paper: "模拟卷 · 选择填空",
       });
 
-      // ② 点「讲这道」：这一行标成讲过，模型收到只讲这一道的请求；批改表不算「没作答的控件」
+      // ② 点「讲这道」：先选中题号，正文讲完才标记；批改表不算「没作答的控件」
       models.scriptFaux([
         (context) => {
           const last = context.messages.at(-1);
-          expect(JSON.stringify(last)).toContain("【讲题】请讲批改表里的第 2 题");
+          expect(JSON.stringify(last)).toContain("【批改】已选第 2 题");
+          expect(JSON.stringify(last)).not.toContain("只讲这一道");
+          expect(
+            one(
+              "SELECT state->>'$.rows[1].explained' AS explained FROM widgets WHERE id=?",
+              grading.id,
+            ).explained,
+          ).toBeNull();
           expect(getCurrentSystemPrompt(context.messages)).not.toContain("控件学生没作答");
-          return fauxAssistantMessage([fauxText("第 2 题：先看左右极限……")]);
+          return fauxAssistantMessage([
+            fauxText("第 2 题先比较左右极限。两侧极限不相等，所以这是跳跃间断点。"),
+          ]);
         },
       ]);
       const ev2 = await drain(engine.answer(grading.id, { choice: ["2"] }));
@@ -2557,7 +2566,18 @@ describe("学习安排", () => {
     const a = readArrangement(d, id);
     expect(a?.units).toHaveLength(1);
     expect(a?.units[0]?.review?.questionIds).toEqual(["1", "2"]);
-    models.scriptFaux([fauxAssistantMessage("第 2 题先检查负号。")]);
+    models.scriptFaux([
+      (ctx) => {
+        expect(getCurrentSystemPrompt(ctx.messages)).toContain("本组仅讲第 2 题");
+        expect(getCurrentSystemPrompt(ctx.messages)).toContain("现在的阶段：批改");
+        for (const t of getCurrentTools(ctx.messages)) {
+          expect(t.name).not.toBe("record_question");
+          if (["find_points", "exam_focus"].includes(t.name))
+            expect(t.description).toContain("仅当批改表缺少");
+        }
+        return fauxAssistantMessage("第 2 题先检查负号。你漏掉了交换两行引入的负号。");
+      },
+    ]);
     const selection = await drain(
       engine.answer(a?.gradingId ?? "", { arrangementVersion: a?.version ?? 0, choice: ["2"] }),
     );
@@ -2565,6 +2585,8 @@ describe("学习安排", () => {
     const chosen = readArrangement(d, id);
     if (!chosen) throw new Error("缺少讲评安排");
     expect(chosen.units[0]?.review?.questionIds).toEqual(["2"]);
+    const table = (await engine.getSession(id))?.widgets.find((w) => w.kind === "grading");
+    expect(table?.state?.rows?.map((r) => !!r.explained)).toEqual([false, true]);
     const restored = submitArrangement(d, id, {
       version: chosen.version,
       restore: true,
@@ -2573,6 +2595,95 @@ describe("学习安排", () => {
     expect(await loadPlan(d, id)).toEqual(plan);
     expect(one("SELECT count(*) n FROM answer_events").n).toBe(2);
     expect((await engine.getSession(id))?.phase).toBe("teach");
+  });
+  it.each([true, false])("出表后断线，直接补安排，工具返回已落库 %s", async (saved) => {
+    const { engine, models } = await setup();
+    d.sqlite.exec(
+      "CREATE TRIGGER stop_card BEFORE INSERT ON widgets WHEN NEW.kind='arrangement' BEGIN SELECT RAISE(ABORT,'断线'); END",
+    );
+    models.scriptFaux([grading()]);
+    const events = await drain(engine.send({ text: "批改试卷", supportsArrangement: true }));
+    const id = sid(events);
+    expect(events.at(-1)?.type).toBe("error");
+    expect(widgets(events).map((w) => w.kind)).toEqual(["grading"]);
+    expect(readArrangement(d, id)).toBeNull();
+    d.sqlite.exec("DROP TRIGGER stop_card");
+    if (!saved) d.sqlite.exec("DELETE FROM messages WHERE role='tool'");
+    expect(await engine.prepareResume(id)).toBeNull();
+    const resumed = await drain(engine.resume(id));
+    expect(widgets(resumed).map((w) => w.kind)).toEqual(["grading", "arrangement"]);
+    expect(readArrangement(d, id)?.gradingId).toBe(widgets(events)[0]?.id);
+    expect(one("SELECT count(*) n FROM answer_events").n).toBe(2);
+    expect(one("SELECT count(*) n FROM messages WHERE role='tool'").n).toBe(1);
+    expect(await engine.prepareResume(id)).toContain("已经回完");
+  });
+  it("中途只批改时出表直接简报，接回原进度后不重复记分", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      proposal(),
+      fauxAssistantMessage("先看行列式。"),
+      grading(),
+      (ctx) => {
+        expect(getCurrentSystemPrompt(ctx.messages)).toContain("接回原进度");
+        expect(getCurrentSystemPrompt(ctx.messages)).toContain("2 题得分未知");
+        expect(getCurrentTools(ctx.messages).map((t) => t.name)).not.toContain("settle");
+        return fauxAssistantMessage("两题都漏了负号，分数未知。可接回原进度。");
+      },
+    ]);
+    const id = sid(
+      await drain(engine.send({ text: "从零讲行列式，直接开始", supportsArrangement: true })),
+    );
+    const before = readArrangement(d, id);
+    const ev = await drain(engine.send({ sessionId: id, text: "这份新试卷只批改" }));
+    expect(ev.at(-1)?.type).toBe("done");
+    expect(widgets(ev).map((w) => w.kind)).toEqual(["grading"]);
+    const a = readArrangement(d, id);
+    expect(a).toMatchObject({ previousId: before?.id, selected: "intro", confirmed: true });
+    const restored = submitArrangement(d, id, {
+      version: a?.version ?? 0,
+      restore: true,
+    }).arrangement;
+    expect(restored).toMatchObject({
+      id: before?.id,
+      active: before?.active,
+      planId: before?.planId,
+    });
+    expect(one("SELECT count(*) n FROM answer_events").n).toBe(2);
+  });
+  it("只发图片时根据笔迹澄清一次，确认交卷后才判分", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "l9-img-"));
+    try {
+      const { engine, models } = await setup(dir);
+      const photo = saveImage(dir, Buffer.from("合成图片"), "image/png");
+      models.scriptFaux([
+        (ctx) => {
+          expect(JSON.stringify(ctx.messages)).toContain("只有题面就讲原题");
+          return fauxAssistantMessage(
+            [
+              fauxToolCall("ask_confirm", {
+                reason: "material",
+                question: "这是交卷还是草稿？",
+                options: ["交卷", "草稿"],
+              }),
+            ],
+            { stopReason: "toolUse" },
+          );
+        },
+        (ctx) => {
+          expect(getCurrentTools(ctx.messages).map((t) => t.name)).not.toContain("ask_confirm");
+          return grading();
+        },
+      ]);
+      const ev = await drain(engine.send({ text: "", images: [photo], supportsArrangement: true }));
+      const c = widgets(ev)[0];
+      expect(c?.kind).toBe("confirm");
+      expect(one("SELECT count(*) n FROM answer_events").n).toBe(0);
+      const answers = await drain(engine.answer(c?.id ?? "", { choice: ["A"] }));
+      expect(answers.at(-1)?.type).toBe("done");
+      expect(readArrangement(d, sid(ev))?.mode).toBe("paper-review");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
   it("意图冲突只问一次，选从零后仍然不能测底", async () => {
     const { engine, models } = await setup();

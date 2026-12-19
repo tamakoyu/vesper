@@ -2,8 +2,16 @@
 
 import { migrate, openDatabase } from "@vesper/db";
 import { describe, expect, it } from "vitest";
+import { logPaper, paperResult } from "./paper-review.ts";
 import { sameAnswer } from "./tools.ts";
-import { answerWidget, createWidget, fromLearnHarness, getWidget } from "./widgets.ts";
+import {
+  answerWidget,
+  correctWidget,
+  createWidget,
+  fromLearnHarness,
+  getWidget,
+  gradeWidget,
+} from "./widgets.ts";
 
 const quiz = (output: unknown, details: Record<string, unknown> = {}) => ({
   output: typeof output === "string" ? output : JSON.stringify(output),
@@ -144,5 +152,62 @@ it("安排必须按版本提交，不能从通用作答接口绕过", async () =
     expect((await getWidget(d, w.id))?.status).toBe("open");
   } finally {
     d.close();
+  }
+});
+
+it("旧批改表点题号不算讲过，只有所选行对应的你来一步通过才更新，不重复记分", async () => {
+  const database = openDatabase(":memory:");
+  try {
+    migrate(database.sqlite);
+    database.sqlite.exec(
+      "INSERT INTO sessions(id,title,updated_at,phase) VALUES('s','讲评',0,'review')",
+    );
+    const ctx = { database, sessionId: "s", messageId: "m", now: () => 1000, emit: () => {} };
+    await logPaper.run(ctx, {
+      title: "练习",
+      subject: "数学",
+      rows: ["1", "2"].map((no) => ({
+        no,
+        stem: "合成题",
+        type: "解答",
+        answer: "3",
+        correct: "6",
+        result: "wrong",
+        point: "运算",
+        difficulty: 2,
+        maxScore: 5,
+      })),
+    });
+    const id = String(
+      database.sqlite.prepare("SELECT id FROM widgets WHERE kind='grading'").get()?.id,
+    );
+    const { widget, note } = await answerWidget(database, id, { choice: ["2"] });
+    expect(note).not.toContain("只讲这一道");
+    expect(widget.state?.rows?.[1]?.explained).toBeUndefined();
+    expect(widget.state?.gradingSummary).toMatchObject({ known: null, unknown: 2 });
+    expect(paperResult(widget)).not.toContain("0/10");
+    const step = async () => {
+      const q = await createWidget(database, {
+        sessionId: "s",
+        messageId: "m",
+        kind: "blank",
+        questionId: widget.payload.rows?.[1]?.questionId ?? "",
+        payload: { stem: "重写这一步", step: true },
+      });
+      await answerWidget(database, q.id, { text: "6" });
+      return q.id;
+    };
+    await gradeWidget(database, await step(), { result: "wrong", feedback: "再看一次" });
+    expect((await getWidget(database, id))?.state?.rows?.[1]?.explained).toBeUndefined();
+    await gradeWidget(database, await step(), { result: "correct", feedback: "对" });
+    expect((await getWidget(database, id))?.state?.rows?.map((s) => !!s.explained)).toEqual([
+      false,
+      true,
+    ]);
+    expect(database.sqlite.prepare("SELECT count(*) n FROM answer_events").get()?.n).toBe(2);
+    const { widget: fixed } = await correctWidget(database, id, "partial", 2000, "2");
+    expect(fixed.state?.rows?.[1]).toMatchObject({ score: null, corrected: true, explained: true });
+  } finally {
+    database.close();
   }
 });
