@@ -383,6 +383,7 @@ export interface ToolContext {
   emit: (ev: SessionEvent) => void;
   /** 当前助手回合已经成功画了几张图。 */
   figureCount?: () => number;
+  stepGuard?: { warned: boolean };
 }
 
 export interface ToolResult {

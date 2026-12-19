@@ -244,6 +244,23 @@ it.each([false, true])("插卷中原题保留并禁用，接回后原选项恢�
   expect(option(a)).not.toContain('aria-disabled="true"');
 });
 
+it.each([false, true])("解答题小步沿用文字、照片或纸面作答入口（iPad %s）", (ipad) => {
+  mocks.ipad = ipad;
+  const html = render({ ...question, kind: "essay", payload: { step: true, stem: "写出展开式" } });
+  expect(html).toContain("你来一步");
+  expect(html).toContain("这一步没懂");
+  expect(html).not.toContain("已经会了，下一个");
+  if (ipad) {
+    expect(html).toContain('capture="environment"');
+    expect(html).toContain("拍照");
+    expect(html).toContain("选照片");
+  } else {
+    expect(html).toContain('aria-label="解答"');
+    expect(html).toContain("照片");
+    expect(html).toContain("提交答案");
+  }
+});
+
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
   useNavigate: () => vi.fn(),

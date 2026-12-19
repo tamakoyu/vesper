@@ -246,15 +246,19 @@ function renderBlocks(lines: Line[], context: "reply" | "note", render: LineRend
       const callout = /^\[!(\w+)\][+-]?\s*(.*)$/.exec(q[0]?.text ?? "");
       if (callout) {
         const type = (callout[1] ?? "note").toLowerCase();
+        const first = q[0] as Line;
         const title = callout[2]?.trim();
-        const label = title
-          ? render({
-              text: title,
-              at: (q[0] as Line).at + (q[0] as Line).text.trimEnd().length - title.length,
-            })
-          : esc(CALLOUT_NAME[type] || type);
+        const rest = title && {
+          ...first,
+          text: title,
+          at: first.at + first.text.trimEnd().length - title.length,
+        };
+        // 回复里只有一行时，标记后面写的是正文，不是标题。笔记仍按 Obsidian 的写法。
+        const body = q.slice(1);
+        const inlineBody = rest && context === "reply" && body.every((l) => !l.text.trim());
+        const label = rest && !inlineBody ? render(rest) : esc(CALLOUT_NAME[type] || type);
         out.push(
-          `<blockquote class="callout callout-${esc(type)}"><div class="callout-t">${label}</div>${renderBlocks(q.slice(1), context, render)}</blockquote>`,
+          `<blockquote class="callout callout-${esc(type)}"><div class="callout-t">${label}</div>${renderBlocks(inlineBody ? [rest] : body, context, render)}</blockquote>`,
         );
       } else out.push(`<blockquote>${renderBlocks(q, context, render)}</blockquote>`);
       continue;

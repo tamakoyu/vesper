@@ -72,6 +72,7 @@ import {
   provenLeaves,
   resolveLeaf,
 } from "./settle.ts";
+import { repeatStepNotice, repeatsSolvedStep } from "./step-repeat.ts";
 import { atomic } from "./study/study-days.ts";
 import {
   advanceUnit,
@@ -332,6 +333,19 @@ async function issueQuestion(
       source: [original.paper, original.number].filter(Boolean).join(" 第"),
       change: str(a.change).trim(),
     };
+  }
+  if (step && !a.retest && !ctx.stepGuard?.warned) {
+    const setup = scopeSession(ctx.database, ctx.sessionId).setup;
+    const arrangement = readArrangement(ctx.database, ctx.sessionId);
+    if (
+      !(setup?.version === 2 && setup.mode === "practice") &&
+      arrangement?.mode !== "practice" &&
+      repeatsSolvedStep(ctx, arrangement?.id ?? null, kind, a)
+    ) {
+      ctx.stepGuard ??= { warned: false };
+      ctx.stepGuard.warned = true;
+      return { output: repeatStepNotice, isError: true };
+    }
   }
   return writeTool(ctx, (ctx) => {
     const at = new Date(ctx.now());
@@ -722,7 +736,7 @@ export function buildTools(): ToolDef[] {
     },
     {
       name: "ask_question",
-      description: "发一道自编题或「你来一步」，等待学生作答。",
+      description: "发自编题，等学生作答。正式题能检查就直接出，不先加小步。",
       parameters: {
         type: "object",
         properties: {
@@ -740,7 +754,7 @@ export function buildTools(): ToolDef[] {
           },
           answer: {
             type: "string",
-            description: "标准答案：选择题写字母（多选写 AC），填空写结果，解答写关键步骤和结果",
+            description: "选择写字母（多选 AC），填空写结果，解答写全题干要求的过程和结果",
           },
           analysis: { type: "string", description: "解析，按「解题过程怎么写」" },
           difficulty: {
@@ -752,7 +766,8 @@ export function buildTools(): ToolDef[] {
           retest: { type: "boolean", description: "无提示复验填 true，专项不占正式题数" },
           step: {
             type: "boolean",
-            description: "仅「你来一步」填 true，正式检查省略。",
+            description:
+              "「你来一步」填 true，只考一个判断。可用解答题写关键一行或拍照。正式题省略。",
           },
           topic: { type: "string", description: "考点，学生看得懂的说法" },
           pointIds: {
@@ -1655,7 +1670,7 @@ export function buildTools(): ToolDef[] {
           },
           score: { type: "number", description: "普通解答题按步骤给的分" },
           maxScore: { type: "number" },
-          feedback: { type: "string", description: "一句判分说明，学生会看到" },
+          feedback: { type: "string", description: "题卡短评，一句点明判据或首错，不复述答案" },
           route: {
             type: "integer",
             minimum: 0,

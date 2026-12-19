@@ -590,6 +590,7 @@ describe("画图讲解", () => {
           expect(input.startsWith(prefix)).toBe(true);
           expect(input).toContain(`控件 ${widget.id}：圈出变化的量 再写这一行`);
           expect(input).toContain("再出一个「你来一步」");
+          expect(input).toContain("拆小后仍留一个判断，别问刚演示过的答案");
           if (stepAction === "draw") {
             expect(input).toContain("用 draw_figure 把刚才讲的这一步画出来");
             expect(input).toContain("原题卡已关闭");
@@ -659,7 +660,7 @@ describe("画图讲解", () => {
 });
 
 describe("学习会话引擎（假模型）", () => {
-  it("已验算的复验答对后显示实际题解，并由学生选择是否继续", async () => {
+  it("复验答对后题解仍在原题，正文不复述，直接让学生选择是否继续", async () => {
     const { engine, models } = await setup();
     await d.db
       .insert(questions)
@@ -694,7 +695,15 @@ describe("学习会话引擎（假模型）", () => {
       type: "done",
       usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     });
-    expect(response.find((e) => e.type === "text")?.delta).toContain("分母首项");
+    expect(response.some((e) => e.type === "text")).toBe(false);
+    expect(
+      one("SELECT analysis FROM questions WHERE id=?", widget.widget.questionId ?? "").analysis,
+    ).toContain("分母首项");
+    expect(response.find((e) => e.type === "widget")?.widget).toMatchObject({
+      id: widget.widget.id,
+      status: "answered",
+      state: { result: "correct" },
+    });
     expect(
       response
         .filter((e) => e.type === "widget")
@@ -2047,7 +2056,7 @@ describe("学习会话引擎（假模型）", () => {
     expect(d.sqlite.prepare("SELECT count(*) AS n FROM mistakes").get()).toEqual({ n: 1 });
   });
 
-  it("你来一步：选择、模型判填空和不会只更新控件，作答与草稿仍交给模型", async () => {
+  it("你来一步：选择、模型判填空、解答一行或照片和不会只更新控件，作答与草稿仍交给模型", async () => {
     const dir = mkdtempSync(join(tmpdir(), "vesper-step-"));
     try {
       const { engine, models } = await setup(dir);
@@ -2096,6 +2105,22 @@ describe("学习会话引擎（假模型）", () => {
           state: { result: "wrong", text: "奇函数", feedback: "漏看了函数值" },
         },
         {
+          question: { type: "解答", answer: "f(-x)=f(x)" },
+          answer: { text: "f(-x)=(-x)²=x²=f(x)" },
+          modelText: "f(-x)=(-x)²=x²=f(x)",
+          state: {
+            result: "correct",
+            text: "f(-x)=(-x)²=x²=f(x)",
+            feedback: "正负自变量的函数值相同",
+          },
+        },
+        {
+          question: { type: "解答", answer: "f(-x)=f(x)" },
+          answer: { images: [draft] },
+          modelText: "参考答案：f(-x)=f(x)",
+          state: { result: "wrong", images: [draft], feedback: "平方要带上括号" },
+        },
+        {
           question: { type: "解答", answer: "对照正负自变量" },
           answer: {
             unknown: true,
@@ -2131,14 +2156,16 @@ describe("学习会话引擎（假模型）", () => {
           type: "error",
           message: "这个控件不能跳过",
         });
-        const grade = question.type === "填空";
+        const grade = question.type === "填空" || (question.type === "解答" && !answer.unknown);
+        if (question.type === "解答") expect(open.kind).toBe("essay");
         const reply: FauxResponseFactory = (context) => {
           const last = JSON.stringify(context.messages.at(-1));
           expect(last).toContain("【作答】这是你来一步，不计分");
           expect(last).toContain(modelText);
           expect(last).not.toContain("已进错题本");
           if (question.type === "单选") expect(last).toContain("我看了定义域");
-          if (answer.unknown) expect(last).toContain('"type":"image"');
+          if (answer.images) expect(last).toContain('"type":"image"');
+          if (grade) expect(last).toContain("批语简短，不复述答案");
           return fauxAssistantMessage(
             grade
               ? [
@@ -2523,11 +2550,9 @@ describe("答错后先讲解再出控件", () => {
     expect(widgetsOf(ev).filter((x) => x.kind === "confirm")).toHaveLength(1);
   });
 
-  it("答对了不要求讲解，简单确认就能出下一题", async () => {
+  it("答对了可以直接给下一项控件，不复述也不确认", async () => {
     const { engine, models, w } = await openChoice();
-    models.scriptFaux([
-      fauxAssistantMessage([fauxText("对。"), confirmCall(["继续", "换个专题"])], toolUse),
-    ]);
+    models.scriptFaux([fauxAssistantMessage([confirmCall(["继续", "换个专题"])], toolUse)]);
     const ev = await drain(engine.answer(w.id, { choice: ["B"] }));
     expect(widgetsOf(ev).filter((x) => x.kind === "confirm")).toHaveLength(1);
   });
@@ -3563,14 +3588,17 @@ describe("学习安排", () => {
       (ctx) => {
         requests++;
         expect(getCurrentSystemPrompt(ctx.messages)).toContain("本次约 60 分钟");
-        expect(getCurrentSystemPrompt(ctx.messages)).toContain("同一条回复里调用工具结尾");
+        expect(getCurrentSystemPrompt(ctx.messages)).toContain(
+          "同一条回复里调用工具，以能点的控件结尾",
+        );
         return fauxAssistantMessage(
           "二阶行列式的主对角线乘积减去副对角线乘积，这个负号来自交换一次列。",
         );
       },
       (ctx) => {
         requests++;
-        expect(getCurrentSystemPrompt(ctx.messages)).toContain("不要复述");
+        expect(getCurrentSystemPrompt(ctx.messages)).toContain("上段已展示，不要复述");
+        expect(getCurrentSystemPrompt(ctx.messages)).toContain("别为补控件凑题");
         return cardReply(true);
       },
     ]);
@@ -3815,7 +3843,9 @@ describe("学习安排", () => {
     });
     const after = await drain(engine.answer(w.id, { choice: ["B"] }));
     expect(widgets(after).some((w) => w.kind === "confirm")).toBe(false);
-    expect(after.some((e) => e.type === "text" && e.delta.includes("接着看"))).toBe(true);
+    expect(after.filter((e) => e.type === "text").map((e) => e.delta)).toEqual([
+      "接着看行列式的性质。",
+    ]);
   });
   it("讲完缺控件只补一次，仍无操作时点继续可正常出题；打开旧题卡不重讲", async () => {
     const { engine, models } = await setup();
@@ -4842,4 +4872,45 @@ it("同批长文共享余量，历史中的旧位置在文件变化后拒绝续�
     },
   ]);
   expect((await drain(engine.send({ sessionId: id, text: "接着读" }))).at(-1)?.type).toBe("done");
+});
+
+it("同批判对后只拦一次换数小步，下一条模型回复原样重试放行，新学生回合重新判断", async () => {
+  const { engine, models } = await setup();
+  const reply = (...calls: ToolCall[]) => fauxAssistantMessage(calls, { stopReason: "toolUse" });
+  const question = (n: number) =>
+    fauxToolCall("ask_question", {
+      subject: "数学",
+      type: "填空",
+      stem: `计算 $${n}+3$。`,
+      answer: String(n + 3),
+      step: true,
+    });
+  models.scriptFaux([reply(question(4))]);
+  const first = await drain(engine.send({ subject: "数学", text: "讲加法" }));
+  let id = first.find((e) => e.type === "widget")?.widget.id;
+  for (const n of [5, 6]) {
+    if (!id) throw new Error("缺小步题卡");
+    models.scriptFaux([
+      reply(
+        fauxToolCall("grade_answer", { widgetId: id, result: "correct", feedback: "加法正确" }),
+        question(n),
+      ),
+      (context) => {
+        expect(JSON.stringify(context.messages.at(-1))).toContain("【换题】");
+        return reply(question(n));
+      },
+    ]);
+    const events = await drain(engine.answer(id, { text: String(n + 2) }));
+    expect(
+      events.filter((e) => e.type === "tool" && e.name === "ask_question" && e.status === "error"),
+    ).toHaveLength(1);
+    const cards = events.flatMap((e) =>
+      e.type === "widget" && e.widget.status === "open" ? [e.widget] : [],
+    );
+    expect(cards).toHaveLength(1);
+    expect(cards[0]?.payload.stem).toBe(`计算 $${n}+3$。`);
+    id = cards[0]?.id;
+  }
+  expect(one("SELECT count(*) n FROM widgets").n).toBe(3);
+  expect(one("SELECT count(*) n FROM answer_events").n).toBe(0);
 });

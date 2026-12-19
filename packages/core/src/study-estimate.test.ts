@@ -146,7 +146,7 @@ it("冷启动四档参数和原题讲解的练习边界", () => {
   }
 });
 
-it("全部已会时复习做简短确认，从零仍有压缩讲解与动手确认，复杂度和个人速度各乘一次", () => {
+it("全部已会时复习做简短确认，从零保留单元且不强制小步，复杂度和个人速度各乘一次", () => {
   const units = lessons(3).map((u) => ({ ...u, tier: "known" as const, complexity: 1.25 }));
   const refresh = estimateStudy({ ...input("refresh"), units });
   expect(refresh.levels.solid).toMatchObject({
@@ -158,6 +158,7 @@ it("全部已会时复习做简短确认，从零仍有压缩讲解与动手确�
   const learned = estimateStudy({ ...input("learn"), units, paceFactor: 1.3 });
   expect(learned.levels.solid.now).toHaveLength(3);
   expect(learned.units[0]?.levels.solid).toMatchObject({
+    content: "应用已学内容：方法 0",
     rawMinutes: 3.75,
     estimatedMinutes: 4.875,
     minutes: { guided: 3.25, teaching: 1.625, practice: 0 },

@@ -448,13 +448,14 @@ export async function answerWidget(
       throw new Error("这个控件不能请求画图");
     const widget = saveState(database, w, { stepAction: action }, { status: "answered", at: now });
     const stem = w.payload.stem.replace(/\s+/g, " ").slice(0, 60);
+    const retry = "再出一个「你来一步」，拆小后仍留一个判断，别问刚演示过的答案。";
     const context = `他在这道「你来一步」（控件 ${w.id}：${stem}）上点了`;
     return {
       widget,
       note:
         action === "draw"
-          ? `${DRAW_REQUEST}${context}「${DRAW_LABEL}」：用 draw_figure 把刚才讲的这一步画出来（需要的话先构造一个具体的函数或数据当模型再画），原题卡已关闭，不能再填。对着图重讲这一步，在同一条回复里再出一个「你来一步」，拆得更小，用 ask_question，step=true。`
-          : `【没懂】${context}「这一步没懂」：只重讲这一步，补齐中间动作，不原话重复。原题卡已关闭，再出一个「你来一步」，拆得更小。`,
+          ? `${DRAW_REQUEST}${context}「${DRAW_LABEL}」：用 draw_figure 把刚才讲的这一步画出来（可举具体例子）。原题卡已关闭，对图重讲，同一条回复里用 ask_question（step=true）${retry}`
+          : `【没懂】${context}「这一步没懂」：原题卡已关闭。只重讲这一步，换说法补齐中间动作。${retry}`,
     };
   }
 
@@ -700,7 +701,7 @@ function saveAnswer(
       { status: "answered", eventId, at: now },
     );
     const review = w.payload.drill
-      ? `\n本次题干：${q.stem}\n参考解析：${q.analysis ?? ""}\n学生只提交了上面的答案。讲评时可解释解法，不能据此断言学生采用了某个步骤。`
+      ? `\n本次题干：${q.stem}\n参考解析：${q.analysis ?? ""}\n学生只提交了上面的答案。不能据此断言学生采用了某个步骤。`
       : "";
     return {
       widget,
@@ -726,7 +727,7 @@ function saveAnswer(
     : "";
   return {
     widget,
-    note: `${noteStart}${w.kind === "blank" ? "填空题" : "解答题"}（控件 ${w.id}）：\n${text || "（没打字）"}${pics}\n\n${step ? `本步题干：${q.stem}\n参考答案：${q.answer ?? ""}\n` : ""}请先调用 grade_answer 判分，再讲评。${retried ? "这道单步题本次会话前面没做对，这次做对按 hinted 记。" : ""}`,
+    note: `${noteStart}${w.kind === "blank" ? "填空题" : "解答题"}（控件 ${w.id}）：\n${text || "（没打字）"}${pics}\n\n${step ? `本步题干：${q.stem}\n参考答案：${q.answer ?? ""}\n` : ""}请先调用 grade_answer 判分，批语简短，不复述答案。${retried ? "这道单步题本次会话前面没做对，这次做对按 hinted 记。" : ""}`,
   };
 }
 
