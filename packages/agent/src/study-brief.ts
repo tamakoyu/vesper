@@ -16,6 +16,7 @@ import {
 } from "@vesper/db";
 import { bankReference } from "./bank-reference.ts";
 import { readTextFile } from "./files.ts";
+import { notesAllowed, studentNotePreference } from "./note-access.ts";
 import { checkVault, searchNotes } from "./notes.ts";
 import { requiredPoints, routeHistory } from "./route-data.ts";
 import { answerEvidence, DAY_MS, isWrong, pointPriors } from "./scope-evidence.ts";
@@ -130,6 +131,7 @@ export async function studyBrief(
   now: number,
   filesDir?: string,
   arranged = false,
+  allowNotes?: boolean,
 ) {
   const row = database.sqlite
     .prepare("SELECT subject,setup FROM sessions WHERE id=?")
@@ -137,6 +139,7 @@ export async function studyBrief(
   const setup = JSON.parse(String(row?.setup ?? "null")) as StudySetupV2 | null;
   if (setup?.version !== 2) return "";
   const text = parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
+  const enabled = allowNotes ?? studentNotePreference(text) ?? notesAllowed(database, sessionId);
   const attached = attachmentText(parts, filesDir);
   const images = parts.filter((p) => p.type === "image").length;
   const subject = String(row?.subject ?? "");
@@ -164,7 +167,7 @@ export async function studyBrief(
     材料: [
       images ? `${images} 张图片，直接看图核对科目、题面和作答` : "",
       attached ? "文本附件" : "",
-      text.includes("笔记") ? "笔记" : "",
+      enabled && text.includes("笔记") ? "笔记" : "",
     ].filter(Boolean),
     题号: ref.no ? { 年: ref.year, 卷: ref.volume, 题: ref.no, 问: ref.part } : undefined,
   };
@@ -262,9 +265,7 @@ export async function studyBrief(
     上次未完: unfinished(database, sessionId, subject, selected, last?.id),
     题库: distribution(database, bank, selected),
   };
-  const 笔记 = /(?:不要|不用|别|不需)(?:读|查|看|按|用|参考)?(?:我的)?笔记/.test(text)
-    ? "学生要求不用笔记"
-    : await notes(database, subject, terms);
+  const 笔记 = enabled ? await notes(database, subject, terms) : "本轮不用笔记";
   const result = JSON.stringify({ ...base, 笔记 });
   if (result.length <= 4800) return result;
   const compact = JSON.stringify({

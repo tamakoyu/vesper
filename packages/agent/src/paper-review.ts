@@ -13,6 +13,7 @@ import {
   widgets,
 } from "@vesper/db";
 import { resolveFile } from "./files.ts";
+import { scoreProblem } from "./score-input.ts";
 import { atomic } from "./study/study-days.ts";
 import {
   arrangeGrading,
@@ -395,15 +396,15 @@ function submitPaper(ctx: ToolContext, paper: Paper) {
   for (const r of rows) {
     if (!ANSWER_RESULTS.includes(r.result))
       problems.push(`第 ${r.no} 题的结果只能是 ${ANSWER_RESULTS.join(" / ")}`);
-    if (
-      (r.maxScore != null && (!Number.isFinite(r.maxScore) || r.maxScore <= 0)) ||
-      (r.score != null &&
-        (!Number.isFinite(r.score) || r.score < 0 || r.score > (r.maxScore ?? Infinity)))
-    )
-      problems.push(`第 ${r.no} 题分值不合法，判不出的分值请省略`);
     const qid = str(r.questionId);
-    const key =
-      qid && choiceKey(db.prepare("SELECT answer FROM questions WHERE id=?").get(qid)?.answer);
+    const bank = qid
+      ? db.prepare("SELECT answer,score FROM questions WHERE id=?").get(qid)
+      : undefined;
+    if (r.score != null && r.maxScore == null && typeof bank?.score === "number")
+      r.maxScore = bank.score;
+    const problem = scoreProblem(r.result, r.score, r.maxScore);
+    if (problem) problems.push(`第 ${r.no} 题：${problem}`);
+    const key = choiceKey(bank?.answer);
     const mine = choiceKey(r.correct);
     if (key && mine && key !== mine)
       problems.push(`第 ${r.no} 题：题库里这道题的答案是 ${key}，你写的是 ${mine}`);

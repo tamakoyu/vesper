@@ -1,5 +1,6 @@
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { migrate, openDatabase, SettingsRepo } from "@vesper/db";
-import type { ModelService } from "@vesper/models";
+import { MemorySecretStore, ModelService } from "@vesper/models";
 import { describe, expect, it } from "vitest";
 import {
   choiceOf,
@@ -156,4 +157,36 @@ describe("交卷与纠正", () => {
       archived: 0,
     });
   });
+});
+
+it("解答题模型越界或非数字得分保留待判，不能截为满分或零分", async () => {
+  const { database, sqlite, deps } = setup();
+  const models = new ModelService({
+    secrets: new MemorySecretStore(),
+    withFaux: { tokensPerSecond: 0 },
+  });
+  await deps.settings.set("models.slots", { main: { provider: "faux", model: "faux-echo" } });
+  try {
+    for (const score of [11, "三", -1, null, "0x5", 0]) {
+      const id = createSet(
+        sqlite,
+        { mode: "quick", subject: "数学", title: "测试", minutes: 0, ids: ["e1"] },
+        NOW,
+      );
+      models.scriptFaux([fauxAssistantMessage(JSON.stringify({ score, correct: score === 0 }))]);
+      const res = await submitSet(
+        database,
+        { ...deps, models },
+        id,
+        { answers: { e1: { text: "过程" } }, ink: {}, elapsedSec: 1 },
+        { now: () => NOW },
+      );
+      expect(res.items.e1?.result).toBeNull();
+      expect(sqlite.prepare("SELECT count(*) n FROM answer_events WHERE set_id=?").get(id)?.n).toBe(
+        0,
+      );
+    }
+  } finally {
+    database.close();
+  }
 });

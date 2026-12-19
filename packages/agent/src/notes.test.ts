@@ -1,5 +1,5 @@
 /** 笔记库：路径不能跑出去、FILE 格式解析、按规范起草时同名笔记不张冠李戴 */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
@@ -324,6 +324,22 @@ it("复合笔记按命中小节选标记，超长段落及全篇目录都能续�
     expect(notePage(text, { offset: text.indexOf("==结束==") }).output).toMatchObject({
       正文: "==结束==",
     });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("翻过末尾说明已读完；一篇读不了只跳过它，全都读不了才算故障", () => {
+  expect(notePage("正文", { offset: 2 }).output).toContain("已到末尾");
+  expect(notePage("正文", { offset: 2 })).not.toHaveProperty("isError");
+  const root = mkdtempSync(join(tmpdir(), "vesper-notes-locked-"));
+  try {
+    writeFileSync(join(root, "坏.md"), "定积分");
+    chmodSync(join(root, "坏.md"), 0);
+    expect(() => searchNotes(root, "定积分")).toThrow();
+    writeFileSync(join(root, "好.md"), "定积分");
+    expect(searchNotes(root, "定积分").map((h) => h.path)).toEqual(["好.md"]);
+    expect(searchNotes(root, "没有的词")).toEqual([]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

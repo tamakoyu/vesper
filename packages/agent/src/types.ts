@@ -362,6 +362,7 @@ export type SessionEvent =
 export interface ToolContext {
   filesDir?: string;
   studyBrief?: string;
+  allowNotes?: boolean;
   database: Database;
   sessionId: string;
   /** 发起这次工具调用的助手消息 */

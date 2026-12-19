@@ -25,6 +25,7 @@ export interface LoadContext {
   beforeExplanation?: boolean;
   selected?: boolean;
   assessment?: boolean;
+  allowNotes?: boolean;
 }
 
 const notes = ["notes_search", "notes_read"];
@@ -140,6 +141,7 @@ export function studyLoad(c: LoadContext) {
       }
       break;
   }
+  if (c.allowNotes === false) for (const name of notes) names.delete(name);
   if (c.noLeaf) names.delete("mark_taught");
   if (figure) add(DRAW_FIGURE);
   const questions = [...questionCalls].some((name) => names.has(name));
@@ -181,6 +183,7 @@ export function studyPermissions(
     directLesson: boolean;
     firstTurn: boolean;
     selected: boolean;
+    allowNotes?: boolean;
   },
 ) {
   const live = scopeSession(database, sessionId);
@@ -209,6 +212,7 @@ export function studyPermissions(
     firstTurn: turn.firstTurn,
     directLesson: !state && !flow && !phase && turn.directLesson,
     selected: turn.selected,
+    allowNotes: turn.allowNotes !== false,
     assessment:
       !state || phase !== "settle" || studySummary(database, sessionId)?.kind === "assessment",
     beforeExplanation:

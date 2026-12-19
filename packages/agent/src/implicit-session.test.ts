@@ -662,6 +662,13 @@ it("同回合跨请求、乱序参数和并行重复检索被拒，下一回合�
 
 it("练习一回合只查一次，换关键词或追加 bank_get 也不能反复查", async () => {
   const { engine, models } = await setup();
+  // 只有拿到可用题面才消耗机会，放入一道确实命中的合成题。
+  d.sqlite.exec(
+    "INSERT INTO questions(id,subject,source,type,stem,answer) VALUES ('candidate','数学','习题','填空','合成题','1');INSERT INTO question_difficulty VALUES ('candidate',2,1,'ai',0)",
+  );
+  d.sqlite
+    .prepare("INSERT INTO question_points VALUES ('candidate',?,'tested',0,'ai')")
+    .run(id("奇偶性"));
   models.scriptFaux([
     call("set_phase", { phase: "practice", reason: "专项练习" }),
     call("next_question", { pointId: id("奇偶性") }),

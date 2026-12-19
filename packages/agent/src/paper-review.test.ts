@@ -280,7 +280,11 @@ it.each([
     ...(score == null ? {} : { score }),
     ...(maxScore == null ? {} : { maxScore }),
   };
-  await logPaper.run(ctx, { ...paper, rows: [row, { ...row, no: "2", questionId: "bank" }] });
+  // 历史库可有仅得分而无满分的事件。新批卷已拒绝这种输入，仍须验证旧数据的计分读取。
+  const historical = score != null && maxScore == null;
+  const input = historical ? { ...row, maxScore: 5 } : row;
+  await logPaper.run(ctx, { ...paper, rows: [input, { ...input, no: "2", questionId: "bank" }] });
+  if (historical) db.sqlite.exec("UPDATE answer_events SET max_score=NULL");
   const inputs = loadScoreInputs(db.sqlite);
   expect(inputs.bankEvents.get("bank")).toEqual([
     {

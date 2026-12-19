@@ -60,7 +60,7 @@ import type {
   WidgetState,
   WidgetView,
 } from "./types.ts";
-import { createWidget, getWidget } from "./widgets.ts";
+import { createWidget, getWidget, widgetSync } from "./widgets.ts";
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 const leafOf = (pointId: string) => pointId.split("#")[0] ?? pointId;
@@ -691,18 +691,18 @@ export function withScopeAuto(database: Database, sessionId: string, list: Widge
   });
 }
 
-async function scopeProgress(database: Database, sessionId: string) {
+function scopeProgress(database: Database, sessionId: string) {
   const row = scopeRows(database, sessionId).at(-1);
   if (!row) return;
-  const w = await getWidget(database, row.id);
+  const w = widgetSync(database, row.id);
   if (!w) return;
   const { local, all, session } = scopeEvidence(database, sessionId, [w]);
   return deriveScope(database, w, row, undefined, local, all, session, true);
 }
 
-export async function diagnosisProgress(database: Database, sessionId: string) {
+export function diagnosisProgress(database: Database, sessionId: string) {
   if (learningSetup(scopeSession(database, sessionId).setup)) return;
-  const status = await scopeProgress(database, sessionId);
+  const status = scopeProgress(database, sessionId);
   if (status?.widget.payload.probeCap && scopeSession(database, sessionId).phase === "diagnose")
     return status;
   return status?.widget.payload.purpose === "learning" ? undefined : status;
@@ -719,8 +719,8 @@ export function probePointIds(widget: WidgetView) {
       : scopePointIds(widget);
 }
 
-export async function currentScope(ctx: Pick<ToolContext, "database" | "sessionId">) {
-  return (await scopeProgress(ctx.database, ctx.sessionId))?.widget;
+export function currentScope(ctx: Pick<ToolContext, "database" | "sessionId">) {
+  return scopeProgress(ctx.database, ctx.sessionId)?.widget;
 }
 
 /** 只有已确认的全会全面摸底安排才会给学习路线写入重测范围。 */
@@ -772,8 +772,8 @@ function latestStudentText(ctx: ToolContext) {
     .join("\n");
 }
 
-export async function prepareScopePlan(ctx: ToolContext, studentEnded = false) {
-  const status = await diagnosisProgress(ctx.database, ctx.sessionId);
+export function prepareScopePlan(ctx: ToolContext, studentEnded = false) {
+  const status = diagnosisProgress(ctx.database, ctx.sessionId);
   if (!status) return;
   const { widget } = status;
   if (status.attempts.some((q) => q.status === "open" || q.pending))
@@ -813,7 +813,7 @@ export async function prepareScopePlan(ctx: ToolContext, studentEnded = false) {
       '$.scope.reasons', json(?), '$.scope.unmeasured', json(?)) WHERE id=?`,
     )
     .run(JSON.stringify(marks), JSON.stringify(reasons), JSON.stringify(unmeasured), widget.id);
-  const updated = await currentScope(ctx);
+  const updated = currentScope(ctx);
   if (updated) ctx.emit({ type: "widget", widget: updated, update: true });
 }
 
