@@ -7,16 +7,21 @@ import { afterEach, expect, it } from "vitest";
 import { NoteTurn } from "./note-session.ts";
 import { listUnfinishedRoutes } from "./route-data.ts";
 import { currentScope } from "./scope.ts";
+import { pointPriors } from "./scope-evidence.ts";
 import {
   advanceUnit,
   arrangementCommand,
+  arrangementSummary,
   previewArrangement,
   proposeStudy,
   readArrangement,
+  startFollowingLesson,
   studyContinuation,
   submitArrangement,
 } from "./study-arrangement.ts";
+import { studyBrief } from "./study-brief.ts";
 import { studyDenial } from "./study-flow.ts";
+import { completedLesson, finishedLessons } from "./study-history.ts";
 import { tasksFor, updateTask } from "./study-tasks.ts";
 import { loadPlan } from "./tools.ts";
 
@@ -327,4 +332,169 @@ it("材料只认本会话实际给过的路径，兼容旧搜索和旧阅读，�
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+function formal(card: string, key: string, difficulty: number) {
+  const db = d.sqlite;
+  db.prepare(
+    "INSERT INTO questions(id,subject,source,type,stem) VALUES (?,'数学','习题','填空','合成')",
+  ).run(key);
+  db.prepare("INSERT INTO question_points VALUES (?,?,'tested',0,'ai')").run(key, point);
+  db.prepare(
+    "INSERT INTO answer_events(id,question_id,at,result,context,session_id,difficulty) VALUES (?,?,1000,'correct','quick','s',?)",
+  ).run(key, key, difficulty);
+  db.prepare(
+    "INSERT INTO widgets(id,session_id,message_id,kind,status,payload,state,event_id,question_id) VALUES (?,'s','m','blank','answered',?,'{}',?,?)",
+  ).run(key, JSON.stringify({ unitId: key, arrangementId: card }), key, key);
+}
+function taught(key: string, answer = false) {
+  const a = readArrangement(d, "s");
+  if (!a || a.active !== key) throw new Error("没有当前单元");
+  updateTask(d, a, (t) => {
+    t.teachingIds = ["m"];
+    t.taught = [point];
+    if (answer) t.answerIds = [key];
+  });
+}
+
+it("按实际单元分开独立、只讲和增量，正式题订正、撤销和新错会重新计算", async () => {
+  const { ctx, propose } = setup();
+  await propose([
+    unit("a"),
+    { ...unit("b"), additions: { ...unit("b").additions, intro: "认图" } },
+  ]);
+  const a = submit({ version: 1 }).arrangement;
+  formal(a.id, "a", 2);
+  taught("a", true);
+  advanceUnit(ctx, "a", "done");
+  expect(completedLesson(d, "s", 3000)).toBeUndefined();
+  expect(() => startFollowingLesson(d, "s", false, 3000)).toThrow("还没学完");
+  advanceUnit(ctx, "b", "doing");
+  taught("b");
+  d.sqlite.exec(
+    `INSERT INTO widgets(id,session_id,message_id,kind,status,payload,state) VALUES('step','s','m','blank','answered','{"unitId":"b","step":true}','{"result":"correct"}')`,
+  );
+  advanceUnit(ctx, "b", "done");
+  const before = changes();
+  const report = () => completedLesson(d, "s", 3000);
+  expect(report()).toMatchObject({
+    link: { depth: "intro", next: "solid" },
+    independent: ["目标a"],
+    taught: ["目标b"],
+  });
+  expect(studyContinuation(d, "s")).toBeUndefined();
+  expect(finishedLessons(d)).toHaveLength(1);
+  expect(changes()).toBe(before);
+  d.sqlite.exec("UPDATE answer_events SET result='wrong' WHERE id='a'");
+  expect(report()?.independent).toEqual([]);
+  d.sqlite.exec("UPDATE answer_events SET result='correct' WHERE id='a'");
+  expect(report()?.independent).toEqual(["目标a"]);
+  d.sqlite.exec(
+    "INSERT INTO answer_events(id,question_id,at,result,context) VALUES('later','a',2100,'wrong','quick')",
+  );
+  expect(report()?.independent).toEqual([]);
+  d.sqlite.exec("DELETE FROM answer_events WHERE id='later'");
+  const next = startFollowingLesson(d, "s", false, 3000).sessionId;
+  const draft = readArrangement(d, next);
+  expect(draft).toMatchObject({
+    mode: "learn",
+    selected: "solid",
+    confirmed: false,
+    previousLesson: { sessionId: "s" },
+  });
+  expect(draft?.units.map((u) => u.levels.solid.estimatedMinutes)).toEqual([6, 11]);
+  expect(draft?.units[0]?.levels.solid.content).not.toContain("认符号");
+  expect(draft?.units[1]?.levels.solid.content).toContain("认图");
+  expect(
+    previewArrangement(d, next, { version: 1, depth: "deep" }, 3000).units.map(
+      (u) => u.levels.deep.estimatedMinutes,
+    ),
+  ).toEqual([13, 18]);
+  expect(readArrangement(d, startFollowingLesson(d, "s", true, 3001).sessionId)?.mode).toBe(
+    "refresh",
+  );
+  const brief = await studyBrief(
+    d,
+    next,
+    [{ type: "text", text: "学行列式" }],
+    3002,
+    undefined,
+    true,
+    false,
+  );
+  expect(brief.length).toBeLessThanOrEqual(4800);
+  expect(JSON.parse(brief).接着学).toMatchObject({
+    学完: "intro",
+    本次参考: "solid",
+    不再重讲直接用: ["认符号"],
+  });
+  expect(
+    JSON.parse(
+      await studyBrief(d, next, [{ type: "text", text: "学函数" }], 3003, undefined, true, false),
+    ).接着学,
+  ).toBeUndefined();
+  const result = submitArrangement(d, next, { version: 1 }, 3004).arrangement;
+  expect(arrangementSummary(result)).toContain("做对就过");
+  expect(studyDenial({ ...ctx, sessionId: next }, "ask_question", { pointIds: [point] })).toContain(
+    "讲解",
+  );
+  advanceUnit({ ...ctx, sessionId: next }, "a", "done");
+  advanceUnit({ ...ctx, sessionId: next }, "b", "doing");
+  expect(
+    studyDenial({ ...ctx, sessionId: next }, "ask_question", { pointIds: [point] }),
+  ).toBeUndefined();
+  expect(
+    studyDenial({ ...ctx, sessionId: next }, "ask_question", { pointIds: [point], step: true }),
+  ).toContain("正式题");
+});
+it("切档只改未开始的目标，缺少实际档位、暂停和跳过不推断已学完", async () => {
+  const { ctx, propose } = setup();
+  await propose([unit("a"), unit("b")]);
+  const a = submit({ version: 1 }).arrangement;
+  formal(a.id, "a", 5);
+  taught("a", true);
+  submit({ version: a.version, depth: "advanced" });
+  advanceUnit(ctx, "a", "done");
+  advanceUnit(ctx, "b", "doing");
+  taught("b");
+  advanceUnit(ctx, "b", "done");
+  expect(completedLesson(d, "s", 3000)?.link).toMatchObject({ depth: "intro", next: "solid" });
+  expect(pointPriors(d, [point], 3000, "solid")[point]?.tier).toBe("likely");
+  for (const [path, value] of [
+    ["paused", "{}"],
+    ["startedDepths", "{}"],
+    ["skipped", '["a"]'],
+  ] as const) {
+    d.sqlite.exec("SAVEPOINT partial");
+    d.sqlite
+      .prepare("UPDATE widgets SET state=json_set(state,?,json(?)) WHERE id=?")
+      .run(`$.arrangement.${path}`, value, a.id);
+    expect(completedLesson(d, "s", 3000)).toBeUndefined();
+    d.sqlite.exec("ROLLBACK TO partial; RELEASE partial");
+  }
+});
+it("只有排过、没有讲过不算完成；综合学完可开综合训练", async () => {
+  const { ctx, propose } = setup();
+  await propose([unit("a")]);
+  const a = submit({ version: 1, depth: "advanced" }).arrangement;
+  advanceUnit(ctx, "a", "done");
+  expect(completedLesson(d, "s", 3000)).toBeUndefined();
+  d.sqlite
+    .prepare(
+      "UPDATE widgets SET state=json_set(state,'$.tasks[0].teachingIds',json_array('m')) WHERE id=?",
+    )
+    .run(a.id);
+  expect(completedLesson(d, "s", 3000)?.link.next).toBeUndefined();
+  expect(readArrangement(d, startFollowingLesson(d, "s", false, 3000).sessionId)).toMatchObject({
+    mode: "challenge",
+    selected: "advanced",
+  });
+});
+it("同一道低难度题仅压缩入门，推荐档和切档分别估时", async () => {
+  const { propose } = setup();
+  formal("old", "a", 2);
+  await propose([unit("a")]);
+  const u = preview({ version: 1, depth: "solid" }).units[0];
+  expect(u?.tiers).toEqual({ intro: "known", solid: "likely", deep: "likely", advanced: "likely" });
+  expect(u && Object.values(u.levels).map((l) => l.estimatedMinutes)).toEqual([3, 15, 22, 30]);
 });

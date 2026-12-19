@@ -51,7 +51,28 @@ export type GraphSpec = {
   nodes: GraphNode[];
   edges: GraphEdge[];
 };
-export type FigureSpec = PlotSpec | GraphSpec;
+/** 所有位置从 1 开始。分块线在指定行、列之后。 */
+export type MatrixGrid = {
+  type: "grid";
+  cells: Scalar[][];
+  frame?: "det" | "bracket" | "paren";
+  focus?: Point2[];
+  path?: Point2[];
+  cutRow?: number;
+  cutCol?: number;
+  splitRows?: number[];
+  splitCols?: number[];
+  caption?: string;
+  arrow?: string;
+};
+export type MatrixSequence = {
+  type: "sequence";
+  numbers: number[];
+  arcs: Point2[];
+  caption?: string;
+};
+export type MatrixSpec = { type: "matrix"; panels: (MatrixGrid | MatrixSequence)[] };
+export type FigureSpec = PlotSpec | GraphSpec | MatrixSpec;
 export type FigureBlock = { type: "figure"; figure: FigureSpec; caption: string };
 
 export const DRAW_FIGURE = "draw_figure";
@@ -218,6 +239,34 @@ const style = { label, hi: bool, line: choice("solid", "dashed") };
 const element = (type: string[], fields: Record<string, Schema>, ...required: string[]) =>
   object({ type: choice(...type), ...style, ...fields }, ["type", ...required]);
 
+const index: Schema = { type: "number" };
+const position = array(index, 2, 2);
+const grid = object(
+  {
+    type: choice("grid"),
+    cells: array(array(either({ type: "number" }, string(120)), 1, 6), 1, 6),
+    frame: choice("det", "bracket", "paren"),
+    focus: array(position, 1, 36),
+    path: array(position, 2, 36),
+    cutRow: index,
+    cutCol: index,
+    splitRows: array(index, 1, 5),
+    splitCols: array(index, 1, 5),
+    caption: string(120),
+    arrow: string(120),
+  },
+  ["type", "cells"],
+);
+const sequence = object(
+  {
+    type: choice("sequence"),
+    numbers: array({ type: "number" }, 2, 6),
+    arcs: array(position, 0, 15),
+    caption: string(120),
+  },
+  ["type", "numbers", "arcs"],
+);
+
 export const FIGURE_SCHEMA = either(
   object(
     {
@@ -299,6 +348,13 @@ export const FIGURE_SCHEMA = either(
       ),
     },
     ["type", "layout", "nodes", "edges"],
+  ),
+  object(
+    {
+      type: choice("matrix"),
+      panels: array(either(grid, sequence), 1, 3),
+    },
+    ["type", "panels"],
   ),
 );
 
@@ -476,14 +532,109 @@ function checkGraph(graph: GraphSpec) {
       throw new Error(`figure.edges：节点「${id}」使用 side 时最多有两个孩子`);
 }
 
-export function validateFigure(input: unknown): FigureSpec {
+function checkMatrix({ panels }: MatrixSpec, caption?: string) {
+  function checkText(value: Scalar | undefined, field: string) {
+    if (typeof value === "number" && !Number.isFinite(value))
+      throw new Error(`${field}：请填有限数`);
+    if (
+      typeof value === "string" &&
+      /<\/?[a-z][^>]*>|\\(?:html\w*|href|url|includegraphics|color\w*|textcolor|fcolorbox)\b/i.test(
+        value,
+      )
+    )
+      throw new Error(`${field}：只写文字和 LaTeX，不要写 HTML、SVG、链接或指定颜色`);
+  }
+  checkText(caption, "总图注");
+  panels.forEach((panel, i) => {
+    const prefix = `第 ${i + 1} 幅图的 `;
+    function fail(field: string, why: string): never {
+      throw new Error(`${prefix}${field}：${why}`);
+    }
+    function within(n: number, max: number, field: string) {
+      if (!max) fail(field, "只有一行或一列时请去掉该方向的分块线");
+      if (!Number.isInteger(n) || n < 1 || n > max) fail(field, `请填 1–${max} 的整数，收到 ${n}`);
+    }
+    checkText(panel.caption, `${prefix}caption`);
+    if (panel.type === "sequence") {
+      for (const n of panel.numbers) checkText(n, `${prefix}numbers`);
+      panel.arcs.forEach(([a, b]) => {
+        within(a, panel.numbers.length, "arcs 起点序号");
+        within(b, panel.numbers.length, "arcs 终点序号");
+        if (a === b) fail("arcs", "弧线两端应是不同位置");
+      });
+      return;
+    }
+    const rows = panel.cells.length,
+      cols = panel.cells[0]?.length ?? 0;
+    panel.cells.forEach((row, r) => {
+      if (row.length !== cols)
+        fail("cells", `第 ${r + 1} 行有 ${row.length} 列，请与首行的 ${cols} 列对齐`);
+      row.forEach((v, c) => {
+        const name = `第 ${r + 1} 行第 ${c + 1} 列`;
+        checkText(v, prefix + name);
+        if (typeof v === "string" && v.includes("$")) fail(name, "单元格直接写 LaTeX，去掉 $");
+      });
+    });
+    for (const field of ["focus", "path"] as const)
+      for (const [r, c] of panel[field] ?? []) {
+        within(r, rows, `${field} 行号`);
+        within(c, cols, `${field} 列号`);
+      }
+    if (panel.cutRow !== undefined) within(panel.cutRow, rows, "cutRow 行号");
+    if (panel.cutCol !== undefined) within(panel.cutCol, cols, "cutCol 列号");
+    for (const r of panel.splitRows ?? []) within(r, rows - 1, "splitRows 行号");
+    for (const c of panel.splitCols ?? []) within(c, cols - 1, "splitCols 列号");
+    if (panel.arrow) {
+      checkText(panel.arrow, `${prefix}arrow`);
+      if (panels[i + 1]?.type !== "grid") fail("arrow", "箭头后需要另一个矩阵，请补上或去掉箭头");
+    }
+  });
+}
+
+/** 读屏与纯文字导出共用，保留位置序号，重复的数也能区分。 */
+export function matrixDescription(panel: MatrixGrid | MatrixSequence) {
+  if (panel.type === "sequence" && !panel.arcs.length) return `数列 ${panel.numbers.join("、")}`;
+  if (panel.type === "sequence")
+    return `数列 ${panel.numbers.join("、")}。弧线连接${panel.arcs.map(([a, b]) => `第 ${a} 和第 ${b} 个数`).join("、")}`;
+  const pos = ([r, c]: Point2) => `第 ${r} 行第 ${c} 列`;
+  const frame = { det: "行列式", bracket: "方括号矩阵", paren: "圆括号矩阵" }[
+    panel.frame ?? "bracket"
+  ];
+  return [
+    frame,
+    ...panel.cells.map((row, i) => `第 ${i + 1} 行 ${row.join("、")}`),
+    panel.focus && `圈出${panel.focus.map(pos).join("、")}`,
+    panel.path && `依次连接${panel.path.map(pos).join("、")}`,
+    panel.cutRow && `划去第 ${panel.cutRow} 行`,
+    panel.cutCol && `划去第 ${panel.cutCol} 列`,
+    panel.splitRows && `第 ${panel.splitRows.join("、")} 行后分块`,
+    panel.splitCols && `第 ${panel.splitCols.join("、")} 列后分块`,
+  ]
+    .filter(Boolean)
+    .join("。");
+}
+
+export function figureTranscript({ figure, caption }: FigureBlock) {
+  if (figure.type !== "matrix") return figureCaption(caption);
+  return [
+    figureCaption(caption),
+    ...figure.panels.map((p) =>
+      [matrixDescription(p), p.caption, p.type === "grid" && p.arrow && `行变换 ${p.arrow}`]
+        .filter(Boolean)
+        .join("。"),
+    ),
+  ].join("\n");
+}
+
+export function validateFigure(input: unknown, caption?: string): FigureSpec {
   checkShape(FIGURE_SCHEMA, input, "figure");
   const figure = input as FigureSpec;
   if (figure.type === "plot") {
     checkPair(figure.x, "figure.x", "domain");
     if (figure.y) checkPair(figure.y, "figure.y", "domain");
     figure.elements.forEach(checkElement);
-  } else checkGraph(figure);
+  } else if (figure.type === "matrix") checkMatrix(figure, caption);
+  else checkGraph(figure);
   return figure;
 }
 

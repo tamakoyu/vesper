@@ -261,3 +261,19 @@
     transition: none;
   }
 }
+
+.lesson-groups {
+  display: grid;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--ink2);
+}
+.arrangement .lesson-groups b {
+  font-weight: 600;
+  color: var(--ink);
+}
+.lesson-next > span:first-child {
+  overflow-wrap: anywhere;
+  flex: 1 1 220px;
+}

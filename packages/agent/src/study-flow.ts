@@ -1,4 +1,10 @@
-import { DIAGNOSTIC_DRILLS, POINT_BY_ID, pointsFor, type StudySetup } from "@vesper/core";
+import {
+  DIAGNOSTIC_DRILLS,
+  lessonParts,
+  POINT_BY_ID,
+  pointsFor,
+  type StudySetup,
+} from "@vesper/core";
 import { type Database, type MessagePart, readQuestionKnowledge } from "@vesper/db";
 import { readArrangement, supportsArrangement } from "./study-arrangement.ts";
 import { practiceCounts, tasksFor, updateTask } from "./study-tasks.ts";
@@ -55,8 +61,18 @@ export function studyFlow(database: Database, sessionId: string) {
           .get(sessionId, nodeId)
       : undefined;
   const lessonId = task?.resumeMessageId ?? (legacyLesson ? String(legacyLesson.id) : undefined);
+  // 上次实际讲过的旧目标可直接出正式验证题。没有跨课依据的新内容仍须先讲。
+  const unit = task && arrangement?.units.find((u) => u.id === active);
+  const prior =
+    unit?.covered &&
+    arrangement &&
+    lessonParts(unit, arrangement.startedDepths?.[unit.id] ?? arrangement.selected);
+  const checkPrevious =
+    !!prior &&
+    !task?.answerIds.length &&
+    (!!prior.check.length || (!prior.fresh.length && !!prior.verified.length));
   const allowedPoints = new Set(
-    lessonId
+    lessonId || checkPrevious
       ? current
       : arrangement
         ? []
@@ -84,6 +100,7 @@ export function studyFlow(database: Database, sessionId: string) {
     phase,
     phases,
     canAsk,
+    checkPrevious,
     canConfirm,
     waiting,
     current,
@@ -375,6 +392,8 @@ export function studyDenial(ctx: ToolContext, name: string, args: Record<string,
       return "请用 exam_focus 或 find_points 核对细点，每个节点填有效的 pointIds 再 plan_init。";
   }
   if (questions.has(name) || name === "record_question") {
+    if (flow.checkPrevious && !flow.lessonId && args.step)
+      return "先用正式题验证上次讲过的内容，做对就过。";
     if (!flow.canAsk) return `尚不能让学生答题。${alternative(flow, !!arranged)}`;
     if (name === "open_probe" && !flow.remedial)
       return "还没有错后补强的依据，请按当前单元继续讲练。";

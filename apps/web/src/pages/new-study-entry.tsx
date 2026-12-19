@@ -1,13 +1,38 @@
-import type { UnfinishedRoute } from "@vesper/agent";
-import { normalizeStudySetup, STUDY_MODES, type StudyMode, type StudySetup } from "@vesper/core";
+import type { LessonLink, UnfinishedRoute } from "@vesper/agent";
+import {
+  normalizeStudySetup,
+  STUDY_MODES,
+  type StudyMode,
+  type StudySetup,
+  studyTopics,
+} from "@vesper/core";
 import { type ReactNode, useEffect, useState } from "react";
 import { duration } from "../arrangement.ts";
 import type { Conversation } from "../conversation.ts";
 import { useUnfinishedRoutes } from "../queries.ts";
 import { type Opening, takeStart } from "../start-session.ts";
+import { FollowLesson, lessonDate } from "./follow-lesson.tsx";
 import { SetupOption } from "./study-setup.tsx";
 import { type Attachments, Composer, type useStickToBottom } from "./timeline.tsx";
 import "./new-study-entry.css";
+
+export function lessonHint(lessons: LessonLink[] | undefined, draft: string) {
+  if (!draft.trim() || !lessons?.length) return;
+  const subjects = new Set(lessons.map((l) => l.subject));
+  const hits = [...subjects].flatMap((subject) => {
+    const matches = studyTopics(subject, draft);
+    const ids = new Set(matches.flatMap((m) => m.points.map((p) => p.id)));
+    const link = lessons.find(
+      (l) =>
+        l.subject === subject &&
+        (l.title === draft.trim() ||
+          (l.pointIds.every((id) => ids.has(id)) &&
+            matches.every((m) => m.points.some((p) => l.pointIds.includes(p.id))))),
+    );
+    return link ? [link] : [];
+  });
+  return hits.length === 1 ? hits[0] : undefined;
+}
 
 export function NewStudyEntry({
   conv,
@@ -38,6 +63,10 @@ export function NewStudyEntry({
   const [route, setRoute] = useState<UnfinishedRoute>();
   const [mode, setMode] = useState<StudyMode>();
   const [opening, setOpening] = useState<Opening>();
+  const history =
+    !route && !attach.items.length && (!mode || mode === "learn" || mode === "refresh")
+      ? lessonHint(unfinished.lessons?.data, draft)
+      : undefined;
   const showOptions = !conv.live || !!conv.live.error;
   const { busy, send } = conv;
   useEffect(() => {
@@ -156,6 +185,14 @@ export function NewStudyEntry({
                     </p>
                   )}
                 </fieldset>
+              )}
+              {history && (
+                <div className="resume-line">
+                  <span>
+                    学完了 {lessonDate(history)} · {history.title}
+                  </span>
+                  <FollowLesson link={history} disabled={busy} onStart={() => setDraft("")} />
+                </div>
               )}
               <div className="study-setup-optionset">
                 <fieldset className="study-setup-row mode-line">

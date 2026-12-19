@@ -138,3 +138,181 @@
     min-height: 44px;
   }
 }
+
+/* 矩阵在正文内按内容排版，单幅太宽时只滚动该幅。 */
+.matrix-figure {
+  margin: 14px 0 16px;
+  min-width: 0;
+  color: var(--ink);
+  --mx-bg: var(--bg);
+}
+.mx-panels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px 56px;
+  align-items: flex-end;
+}
+.mx-panel {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.mx-content {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: max-content;
+}
+.mx-zoom {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: zoom-in;
+}
+.mx-zoom:focus-visible {
+  outline-offset: -2px;
+}
+.mx-grid,
+.mx-sequence {
+  position: relative;
+  display: grid;
+  width: max-content;
+  line-height: 1;
+}
+.mx-grid {
+  margin: 0 10px;
+}
+.mx-grid::before,
+.mx-grid::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -6px;
+  width: 6px;
+  border-left: 1px solid var(--ink);
+}
+.mx-grid::after {
+  left: auto;
+  right: -6px;
+  transform: scaleX(-1);
+}
+.mx-bracket::before,
+.mx-bracket::after {
+  border-block: 1px solid var(--ink);
+}
+.mx-paren::before,
+.mx-paren::after {
+  width: 14px;
+  border-radius: 50%;
+}
+:is(.mx-grid, .mx-sequence) > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: var(--ink2);
+  stroke-width: 1.25;
+}
+.mx-cell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 36px;
+  padding: 7px 10px;
+  white-space: nowrap;
+}
+.mx-on::before {
+  content: "";
+  position: absolute;
+  inset: 3px 6px;
+  border: 1.5px solid var(--ink);
+  border-radius: 50%;
+  background: var(--mx-bg);
+}
+.mx-on > span {
+  position: relative;
+}
+.mx-via > span {
+  position: relative;
+  padding: 3px 5px;
+  background: var(--mx-bg);
+}
+.mx-off {
+  color: var(--ink3);
+}
+.mx-keep {
+  background: color-mix(in srgb, var(--signal-fill) 20%, transparent);
+}
+.mx-caption {
+  margin: 8px 0 0;
+  font: 13px / 1.7 var(--sans);
+  color: var(--ink2);
+  overflow-wrap: anywhere;
+}
+.mx-caption p {
+  margin: 8px 0 0;
+}
+.mx-sequence {
+  column-gap: 20px;
+  padding-bottom: 10px;
+  margin-left: -8px;
+}
+.mx-sequence .mx-cell {
+  padding: 0 4px;
+  min-width: 60px;
+  font-size: 18.25px;
+}
+.mx-arrow {
+  position: relative;
+  padding: 0 6px 4px;
+  border-bottom: 1.25px solid var(--ink2);
+  margin-top: -1.4em;
+  text-align: center;
+}
+.mx-arrow::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: -4px;
+  width: 7px;
+  height: 7px;
+  border-top: 1.25px solid var(--ink2);
+  border-right: 1.25px solid var(--ink2);
+  transform: rotate(45deg);
+}
+[data-device="ipad"] .matrix-figure {
+  font-size: 17px;
+}
+.matrix-figure.mx-large {
+  --mx-bg: var(--surface);
+  margin: 0;
+  max-height: calc(88dvh - 60px);
+  overflow: auto;
+  padding: 12px;
+  font-size: 24px;
+}
+.mx-large .mx-cell {
+  min-width: 70px;
+  min-height: 56px;
+  padding: 12px 16px;
+}
+.mx-large .mx-sequence .mx-cell {
+  font-size: 28px;
+}
+.mx-large .mx-caption {
+  font-size: 18px;
+}
+@media (max-width: 700px) {
+  .mx-panels {
+    gap: 18px 32px;
+  }
+}

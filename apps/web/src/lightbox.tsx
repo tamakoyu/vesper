@@ -2,12 +2,13 @@
  * 看大图（docs/motion.md「弹层」）：遮罩 180ms 淡入，面板 220ms 进场，关闭 150ms；
  * 打开时焦点移进面板并锁在里面，Esc 和点遮罩关闭，关闭后焦点回到打开前的元素。
  */
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { fileUrl, type ImageRef } from "./images.ts";
 import { prefersReduced } from "./motion.tsx";
 
 interface Shown {
   images: ImageRef[];
+  figure?: ReactNode;
   index: number;
   from: HTMLElement | null;
 }
@@ -21,6 +22,10 @@ const set = (v: Shown | null) => {
 
 export function openImages(images: ImageRef[], index = 0) {
   set({ images, index, from: document.activeElement as HTMLElement | null });
+}
+
+export function openFigure(figure: ReactNode, from: HTMLElement) {
+  set({ images: [], index: 0, from, figure });
 }
 
 export function Lightbox() {
@@ -71,7 +76,9 @@ export function Lightbox() {
         className="lb-panel"
         role="dialog"
         aria-modal="true"
-        aria-label={many ? `图片 ${cur.index + 1} / ${cur.images.length}` : "图片"}
+        aria-label={
+          cur.figure ? "放大图示" : many ? `图片 ${cur.index + 1} / ${cur.images.length}` : "图片"
+        }
         ref={panel}
         onKeyDown={(e) => {
           if (e.key === "Escape") close();
@@ -92,6 +99,7 @@ export function Lightbox() {
           }
         }}
       >
+        {cur.figure}
         {img && <img src={fileUrl(img.path)} alt="" />}
         <div className="lb-bar">
           {many && (

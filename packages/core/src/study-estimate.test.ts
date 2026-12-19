@@ -486,3 +486,18 @@ it("全面重测的题数不超过本次排入的不同细点和原有时间、�
   });
   expect(limited.now).toEqual(["u0"]);
 });
+
+it("每档单独判断要复习和摸底的单元，改档不推翻已开始时跳过的前置", () => {
+  const tiers = { intro: "known", solid: "likely", deep: "none", advanced: "none" } as const;
+  const units = [lesson(0, { tiers }), lesson(1, { tier: "weak", required: ["u0"] })];
+  const base = { ...input("refresh"), units, minutes: null, probe: "full" as const };
+  const result = estimateStudy(base);
+  expect(result.levels.intro.now).toEqual(["u1"]);
+  expect(result.levels.solid.now).toEqual(["u0", "u1"]);
+  expect(result.levels.deep.probe.count).toBeGreaterThan(result.levels.intro.probe.count);
+  const changed = estimateStudy({
+    ...base,
+    progress: { spent: 1, active: { id: "u1", remaining: 2 }, startedDepths: { u1: "intro" } },
+  });
+  expect(changed.levels.deep.now).toEqual(["u1", "u0"]);
+});

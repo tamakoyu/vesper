@@ -1,5 +1,6 @@
 import type { StudyDepth, StudyMinutes, StudyMode, StudySetupV2 } from "./study-setup.ts";
 import {
+  lessonParts,
   STUDY_DEPTHS,
   type StudyErrorKind,
   type StudyQuestionType,
@@ -9,6 +10,7 @@ import {
   type StudyUnitScope,
   studyComplexity,
   studyLevels,
+  tierAt,
   validateStudyUnits,
 } from "./study-units.ts";
 
@@ -112,14 +114,16 @@ function unitLevel(
   depth: StudyDepth,
   content: string,
   pace: number,
+  tier: StudyUnitDraft["tier"],
 ): StudyUnitLevel {
   const { teaching, practice } = STUDY_SHARES[mode];
   const minutes = { teaching: 0, guided: 0, practice: 0, correction: 0 };
   let retest = 0;
+  let checkMinutes = 0;
   let mastery = u.masteryFactor ?? 1;
   if (
     !content ||
-    (mode === "refresh" && u.tier === "known") ||
+    (mode === "refresh" && tier === "known") ||
     (mode === "paper-review" && u.review && !u.review.error && depth !== "deep")
   ) {
     return { content: "", minutes, retestMinutes: 0, rawMinutes: 0, estimatedMinutes: 0 };
@@ -131,7 +135,34 @@ function unitLevel(
     case "explain": {
       const base =
         mode === "explain" ? midpoint(STUDY_COSTS.explain[depth]) : STUDY_COSTS[mode][depth];
-      if (mode === "learn" && u.tier === "known") {
+      if (mode === "learn" && u.covered) {
+        const { verified, check, fresh } = lessonParts(u, depth);
+        // 各档冷启动时长是累计值。只计未讲的增量，待验证的部分合用一道正式题。
+        let prior = 0;
+        let extra = 0;
+        for (const d of STUDY_DEPTHS) {
+          if (u.additions[d]) {
+            if (!u.covered[d]) extra += STUDY_COSTS.learn[d] - prior;
+            prior = STUDY_COSTS.learn[d];
+          }
+          if (d === depth) break;
+        }
+        checkMinutes = check.length ? 5 : 0;
+        minutes.practice =
+          extra / 3 + checkMinutes + (!extra && !checkMinutes ? STUDY_COSTS.confirmation : 0);
+        minutes.guided = (extra * 2) / 9;
+        minutes.teaching = (extra * 4) / 9;
+        content = [
+          verified.length && "已独立做对的直接用，不重讲",
+          check.length && `先用一道正式题验证，做对就过，卡住只补那一步：${check.join("；")}`,
+          fresh.length && `新学：${fresh.join("；")}`,
+          !extra && !check.length && "直接做一道应用题",
+        ]
+          .filter(Boolean)
+          .join("。");
+        break;
+      }
+      if (mode === "learn" && tier === "known") {
         // 保留原估时，给衔接或应用留出时间。
         mastery = STUDY_COSTS.confirmation / base;
         minutes.teaching = base / 3;
@@ -140,7 +171,7 @@ function unitLevel(
         break;
       }
       // 简短回顾与复验共用确认时间。高两档各多一道独立题，只加该档的练习份额。
-      const brief = mode === "refresh" && u.tier === "likely";
+      const brief = mode === "refresh" && tier === "likely";
       const lesson = brief ? STUDY_COSTS.confirmation : base;
       const onlyOriginal = mode === "explain" && depth === "intro";
       minutes.practice = onlyOriginal ? 0 : (lesson * practice) / (teaching + practice);
@@ -186,19 +217,32 @@ function unitLevel(
     content,
     minutes,
     retestMinutes: retest * factor * pace,
+    ...(checkMinutes ? { checkMinutes: checkMinutes * factor * pace } : {}),
     rawMinutes,
     estimatedMinutes: rawMinutes * pace,
   };
 }
 
-function expandUnit(u: StudyUnitDraft, mode: StudyMode, pace: number): StudyUnit {
+function expandUnit(
+  u: StudyUnitDraft,
+  mode: StudyMode,
+  pace: number,
+  confirm: Record<StudyDepth, boolean>,
+): StudyUnit {
   if (mode === "practice" && !u.additions.intro) throw new Error(`${u.id} 专项正式题缺少基础档`);
   if (mode === "paper-review" && u.additions.intro) throw new Error("只批改档不能排入讲评");
   const parts: string[] = [];
   const levels = studyLevels((depth) => {
     const addition = u.additions[depth];
     if (addition) parts.push(addition);
-    return unitLevel(mode, u, depth, parts.join("；"), pace);
+    return unitLevel(
+      mode,
+      u,
+      depth,
+      parts.join("；") || (confirm[depth] ? u.goal : ""),
+      pace,
+      confirm[depth] ? "likely" : tierAt(u, depth),
+    );
   });
   return { ...u, levels };
 }
@@ -223,6 +267,7 @@ export interface StudyEstimateInput
     probeSpent?: number;
     probeCount?: number;
     done?: readonly string[];
+    startedDepths?: Readonly<Record<string, StudyDepth>>;
     /** 续学时重排跳过的前置，不撤销此前已经开始的后续单元。 */
     reopened?: readonly string[];
     active?: { id: string; remaining: number };
@@ -396,7 +441,7 @@ function splitLevel(
   const candidates = retestKnown ? points(pending) : undefined;
   const limit = candidates
     ? candidates.length - issued
-    : pending.filter((u) => !u.tier || u.tier === "none").length;
+    : pending.filter((u) => (tierAt(u, depth) ?? "none") === "none").length;
   const schedule = (count: number) => {
     const probe = diagnosis(input, recommendedWork, capacity - minimum, count);
     return { probe, ...pack(tasks, capacity - probe.minutes, allowed) };
@@ -468,20 +513,12 @@ export function estimateStudy(input: StudyEstimateInput) {
   )
     throw new Error("专项题量不合法或正式题不足");
   // 主动复习且所选范围全会时，按 likely 的短回顾和复验计时。保留原始掌握证据。
-  const confirmKnown = mode === "refresh" && ordered.every((u) => u.tier === "known");
-  const units = ordered.slice(0, questionCount).map((u) => {
-    if (!confirmKnown) return expandUnit(u, mode, paceFactor);
-    const { levels } = expandUnit(
-      {
-        ...u,
-        tier: "likely",
-        additions: { intro: u.goal, ...u.additions },
-      },
-      mode,
-      paceFactor,
-    );
-    return { ...u, levels };
-  });
+  const confirmKnown = studyLevels(
+    (d) => mode === "refresh" && ordered.every((u) => tierAt(u, d) === "known"),
+  );
+  const units = ordered
+    .slice(0, questionCount)
+    .map((u) => expandUnit(u, mode, paceFactor, confirmKnown));
   const {
     done = [],
     active,
@@ -504,10 +541,13 @@ export function estimateStudy(input: StudyEstimateInput) {
   for (const unit of units) {
     if (unit.id !== active?.id && !completed.has(unit.id)) continue;
     for (const id of unit.required) {
+      // 改档后前置可能重新待学，已经按旧档开始的单元仍保留。
+      const prerequisite = byId.get(id);
+      const depth = progress?.startedDepths?.[unit.id] ?? input.recommended;
       if (
         !completed.has(id) &&
         !progress?.reopened?.includes(id) &&
-        !(mode === "refresh" && byId.get(id)?.tier === "known")
+        !(mode === "refresh" && prerequisite && tierAt(prerequisite, depth) === "known")
       )
         throw new Error(`${unit.id} 进度缺少已完成前置：${id}`);
     }
@@ -521,7 +561,13 @@ export function estimateStudy(input: StudyEstimateInput) {
     recommended: input.recommended,
     units,
     levels: studyLevels((depth) =>
-      splitLevel(input, units, depth, recommendedWork, confirmKnown && input.probe === "full"),
+      splitLevel(
+        input,
+        units,
+        depth,
+        recommendedWork,
+        confirmKnown[depth] && input.probe === "full",
+      ),
     ),
   };
 }

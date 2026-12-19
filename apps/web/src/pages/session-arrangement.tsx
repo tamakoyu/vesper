@@ -16,6 +16,7 @@ import { Dialog } from "../dialog.tsx";
 import { toast } from "../motion.tsx";
 import { queryClient } from "../queries.ts";
 import { clockText } from "../study-timer-text.ts";
+import { FollowLesson, lessonDate } from "./follow-lesson.tsx";
 import { type ArrangementActions, ArrangementCard } from "./widgets/arrangement.tsx";
 
 const changed = "学习安排已变化，已刷新";
@@ -170,6 +171,7 @@ export function useArrangement(
             sessionId: id,
             current,
             progress: latest?.progress ?? null,
+            ...(latest?.completed ? { completed: latest.completed } : {}),
             busy,
             saving,
             ...(pick ? { pick } : {}),
@@ -189,6 +191,7 @@ export function useArrangement(
       current,
       conv.readOnly,
       latest?.progress,
+      latest?.completed,
       busy,
       saving,
       pick,
@@ -243,6 +246,12 @@ export function useArrangement(
         </div>
       )}
       {closing && conv.view?.closing && <Closing report={conv.view.closing} />}
+      {closing && !previous && latest?.completed && !latest.completed.settleId && (
+        <div className="resume-line">
+          <span>学完了 {lessonDate(latest.completed.link)}</span>
+          <FollowLesson link={latest.completed.link} disabled={busy || saving} />
+        </div>
+      )}
       {c && !previous && showResume && (
         <div className="resume-line">
           <span>

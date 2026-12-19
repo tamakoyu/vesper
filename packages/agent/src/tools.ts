@@ -1006,7 +1006,7 @@ export function buildTools(): ToolDef[] {
     {
       name: DRAW_FIGURE,
       description:
-        "画一张图帮学生看懂：函数图像、积分区域、几何意义、数列趋势、概率区域，或 408 的树、图、链表。只写图形描述，不写 SVG。画完在正文里告诉他看图上哪里。不是终止工具。",
+        "画一张图帮学生看懂：函数图像、积分区域、几何意义、数列趋势、概率区域、矩阵和逆序对，或 408 的树、图、链表。只写图形描述，不写 HTML 或 SVG。画完在正文里告诉他看图上哪里。不是终止工具。",
       parameters: {
         type: "object",
         properties: {
@@ -1027,7 +1027,7 @@ export function buildTools(): ToolDef[] {
         if (!caption || caption.length > 240)
           return { output: "caption 必须用 1–240 个字符说明图上看什么", isError: true };
         try {
-          const figure = validateFigure(a.figure);
+          const figure = validateFigure(a.figure, caption);
           return { output: `已画出：${caption}`, figure: { type: "figure", figure, caption } };
         } catch (error) {
           return { output: (error as Error).message, isError: true };

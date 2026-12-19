@@ -21,6 +21,8 @@ import { openingNotes } from "./note-retrieval.ts";
 import { checkVault } from "./notes.ts";
 import { requiredPoints, routeHistory } from "./route-data.ts";
 import { answerEvidence, DAY_MS, isWrong, pointPriors } from "./scope-evidence.ts";
+import { openingOptions } from "./study-arrangement.ts";
+import { evaluatedUnits, historyBrief, matchingLesson } from "./study-history.ts";
 import type { ScopeGroup, WidgetState } from "./types.ts";
 
 /** 只识别文字中明确的材料用途。图片里的笔迹由能看图的主模型判断。 */
@@ -234,7 +236,36 @@ export async function studyBrief(
     subject,
     evidence,
   );
-  const priors = pointPriors(database, ids, now, setup.depth, { evidence, learned });
+  const lesson =
+    !mode || mode === "learn" || mode === "refresh"
+      ? matchingLesson(database, subject, ids, sessionId)
+      : undefined;
+  const depth =
+    openingOptions(text, mode ?? "learn").choice.depth ??
+    setup.depth ??
+    (mode === "refresh" ? lesson?.link.depth : (lesson?.link.next ?? lesson?.link.depth));
+  const priors = pointPriors(database, ids, now, depth, { evidence, learned });
+  const assessed =
+    lesson && depth
+      ? evaluatedUnits(database, lesson.a.units, now, depth, lesson, evidence)
+      : undefined;
+  const previous =
+    lesson && assessed && depth
+      ? {
+          上次: new Date(lesson.link.at).toLocaleDateString("zh-CN"),
+          学完: lesson.link.depth,
+          本次参考: depth,
+          ...historyBrief(assessed, depth),
+        }
+      : undefined;
+  if (assessed)
+    for (const u of assessed) {
+      if (u.tier === "known") continue;
+      for (const id of u.pointIds) {
+        const p = priors[id];
+        if (p?.tier === "known") p.tier = "likely";
+      }
+    }
   const recent = evidence
     .filter(
       (e) =>
@@ -247,6 +278,7 @@ export async function studyBrief(
   const required = requiredPoints(subject, ids, bank, true);
   const base = {
     ...header,
+    接着学: previous,
     细点格式:
       "完整id、掌握档（known已会/likely大概会/weak已知不会/none待确认）、主考标注题数（0为缺口）",
     按考纲分组: groups.map((g) =>
@@ -290,7 +322,8 @@ export async function studyBrief(
             重点: n.重点.map(([at, kind]) => [at, kind]),
           })),
   });
-  return compact.length <= 4800
-    ? compact
-    : JSON.stringify({ ...header, 下一步: "按章用 exam_focus 展开完整细点。" });
+  if (compact.length <= 4800) return compact;
+  const fallback = { ...header, 下一步: "按章用 exam_focus 展开完整细点。" };
+  const withLesson = JSON.stringify({ ...fallback, 接着学: previous });
+  return withLesson.length <= 4800 ? withLesson : JSON.stringify(fallback);
 }

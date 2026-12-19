@@ -56,6 +56,8 @@ export function routeSetup(
       routeKind(setup) ??
       spoken ??
       (points.length && reviewed * 2 >= points.length ? "chapter-review" : "chapter-study"),
+    // 旧路线的默认估时用扎实，但未指定档位的历史作答只按事实带入。
+    evidenceDepth: setup?.depth,
     depth: setup?.depth ?? "solid",
     minutes,
   } as const;
@@ -348,7 +350,7 @@ export function listUnfinishedRoutes(database: Database, now = Date.now()) {
       learned[id] = Math.min(learned[id] ?? at, at);
     const tiers = Object.fromEntries(
       Object.entries(
-        pointPriors(database, bank.points, now, setup.depth, { evidence, learned }),
+        pointPriors(database, bank.points, now, setup.evidenceDepth, { evidence, learned }),
       ).map(([id, p]) => [id, p.tier]),
     );
     const learning = payload.purpose === "learning";

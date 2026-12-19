@@ -21,6 +21,7 @@ import {
   type Size,
   visiblePaths,
 } from "./figure-layout.ts";
+import { MatrixFigure } from "./matrix-figure.tsx";
 import { InlineRich } from "./rich-text.tsx";
 import "./figure.css";
 
@@ -780,6 +781,11 @@ export const Figure = memo(function Figure({
   figure,
   caption,
 }: Pick<FigureBlock, "figure" | "caption">) {
+  if (figure.type === "matrix") return <MatrixFigure spec={figure} caption={caption} />;
+  return <CanvasFigure figure={figure} caption={caption} />;
+});
+
+function CanvasFigure({ figure, caption }: { figure: PlotSpec | GraphSpec; caption: string }) {
   const id = useId();
   const host = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(560);
@@ -804,4 +810,4 @@ export const Figure = memo(function Figure({
       </figcaption>
     </figure>
   );
-});
+}
