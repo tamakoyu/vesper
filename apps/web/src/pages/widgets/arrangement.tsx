@@ -1,6 +1,7 @@
 import type { Arrangement, ArrangementChange } from "@vesper/agent";
 import {
   displayStudyMinutes,
+  learnedGoal,
   lessonParts,
   STUDY_DEPTHS,
   STUDY_MODES,
@@ -57,9 +58,18 @@ function LessonGroups({ a }: { a: Arrangement }) {
       const part = lessonParts(u, d);
       const minutes = u.levels[d].estimatedMinutes;
       const check = u.levels[d].checkMinutes ?? 0;
+      const shown = (state: "verified" | "check") =>
+        STUDY_DEPTHS.slice(0, STUDY_DEPTHS.indexOf(d) + 1)
+          .filter((x) => u.additions[x] && u.covered?.[x] === state)
+          .map((x) => learnedGoal(u, x));
       return {
         id: u.id,
-        part,
+        // 学过的写成能做什么，新内容写这一档要学什么。
+        part: {
+          verified: shown("verified"),
+          check: shown("check"),
+          fresh: part.fresh,
+        },
         check,
         fresh: part.fresh.length ? minutes - check : 0,
         verified: !part.fresh.length && !check ? minutes : 0,
@@ -71,6 +81,7 @@ function LessonGroups({ a }: { a: Arrangement }) {
       {a.mode === "learn" &&
         (["verified", "check", "fresh"] as const).map((key) => {
           const group = rows.filter((r) => r.part[key].length);
+          if (!group.length) return null;
           const minutes = group.reduce((n, r) => n + r[key], 0);
           const label = { verified: "不再重讲", check: "先做一题，做对就过", fresh: "这次新学" }[
             key
@@ -81,15 +92,11 @@ function LessonGroups({ a }: { a: Arrangement }) {
               {minutes > 0 && (
                 <span className="progress-note"> · 约 {duration(minutes, true)}</span>
               )}
-              {group.length ? (
-                group.map((r) => (
-                  <div key={r.id}>
-                    <InlineRich text={r.part[key].join(" ")} />
-                  </div>
-                ))
-              ) : (
-                <div className="progress-note">暂无</div>
-              )}
+              {group.map((r) => (
+                <div key={r.id}>
+                  <InlineRich text={r.part[key].join(" ")} />
+                </div>
+              ))}
             </div>
           );
         })}

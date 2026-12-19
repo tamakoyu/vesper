@@ -1,4 +1,5 @@
 import {
+  learnedGoal,
   lessonParts,
   STUDY_DEPTHS,
   type StudyDepth,
@@ -263,9 +264,9 @@ export function completedLesson(database: Database, id: string, now = Date.now()
   for (const u of units) {
     const depth = a.startedDepths?.[u.id];
     if (!depth) continue;
-    if (u.covered?.[depth] === "verified") independent.push(u.additions[depth] ?? u.goal);
+    if (u.covered?.[depth] === "verified") independent.push(learnedGoal(u, depth));
     else if (lesson.tasks.find((t) => t.unitId === u.id)?.teachingIds?.length)
-      taught.push(u.additions[depth] ?? u.goal);
+      taught.push(learnedGoal(u, depth));
   }
   const { next } = link;
   const hint = next && units.find((u) => !u.covered?.[next] && u.additions[next])?.additions[next];

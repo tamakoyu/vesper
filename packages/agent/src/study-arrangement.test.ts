@@ -379,8 +379,8 @@ it("按实际单元分开独立、只讲和增量，正式题订正、撤销和�
   const report = () => completedLesson(d, "s", 3000);
   expect(report()).toMatchObject({
     link: { depth: "intro", next: "solid" },
-    independent: ["认符号"],
-    taught: ["认图"],
+    independent: ["目标a"],
+    taught: ["目标b"],
   });
   expect(studyContinuation(d, "s")).toBeUndefined();
   expect(finishedLessons(d)).toHaveLength(1);
@@ -388,7 +388,7 @@ it("按实际单元分开独立、只讲和增量，正式题订正、撤销和�
   d.sqlite.exec("UPDATE answer_events SET result='wrong' WHERE id='a'");
   expect(report()?.independent).toEqual([]);
   d.sqlite.exec("UPDATE answer_events SET result='correct' WHERE id='a'");
-  expect(report()?.independent).toEqual(["认符号"]);
+  expect(report()?.independent).toEqual(["目标a"]);
   d.sqlite.exec(
     "INSERT INTO answer_events(id,question_id,at,result,context) VALUES('later','a',2100,'wrong','quick')",
   );

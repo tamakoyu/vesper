@@ -205,6 +205,13 @@ export function tierAt(u: StudyUnitDraft, depth: StudyDepth) {
   return u.tiers?.[depth] ?? u.tier;
 }
 
+/** 学过的内容给学生看时，首档用单元目标，后面的档用该档新增内容。 */
+export function learnedGoal(u: StudyUnitDraft, depth: StudyDepth) {
+  return (u.additions[depth] !== firstAddition(u) && u.additions[depth]) || u.goal;
+}
+const firstAddition = (u: StudyUnitDraft) =>
+  STUDY_DEPTHS.map((d) => u.additions[d]).find((text) => text);
+
 /** 同一个单元可同时有已验证的基础、待检查的步骤和新目标。 */
 export function lessonParts(u: StudyUnitDraft, depth: StudyDepth) {
   const verified: string[] = [],

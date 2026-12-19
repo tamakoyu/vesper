@@ -531,7 +531,14 @@ it("接着学的安排按所选档显示三组和来源，保留时长、范围�
     depth: "intro",
     next: "solid",
   };
+  // 空组不显示。学过的写单元目标，不写备课用的档位说明。
+  expect(render(a)).not.toContain("不再重讲");
+  const [first, second] = a.units;
+  if (first) first.covered = { intro: "verified" };
+  if (second) second.covered = { intro: "check" };
   const content = render(a);
+  const groups = content.slice(0, content.indexOf("预计总用时"));
+  expect(groups).not.toContain("暂无");
   for (const label of [
     "接着 1 月 10 日的入门课",
     "不再重讲",

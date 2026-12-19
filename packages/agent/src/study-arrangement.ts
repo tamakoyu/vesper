@@ -165,7 +165,7 @@ export const proposeStudy: ToolDef<Proposal> = {
               type: "object",
               properties: { intro: string, solid: string, deep: string, advanced: string },
               description:
-                "至少一个单元及每道专项题从 intro 起填。每个单元从首个适用档连续填到 advanced，不跳档，省略未适用的低档，不填空串。",
+                "至少一个单元及每道专项题从 intro 起填。每个单元从首个适用档连续填到 advanced，不跳档，省略未适用的低档，不填空串。学生会看到，写他能学会什么，不写备课说明。",
             },
             exercise: {
               type: "object",

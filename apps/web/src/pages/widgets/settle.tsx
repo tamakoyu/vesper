@@ -124,34 +124,27 @@ export function Settle({ w, act }: { w: WidgetView; act: WidgetActions }) {
             </div>
           );
         })}
-        {completed && (
-          <>
-            <div className="settle-row">
-              <div className="k">
-                能独立做的
-                <small>
-                  {completed.independent.length ? (
-                    <InlineRich text={completed.independent.join(" ")} />
-                  ) : (
-                    "还没有单独做对的题"
-                  )}
-                </small>
-              </div>
-            </div>
-            <div className="settle-row">
-              <div className="k">
-                只讲过，还没单独做对题
-                <small>
-                  {completed.taught.length ? (
-                    <InlineRich text={completed.taught.join(" ")} />
-                  ) : (
-                    "没有待验证的内容"
-                  )}
-                </small>
-              </div>
-            </div>
-          </>
-        )}
+        {completed &&
+          (
+            [
+              ["能独立做的", completed.independent],
+              ["只讲过，还没单独做对题", completed.taught],
+            ] as const
+          ).map(
+            ([label, goals]) =>
+              goals.length > 0 && (
+                <div className="settle-row" key={label}>
+                  <div className="k">
+                    {label}
+                    {goals.map((text) => (
+                      <small key={text}>
+                        <InlineRich text={text} />
+                      </small>
+                    ))}
+                  </div>
+                </div>
+              ),
+          )}
       </div>
       <div className="ctl-f">
         <span className="sp" />
