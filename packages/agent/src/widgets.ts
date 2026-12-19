@@ -27,6 +27,7 @@ import { gradingSummary, markReviewed, paperResult, reviewTarget } from "./paper
 import { saveDiagnosticEvidence } from "./scope-evidence.ts";
 import { atomic } from "./study/study-days.ts";
 import { readArrangement, reviseReview, supportsArrangement } from "./study-arrangement.ts";
+import { recordTaskAnswer } from "./study-tasks.ts";
 import type { Phase, WidgetKind, WidgetPayload, WidgetState, WidgetView } from "./types.ts";
 
 type WidgetRow = typeof widgets.$inferSelect;
@@ -138,6 +139,7 @@ export async function createWidget(
     ? {
         ...w.payload,
         ...(target ? { reviewTarget: target } : {}),
+        ...(a?.confirmed && !a.paused ? { arrangementId: a.id, unitId: a.active } : {}),
         ...(a?.confirmed && a.mode === "practice" && a.active
           ? { practiceId: a.id, unitId: a.active }
           : {}),
@@ -215,6 +217,17 @@ async function saveState(
     })
     .where(eq(widgets.id, w.id))
     .run();
+  if (w.payload.arrangementId && w.payload.unitId && (extra.eventId || state.skipped)) {
+    const row = database.sqlite.prepare("SELECT session_id FROM widgets WHERE id=?").get(w.id);
+    const a = readArrangement(database, String(row?.session_id));
+    if (a?.id === w.payload.arrangementId && a.active === w.payload.unitId)
+      recordTaskAnswer(
+        database,
+        a,
+        { ...w, state, eventId: extra.eventId ?? null },
+        state.durationMs,
+      );
+  }
   if (w.payload.step && state.result === "correct") markReviewed(database, w.payload.reviewTarget);
   if (
     w.payload.phase === "diagnose" &&
@@ -504,6 +517,8 @@ export async function answerWidget(
       { choice: [pick] },
       { status: "answered", at: now },
     );
+    if (w.payload.continueStudy)
+      return { widget, note: "【继续】从刚才停下的地方继续，直接出题或推进单元，不重复讲解。" };
     return { widget, note: `【作答】确认问题「${w.payload.stem}」：${pick}` };
   }
 
@@ -539,6 +554,7 @@ export async function answerWidget(
       w,
       {
         unknown: true,
+        ...(answer.durationMs === undefined ? {} : { durationMs: answer.durationMs }),
         ...(diagnosing ? { diagnosticUnknown: true } : {}),
         result: "wrong",
         ...(correct ? { correct } : { score, maxScore: q.score }),

@@ -7,10 +7,12 @@ import {
   previewArrangement,
   proposeStudy,
   readArrangement,
+  studyContinuation,
   submitArrangement,
 } from "./study-arrangement.ts";
 import { studyBrief } from "./study-brief.ts";
 import { studyDenial } from "./study-flow.ts";
+import { studySummary } from "./study-summary.ts";
 import type { SessionEvent } from "./types.ts";
 import { correctWidget, getWidget } from "./widgets.ts";
 
@@ -387,4 +389,65 @@ it("进行中一题改对，讲解和已讲状态都只涉及组里剩下的错�
     false,
     false,
   ]);
+});
+
+it("批改判错但无分值，计入正确率，得分单列未知", async () => {
+  const { ctx } = setup("只批改");
+  const { score: _score, maxScore: _max, ...unscored } = wrong;
+  await logPaper.run(ctx, { ...paper, rows: [unscored, right] });
+  expect(studySummary(db, "s")).toMatchObject({
+    kind: "grading",
+    stats: {
+      correct: 1,
+      denominator: 2,
+      accuracy: 0.5,
+      scoreUnknownNos: ["1(1)"],
+      unjudgedNos: [],
+      grading: { known: 5, unknown: 1, total: null },
+    },
+  });
+});
+
+it("改判部分正确后得分未知，仍计入分母。批改后续讲原错因组不再判卷", async () => {
+  const { ctx } = setup();
+  await logPaper.run(ctx, paper);
+  const a = current();
+  const first = submitArrangement(
+    db,
+    "s",
+    { version: a.version, depth: "solid" },
+    1200,
+  ).arrangement;
+  await correctWidget(db, a.gradingId ?? "", "partial", 1300, "1(1)");
+  const report = studySummary(db, "s");
+  expect(report).toMatchObject({
+    kind: "summary",
+    stats: {
+      issued: 4,
+      answered: 4,
+      scoreUnknownNos: ["1(1)"],
+      grading: { known: 5, unknown: 1 },
+      unjudgedNos: [],
+      correct: 1,
+      denominator: 4,
+      accuracy: 1 / 4,
+      frequent: ["漏负号"],
+    },
+  });
+  const next = studyContinuation(db, "s");
+  expect(next?.units[0]?.questionNos).toEqual(["1(1)", "1(2)"]);
+  if (!next) throw new Error();
+  const resumed = submitArrangement(
+    db,
+    "s",
+    { version: next.version, resume: next },
+    86400000,
+  ).arrangement;
+  expect(resumed).toMatchObject({
+    active: first.active,
+    gradingId: a.gradingId,
+    mode: "paper-review",
+  });
+  expect(count("answer_events")).toBe(4);
+  expect(db.sqlite.prepare("SELECT phase FROM sessions").get()?.phase).toBe("review");
 });

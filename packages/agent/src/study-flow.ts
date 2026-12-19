@@ -1,7 +1,7 @@
 import { DIAGNOSTIC_DRILLS, POINT_BY_ID, pointsFor, type StudySetup } from "@vesper/core";
 import { type Database, type MessagePart, readQuestionKnowledge } from "@vesper/db";
 import { readArrangement, supportsArrangement } from "./study-arrangement.ts";
-import { practiceCounts } from "./study-tasks.ts";
+import { practiceCounts, tasksFor } from "./study-tasks.ts";
 import { questionCalls as questions, teachingBeforeCard } from "./teaching.ts";
 import type { Phase, ToolContext, ToolDef } from "./types.ts";
 
@@ -30,12 +30,17 @@ export function studyFlow(database: Database, sessionId: string) {
       "SELECT status FROM widgets WHERE session_id=? AND kind='confirm' ORDER BY status='open' DESC LIMIT 1",
     )
     .get(sessionId);
+  const arrangement = readArrangement(database, sessionId);
+  // 精确到进行中的单元。旧会话仍按整段会话的讲解记录判断。
   const taught = new Set(
-    db
-      .prepare(`SELECT DISTINCT p.value AS id FROM messages m, json_each(m.parts) j, json_each(j.value,'$.taught') p
+    arrangement?.confirmed && !arrangement.paused && arrangement.active
+      ? (tasksFor(database, arrangement.id).find((t) => t.unitId === arrangement.active)?.taught ??
+          [])
+      : db
+          .prepare(`SELECT DISTINCT p.value AS id FROM messages m, json_each(m.parts) j, json_each(j.value,'$.taught') p
     WHERE m.session_id=? AND m.role='assistant' AND m.phase='teach' AND j.value->>'$.type'='text'`)
-      .all(sessionId)
-      .map((r) => String(r.id)),
+          .all(sessionId)
+          .map((r) => String(r.id)),
   );
   const node = nodes?.length === 1 ? nodes[0] : undefined;
   const current = (JSON.parse(String(node?.point_ids ?? "[]")) ?? []) as string[];
@@ -195,6 +200,50 @@ export function studyDenial(ctx: ToolContext, name: string, args: Record<string,
     )
       return "本次不测底，请按学习情况直接讲解或练习。";
   }
+  const a = arranged?.a;
+  if (a?.confirmed && !a.paused && name === "mark_taught" && args.status !== "skipped") {
+    const skipped = tasksFor(ctx.database, a.id).filter((t) => t.excluded === "skip");
+    if (
+      skipped.some(
+        (t) =>
+          t.unitId === a.active ||
+          a.units
+            .find((u) => u.id === t.unitId)
+            ?.leaves.some((l) => l === args.point || l.split("/").at(-1) === args.point),
+      )
+    )
+      return "跳过的单元不记学过或掌握。";
+  }
+  if (a?.confirmed && !a.paused && a.mode === "explain" && a.selected === "solid") {
+    const card = ctx.database.sqlite
+      .prepare(
+        "SELECT status,state->>'$.pending' pending FROM widgets WHERE payload->>'$.arrangementId'=? AND payload->>'$.priorAttempt' IS NOT 1 AND question_id IS NOT NULL AND status!='expired' LIMIT 1",
+      )
+      .get(a.id);
+    if (questions.has(name) || name === "next_question") {
+      if (card) return "同考法检查题已出，不追加题目。按学生的答案反馈并结束单元。";
+      if (name === "open_probe" || args.step || args.retest)
+        return "请出一道同考法的独立正式题，不用引导或复验。";
+      if (!tasksFor(ctx.database, a.id).find((t) => t.unitId === a.active)?.resumeMessageId)
+        return "先在正文讲清原题，再出同考法的检查题。";
+      const ids = a.units.find((u) => u.id === a.active)?.pointIds ?? [];
+      if (
+        ids.length &&
+        name !== "next_question" &&
+        !targets(ctx, name, args).some((id) => ids.includes(id))
+      )
+        return "检查题请沿用原题考法和细点。";
+    }
+    if (
+      arranged?.phase !== "settle" &&
+      ((name === "plan_update" && args.status !== "doing") ||
+        name === "settle" ||
+        (name === "set_phase" && args.phase === "settle")) &&
+      (!card || card.status === "open" || card.pending)
+    )
+      return "讲透同类还需完成一道正式检查题并判分，再结束单元。";
+    if (name === "record_question") return "检查题用正式题卡，只记一次。";
+  }
   if (!permitted(arranged, name, args))
     return arranged
       ? "此操作不符合学习安排。按已确认的安排继续，未安排时先提交教学内容或批改表。"
@@ -351,7 +400,8 @@ function permitted(state: ArrangementFlow, name: string, args?: Record<string, u
   if (name === "ask_confirm")
     return !waiting && !state.clarified && (started ? mode === "learn" : !a || !!a.paused);
   if (name === "set_phase") {
-    if (!started || (a.selected === "intro" && mode === "paper-review")) return false;
+    if (!started || (a.selected === "intro" && mode === "paper-review") || phase === "settle")
+      return false;
     if (args)
       return (
         args.phase === "settle" ||
@@ -391,6 +441,22 @@ function permitted(state: ArrangementFlow, name: string, args?: Record<string, u
 export function arrangementTool(state: ArrangementFlow, t: ToolDef) {
   if (!permitted(state, t.name)) return;
   if (!state) return t;
+  if (t.name === "settle") {
+    const schema = structuredClone(t.parameters) as {
+      properties: { items: { items: { properties: Record<string, unknown> } } };
+    };
+    schema.properties.items.items.properties.responses = {
+      type: "array",
+      items: { type: "string" },
+      description: "practice 仅填程序列出的未记录作答消息 ID，每次作答只用一次。",
+    };
+    return {
+      ...t,
+      parameters: schema,
+      description:
+        "只在有新增可评估教学内容时按目录给评估。只做摸底、专项练习、只批改、只讲原题或无新增证据时只总结。控件、引导和批改行不算练习。",
+    };
+  }
   if (state.a?.gradingId && !state.a.paused) {
     if (t.name === "find_points" || t.name === "exam_focus")
       return {

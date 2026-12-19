@@ -114,6 +114,9 @@ export interface WidgetPayload {
   arrangementVersion?: number;
   probeCap?: number;
   probeBudget?: { limit: number | null; next: number };
+  arrangementId?: string;
+  continueStudy?: true;
+  priorAttempt?: 1;
   practiceId?: string;
   unitId?: string;
   retest?: true;
@@ -150,7 +153,7 @@ export interface WidgetPayload {
   };
   reviewTarget?: { gradingId: string; nos: string[] };
   /** 结算表 */
-  settle?: { items: SettleItem[]; coversUpTo: number; studySeconds?: number };
+  settle?: { evidence?: string[]; items: SettleItem[]; coversUpTo: number; studySeconds?: number };
   /** 笔记草稿 */
   notes?: NoteDraft[];
   /** 从哪张结算卡发起的笔记草稿 */
@@ -441,4 +444,9 @@ export interface StudyTaskRecord {
   actualSeconds: number;
   answerIds: string[];
   resumeMessageId?: string;
+  taught?: string[];
+  teachingIds?: string[];
+  responses?: { id: string; recorded?: boolean }[];
+  /** 重开跳过的任务时，之前用过的秒数不抵扣这一次。 */
+  priorSeconds?: number;
 }

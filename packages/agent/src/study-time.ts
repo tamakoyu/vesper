@@ -547,7 +547,11 @@ export class StudyTimer {
 
   private progress(a: Arrangement) {
     const left = a.levels[a.selected].now.filter((key) => !a.done.includes(key));
-    return { done: a.done.length, total: a.done.length + left.length, hasLater: false };
+    return {
+      done: a.done.filter((k) => !a.skipped?.includes(k)).length,
+      total: a.done.length + left.length,
+      hasLater: !!a.skipped?.length,
+    };
   }
 
   private saveTimer(id: string, patch: SessionTimer) {
@@ -787,7 +791,12 @@ export class StudyTimer {
       (t) => t.unitId === a.active && t.status === "doing",
     );
     const unit = a.units.find((u) => u.id === a.active);
-    const used = unit ? this.nodeMs(`${a.planId ?? a.id}:${unit.id}`) / MINUTE : 0;
+    const used = unit
+      ? Math.max(
+          0,
+          this.nodeMs(`${a.planId ?? a.id}:${unit.id}`) / MINUTE - (task?.priorSeconds ?? 0) / 60,
+        )
+      : 0;
     const estimate = unit
       ? (task?.estimatedSeconds ??
           unit.levels[a.startedDepths?.[unit.id] ?? a.selected].estimatedMinutes * 60) / 60

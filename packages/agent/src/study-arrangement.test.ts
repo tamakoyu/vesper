@@ -4,13 +4,16 @@ import { afterEach, expect, it } from "vitest";
 import { listUnfinishedRoutes } from "./route-data.ts";
 import { currentScope } from "./scope.ts";
 import {
+  advanceUnit,
   arrangementCommand,
   previewArrangement,
   proposeStudy,
   readArrangement,
+  studyContinuation,
   submitArrangement,
 } from "./study-arrangement.ts";
 import { studyDenial } from "./study-flow.ts";
+import { tasksFor, updateTask } from "./study-tasks.ts";
 import { loadPlan } from "./tools.ts";
 
 let d: Database;
@@ -152,4 +155,98 @@ it("复习查漏支持直接复习、快速查漏、全面摸底，确认直接�
   const a = submit({ version: 1, minutes: 60, probe: "full" }).arrangement;
   expect((await currentScope(ctx))?.state?.scope?.progress?.cap).toBe(a.levels.intro.probe.count);
   expect(d.sqlite.prepare("SELECT phase FROM sessions").get()?.phase).toBe("diagnose");
+});
+
+it("跨天按来源版本和单元恢复半节，保留已讲细点，同名目标不混，重算有效时间", async () => {
+  const { propose, ctx } = setup();
+  const p = exactPoints("数学", ["行列式的基本性质"])[0]?.id ?? "";
+  const first = unit("a");
+  const second = {
+    ...unit("b"),
+    goal: "同名 · 计算",
+    pointIds: [point, p],
+    leaves: [...new Set([first.leaves[0] ?? "", p.split("#")[0] ?? ""])],
+  };
+  await propose([{ ...first, goal: "同名 · 定义" }, second, unit("c")]);
+  submit({ version: 1, depth: "solid", minutes: 60 });
+  advanceUnit(ctx, "a", "done");
+  advanceUnit(ctx, "b", "doing");
+  const a = readArrangement(d, "s");
+  if (!a) throw new Error();
+  updateTask(d, a, (t) => {
+    t.taught = [point];
+    t.resumeMessageId = "m";
+  });
+  d.sqlite.exec(`INSERT INTO study_time(id,session_id,started_at,ended_at,seconds,node_id) SELECT 'time','s',0,180000,180,id FROM plan_nodes WHERE status='doing';
+    UPDATE sessions SET phase='settle'`);
+  const next = listUnfinishedRoutes(d, 86400000)[0]?.continuation;
+  expect(next).toMatchObject({
+    version: a.version,
+    arrangementId: a.id,
+    unitId: "b",
+    completed: ["a"],
+    mode: "learn",
+    depth: "solid",
+    units: [
+      { goal: "同名 · 计算", status: "partial", taught: [point], remainingPoints: [p] },
+      { unitId: "c", status: "todo" },
+    ],
+  });
+  if (!next) throw new Error();
+  expect(next.remainingMinutes).toBe(30);
+  expect(() =>
+    submit({ version: a.version, resume: { ...next, arrangementId: "另一份" } }),
+  ).toThrow(/位置/);
+  expect(() => submit({ version: a.version, resume: { ...next, unitId: "a" } })).toThrow(/位置/);
+  const change = { version: a.version, resume: next };
+  const previewed = preview(change);
+  const result = submitArrangement(d, "s", change, 86400000);
+  expect(result.continueTurn).toBe(true);
+  expect(result.arrangement).toMatchObject({
+    active: "b",
+    selected: "solid",
+    mode: "learn",
+    targetMinutes: 30,
+    spent: 0,
+    probe: "none",
+    offsetSeconds: 180,
+  });
+  expect(result.arrangement.levels).toEqual(previewed.levels);
+  expect(submit(change).applied).toBe(false);
+  expect(tasksFor(d, a.id).map((t) => t.unitId)).toEqual(["a", "b"]);
+  expect(d.sqlite.prepare("SELECT phase FROM sessions").get()?.phase).toBe("teach");
+  expect(
+    d.sqlite.prepare("SELECT parts FROM messages ORDER BY seq DESC LIMIT 1").get()?.parts,
+  ).toContain("已讲细点不重复");
+});
+
+it("跳过的前置和已经独立完成的后续单元分开，跳过的内容续学仍可完成", async () => {
+  const { propose, ctx } = setup();
+  await propose([unit("a"), { ...unit("b"), required: ["a"] }]);
+  const a = submit({ version: 1 }).arrangement;
+  updateTask(d, a, (t) => {
+    t.excluded = "skip";
+  });
+  advanceUnit(ctx, "a", "done");
+  expect((await currentScope(ctx))?.state?.scope?.route?.details?.done).toEqual([]);
+  advanceUnit(ctx, "b", "doing");
+  advanceUnit(ctx, "b", "done");
+  const next = studyContinuation(d, "s");
+  expect(next).toMatchObject({ completed: ["b"], units: [{ unitId: "a", status: "skipped" }] });
+  if (!next) throw new Error();
+  expect(submit({ version: next.version, resume: next }).arrangement.active).toBe("a");
+  expect(tasksFor(d, a.id).find((t) => t.unitId === "a")?.status).toBe("doing");
+  advanceUnit(ctx, "a", "done");
+  expect(studyContinuation(d, "s")).toBeUndefined();
+});
+
+it("题目讲解纠正错误推荐，四档仍可手动选择，solid 已预算正式检查题", async () => {
+  const { propose } = setup("explain", "这道题怎么做");
+  await propose([unit("q")]);
+  const a = readArrangement(d, "s");
+  expect(a).toMatchObject({ recommended: "solid", selected: "solid", confirmed: false });
+  expect(a?.units[0]?.levels.solid.minutes.practice).toBeGreaterThan(0);
+  expect(a?.units[0]?.levels.intro.minutes.practice).toBe(0);
+  for (const depth of ["intro", "solid", "deep", "advanced"] as const)
+    expect(preview({ version: 1, depth }).selected).toBe(depth);
 });

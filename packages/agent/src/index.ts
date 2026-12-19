@@ -48,8 +48,10 @@ export {
   arrangementProgress,
   previewArrangement,
   readArrangement,
+  studyContinuation,
   submitArrangement,
 } from "./study-arrangement.ts";
+export { studySummary } from "./study-summary.ts";
 export {
   paceFactor,
   StudyTimer,

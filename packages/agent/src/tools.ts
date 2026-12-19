@@ -67,8 +67,15 @@ import {
   provenLeaves,
   resolveLeaf,
 } from "./settle.ts";
-import { advanceUnit, proposeStudy, supportsArrangement } from "./study-arrangement.ts";
+import {
+  advanceUnit,
+  proposeStudy,
+  readArrangement,
+  supportsArrangement,
+} from "./study-arrangement.ts";
 import { studyDenial, studyFlow } from "./study-flow.ts";
+import { latestAssessment, studySummary } from "./study-summary.ts";
+import { tasksFor, updateTask } from "./study-tasks.ts";
 import {
   PHASE_NAMES,
   type Phase,
@@ -1422,6 +1429,7 @@ export function buildTools(): ToolDef[] {
             kind: string;
             result: string;
             n?: number;
+            responses?: string[];
             level?: number;
             note?: string;
           }[];
@@ -1433,6 +1441,20 @@ export function buildTools(): ToolDef[] {
           .where(eq(sessions.id, ctx.sessionId))
           .get();
         if (!s) return { output: "会话不存在", isError: true };
+        const closing = studySummary(ctx.database, ctx.sessionId);
+        const brief = async () => {
+          if (closing && s.phase !== "settle") {
+            if (s.phase === "diagnose") {
+              const pending = await prepareScopePlan(ctx);
+              if (pending) return pending;
+            }
+            await enterPhase(ctx, "settle", "简短总结");
+          }
+          return { output: "没有新增可评估内容，按程序收尾数据简报。不要再次调用 settle。" };
+        };
+        if (!a.items?.length || (closing && !closing.evidence)) return brief();
+        const prior = closing ? latestAssessment(ctx.database, ctx.sessionId) : undefined;
+        const evidence = new Set(prior?.payload?.settle?.evidence ?? []);
         const cat = leafCatalog(ctx.database, s.subject);
         const items: SettleItem[] = [];
         const ai: SettleLevel[] = [];
@@ -1451,6 +1473,23 @@ export function buildTools(): ToolDef[] {
             continue;
           }
           const kind = it.kind === "practice" ? "practice" : "taught";
+          let n = Math.max(1, Math.min(30, Math.round(Number(it.n) || 1)));
+          if (closing) {
+            const sources = closing.evidence;
+            const eligible =
+              kind === "practice" ? sources?.oral[leaf.id] : sources?.taught[leaf.id];
+            const fresh = eligible?.filter(
+              (id) =>
+                !evidence.has(id) &&
+                (kind === "taught" || (Array.isArray(it.responses) && it.responses.includes(id))),
+            );
+            if (!fresh?.length) continue;
+            for (const id of fresh) evidence.add(id);
+            // 同一考点已按练习评估，不能再拿此前的讲解生成另一张表。
+            if (kind === "practice")
+              for (const id of sources?.taught[leaf.id] ?? []) evidence.add(id);
+            n = fresh.length;
+          }
           const levels = levelsOf(kind);
           let r = levels.includes(it.result as SettleLevel)
             ? (it.result as SettleLevel)
@@ -1468,7 +1507,7 @@ export function buildTools(): ToolDef[] {
             chapter: leaf.chapter,
             subject: leaf.subject,
             kind,
-            n: kind === "practice" ? Math.max(1, Math.min(30, Math.round(Number(it.n) || 1))) : 0,
+            n: kind === "practice" ? n : 0,
             level: clampD(it.level),
             note: str(it.note).slice(0, 300),
           });
@@ -1479,8 +1518,18 @@ export function buildTools(): ToolDef[] {
             output: `这些考点在目录里找不到：${unknown.join("、")}。用结算阶段目录里的编号（K…）重新调用 settle。`,
             isError: true,
           };
-        if (!items.length)
-          return { output: "至少一个考点；这次会话没有可结算的内容就直接告诉学生", isError: true };
+        if (!items.length) return brief();
+        // 同一会话整份替换，续学后保留上一次学生确认或改过的结果。
+        for (const [i, old] of (prior?.payload?.settle?.items ?? []).entries()) {
+          const index = items.findIndex((x) => x.leaf === old.leaf);
+          const item = items[index];
+          if (item && old.kind === "practice" && item.kind === "practice") item.n += old.n;
+          else if (!item || (item.kind === "taught" && old.kind === "practice")) {
+            const k = item ? index : items.length;
+            items[k] = old;
+            ai[k] = prior?.state?.settle?.results[i] ?? "勉强";
+          }
+        }
         // 模型计划走完直接给结算表、没先 set_phase 时，阶段条也要走到「结算」
         if (s.phase === "diagnose") {
           const pending = await prepareScopePlan(ctx);
@@ -1490,7 +1539,11 @@ export function buildTools(): ToolDef[] {
         const route = (await currentScope(ctx))?.state?.scope?.route;
         const nextPoint =
           route?.now.find((id) => !route.details?.completed.includes(id)) ?? route?.later[0];
-        const nextName = nextPoint ? POINT_BY_ID.get(nextPoint)?.name : undefined;
+        const nextName = closing
+          ? closing.next?.goal
+          : nextPoint
+            ? POINT_BY_ID.get(nextPoint)?.name
+            : undefined;
         const summary = str(a.summary).trim();
         const stem =
           nextName && !summary.includes(`下次从「${nextName}」`)
@@ -1515,21 +1568,28 @@ export function buildTools(): ToolDef[] {
             payload: {
               stem,
               settle: {
+                ...(closing ? { evidence: [...evidence] } : {}),
                 items,
                 coversUpTo,
-                studySeconds: Number(
-                  ctx.database.sqlite
-                    .prepare(
-                      "SELECT coalesce(sum(seconds), 0) AS s FROM study_time WHERE session_id = ?",
-                    )
-                    .get(ctx.sessionId)?.s,
-                ),
+                studySeconds:
+                  closing?.stats.seconds ??
+                  Number(
+                    ctx.database.sqlite
+                      .prepare(
+                        "SELECT coalesce(sum(seconds), 0) AS s FROM study_time WHERE session_id = ?",
+                      )
+                      .get(ctx.sessionId)?.s,
+                  ),
               },
             },
             state: { settle: { ai, results: ai, preview } },
           },
           ctx.now(),
         );
+        if (prior)
+          ctx.database.sqlite
+            .prepare("UPDATE widgets SET status='expired' WHERE id=? AND status='open'")
+            .run(prior.id);
         ctx.emit({ type: "widget", widget });
         return {
           output: `结算表已给学生（控件 ${widget.id}）：${items.length} 个考点，确认后拾星 ${preview.before} → ${preview.after}。${dup.length ? `同一个考点写了多条的只保留第一条（${[...new Set(dup)].join("、")}）。` : ""}${lowered.length ? `这些考点这次没有独立做对过计分题，评估降为「勉强」：${lowered.join("、")}。` : ""}学生确认前可以改评估，以学生改的为准；等学生确认。`,
@@ -1673,6 +1733,21 @@ export function buildTools(): ToolDef[] {
       ) => {
         if (!ANSWER_RESULTS.includes(a.result))
           return { output: `结果只能是 ${ANSWER_RESULTS.join(" / ")}`, isError: true };
+        const arrangement = readArrangement(ctx.database, ctx.sessionId);
+        const latest = arrangement
+          ? ctx.database.sqlite
+              .prepare(
+                "SELECT id FROM messages WHERE session_id=? AND role='user' ORDER BY seq DESC LIMIT 1",
+              )
+              .get(ctx.sessionId)?.id
+          : null;
+        if (
+          arrangement &&
+          !tasksFor(ctx.database, arrangement.id)
+            .find((t) => t.unitId === arrangement.active)
+            ?.responses?.some((r) => r.id === latest && !r.recorded)
+        )
+          return failure("不允许", "没有新的口头作答。控件、引导和批改表不重复记题。");
         const at = ctx.now();
         const id = newId(at);
         await ctx.database.db
@@ -1701,6 +1776,11 @@ export function buildTools(): ToolDef[] {
           note: str(a.note) || null,
           sourceLabel: "学习会话",
         });
+        if (arrangement)
+          updateTask(ctx.database, arrangement, (t) => {
+            const response = t.responses?.find((r) => r.id === latest);
+            if (response) response.recorded = true;
+          });
         return { output: "已记录" };
       },
     },

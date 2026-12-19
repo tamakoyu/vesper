@@ -1,6 +1,5 @@
 import {
   defaultBudget,
-  displayStudyMinutes,
   POINTS,
   PROBE_MINUTES,
   routeKind,
@@ -15,7 +14,7 @@ import type { MessagePart } from "@vesper/db";
 import { type Database, readQuestionKnowledge } from "@vesper/db";
 import { buildRoute, type RouteImportance } from "./route.ts";
 import { answerEvidence, type Evidence, pointPriors, type ScopeRow } from "./scope-evidence.ts";
-import { arrangementProgress, readArrangement } from "./study-arrangement.ts";
+import { readArrangement, studyContinuation } from "./study-arrangement.ts";
 import { paceFactor } from "./study-time.ts";
 import type { RouteContinuation, ScopeGroup, WidgetPayload, WidgetState } from "./types.ts";
 
@@ -250,6 +249,7 @@ export function routeHistory(
       candidate.session_id !== row.session_id &&
       candidate.subject === subject &&
       candidate.seq < row.seq &&
+      !(JSON.parse(candidate.payload) as WidgetPayload).arrangementVersion &&
       routeOverlap(payload, JSON.parse(candidate.payload) as WidgetPayload),
   );
   const learned: Record<string, number> = {};
@@ -289,6 +289,7 @@ export function listUnfinishedRoutes(database: Database, now = Date.now()) {
     total: number;
     remainingMinutes: number;
     targetMinutes?: number | null;
+    continuation?: NonNullable<ReturnType<typeof studyContinuation>>;
     kind: StudyKind;
     depth: StudyDepth;
     sessionId: string;
@@ -301,6 +302,29 @@ export function listUnfinishedRoutes(database: Database, now = Date.now()) {
     if (sessions.has(row.session_id)) continue;
     sessions.add(row.session_id);
     const payload = JSON.parse(row.payload) as WidgetPayload;
+    if (payload.arrangementVersion) {
+      const a = readArrangement(database, row.session_id);
+      if (!a || a.routeId !== row.id) continue;
+      const continuation = studyContinuation(database, row.session_id);
+      if (!continuation) continue;
+      const title = a.title;
+      items.push({
+        title,
+        topic: payload.topic || title,
+        subject: row.subject ?? "其他",
+        known: continuation.independent.length,
+        total: continuation.completed.length + continuation.weak.length + continuation.units.length,
+        remainingMinutes: continuation.remainingMinutes,
+        targetMinutes: a.targetMinutes,
+        kind: routeKind({ version: 2, mode: a.mode }) ?? "topic",
+        depth: a.selected,
+        sessionId: row.session_id,
+        at: row.updated_at,
+        continuation,
+      });
+      if (items.length === 3) break;
+      continue;
+    }
     if (
       !row.subject ||
       !payload.scope?.length ||
@@ -308,33 +332,6 @@ export function listUnfinishedRoutes(database: Database, now = Date.now()) {
     )
       continue;
     const { subject } = row;
-    if (payload.arrangementVersion) {
-      const a = readArrangement(database, row.session_id);
-      const route = (JSON.parse(row.state ?? "null") as WidgetState | null)?.scope?.route;
-      if (!a?.confirmed || a.paused || !route || a.routeId !== row.id || route.kind === "question")
-        continue;
-      const level = a.levels[a.selected];
-      const { done, spent } = arrangementProgress(database, row.session_id) ?? a;
-      const pending = new Set([...level.now, ...level.later].filter((k) => !done.includes(k)));
-      if (!pending.size) continue;
-      const title = payload.title || row.title;
-      seen.push({ subject, payload });
-      items.push({
-        title,
-        topic: payload.topic || title,
-        subject,
-        known: done.length,
-        total: done.length + pending.size,
-        remainingMinutes: displayStudyMinutes(Math.max(level.laterMinutes, level.minutes - spent)),
-        targetMinutes: a.targetMinutes,
-        kind: route.kind,
-        depth: a.selected,
-        sessionId: row.session_id,
-        at: row.updated_at,
-      });
-      if (items.length === 3) break;
-      continue;
-    }
     const bank = routeBank(database, subject, payload.scope, now);
     const setup = routeSetup(
       JSON.parse(row.setup ?? "null") as StudySetup | null,

@@ -12,12 +12,14 @@ import {
   arrangementCommand,
   proposeStudy,
   readArrangement,
+  studyContinuation,
   submitArrangement,
 } from "./study-arrangement.ts";
+import { studySummary } from "./study-summary.ts";
 import { practiceCounts } from "./study-tasks.ts";
 import { buildTools } from "./tools.ts";
 import type { ToolContext, WidgetView } from "./types.ts";
-import { answerWidget } from "./widgets.ts";
+import { answerWidget, gradeWidget } from "./widgets.ts";
 
 let d: Database;
 let ctx: ToolContext;
@@ -154,7 +156,23 @@ it("十道换元同法，按控件计正式题、跳过、引导和复验，满�
   }
   expect(end).toContain("题量已满");
   expect(practiceCounts(d, a)).toMatchObject({ issued: 10, answered: 9, correct: 9, retests: 1 });
+  expect(studySummary(d, "s")).toMatchObject({
+    kind: "practice",
+    stats: { issued: 10, answered: 9, skipped: 1, retests: 1 },
+  });
+  const next = studyContinuation(d, "s");
+  expect(next?.units).toMatchObject([{ unitId: a.levels.solid.now[2], status: "skipped" }]);
+  expect(next?.completed).toHaveLength(9);
   expect((await ask(method)).isError).toBe(true);
+  if (!next) throw new Error();
+  const resumed = submitArrangement(
+    d,
+    "s",
+    { version: next.version, resume: next },
+    now + 86400000,
+  );
+  expect(resumed.arrangement.active).toBe(a.levels.solid.now[2]);
+  expect((await ask(method)).terminal).toBe(true);
 });
 
 async function review(probe: "none" | "quick" | "full", minutes: number | null, probeOnly = false) {
@@ -196,6 +214,10 @@ it("不限时快速查漏最多六题，全面只测最多四十题", async () =
   expect((await call("next_probe")).output).toMatchObject({ 收尾: "已到 40 题上限" });
   expect((await ask(points[40] ?? "")).isError).toBe(true);
   expect((await call("set_phase", { phase: "settle", reason: "测完" })).isError).toBeFalsy();
+  const report = studySummary(d, "s");
+  expect(report?.kind).toBe("probe");
+  expect(report?.stats.untested).toEqual(points.slice(40, 42));
+  expect(report?.stats.mastery?.known).toBe(40);
   expect((await call("set_phase", { phase: "teach" })).isError).toBe(true);
 });
 
@@ -277,4 +299,137 @@ it("讲后练习只选当前单元，复验另换未做过的题面", async () =
   expect((await call("next_question", { retest: true })).output).toMatchObject({
     候选题: [{ id: "b" }],
   });
+});
+
+it.each(["空", "仅控件", "仅小步"])("%s 没有新增评估，不生成空表或补记作答", async (kind) => {
+  const propose = setup("refresh", { probe: "none" });
+  await propose([unit(0)]);
+  start();
+  if (kind !== "空") {
+    await ask(method, { step: kind === "仅小步" });
+    await answer();
+  }
+  expect(studySummary(d, "s")?.kind).toBe("summary");
+  expect((await call("settle", { summary: "简报", items: [] })).isError).toBeFalsy();
+  await call("settle", {
+    summary: "不能重复",
+    items: [{ point: method, kind: "practice", result: "熟练", n: 10, note: "重复" }],
+  });
+  expect(d.sqlite.prepare("SELECT count(*) n FROM widgets WHERE kind='settle'").get()?.n).toBe(0);
+  expect(d.sqlite.prepare("SELECT count(*) n FROM answer_events").get()?.n).toBe(
+    kind === "仅控件" ? 1 : 0,
+  );
+});
+
+it("专项的自编题无分值也按对错算正确率，重复错误和待复验取实际记录", async () => {
+  const propose = setup("practice", { minutes: null });
+  await propose(
+    Array.from({ length: 3 }, (_, i) => ({
+      ...unit(i),
+      kind: "question" as const,
+      exercise: { type: "choice" as const },
+    })),
+  );
+  const a = start();
+  const ids: string[] = [];
+  for (const [i, key] of a.levels.solid.now.entries()) {
+    if (i) await call("plan_update", { nodeId: key, status: "doing" });
+    expect(
+      (
+        await ask(method, {
+          type: "单选",
+          stem: `合成第${i}题`,
+          options: [
+            { key: "A", text: "一" },
+            { key: "B", text: "二" },
+          ],
+          answer: "A",
+        })
+      ).terminal,
+    ).toBe(true);
+    ids.push(last.id);
+    await answerWidget(d, last.id, { choice: [i === 0 ? "A" : "B"] }, now + i);
+    if (i === 1)
+      expect(studySummary(d, "s")?.stats).toMatchObject({
+        correct: 1,
+        denominator: 2,
+        accuracy: 0.5,
+        unjudgedNos: [],
+      });
+    if (i)
+      await call("log_mistake", {
+        widgetId: last.id,
+        errorType: "计算错误",
+        diagnosis: "换元漏负号",
+      });
+    await call("plan_update", { nodeId: key, status: "done" });
+  }
+  d.sqlite.exec(
+    "INSERT INTO study_time(id,session_id,phase,seconds,started_at,ended_at) VALUES ('t','s','practice',83,0,83000)",
+  );
+  expect(studySummary(d, "s")?.stats).toMatchObject({
+    issued: 3,
+    answered: 3,
+    unjudgedNos: [],
+    denominator: 3,
+    accuracy: 1 / 3,
+    seconds: 83,
+    pendingRetests: ids.slice(1),
+    frequent: ["换元漏负号"],
+  });
+});
+
+it.each(["hinted", "careless"] as const)(
+  "未判的填空作答没有事件，只有它列为未确定，判为 %s 后进入分母",
+  async (result) => {
+    const propose = setup("practice", { minutes: null });
+    await propose(
+      [0, 1].map((i) => ({
+        ...unit(i),
+        kind: "question" as const,
+        exercise: { type: "blank" as const },
+      })),
+    );
+    const a = start();
+    await ask(method);
+    await answer();
+    await call("plan_update", { nodeId: a.levels.solid.now[0], status: "done" });
+    await call("plan_update", { nodeId: a.levels.solid.now[1], status: "doing" });
+    await ask(method, { stem: "合成题二" });
+    await answerWidget(d, last.id, { text: "2" }, now + 2);
+    expect(studySummary(d, "s")?.stats).toMatchObject({
+      issued: 2,
+      answered: 2,
+      correct: 1,
+      denominator: 1,
+      accuracy: 1,
+      unjudgedNos: ["2"],
+    });
+    await gradeWidget(d, last.id, { result, feedback: "核对计算" }, now + 3);
+    expect(studySummary(d, "s")?.stats).toMatchObject({
+      correct: 1,
+      denominator: 2,
+      accuracy: 0.5,
+      unjudgedNos: [],
+    });
+  },
+);
+
+it("复习查漏跨天保留已测题，不重新测底", async () => {
+  const a = await review("quick", 60);
+  if (!a) throw new Error();
+  await ask(points[0] ?? "");
+  await answer();
+  const next = studyContinuation(d, "s");
+  if (!next) throw new Error();
+  const result = submitArrangement(d, "s", { version: a.version, resume: next }, now + 86400000);
+  expect(result.arrangement).toMatchObject({
+    mode: "refresh",
+    probe: "none",
+    selected: a.selected,
+  });
+  expect(result.arrangement.levels[a.selected].probe.count).toBe(0);
+  expect(d.sqlite.prepare("SELECT phase FROM sessions").get()?.phase).toBe("teach");
+  expect((await call("next_probe")).isError).toBe(true);
+  expect(studySummary(d, "s")?.stats.mastery?.known).toBe(1);
 });

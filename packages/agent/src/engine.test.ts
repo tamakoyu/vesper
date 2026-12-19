@@ -39,7 +39,13 @@ import { buildSystemPrompt } from "./prompt.ts";
 import { PROMPTS } from "./prompts.gen.ts";
 import { pointStats } from "./scope.ts";
 import { leafCoverage } from "./study/sky.ts";
-import { previewArrangement, readArrangement, submitArrangement } from "./study-arrangement.ts";
+import {
+  previewArrangement,
+  readArrangement,
+  studyContinuation,
+  submitArrangement,
+} from "./study-arrangement.ts";
+import { studySummary } from "./study-summary.ts";
 import { StudyTimer } from "./study-time.ts";
 import { loadPlan } from "./tools.ts";
 import type { SessionEvent, WidgetView } from "./types.ts";
@@ -2432,8 +2438,11 @@ it("相同的章名参数不能在一次开场里反复试 coverage，改为计�
 });
 
 describe("学习安排", () => {
+  const studyNudges = () =>
+    one("SELECT count(*) n FROM messages m, json_each(m.parts) p WHERE p.value->>'$.studyNudge'=1")
+      .n;
   const point = exactPoints("数学", ["行列式的概念"])[0]?.id ?? "";
-  const proposal = (mode = "learn") =>
+  const proposal = (mode = "learn", count = 6) =>
     fauxAssistantMessage(
       [
         fauxToolCall("propose_study", {
@@ -2441,17 +2450,19 @@ describe("学习安排", () => {
           mode,
           recommended: "solid",
           reason: "先学会独立计算",
-          units: ["符号", "定义", "性质", "展开", "策略", "应用"].map((goal, i) => ({
-            goal,
-            id: `n${i}`,
-            kind: "lesson",
-            pointIds: [point],
-            materials: ["原话"],
-            required: [],
-            optional: [],
-            completion: "独立计算",
-            additions: { intro: "理解定义", solid: "独立计算", deep: "变式", advanced: "综合" },
-          })),
+          units: ["符号", "定义", "性质", "展开", "策略", "应用"]
+            .slice(0, count)
+            .map((goal, i) => ({
+              goal,
+              id: `n${i}`,
+              kind: "lesson",
+              pointIds: [point],
+              materials: ["原话"],
+              required: [],
+              optional: [],
+              completion: "独立计算",
+              additions: { intro: "理解定义", solid: "独立计算", deep: "变式", advanced: "综合" },
+            })),
         }),
       ],
       { stopReason: "toolUse" },
@@ -2481,6 +2492,26 @@ describe("学习安排", () => {
   const sid = (ev: SessionEvent[]) => ev.find((e) => e.type === "session")?.sessionId ?? "";
   const widgets = (ev: SessionEvent[]) =>
     ev.flatMap((e) => (e.type === "widget" ? [e.widget] : []));
+  const cardReply = (step = false) =>
+    fauxAssistantMessage(
+      [
+        fauxToolCall("ask_question", {
+          type: "单选",
+          subject: "数学",
+          stem: "主、副对角线乘积分别为 7、4，行列式等于多少？",
+          pointIds: [point],
+          difficulty: 2,
+          options: [
+            { key: "A", text: "3" },
+            { key: "B", text: "11" },
+          ],
+          answer: "A",
+          step,
+        }),
+      ],
+      { stopReason: "toolUse" },
+    );
+  const lesson = "二阶行列式的主对角线乘积减去副对角线乘积，例如 8−3=5。";
   it("行列式只点一次开始学习，断线后按已提交的安排开讲，0 题测底，三处分钟一致", async () => {
     const { engine, models } = await setup(undefined, true);
     let requests = 0;
@@ -2496,9 +2527,15 @@ describe("学习安排", () => {
       (ctx) => {
         requests++;
         expect(getCurrentSystemPrompt(ctx.messages)).toContain("本次约 60 分钟");
+        expect(getCurrentSystemPrompt(ctx.messages)).toContain("同一条回复里调用工具结尾");
         return fauxAssistantMessage(
           "二阶行列式的主对角线乘积减去副对角线乘积，这个负号来自交换一次列。",
         );
+      },
+      (ctx) => {
+        requests++;
+        expect(getCurrentSystemPrompt(ctx.messages)).toContain("不要复述");
+        return cardReply(true);
       },
     ]);
     const events = await drain(
@@ -2518,13 +2555,15 @@ describe("学习安排", () => {
     submitArrangement(d, id, { version: 1 });
     expect(await engine.prepareResume(id)).toBeNull();
     const resumed = await drain(engine.resume(id));
-    expect(requests).toBe(2);
+    expect(requests).toBe(3);
+    expect(widgets(resumed).map((w) => w.kind)).toEqual(["choice"]);
+    expect(studyNudges()).toBe(1);
     expect(resumed.some((e) => e.type === "text")).toBe(true);
     const view = await engine.getSession(id);
     expect(view?.phase).toBe("teach");
     expect(view?.plan?.nodes[0]?.status).toBe("doing");
-    expect(view?.widgets.map((w) => w.kind)).toEqual(["arrangement", "scope"]);
-    expect(view?.widgets[1]?.state?.scope?.route?.minutes).toBe(60);
+    expect(view?.widgets.map((w) => w.kind).sort()).toEqual(["arrangement", "choice", "scope"]);
+    expect(view?.widgets.find((w) => w.kind === "scope")?.state?.scope?.route?.minutes).toBe(60);
     expect(view?.setupV2?.minutes).toBe(60);
     expect(new StudyTimer({ database: d }).state(id)?.targetMinutes).toBe(60);
     expect(card?.levels.intro.probe.count).toBe(0);
@@ -2556,7 +2595,12 @@ describe("学习安排", () => {
   });
   it("中途批改先出表再按错因合并，选题不重记，接回原计划", async () => {
     const { engine, models } = await setup();
-    models.scriptFaux([proposal(), fauxAssistantMessage("先看行列式的定义。"), grading()]);
+    models.scriptFaux([
+      proposal(),
+      fauxAssistantMessage("先看行列式的定义。"),
+      fauxAssistantMessage("先认一下对角线。"),
+      grading(),
+    ]);
     const id = sid(
       await drain(engine.send({ text: "从零讲行列式，直接开始", supportsArrangement: true })),
     );
@@ -2622,6 +2666,7 @@ describe("学习安排", () => {
     models.scriptFaux([
       proposal(),
       fauxAssistantMessage("先看行列式。"),
+      fauxAssistantMessage("先认一下对角线。"),
       grading(),
       (ctx) => {
         expect(getCurrentSystemPrompt(ctx.messages)).toContain("接回原进度");
@@ -2707,6 +2752,7 @@ describe("学习安排", () => {
     models.scriptFaux([
       proposal(),
       fauxAssistantMessage("先讲定义。"),
+      fauxAssistantMessage("先认一下对角线。"),
       fauxAssistantMessage("接着看行列式的性质。"),
     ]);
     const id = sid(
@@ -2722,6 +2768,239 @@ describe("学习安排", () => {
     const after = await drain(engine.answer(w.id, { choice: ["B"] }));
     expect(widgets(after).some((w) => w.kind === "confirm")).toBe(false);
     expect(after.some((e) => e.type === "text" && e.delta.includes("接着看"))).toBe(true);
+  });
+  it("讲完缺控件只补一次，仍无操作时点继续可正常出题；打开旧题卡不重讲", async () => {
+    const { engine, models } = await setup();
+    let retries = 0;
+    models.scriptFaux([
+      proposal(),
+      fauxAssistantMessage(lesson),
+      (ctx) => {
+        retries++;
+        expect(getCurrentSystemPrompt(ctx.messages)).toContain("不要复述");
+        return fauxAssistantMessage("先认一下对角线。");
+      },
+      cardReply(),
+    ]);
+    const events = await drain(
+      engine.send({ text: "从零讲行列式，直接开始", supportsArrangement: true }),
+    );
+    const id = sid(events);
+    expect(retries).toBe(1);
+    const button = widgets(events).find((w) => w.kind === "confirm");
+    expect(button?.payload.options).toEqual([{ key: "A", text: "继续" }]);
+    expect(studyNudges()).toBe(1);
+    expect(one("SELECT count(*) n FROM messages WHERE role='assistant'").n).toBe(3);
+    const after = await drain(engine.answer(button?.id ?? "", { choice: ["A"] }));
+    const question = widgets(after).find((w) => w.kind === "choice");
+    expect(question?.status).toBe("open");
+    const next = studyContinuation(d, id);
+    expect(next?.widgetId).toBe(question?.id);
+    expect(next?.units[0]?.taught).toEqual([point]);
+    if (!next) throw new Error("没有续学入口");
+    const resumed = submitArrangement(d, id, { version: next.version, resume: next });
+    expect(resumed.continueTurn).toBe(false);
+    expect(studyContinuation(d, id)?.widgetId).toBe(question?.id);
+    expect(one("SELECT count(*) n FROM messages WHERE role='assistant'").n).toBe(4);
+  });
+
+  it.each(["原题", "只批改", "学完", "结算", "支线", "旧会话", "暂停", "未确认"])(
+    "%s 不补请求、不补继续",
+    async (kind) => {
+      const { engine, models } = await setup();
+      const send = (text: string) => engine.send({ text, supportsArrangement: kind !== "旧会话" });
+      let extra = 0;
+      const unexpected = () => {
+        extra++;
+        return fauxAssistantMessage("不应发出");
+      };
+      const stop = fauxAssistantMessage("到这里结束。");
+      const direct = "从零讲行列式，直接开始";
+      const end = fauxAssistantMessage(
+        [fauxToolCall("plan_update", { nodeId: "n0", status: "done" })],
+        { stopReason: "toolUse" },
+      );
+      models.scriptFaux(
+        kind === "旧会话"
+          ? [stop, unexpected]
+          : kind === "只批改"
+            ? [grading(), stop, unexpected]
+            : kind === "原题"
+              ? [proposal("explain", 1), fauxAssistantMessage(lesson), unexpected]
+              : kind === "学完"
+                ? [proposal("learn", 1), end, stop, unexpected]
+                : kind === "未确认"
+                  ? [proposal(), unexpected]
+                  : [
+                      proposal(),
+                      fauxAssistantMessage(
+                        [...fauxAssistantMessage(lesson).content, ...cardReply().content],
+                        { stopReason: "toolUse" },
+                      ),
+                      stop,
+                      unexpected,
+                    ],
+      );
+      const ev = await drain(
+        send(
+          kind === "旧会话"
+            ? "学行列式"
+            : kind === "只批改"
+              ? "只批改"
+              : kind === "原题"
+                ? "只讲这道行列式"
+                : kind === "未确认"
+                  ? "从零讲行列式"
+                  : direct,
+        ),
+      );
+      const id = sid(ev);
+      if (kind === "结算" || kind === "支线" || kind === "暂停")
+        d.sqlite.exec("UPDATE widgets SET status='expired' WHERE question_id IS NOT NULL");
+      const result =
+        kind === "结算"
+          ? await drain(engine.command({ sessionId: id, name: "settle" }))
+          : kind === "支线"
+            ? await drain(
+                engine.send({ text: "为什么？", branch: { parentId: id, quote: "对角线" } }),
+              )
+            : kind === "暂停"
+              ? await drain(engine.send({ sessionId: id, text: "这份新试卷帮我批改" }))
+              : ev;
+      expect(result.at(-1)?.type).toBe("done");
+      expect(extra).toBe(0);
+      expect(widgets(result).some((w) => w.payload.continueStudy)).toBe(false);
+      expect(studyNudges()).toBe(0);
+      if (kind === "原题") expect(studySummary(d, id)?.kind).toBe("original");
+      if (kind === "暂停") expect(readArrangement(d, id)?.paused).toBeDefined();
+      if (kind === "只批改") expect(studySummary(d, id)?.kind).toBe("grading");
+      if (kind === "学完") expect(studyContinuation(d, id)).toBeUndefined();
+    },
+  );
+
+  it("讲透同类先讲原题，仅一道正式题，错题进错题本，不能追加或再记作答", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      proposal("explain", 1),
+      cardReply(),
+      fauxAssistantMessage(lesson),
+      cardReply(),
+    ]);
+    const events = await drain(
+      engine.send({ text: "这道题怎么做？行列式，直接开始", supportsArrangement: true }),
+    );
+    const id = sid(events);
+    const a = readArrangement(d, id);
+    expect(a?.selected).toBe("solid");
+    expect(a?.units[0]?.levels.solid.minutes.practice).toBeGreaterThan(0);
+    const q = widgets(events).find((w) => w.kind === "choice");
+    expect(q?.payload.step).toBeFalsy();
+    expect(one("SELECT count(*) n FROM widgets WHERE question_id IS NOT NULL").n).toBe(1);
+    const done = fauxAssistantMessage(
+      [fauxToolCall("plan_update", { nodeId: "n0", status: "weak" })],
+      { stopReason: "toolUse" },
+    );
+    models.scriptFaux([
+      fauxAssistantMessage("这里两个乘积要相减，写成相加会把负号漏掉。"),
+      cardReply(),
+      done,
+      fauxAssistantMessage("记住相减。"),
+    ]);
+    await drain(engine.answer(q?.id ?? "", { choice: ["B"] }));
+    expect(one("SELECT count(*) n FROM widgets WHERE question_id IS NOT NULL").n).toBe(1);
+    expect(one("SELECT count(*) n FROM answer_events WHERE result='wrong'").n).toBe(1);
+    expect(one("SELECT count(*) n FROM mistakes").n).toBe(1);
+    expect(studySummary(d, id)?.stats.pendingRetests).toEqual([q?.id]);
+  });
+
+  it("有讲解只评估一次，同一考点的控件作答不变成结算练习", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([proposal(), fauxAssistantMessage(lesson), cardReply()]);
+    const ev = await drain(
+      engine.send({ text: "从零讲行列式，直接开始", supportsArrangement: true }),
+    );
+    const id = sid(ev);
+    const q = widgets(ev).find((w) => w.kind === "choice");
+    models.scriptFaux([
+      fauxAssistantMessage([fauxToolCall("plan_update", { nodeId: "n0", status: "done" })], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("对。"),
+    ]);
+    await drain(engine.answer(q?.id ?? "", { choice: ["A"] }));
+    const item = { point: point.split("#")[0] ?? "", result: "基本会", note: "会算二阶行列式" };
+    const request = fauxAssistantMessage(
+      [
+        fauxToolCall("settle", {
+          summary: "已学定义",
+          items: [
+            { ...item, kind: "practice", responses: [q?.id ?? ""], n: 2 },
+            { ...item, kind: "taught" },
+          ],
+        }),
+      ],
+      { stopReason: "toolUse" },
+    );
+    expect(studySummary(d, id)?.kind).toBe("assessment");
+    models.scriptFaux([request]);
+    const result = await drain(engine.command({ sessionId: id, name: "settle" }));
+    const table = widgets(result).find((w) => w.kind === "settle");
+    expect(table?.payload.settle?.items).toMatchObject([{ kind: "taught", n: 0 }]);
+    await engine.confirmSettle(table?.id ?? "", ["基本会"]);
+    expect(studySummary(d, id)?.kind).toBe("summary");
+    models.scriptFaux([request, fauxAssistantMessage("继续练计算。")]);
+    expect(widgets(await drain(engine.command({ sessionId: id, name: "settle" })))).toEqual([]);
+    expect(one("SELECT count(*) n FROM answer_events").n).toBe(1);
+    expect(one("SELECT count(*) n FROM settlements").n).toBe(1);
+  });
+  it("未逐题记录的同一次作答重复引用只进一次，已记录的口头题排除", async () => {
+    const { engine, models } = await setup();
+    const text = (s: string) => fauxAssistantMessage(s);
+    models.scriptFaux([proposal(), text(lesson), text("下一步。")]);
+    const id = sid(
+      await drain(engine.send({ text: "从零讲行列式，直接开始", supportsArrangement: true })),
+    );
+    const record = fauxAssistantMessage(
+      [
+        fauxToolCall("record_question", {
+          subject: "数学",
+          pointIds: [point],
+          topic: "行列式",
+          question: "第一道",
+          result: "correct",
+          difficulty: 1,
+        }),
+      ],
+      { stopReason: "toolUse" },
+    );
+    models.scriptFaux([record, record, text("继续。"), text("继续。")]);
+    await drain(engine.send({ sessionId: id, text: "第一道我算得 8-3=5" }));
+    expect(one("SELECT count(*) n FROM answer_events").n).toBe(1);
+    expect(studySummary(d, id)?.evidence?.oral).toEqual({});
+    models.scriptFaux([text("继续。"), text("继续。")]);
+    await drain(engine.send({ sessionId: id, text: "第二道我算得 7-3=4" }));
+    const leaf = point.split("#")[0] ?? "";
+    const response = studySummary(d, id)?.evidence?.oral[leaf]?.[0] ?? "";
+    expect(response).not.toBe("");
+    const item = {
+      kind: "practice",
+      point: leaf,
+      result: "基本会",
+      note: "会计算",
+      responses: [response, response],
+      n: 10,
+    };
+    const request = fauxAssistantMessage(
+      [fauxToolCall("settle", { summary: "练习", items: [item, item] })],
+      { stopReason: "toolUse" },
+    );
+    models.scriptFaux([request]);
+    const table = widgets(await drain(engine.command({ sessionId: id, name: "settle" }))).find(
+      (w) => w.kind === "settle",
+    );
+    expect(table?.payload.settle?.items).toMatchObject([{ kind: "practice", n: 1 }]);
+    expect(studySummary(d, id)?.kind).toBe("summary");
+    expect(one("SELECT count(*) n FROM answer_events").n).toBe(1);
   });
   it("关闭开关时工具与提示词逐字相同", async () => {
     const { engine, models } = await setup();

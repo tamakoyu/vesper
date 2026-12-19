@@ -48,6 +48,8 @@ it.each(cases)("假模型走主线引擎与用量落库 · $name", async (c) => 
     expect(s).toMatchObject({ diagnostic: 0, questions: 1, lecture: null });
   else if (c.mode === "paper-review")
     expect(s).toMatchObject({ grading: { calls: 2 }, question: null });
+  else if (c.name === "l-explain-check")
+    expect(s).toMatchObject({ formalQuestions: 1, questions: 1, untaught: 0 });
   else expect(s).toMatchObject({ question: null, lecture: { requests: 2 } });
 });
 
@@ -220,6 +222,21 @@ it("时间截断、分项 token、回合重复、初估与实耗、缺失及过�
       expect(collectStats(db, filter).sessions).toEqual([]);
     expect(markdown(report)).toContain("首次讲课");
     expect(JSON.stringify(report)).not.toContain("不应输出");
+  } finally {
+    db.close();
+  }
+});
+it("讲解兜底只统计实际标记的补请求，不按正文或继续按钮推测", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    fixture(db);
+    expect(collectStats(db).sessions[0]?.studyNudges).toBe(0);
+    db.exec(
+      `UPDATE messages SET parts='[{"type":"text","text":"你先算一个。"},{"type":"provider_message","message":{},"studyNudge":true}]' WHERE seq=4`,
+    );
+    const report = collectStats(db, {}, true);
+    expect(report.sessions[0]?.studyNudges).toBe(1);
+    expect(markdown(report)).toContain("讲解兜底次数");
   } finally {
     db.close();
   }

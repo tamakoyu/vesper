@@ -1391,6 +1391,35 @@ it("学习安排仅显式开启，预览不调模型，双端并发提交只开�
       targetMinutes: 16,
     });
     expect(await get()).toMatchObject({ targetMinutes: 16, active: "q" });
+    const entry = (await f.inject({ url: "/api/routes", headers: h })).json()[0];
+    const live = (await f.inject({ url, headers: h })).json();
+    expect(entry.continuation).toEqual(live.continuation);
+    expect(live.continuation).toMatchObject({
+      arrangementId: live.arrangement.id,
+      unitId: "q",
+      sessionId: id,
+    });
+    const change = {
+      version: live.arrangement.version,
+      resume: { arrangementId: live.arrangement.id, unitId: "q" },
+    };
+    const preview = await f.inject({
+      url: `${url}/preview`,
+      headers: h,
+      method: "POST",
+      payload: change,
+    });
+    expect(preview.json().arrangement).toMatchObject({ spent: 0, active: "q", probe: "none" });
+    (app as App).models.scriptFaux([
+      fauxAssistantMessage("接着算。"),
+      fauxAssistantMessage("下一步。"),
+    ]);
+    const resume = async () =>
+      (await f.inject({ url, headers: h, method: "POST", payload: change })).json();
+    expect(await resume()).toMatchObject({ applied: true, requestId: expect.any(String) });
+    expect((await resume()).applied).toBe(false);
+    await vi.waitFor(async () => expect((await timer()).busy).toBe(false));
+    expect((await timer()).seconds).toBe(0);
     expect(
       database.sqlite.prepare("SELECT sum(seconds) seconds FROM study_time").get()?.seconds,
     ).toBe(60);

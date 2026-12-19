@@ -20,9 +20,12 @@ export function startTask(database: Database, id: string, a: Arrangement) {
   const unit = a.units.find((u) => u.id === a.active);
   if (!unit) return;
   const tasks = tasksFor(database, a.id);
-  if (tasks.some((t) => t.unitId === unit.id)) return;
+  const prior = tasks.find((t) => t.unitId === unit.id);
+  if (prior && prior.status !== "todo") return;
+  if (prior) tasks.splice(tasks.indexOf(prior), 1);
   const level = unit.levels[a.startedDepths?.[unit.id] ?? a.selected];
   tasks.push({
+    ...prior,
     sessionId: id,
     arrangementVersion: a.version,
     unitId: unit.id,
@@ -30,13 +33,13 @@ export function startTask(database: Database, id: string, a: Arrangement) {
     baseSeconds: level.rawMinutes * 60,
     estimatedSeconds: level.estimatedMinutes * 60,
     actualSeconds: 0,
-    answerIds: [],
+    answerIds: prior?.answerIds ?? [],
     ...(timerDisabled(database) ? { excluded: "off" as const } : {}),
   });
   saveTasks(database, a.id, tasks);
 }
 
-function saveTasks(database: Database, card: string, tasks: StudyTaskRecord[]) {
+export function saveTasks(database: Database, card: string, tasks: StudyTaskRecord[]) {
   database.sqlite
     .prepare("UPDATE widgets SET state=json_set(state,'$.tasks',json(?)) WHERE id=?")
     .run(JSON.stringify(tasks), card);
@@ -56,6 +59,7 @@ export function updateTask(
       .prepare("SELECT coalesce(sum(seconds),0) n FROM study_time WHERE session_id=? AND node_id=?")
       .get(t.sessionId, `${a.planId ?? a.id}:${t.unitId}`)?.n,
   );
+  t.actualSeconds = Math.max(0, t.actualSeconds - (t.priorSeconds ?? 0));
   change(t);
   saveTasks(database, a.id, tasks);
   return t;
@@ -123,10 +127,10 @@ export function practiceCounts(database: Database, a: Arrangement) {
     .prepare(`SELECT payload->>'$.unitId' unit,
     payload->>'$.retest' retest, state->>'$.result' result
     FROM widgets WHERE payload->>'$.practiceId'=? AND question_id IS NOT NULL
-    AND status!='expired' AND payload->>'$.step' IS NOT 1`)
+    AND status!='expired' AND payload->>'$.step' IS NOT 1 AND payload->>'$.priorAttempt' IS NOT 1`)
     .all(a.id);
   const formal = rows.filter((r) => !r.retest);
-  const current = formal.find((r) => r.unit === a.active);
+  const current = formal.findLast((r) => r.unit === a.active);
   return {
     issued: formal.length,
     answered: formal.filter((r) => r.result).length,

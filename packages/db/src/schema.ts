@@ -486,7 +486,7 @@ export type MessagePart =
   | { type: "time"; text: string }
   | { type: "reasoning"; text: string }
   /** 模型返回的原始消息（含思考签名等），下一轮原样交回同一个提供商；界面不显示 */
-  | { type: "provider_message"; message: unknown };
+  | { type: "provider_message"; message: unknown; studyNudge?: true };
 
 export const messages = sqliteTable(
   "messages",
