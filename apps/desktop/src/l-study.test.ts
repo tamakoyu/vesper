@@ -21,6 +21,7 @@ it.each(cases)("假模型走主线引擎与用量落库 · $name", async (c) => 
   expect(s.total.requests).toBeGreaterThan(0);
   expect(s.firstContext?.system).toBeGreaterThan(0);
   expect(s.firstContext?.tools).toBeGreaterThan(0);
+  expect(s.firstContext?.systemAndTools).toBeLessThanOrEqual(20878 * 0.6);
   expect(s.tools.total.missing).toBe(0);
   expect(s.tools.total.chars).toBe(s.total.returnChars);
   expect(s.total.cacheRead).toBe(0);
@@ -164,6 +165,25 @@ function fixture(db: DatabaseSync) {
     "INSERT INTO study_time(id,session_id,started_at,ended_at,seconds) VALUES ('seg','s',?,?,3)",
   ).run(start + 2000, start + 4900);
 }
+it("首请求估算与缓存命中率使用供应商总输入加权，缺项不猜零", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    fixture(db);
+    expect(collectStats(db).sessions[0]?.cacheRate).toBeNull();
+    db.exec("UPDATE model_usage SET context_tokens=CASE WHEN id='100' THEN 16 ELSE 32 END");
+    const report = collectStats(db);
+    expect(report.sessions[0]).toMatchObject({
+      firstContext: { system: 10, tools: 12, systemAndTools: 22 },
+      firstCacheRate: 0.5,
+      openingCacheRate: 40 / 144,
+      cacheRate: 48 / 176,
+    });
+    expect(markdown(report)).toContain("50.0% | 27.8% | 27.3%");
+  } finally {
+    db.close();
+  }
+});
+
 it("时间截断、分项 token、回合重复、初估与实耗、缺失及过滤", () => {
   const db = new DatabaseSync(":memory:");
   try {
