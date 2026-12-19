@@ -590,6 +590,7 @@ describe("画图讲解", () => {
           expect(input.startsWith(prefix)).toBe(true);
           expect(input).toContain(`控件 ${widget.id}：圈出变化的量 再写这一行`);
           expect(input).toContain("再出一个「你来一步」");
+          expect(input).toContain("拆小后仍留一个判断，别问刚演示过的答案");
           if (stepAction === "draw") {
             expect(input).toContain("用 draw_figure 把刚才讲的这一步画出来");
             expect(input).toContain("原题卡已关闭");

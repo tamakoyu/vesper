@@ -187,7 +187,7 @@ it.each(["数学", "408", "英语", "政治"])("%s 按方法组织讲解，按�
     "方法名和用途",
     "为什么现在学",
     "初学说后面哪里用得上，换法说原来哪里费劲",
-    "先摆出例子再指位置",
+    "先给原式或图再指位置",
     "关键选择的依据、各部分怎样合成结果",
     "每条回复最多一个标题",
     "讲评、答疑都不加标题",
@@ -238,7 +238,7 @@ it("小步考一个判断，保留错后补讲次数和基础例外", () => {
 });
 
 it("新课进入练习后仍让学生自主选法，保留指定方法的专项练习", () => {
-  const choose = "同题能用多种已学方法，独立题让他自己选";
+  const choose = "已学多种可用方法时，独立题不指定方法，让他说选法依据";
   const lesson = buildSystemPrompt(context("learn", "teach"));
   expect(lesson).toContain(choose);
   expect(buildSystemPrompt(context("learn", "practice"))).toContain(choose);
@@ -247,4 +247,12 @@ it("新课进入练习后仍让学生自主选法，保留指定方法的专项�
   const practice = buildSystemPrompt(context("practice", "practice"));
   expect(practice).not.toContain(choose);
   expect(practice).toContain("可连续练指定方法");
+});
+
+it.each(["teach", "practice"] as const)("%s 从讲定义到独立作答，保留完整要求", (phase) => {
+  const s = buildSystemPrompt(context("learn", phase));
+  expect(s).toContain("所有带符号的乘积相加才是行列式的值");
+  expect(s).toContain("单选逐项验算，排除等价答案");
+  expect(s).toContain("answer 写全题干要求的中间式");
+  expect(s).toContain("换单元前说明暂时放下哪一步、还需补什么");
 });

@@ -754,7 +754,7 @@ export function buildTools(): ToolDef[] {
           },
           answer: {
             type: "string",
-            description: "标准答案：选择题写字母（多选写 AC），填空写结果，解答写关键步骤和结果",
+            description: "选择写字母（多选 AC），填空写结果，解答写全题干要求的过程和结果",
           },
           analysis: { type: "string", description: "解析，按「解题过程怎么写」" },
           difficulty: {
