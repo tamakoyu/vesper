@@ -67,6 +67,12 @@ describe("Obsidian 写法", () => {
       '<blockquote class="callout callout-example"><div class="callout-t">例（2024 数一）</div><p>求极限</p></blockquote>',
     );
     expect(blocks("> [!warning]\n> 别漏 r")).toContain('<div class="callout-t">注意</div>');
+    const same = blocks("> [!important]\n> 倍加**不变号**。");
+    expect(blocks("> [!important] 倍加**不变号**。")).toBe(same);
+    expect(same).toContain('<div class="callout-t">重点</div>');
+    expect(blocks("> [!important] 只有标题", "note")).toContain(
+      '<div class="callout-t">只有标题</div>',
+    );
     expect(inline("这里 ==不会== 看 [[数学/高数/05-定积分]] 和 [[a|别名]]")).toBe(
       '这里 <mark>不会</mark> 看 <span class="wikilink">05-定积分</span> 和 <span class="wikilink">别名</span>',
     );
