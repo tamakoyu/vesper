@@ -90,7 +90,7 @@ export function contentTokens(text: string) {
   return textTokens(text);
 }
 
-function imageDimensions(bytes: Buffer) {
+export function imageDimensions(bytes: Buffer) {
   if (bytes.length >= 24 && bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a")
     return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
   if (bytes.length >= 10 && /^GIF8[79]a$/.test(bytes.toString("ascii", 0, 6)))
@@ -131,12 +131,18 @@ function imageDimensions(bytes: Buffer) {
   }
 }
 
-/** 沿用 A6 的文字和图片估算口径，尺寸未知的图片按 A3 的单图预留估算。 */
+/** 只比较请求前缀时无需扫描整段历史或解码图片。 */
+export function estimatePrefix(context: Pick<Context, "systemPrompt" | "tools">) {
+  let system = 0;
+  let tools = 0;
+  for (const line of context.systemPrompt?.split(/(?<=\n)/) ?? []) system += textTokens(line);
+  for (const tool of context.tools ?? []) tools += textTokens(JSON.stringify(tool), true);
+  return { system, tools };
+}
+
+/** 沿用 A6 的文字和图片估算口径，保留用量明细的历史可比性。 */
 export function estimateContext(context: Context, purpose: ModelUsageRecord["purpose"]) {
-  const counts = { system: 0, tools: 0, history: 0, toolResults: 0, images: 0, current: 0 };
-  for (const line of context.systemPrompt?.split(/(?<=\n)/) ?? [])
-    counts.system += textTokens(line);
-  for (const tool of context.tools ?? []) counts.tools += textTokens(JSON.stringify(tool), true);
+  const counts = { ...estimatePrefix(context), history: 0, toolResults: 0, images: 0, current: 0 };
   const lastUser =
     purpose === "compaction"
       ? -1
