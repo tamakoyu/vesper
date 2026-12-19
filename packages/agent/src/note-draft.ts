@@ -6,11 +6,24 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Context } from "@earendil-works/pi-ai";
-import { figureCaption, localDay } from "@vesper/core";
-import { type Database, messages, sessionMarks, sessions } from "@vesper/db";
+import { figureCaption, localDay, SYLLABUS_LEAVES } from "@vesper/core";
+import { answerEvents, type Database, messages, sessionMarks, sessions } from "@vesper/db";
 import type { ModelRef, ModelService, ModelStreamOptions } from "@vesper/models";
 import { asc, eq } from "drizzle-orm";
-import { atomicNoteWrite, readNoteFile, vaultRelative } from "./note-files.ts";
+import {
+  applyOutput,
+  checkDrafts,
+  EditError,
+  type Output,
+  outputs,
+  relevance,
+  selectNote,
+  sourceOf,
+  systemTokens,
+  tokens,
+  type View,
+} from "./note-edit.ts";
+import { atomicNoteWrite, readNoteFile, vaultNotes, vaultRelative } from "./note-files.ts";
 import {
   checkVault,
   cleanNotePath,
@@ -22,9 +35,6 @@ import {
 import type { NoteDraft, WidgetView } from "./types.ts";
 
 const SPEC_PATH = "笔记规范/笔记格式规范.md";
-/** 超过这个长度的已有笔记只让模型写「追加内容」，避免整篇重写时丢内容 */
-const MAX_FULL = 30000;
-
 /* ───────── 规范 ───────── */
 
 // 读不到仓库里的规范时用这个简版（和插件一样）
@@ -43,9 +53,10 @@ const SESSION_RULES = `整理会话时的额外要求：
 - 内容必须来自本次会话真正讲过、考过的东西，把学习者答错暴露出的易错点写进去；不要编造会话之外的大段内容。
 - 例题不要全搬：会话里做过的题大多不进笔记（它们在题库和错题本里）。每个题型/方法只挑最有代表性的 1 道（题型笔记 2–3 道），放进 > [!example] 例题框，按规范的例题格式写。
 - 标出不会的地方：学习者这次答错、答不上来、要提示才会的知识点，在对应关键句加 ==高亮==；真犯过的错误写进易错点并在前面加 ★。学习者顺利做对的内容不加标记；原来标过 ==高亮== 或 ★、这次无提示做对了的，去掉标记。
+- 被纠正过的题以纠正后结果为准，原判分说明不能推翻纠正。
 - 不复述对话，不写问答体。
 - 新建笔记的 frontmatter：source 写「由夕星会话整理（会话标题）」，created 写今天日期。修改已有笔记时保留原 frontmatter，source 末尾可补「；会话标题」。
-- 双链只能链接「已有笔记」里存在的笔记或本次一起新建的笔记，写完整路径去掉 .md。
+- 双链只能链接确实存在的笔记或本次一起新建的笔记，写完整路径去掉 .md。
 - 学习者标注的内容（见会话记录前的「学习者在会话里自己标注的内容」，没有就跳过这一条）优先于按做题对错推断：标为薄弱点的，把它对应的知识点写进笔记，关键句加 ==高亮==，即使这次做对了也加、原来有的也不去掉；没有真的写错过的不加 ★。标为重点的，把它对应的结论写进笔记并放在显眼的位置：核心结论用 > [!important]，公式写进公式速查；同一篇里 > [!important] 不超过 3 个，多出来的加粗关键词。标注是从讲解里选的原话，写进笔记时按规范改写成陈述句，不要照抄对话口吻，也不要写「学习者标注」这类字样。`;
 
 /** 读规范，以及规范里「## 示例」一节链接到的笔记（每篇截 8000 字，只学格式） */
@@ -75,19 +86,59 @@ export function loadSpec(root: string) {
 /* ───────── 会话 → 文字 ───────── */
 
 const RESULT_NAME: Record<string, string> = {
-  correct: "做对",
+  correct: "无提示做对",
   hinted: "提示后做对",
   partial: "部分对",
   careless: "粗心错",
   wrong: "做错",
 };
+type Passage = { text: string; fixed: boolean };
 
-/** 把会话压成可读的文字：学习者说的、老师讲的、做过的题和结果。超长时留后面的。 */
-export async function sessionTranscript(
+/** 等距取样，首尾都取。字符数是 token 数的保守下界，不拆代理对。 */
+function sampleText(text: string, room: number) {
+  if (tokens(text) <= room) return text;
+  const notice = "…（中间省略）…";
+  if (room < tokens(notice) + 2) throw Error("没有足够窗口展示讲解，请换更大窗口的模型");
+  const chars = Array.from(text);
+  const count = Math.min(9, Math.max(2, Math.floor(room / 200)));
+  const size = Math.floor((room - (count - 1) * tokens(notice)) / count);
+  return Array.from({ length: count }, (_, i) => {
+    const pos = Math.floor(((chars.length - size) * i) / (count - 1));
+    return chars.slice(pos, pos + size).join("");
+  }).join(notice);
+}
+
+/** 先留出全部依据，再将讲解预算按段均分，短段剩余的预算还给长段。 */
+function transcriptFor(parts: Passage[], budget: number) {
+  const full = parts.map((p) => p.text).join("\n\n");
+  if (tokens(full) <= budget) return full;
+  const facts = parts
+    .filter((p) => p.fixed)
+    .map((p) => p.text)
+    .join("\n\n");
+  const prose = parts.filter((p) => !p.fixed);
+  const free = budget - tokens(facts) - 1;
+  if (free <= 0)
+    throw Error("题目、作答、标注和讲解图已超出所选模型窗口，请换更大窗口的模型。没有删减依据。");
+  // 即使段落数多到每段连省略号都放不下，也均匀保留全文各处的讲解。
+  if (free < parts.length + prose.length * 12) {
+    return [facts, sampleText(prose.map((p) => p.text).join("\n\n"), free)].join("\n\n");
+  }
+  const lengths = prose.map((p) => tokens(p.text)).sort((a, b) => a - b);
+  let room = free - parts.length;
+  let share = 0;
+  for (const [i, n] of lengths.entries()) {
+    share = Math.floor(room / (lengths.length - i));
+    if (n >= share) break;
+    room -= n;
+  }
+  return parts.map((p) => (p.fixed ? p.text : sampleText(p.text, share))).join("\n\n");
+}
+
+async function sessionEvidence(
   database: Database,
   sessionId: string,
-  widgetsOf: (sessionId: string) => Promise<WidgetView[]>,
-  max = 60000,
+  widgetsOf: (id: string) => Promise<WidgetView[]>,
 ) {
   const rows = await database.db
     .select()
@@ -95,99 +146,172 @@ export async function sessionTranscript(
     .where(eq(messages.sessionId, sessionId))
     .orderBy(asc(messages.seq))
     .all();
-  const ws = await widgetsOf(sessionId);
+  const widgets = await widgetsOf(sessionId);
+  const parts: Passage[] = [];
+  const correct: string[] = [];
+  const wrong: string[] = [];
+  const fact = (text: string) => parts.push({ text, fixed: true });
+  const prose = (text: string) => {
+    for (const paragraph of text.split(/\n{2,}/))
+      if (paragraph.trim()) parts.push({ text: paragraph, fixed: false });
+  };
+  const events = await database.db
+    .select()
+    .from(answerEvents)
+    .where(eq(answerEvents.sessionId, sessionId))
+    .all();
+  const byId = new Map(events.map((e) => [e.id, e]));
+  const stem = database.sqlite.prepare("SELECT stem FROM questions WHERE id=?");
+  const points = database.sqlite.prepare(
+    "SELECT DISTINCT point_id FROM question_points WHERE question_id=?",
+  );
+  function question(
+    label: string,
+    qid: string | null,
+    question: string,
+    answer: string,
+    feedback: string,
+    state: WidgetView["state"],
+    eventId: string | null,
+    pointIds: string[] = [],
+  ) {
+    const event = byId.get(eventId ?? "");
+    if (event) byId.delete(event.id);
+    const id = qid ?? event?.questionId;
+    const mapped = event?.pointIds?.length
+      ? event.pointIds
+      : pointIds.length
+        ? pointIds
+        : id
+          ? points.all(id).map((x) => String(x.point_id))
+          : [];
+    const topic = [...new Set([...pointIds, ...mapped])];
+    const body = question || (id ? String(stem.get(id)?.stem ?? "") : "");
+    const result = state?.result ?? event?.result;
+    const score = state?.score ?? event?.score;
+    const note = feedback || event?.feedback;
+    const response =
+      answer ||
+      event?.answerText ||
+      event?.answerChoice ||
+      (event?.inkId || event?.photoPath ? "手写或图片" : "未记录");
+    const asked = [...topic.map((x) => x.split("/").at(-1) ?? ""), body].join("\n");
+    if (result === "correct" && !state?.unknown && !state?.skipped) correct.push(asked);
+    else if (result || state?.unknown) wrong.push([asked, note].join("\n"));
+    fact(
+      [
+        `【${label}】${body}`,
+        `作答：${response}`,
+        `${state?.corrected ? "纠正后" : ""}结果：${result ? RESULT_NAME[result] : "未判分"}`,
+        score != null ? `得分：${score}/${state?.maxScore ?? event?.maxScore ?? "未知"}` : "",
+        note ? `${state?.corrected ? "原判分说明（以纠正后结果为准）" : "判分说明"}：${note}` : "",
+        topic.length ? `考点：${topic.join("、")}` : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
+    );
+  }
+  function widget(w: WidgetView) {
+    const { state: st, payload: p } = w;
+    if (w.kind === "grading") {
+      for (const [i, row] of (p.rows ?? []).entries()) {
+        const state = st?.rows?.[i];
+        question(
+          `讲题批改 第${row.no}题`,
+          row.questionId,
+          "",
+          row.answer,
+          row.note,
+          state ? { ...state, maxScore: row.maxScore } : null,
+          state?.eventId ?? null,
+          [row.point, ...(row.pointIds ?? [])],
+        );
+      }
+    } else if (w.kind === "confirm")
+      fact(`【确认问题】${p.stem} → ${st?.choice?.join("") ?? "未选"}`);
+    else if (["choice", "multi", "blank", "essay"].includes(w.kind)) {
+      const answer = st?.unknown
+        ? "不会"
+        : st?.skipped
+          ? "跳过"
+          : st?.text ||
+            st?.choice?.join("") ||
+            (st?.images?.length || st?.inkId ? "手写或图片" : "");
+      question(
+        "题目",
+        w.questionId,
+        [p.stem, ...(p.options ?? []).map((o) => `${o.key} ${o.text}`)].join("\n"),
+        answer,
+        st?.feedback ?? "",
+        st,
+        w.eventId,
+      );
+    }
+  }
   const byMsg = new Map<string, WidgetView[]>();
-  for (const w of ws) byMsg.set(w.messageId, [...(byMsg.get(w.messageId) ?? []), w]);
-  const out: string[] = [];
+  for (const w of widgets) byMsg.set(w.messageId, [...(byMsg.get(w.messageId) ?? []), w]);
   for (const r of rows) {
     if (r.role === "user") {
       for (const p of r.parts) {
-        if (p.type === "text") out.push(`学习者：${p.text}`);
-        else if (p.type === "quote")
-          out.push(`学习者并入的支线结论（关于「${p.quote}」）：${p.text}`);
-        else if (p.type === "image") out.push("学习者：（发了一张图片）");
+        if (p.type === "text") prose(`学习者：${p.text}`);
+        else if (p.type === "quote") fact(`学习者并入的支线结论（关于「${p.quote}」）：${p.text}`);
+        else if (p.type === "image") fact("学习者：（发了一张图片）");
       }
     } else if (r.role === "assistant") {
       let text: string[] = [];
+      const flush = () => {
+        if (text.join("").trim()) prose(`老师：${text.join("\n")}`);
+        text = [];
+      };
       for (const p of r.parts) {
         if (p.type === "text") text.push(p.text);
         if (p.type === "figure") {
-          if (text.join("").trim()) out.push(`老师：${text.join("\n")}`);
-          out.push(figureCaption(p.caption));
-          text = [];
+          flush();
+          fact(figureCaption(p.caption));
         }
       }
-      if (text.join("").trim()) out.push(`老师：${text.join("\n")}`);
+      flush();
     }
-    for (const w of byMsg.get(r.id) ?? []) {
-      const st = w.state;
-      if (w.kind === "grading")
-        out.push(
-          `【讲题批改】${(w.payload.rows ?? [])
-            .map(
-              (row, i) =>
-                `第${row.no}题 ${row.point} ${RESULT_NAME[st?.rows?.[i]?.result ?? ""] ?? ""}${row.note ? `（${row.note}）` : ""}`,
-            )
-            .join("；")}`,
-        );
-      else if (w.kind === "settle" || w.kind === "note") continue;
-      else if (w.kind === "confirm")
-        out.push(
-          `【确认问题】${w.payload.stem}${st?.choice?.[0] ? ` → 学习者选：${st.choice[0]}` : ""}`,
-        );
-      else
-        out.push(
-          `【题目·${w.kind === "essay" ? "解答" : w.kind === "blank" ? "填空" : "选择"}】${w.payload.stem}${
-            st?.choice?.length ? ` 学习者选 ${st.choice.join("")}` : ""
-          }${st?.unknown ? " 学习者选了「不会」" : ""}${st?.text ? ` 学习者答：${st.text.slice(0, 400)}` : ""}${st?.result ? `（${RESULT_NAME[st.result]}）` : ""}${
-            st?.feedback ? ` 判分说明：${st.feedback.slice(0, 300)}` : ""
-          }`,
-        );
-    }
+    for (const w of byMsg.get(r.id) ?? []) widget(w);
+    byMsg.delete(r.id);
   }
-  const all = out.join("\n\n");
-  return all.length > max ? `…（前文省略）\n${all.slice(all.length - max)}` : all;
+  for (const group of byMsg.values()) for (const w of group) widget(w);
+  // 导入会话可能只有作答事件，没有对应的题卡。
+  for (const e of byId.values()) question("题目", e.questionId, "", "", "", null, e.id);
+  return { parts, correct, wrong };
 }
 
-/** 单独读标注，避免长会话截断时丢掉选过的早期知识点。 */
+export async function sessionTranscript(
+  database: Database,
+  sessionId: string,
+  widgetsOf: (id: string) => Promise<WidgetView[]>,
+  max = Infinity,
+) {
+  return transcriptFor((await sessionEvidence(database, sessionId, widgetsOf)).parts, max);
+}
+
 async function markedExcerpts(database: Database, sessionId: string) {
   const rows = await database.db
-    .select({ kind: sessionMarks.kind, quote: sessionMarks.quote })
+    .select({ kind: sessionMarks.kind, quote: sessionMarks.quote, points: sessionMarks.pointIds })
     .from(sessionMarks)
     .innerJoin(messages, eq(messages.id, sessionMarks.messageId))
     .where(eq(sessionMarks.sessionId, sessionId))
     .orderBy(asc(messages.seq), asc(sessionMarks.createdAt), asc(sessionMarks.id))
     .all();
-  if (!rows.length) return "";
-
-  const weak: string[] = [];
-  const key: string[] = [];
-  let length = 0;
-  let omitted = rows.length;
-  // 从最新的开始倒着装，连标题、换行和省略说明一起计入 8000 字。
-  const title = "学习者在会话里自己标注的内容（他选中文字标的，整理时必须用上）：";
-  const weakTitle = "薄弱点（他觉得没掌握、容易忘的）：";
-  const keyTitle = "重点（他觉得重要、要记住的）：";
-  const omittedLine = (n: number) => (n ? `…（省略较早的 ${n} 条标注）` : "");
-  for (const row of rows.toReversed()) {
-    const lines = row.kind === "weak" ? weak : key;
-    const line = `- ${row.quote.replace(/[\r\n\u2028\u2029]+/g, " ")}`;
-    const added =
-      line.length +
-      1 +
-      (lines.length ? 0 : (row.kind === "weak" ? weakTitle : keyTitle).length + 1);
-    const notice = omittedLine(omitted - 1);
-    if (title.length + length + added + (notice ? notice.length + 1 : 0) > 8000) break;
-    lines.push(line);
-    length += added;
-    omitted--;
-  }
-  return [
-    title,
-    ...(weak.length ? [weakTitle, ...weak.reverse()] : []),
-    ...(key.length ? [keyTitle, ...key.reverse()] : []),
-    ...(omitted ? [omittedLine(omitted)] : []),
-  ].join("\n");
+  const weak: string[] = [],
+    key: string[] = [];
+  for (const row of rows)
+    (row.kind === "weak" ? weak : key).push(row.quote.replace(/[\r\n\u2028\u2029]+/g, " "));
+  const text = rows.length
+    ? [
+        "学习者在会话里自己标注的内容（他选中文字标的，整理时必须用上）：",
+        ...(weak.length
+          ? ["薄弱点（他觉得没掌握、容易忘的）：", ...weak.map((x) => `- ${x}`)]
+          : []),
+        ...(key.length ? ["重点（他觉得重要、要记住的）：", ...key.map((x) => `- ${x}`)] : []),
+      ].join("\n")
+    : "";
+  return { weak, text, points: rows.flatMap((r) => (r.kind === "weak" ? (r.points ?? []) : [])) };
 }
 
 const MARK_PLAN_RULE =
@@ -225,16 +349,15 @@ const parseJson = (raw: string) => {
   return JSON.parse(i >= 0 && j > i ? t.slice(i, j + 1) : t) as Record<string, unknown>;
 };
 
-/** 解析「=== FILE: 路径 === … === END ===」：比 JSON 稳，长 Markdown 里的 LaTeX 反斜杠不用转义 */
 /**
  * 新建的「NN-章名」笔记（章节笔记或公式速查）：课程总览（00-…总览）的章节表里有同名的章，就用那里的编号。
  * 已有的文件、总览里找不到这一章的，原样返回。
  */
-export function fixChapterNumber(root: string, rel: string): string {
+export function fixChapterNumber(root: string, rel: string, existing?: string[]): string {
   const m = /^(.+?)(\/公式速查)?\/(\d{2})-([^/]+?)(\.md)?$/.exec(rel);
   if (!m || m[3] === "00" || readNote(root, rel) != null) return rel;
   const course = m[1] as string;
-  const overview = listNotes(root).find((p) =>
+  const overview = (existing ?? listNotes(root)).find((p) =>
     new RegExp(`^${course.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/00-[^/]*总览\\.md$`).test(p),
   );
   const text = overview ? readNote(root, overview) : null;
@@ -251,14 +374,139 @@ export function fixChapterNumber(root: string, rel: string): string {
 }
 
 export function parseFiles(raw: string) {
-  const out: { path: string; content: string }[] = [];
-  const re = /^=== FILE:\s*(.+?)\s*===\s*\n([\s\S]*?)\n=== END ===/gm;
-  for (const m of String(raw || "").matchAll(re))
-    out.push({
-      path: cleanNotePath(m[1] ?? ""),
-      content: `${(m[2] ?? "").replace(/^\s*\n/, "").trimEnd()}\n`,
-    });
-  return out;
+  return outputs(raw)
+    .filter((x) => x.mode === "FILE")
+    .map((x) => ({ path: x.path, content: newFile(x.body) }));
+}
+const newFile = (body: string) => `${body.replace(/^\s*\n/, "").trimEnd()}\n`;
+const MAX_TARGETS = 4;
+const base = (p: string) => p.split("/").at(-1) ?? "";
+const withoutExt = (p: string) => p.replace(/\.md$/i, "");
+type Target = { path: string; kind: string; reason: string };
+type Planned = Target & { src: ReturnType<typeof sourceOf> | null };
+
+/** 只消费一次。重试也保留原规划的重名信息，不能把同名的章节当成速查。 */
+function matchPaths(all: Target[], batch: Target[], files: Output[]) {
+  const matches = new Map<string, Output>();
+  for (const t of batch) {
+    const exact = files.filter((f) => f.path === t.path);
+    if (exact.length === 1 && exact[0]) matches.set(t.path, exact[0]);
+  }
+  const used = new Set(matches.values());
+  const sheet = (p: string) => p.includes("/公式速查/");
+  for (const t of batch) {
+    if (
+      matches.has(t.path) ||
+      all.some(
+        (x) =>
+          x.path !== t.path &&
+          base(x.path) === base(t.path) &&
+          (sheet(x.path) !== sheet(t.path) || !matches.has(x.path)),
+      )
+    )
+      continue;
+    const candidates = files.filter(
+      (f) =>
+        !used.has(f) &&
+        base(f.path) === base(t.path) &&
+        (!f.path.includes("/") || t.path.endsWith(`/${f.path}`)),
+    );
+    if (candidates.length === 1 && candidates[0]) {
+      used.add(candidates[0]);
+      matches.set(t.path, candidates[0]);
+    }
+  }
+  return matches;
+}
+
+/** 先按课程和文件名收窄。大目录给强相关项、总览和代表性的路径，保留未列篇数。 */
+function candidates(paths: string[], subject: string, query: string, room: number) {
+  const score = relevance(query);
+  const courses = new Set<string>();
+  const aliases: Record<string, string> = {
+    高数: "高等数学",
+    线代: "线性代数",
+    概率论: "概率论与数理统计",
+  };
+  // 没有点名课程或同名文件时，也能从本次考点推断「行列式」属于线代。
+  const modules = new Set<string>();
+  for (const leaf of SYLLABUS_LEAVES) {
+    const [module, chapter] = leaf.path;
+    if (!module || (subject && leaf.subject !== subject)) continue;
+    if (
+      [chapter, leaf.name, ...leaf.kw].some(
+        (term) => term && term.length >= 2 && query.includes(term),
+      )
+    )
+      modules.add(`${leaf.subject}/${module}`);
+  }
+  const ranked = paths.map((path) => {
+    const [sub, course] = path.split("/");
+    const folder = `${sub}/${course}`;
+    const name = withoutExt(base(path)).replace(/^\d+-/, "");
+    const rank = (query.includes(name) ? 100 : 0) + score(name);
+    if (
+      course &&
+      (!subject || subject === sub) &&
+      (query.includes(course) ||
+        query.includes(aliases[course] ?? course) ||
+        modules.has(`${sub}/${aliases[course] ?? course}`) ||
+        rank >= 100)
+    )
+      courses.add(folder);
+    return { path, folder, rank, same: subject === sub };
+  });
+  const choices = ranked.filter(
+    (x) =>
+      courses.has(x.folder) ||
+      x.rank > 0 ||
+      (!courses.size && x.same && base(x.path).startsWith("00-")),
+  );
+  const priority = (x: (typeof ranked)[number]) =>
+    x.rank * 10 +
+    Number(courses.has(x.folder)) * 3 +
+    Number(base(x.path).startsWith("00-")) * 2 +
+    Number(x.same);
+  choices.sort((a, b) => priority(b) - priority(a));
+  const selected: string[] = [];
+  // 同分时兼顾目录开头和末尾。
+  for (let i = 0; i < choices.length; ) {
+    let end = i + 1;
+    const first = choices[i];
+    if (!first) break;
+    while (end < choices.length && priority(choices[end] as typeof first) === priority(first))
+      end++;
+    for (let a = i, b = end - 1; a <= b; a++, b--) {
+      for (const item of a === b ? [choices[a]] : [choices[a], choices[b]]) {
+        if (!item) continue;
+        const cost = tokens(item.path) + 1;
+        if (cost > room) continue;
+        selected.push(item.path);
+        room -= cost;
+      }
+    }
+    i = end;
+  }
+  return selected;
+}
+function directory(selected: string[], total: number) {
+  return `${selected.map(withoutExt).join("\n") || "（没有匹配的笔记）"}\n还有 ${total - selected.length} 篇未列。`;
+}
+
+function correction(error: unknown, t: Planned, room: number) {
+  const reason = (error as Error).message;
+  const visible: { start: number; end: number }[] = [];
+  const snippets: string[] = [];
+  if (error instanceof EditError && t.src) {
+    const size = Math.floor(room / Math.max(1, error.nearby.length));
+    for (const place of error.nearby) {
+      const start = Math.max(0, place.start - Math.floor(size / 3));
+      const end = Math.min(t.src.text.length, start + size);
+      visible.push({ start, end });
+      snippets.push(t.src.text.slice(start, end));
+    }
+  }
+  return { visible, prompt: [reason, ...snippets].join("\n附近原文：\n") };
 }
 
 /**
@@ -278,29 +526,46 @@ export async function draftNotes(input: {
   step: (id: string, summary: string, status: "running" | "done") => void;
 }): Promise<{ notes: NoteDraft[]; missed: { path: string; reason: string }[] }> {
   const { database, models, ref, slot, root, sessionId, now, signal, step } = input;
-  const usage = { purpose: "notes", slot, sessionId, ...(signal ? { signal } : {}) } as const;
+
   const s = await database.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
   const title = s?.title ?? "";
   step("notes-read", "读取对话和笔记规范", "running");
-  const transcript = await sessionTranscript(database, sessionId, input.widgetsOf);
-  if (transcript.length < 200) throw new Error("这个会话内容太少，还没有可以整理的笔记");
+  const { parts, correct, wrong } = await sessionEvidence(database, sessionId, input.widgetsOf);
   const marks = await markedExcerpts(database, sessionId);
-  const beforeTranscript = marks ? `${marks}\n\n` : "";
-  const existing = listNotes(root).filter((p) => NOTE_SUBJECTS.includes(p.split("/")[0] ?? ""));
+  const transcript = transcriptFor(parts, Infinity);
+  if (transcript.length < 200 && !marks.text && !parts.some((p) => p.fixed))
+    throw Error("这个会话内容太少，还没有可以整理的笔记");
+  const proof = { correct, wrong, weak: [...marks.weak, ...marks.points] };
+  const beforeTranscript = marks.text
+    ? `${marks.text}${marks.points.length ? `\n薄弱标注对应考点：${[...new Set(marks.points)].join("、")}` : ""}\n\n`
+    : "";
+  const query = [title, ...marks.points, marks.text, transcript].join("\n");
+  const allPaths = [...vaultNotes(checkVault(root))];
+  const existing = allPaths.filter((p) => NOTE_SUBJECTS.includes(p.split("/")[0] ?? ""));
+  const model = models.getModel(ref);
+  if (!model) throw Error("找不到整理笔记的模型");
+  const maxTokens = Math.min(model.maxTokens, Math.ceil(model.contextWindow / 4));
+  const usage = {
+    purpose: "notes",
+    slot,
+    sessionId,
+    maxTokens,
+    ...(signal ? { signal } : {}),
+  } as const;
+  const budget = model.contextWindow - maxTokens - 256;
+  const selected = candidates(
+    existing,
+    s?.subject ?? "",
+    query,
+    Math.min(budget / 10, Math.sqrt(budget) * 2),
+  );
   const { spec, examples } = loadSpec(root);
   const today = localDay(new Date(now));
+  const planSystem = `你帮学习者决定：一次考研辅导会话的内容，应该写进 Obsidian 仓库里的哪几篇笔记。严格按下面的《笔记格式规范》的分类和「新内容放哪里」规则：\n<<<规范\n${spec}\n规范>>>`;
+  const planText = `今天日期：${today}；会话标题：${title}
 
-  step("notes-read", "已读取对话和笔记规范", "done");
-  step("notes-plan", "规划要更新哪些笔记", "running");
-  const plan = parseJson(
-    await complete(
-      models,
-      ref,
-      `你帮学习者决定：一次考研辅导会话的内容，应该写进 Obsidian 仓库里的哪几篇笔记。严格按下面的《笔记格式规范》的分类和「新内容放哪里」规则：\n<<<规范\n${spec}\n规范>>>`,
-      `今天日期：${today}；会话标题：${title}
-
-已有笔记（路径，不含 .md）：
-${existing.map((t) => t.replace(/\.md$/, "")).join("\n") || "（还没有）"}
+已有笔记候选（路径，不含 .md）：
+${directory(selected, existing.length)}
 
 规则：
 - 知识点优先补进对应的章节笔记（已有就 update，没有就按教材章节编号 create，如 数学/高数/02-导数与微分）。编号和章名照该课程总览里的章节表，不要自己数。
@@ -308,72 +573,72 @@ ${existing.map((t) => t.replace(/\.md$/, "")).join("\n") || "（还没有）"}
 - 会话里讲过、用到或学习者写错过的公式 / 定义 / 结论，update 或 create 该章的公式速查（<科目>/<课程>/公式速查/NN-章名，文件名与章节笔记相同）。
 - 该课程有总览（00-…总览）时，新建章节笔记、或这次暴露了新的薄弱点，把总览也列为 update。
 - 会话是复习已有章节时，目标就是那篇章节笔记（update），不要另建新笔记。
-- 最多 4 篇；路径以 数学/、408/、英语/、政治/ 开头，不含 .md。${marks ? `\n${MARK_PLAN_RULE}` : ""}
+- 总计最多 ${MAX_TARGETS} 篇（含公式速查）；路径以 数学/、408/、英语/、政治/ 开头，不含 .md。${marks.text ? `\n${MARK_PLAN_RULE}` : ""}
 
 只输出 JSON：{"targets":[{"path":"…","kind":"章节|题型|速查|总览","reason":"一句话：写进去什么"}]}
 
 ${beforeTranscript}会话记录（节选）：
-${transcript.length > 24000 ? `${transcript.slice(0, 12000)}\n…\n${transcript.slice(-12000)}` : transcript}`,
-      now,
-      usage,
-    ),
+`;
+  step("notes-read", "已读取对话和笔记规范", "done");
+  step("notes-plan", "规划要更新哪些笔记", "running");
+  const fixed = tokens(
+    parts
+      .filter((p) => p.fixed)
+      .map((p) => p.text)
+      .join("\n\n"),
   );
-  const targets = (Array.isArray(plan.targets) ? (plan.targets as Record<string, unknown>[]) : [])
-    .map((t) => ({
-      path: cleanNotePath(String(t.path ?? "")),
+  const excerpt = transcriptFor(
+    parts,
+    Math.min(budget - systemTokens(planSystem) - tokens(planText), fixed + Math.floor(budget / 5)),
+  );
+  const plan = parseJson(await complete(models, ref, planSystem, planText + excerpt, now, usage));
+  const targets: Target[] = [];
+  function add(t: Target) {
+    if (!targets.some((x) => x.path === t.path)) targets.push(t);
+  }
+  for (const t of Array.isArray(plan.targets) ? plan.targets : []) {
+    const path = cleanNotePath(String(t?.path ?? ""));
+    if (!NOTE_SUBJECTS.includes(path.split("/")[0] ?? "") || path.split("/").length < 2) continue;
+    add({
+      path: fixChapterNumber(root, path, existing),
       kind: String(t.kind ?? ""),
       reason: String(t.reason ?? ""),
-    }))
-    .filter(
-      (t) => NOTE_SUBJECTS.includes(t.path.split("/")[0] ?? "") && t.path.split("/").length >= 2,
-    )
-    .slice(0, 4);
-  if (!targets.length) throw new Error("模型没有规划出要写的笔记，再试一次");
-  // 会话里公式多时，确保对应章节的公式速查也在目标里（模型常把公式只写进章节笔记）
-  if ((transcript.match(/\$[^$\n]{3,}\$/g) ?? []).length >= 6)
+    });
+  }
+  if (!targets.length) throw Error("模型没有规划出要写的笔记，再试一次");
+  if ((transcript.match(/\$[^$\n]{3,}\$/g) ?? []).length >= 6) {
     for (const t of [...targets]) {
-      const m = /^(.+)\/(\d{2}-[^/]+)\.md$/.exec(t.path);
-      if (!m || /\/(公式速查|题型)$/.test(m[1] ?? "")) continue;
-      const sheet = `${m[1]}/公式速查/${m[2]}.md`;
-      if (targets.length < 5 && !targets.some((x) => x.path === sheet))
-        targets.push({
-          path: sheet,
-          kind: "速查",
-          reason:
-            "把本次会话讲到、用到和学习者写错过的公式与结论补进速查表（已有的不重复，写错过的标 ★）",
-        });
+      const m = /^(.+)\/((?!00-)\d{2}-[^/]+\.md)$/.exec(t.path);
+      if (!m || /\/(公式速查|题型)$/.test(m[1] ?? "") || t.kind === "总览") continue;
+      add({
+        path: `${m[1]}/公式速查/${m[2]}`,
+        kind: "速查",
+        reason:
+          "把本次会话讲到、用到和学习者写错过的公式与结论补进速查表（已有的不重复，写错过的标 ★）",
+      });
     }
-  // 新建的章节笔记 / 速查，编号以总览章节表为准（模型会自己数错，真模型试讲时把第 10 章写成了 09）
-  for (const t of targets) t.path = fixChapterNumber(root, t.path);
-  const full = targets.map((t) => {
+  }
+  const missed = targets
+    .slice(MAX_TARGETS)
+    .map((t) => ({ path: t.path, reason: `本次最多整理 ${MAX_TARGETS} 篇，含公式速查` }));
+  const full = targets.slice(0, MAX_TARGETS).map((t) => {
     const original = readNote(root, t.path);
-    return { ...t, original, appendOnly: original != null && original.length > MAX_FULL };
+    return { ...t, src: original == null ? null : sourceOf(original) };
   });
   step("notes-plan", `规划好了 · ${full.length} 篇`, "done");
-
   step("notes-write", `写笔记 · ${full.length} 篇`, "running");
-  const writeFor = async (targets: typeof full) => {
-    const targetText = targets
-      .map((t) => {
-        const p = t.path.replace(/\.md$/, "");
-        if (t.original == null) return `### ${p}（新建，${t.kind}）\n要写：${t.reason}`;
-        if (t.appendOnly)
-          return `### ${p}（修改，${t.kind}，原文太长只追加）\n要写：${t.reason}\n原文最后 3000 字：\n<<<原文\n${t.original.slice(-3000)}\n原文>>>\n这一篇只输出要追加到末尾的新内容（完整的 ## 节），不要重复原文。`;
-        return `### ${p}（修改，${t.kind}）\n要写：${t.reason}\n<<<原文\n${t.original}\n原文>>>`;
-      })
-      .join("\n\n");
-    const raw = await complete(
-      models,
-      ref,
-      `你把一次考研辅导会话的内容写进学习者的 Obsidian 笔记。以下是学习者仓库里的《笔记格式规范》，必须严格遵守：
+  // 示例仅用于格式，窗口紧张时先让位给规范、会话依据和原文。
+  const exampleRoom = (budget - fixed - tokens(beforeTranscript) - tokens(spec)) / 12;
+  const samples = examples.filter((e) => tokens(e.text) < exampleRoom);
+  const system = `你把一次考研辅导会话的内容写进学习者的 Obsidian 笔记。以下是学习者仓库里的《笔记格式规范》，必须严格遵守：
 <<<规范
 ${spec}
 规范>>>
-${examples.length ? `\n格式示例（只学格式，不要照抄内容）：\n${examples.map((e) => `<<<示例 ${e.path}\n${e.text}\n示例>>>`).join("\n")}\n` : ""}
+${samples.length ? `\n格式示例（只学格式，不要照抄内容）：\n${samples.map((e) => `<<<示例 ${e.path}\n${e.text}\n示例>>>`).join("\n")}\n` : ""}
 ${SESSION_RULES}
 
 修改已有笔记的要求：
-1. 输出修改后的**完整全文**；原有内容一律保留，只允许修正错误、调整位置、合并重复。
+1. 只输出局部替换，不能重写全文；原有内容一律保留，只允许修正错误、调整位置、合并重复。
 2. 只补**缺漏**：会话里讲到、但原笔记没写的知识点、方法、易错点，放进对应小节；原笔记已经写了的不要重复写。
 3. 按上面的规则更新 ==高亮== 和 ★。
 4. 例题只在比原来的更有代表性时替换，不增加数量；不要删掉原来的易错点。
@@ -381,71 +646,134 @@ ${SESSION_RULES}
 6. 公式速查：把会话里讲过、用到、学习者写错过的公式和结论补进对应小节的表格，已有的不重复。
 7. 整理涉及讲解图的内容时，在相应小节中原样保留一行「〔图：图注〕」。
 
-输出格式（不要 JSON、不要代码块包裹），每篇一段：
-=== FILE: 路径（与下面给定的完全一致，不含 .md） ===
+输出格式（不要 JSON、不要代码块包裹），每篇一段。路径与下面给定的完全一致，不含 .md。
+已有笔记只用 EDIT。在可见原文中逐字复制能唯一定位的一段，空格也要相同。各组不能重叠。新增时把相邻原文替换成原文加新内容。可重复多组，分隔行单独一行：
+=== EDIT: 路径 ===
+${["<<<<<<< 原文", "原文片段", "======= 替换", "替换后的内容", ">>>>>>>"].join("\n")}
+=== END ===
+只有新建笔记才用 FILE：
+=== FILE: 路径 ===
 完整 Markdown
-=== END ===`,
-      `今天日期：${today}；会话标题：${title}
+=== END ===`;
+  const links = selected.filter((p) => !full.some((t) => t.path === p)).slice(0, 16);
+  const instructions = `今天日期：${today}；会话标题：${title}
 
-要写的笔记：
-${targetText}
-
-已有笔记（可用于双链）：
-${existing.map((t) => t.replace(/\.md$/, "")).join("\n")}
+已有笔记候选（可用于双链）：
+${directory(links, existing.length)}
 
 ${beforeTranscript}会话记录：
-${transcript}`,
-      now,
-      usage,
+`;
+  const ready = new Map<string, NoteDraft>();
+  const failures = new Map<string, ReturnType<typeof correction>>();
+  async function writeFor(batch: Planned[], retry = false, compact = false): Promise<void> {
+    const heading = (t: Planned) =>
+      `### ${withoutExt(t.path)}（${t.src ? "修改" : "新建"}，${t.kind}）\n要写：${t.reason}\n${retry ? `上次有误，请重写本篇全部修改组。${failures.get(t.path)?.prompt}\n` : ""}`;
+    const available =
+      budget -
+      systemTokens(system) -
+      tokens(instructions) -
+      batch.reduce((n, t) => n + tokens(heading(t)) + 32, 0);
+    const updates = batch.filter((t) => t.src);
+    const sizes = updates.map((t) => tokens(t.src?.text ?? "")).sort((a, b) => a - b);
+    const fullCost = sizes.reduce((sum, n) => sum + n, 0);
+    // 全文能装下就给足，短篇没用到的空间让给同批长篇。
+    const lecture = transcriptFor(
+      parts,
+      Math.min(
+        available,
+        compact
+          ? fixed + Math.max(12, Math.floor((available - fixed) / 20))
+          : Math.max(available - fullCost, fixed + Math.floor((available - fixed) * 0.4)),
+      ),
     );
-    return parseFiles(raw);
-  };
-  const files = await writeFor(full);
-  // 先按完整路径对；对不上的才按文件名兜底，而且只在文件名唯一、那段输出还没被用掉时
-  // （「公式速查/05-定积分」和章节笔记「05-定积分」同名，不能张冠李戴）
-  const base = (p: string) => p.split("/").pop();
-  const used = new Set(full.flatMap((t) => files.filter((f) => f.path === t.path)));
-  const pick = (t: (typeof full)[number]) => {
-    const exact = files.find((x) => x.path === t.path);
-    if (exact) return exact;
-    if (full.filter((x) => base(x.path) === base(t.path)).length > 1) return undefined;
-    const loose = files.filter((x) => !used.has(x) && base(x.path) === base(t.path));
-    if (loose.length !== 1) return undefined;
-    used.add(loose[0] as (typeof files)[number]);
-    return loose[0];
-  };
-  // 规划了但模型没写出来的篇，单独再写一次；还没有就告诉学生
-  const firstMissed = full.filter((t) => !files.some((f) => f.path === t.path) && !pick(t));
-  if (firstMissed.length) {
-    step("notes-write", `补写漏掉的 ${firstMissed.length} 篇`, "running");
-    files.push(...(await writeFor(firstMissed)));
-  }
-  const notes: NoteDraft[] = [];
-  const missed: { path: string; reason: string }[] = [];
-  for (const t of full) {
-    const f = pick(t);
-    if (!f) {
-      missed.push({ path: t.path, reason: t.reason });
-      continue;
+    let space = available - tokens(lecture);
+    let room = 0;
+    for (const [i, n] of sizes.entries()) {
+      room = Math.floor(space / (sizes.length - i));
+      if (n >= room) break;
+      space -= n;
     }
-    const content =
-      t.appendOnly && t.original ? `${t.original.trimEnd()}\n\n${f.content}` : f.content;
-    const shrink = t.original ? 1 - content.length / t.original.length : 0;
-    notes.push({
-      path: t.path,
-      kind: t.kind,
-      reason: t.reason,
-      action: t.original == null ? "create" : "update",
-      content,
-      originalHash: t.original == null ? null : hashText(t.original),
-      warn:
-        shrink > 0.15 ? `新内容比原来短了 ${Math.round(shrink * 100)}%，看一下有没有丢内容` : "",
-    });
+    const views = new Map<string, View>();
+    const prompts: string[] = [];
+    for (const t of batch) {
+      if (!t.src) {
+        prompts.push(heading(t));
+        continue;
+      }
+      try {
+        const view = selectNote(t.src, room, `${query}\n${t.path}\n${t.reason}`);
+        views.set(t.path, view);
+        prompts.push(`${heading(t)}<<<原文\n${view.prompt}\n原文>>>`);
+      } catch (err) {
+        if (batch.length > 1) {
+          for (const one of batch) await writeFor([one], retry);
+          return;
+        }
+        if (!compact) return writeFor(batch, retry, true);
+        missed.push({ path: t.path, reason: (err as Error).message });
+        return;
+      }
+    }
+    const request = `${instructions}${lecture}\n\n要写的笔记：\n${prompts.join("\n\n")}`;
+    const raw = await complete(models, ref, system, request, now, usage);
+    const files = outputs(raw);
+    if (!files.length && batch.length === 1 && batch[0]?.src && raw.trim() && !/^=== /m.test(raw))
+      files.push({ path: batch[0].path, mode: "FILE", body: raw.replace(/\r\n?/g, "\n") });
+    const matched = matchPaths(full, batch, files);
+    const pending: Planned[] = [];
+    for (const t of batch) {
+      const { src, path, kind, reason } = t;
+      try {
+        const f = matched.get(path);
+        if (!f?.body.trim()) throw Error(`${reason ? `${reason}，` : ""}未收到路径唯一匹配的内容`);
+        if (!src && f.mode !== "FILE") throw Error("新建笔记请按 FILE 格式给出全文");
+        const content = src ? "" : newFile(f.body);
+        const result = src
+          ? applyOutput(
+              src,
+              f,
+              [...(views.get(path)?.visible ?? []), ...(failures.get(path)?.visible ?? [])],
+              proof,
+              retry,
+            )
+          : {
+              content,
+              warn: "",
+              changes: [
+                {
+                  section: sourceOf(content).lines.find((l) => l.heading)?.section ?? "篇首",
+                  before: "",
+                  after: content,
+                },
+              ],
+            };
+        ready.set(path, {
+          path,
+          kind,
+          reason,
+          action: src ? "update" : "create",
+          originalHash: src ? hashText(src.raw) : null,
+          ...result,
+        });
+      } catch (err) {
+        if (retry) missed.push({ path, reason: (err as Error).message });
+        else {
+          failures.set(path, correction(err, t, Math.floor(budget / 40)));
+          pending.push(t);
+        }
+      }
+    }
+    if (pending.length) {
+      step("notes-write", `重新核对 ${pending.length} 篇`, "running");
+      await writeFor(pending, true);
+    }
   }
-  if (!notes.length) throw new Error("模型输出的笔记和规划对不上，再试一次");
+  await writeFor(full);
+  const notes = full.flatMap((t) => ready.get(t.path) ?? []);
+  checkDrafts(notes, allPaths, (path) => full.find((t) => t.path === path)?.src?.raw);
   step(
     "notes-write",
-    `写好了 · ${notes.length} 篇草稿${missed.length ? `，${missed.length} 篇没写出来` : ""}`,
+    `写好了 · ${notes.length} 篇草稿${missed.length ? `，${missed.length} 篇待处理` : ""}`,
     "done",
   );
   return { notes, missed };
