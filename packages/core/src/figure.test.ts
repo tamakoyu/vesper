@@ -147,3 +147,57 @@ describe("坐标曲线的自适应采样", () => {
     expect(sqrt[0]?.[0]).toEqual([[0, 0]]);
   });
 });
+
+describe("矩阵图示", () => {
+  const grid = {
+    type: "grid",
+    cells: [
+      [1, 2],
+      [3, 4],
+    ],
+  };
+  const check = (...panels: unknown[]) => validateFigure({ type: "matrix", panels });
+  it("支持三幅六阶矩阵，容许一行或一列", () => {
+    const cells = Array.from({ length: 6 }, () => [1, 2, 3, 4, 5, 6]);
+    expect(
+      check(
+        { ...grid, cells, focus: [[6, 6]] },
+        { ...grid, cells: [[1, 2]], cutCol: 2 },
+        { ...grid, cells: [[3], [4]], cutRow: 1 },
+      ),
+    ).toHaveProperty("panels.length", 3);
+    expect(check({ ...grid, cells: [[1]], frame: "paren" })).toHaveProperty("panels.length", 1);
+  });
+  it("尺寸、位置和外部标记错误能定位", () => {
+    expect(() => check()).toThrow("1–3");
+    expect(() => check(grid, grid, grid, grid)).toThrow("1–3");
+    for (const [props, reason] of [
+      [{ cells: [Array(7).fill(1)] }, "1–6"],
+      [{ cells: Array(7).fill([2]) }, "1–6"],
+      [{ cells: [[1, 2], [1]] }, "第 2 行"],
+      [{ focus: [[0, 1]] }, "focus 行号"],
+      [
+        {
+          path: [
+            [1, 1],
+            [2, 3],
+          ],
+        },
+        "path 列号",
+      ],
+      [{ cutCol: 1.5 }, "cutCol 列号"],
+      [{ cutRow: 3 }, "cutRow 行号"],
+      [{ splitRows: [2] }, "splitRows"],
+      [{ splitCols: [0] }, "splitCols"],
+      [{ arrow: "$r_2-2r_1$" }, "箭头后"],
+      [{ cells: [["<svg/>"]] }, "HTML"],
+      [{ caption: "<img src=x>" }, "HTML"],
+      [{ cells: [["$a$"]] }, "去掉 $"],
+      [{ svg: "<svg/>" }, "未知字段"],
+    ] as const)
+      expect(() => check({ ...grid, ...props })).toThrow(reason);
+    const seq = { type: "sequence", numbers: [2, 3, 1] };
+    expect(() => check({ ...seq, arcs: [[1, 4]] })).toThrow("终点序号");
+    expect(() => check({ ...seq, arcs: [[2, 2]] })).toThrow("不同位置");
+  });
+});

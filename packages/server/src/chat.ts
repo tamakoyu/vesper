@@ -1,4 +1,4 @@
-import { figureCaption } from "@vesper/core";
+import { figureTranscript } from "@vesper/core";
 import { type Database, DELETED_SESSION, type MessagePart, messages, sessions } from "@vesper/db";
 import { and, asc, desc, eq, isNull, ne, or } from "drizzle-orm";
 
@@ -36,7 +36,7 @@ const textOf = (parts: MessagePart[]) =>
   parts
     .flatMap((p) => {
       if (p.type === "text") return [p.text];
-      if (p.type === "figure") return [`\n${figureCaption(p.caption)}\n`];
+      if (p.type === "figure") return [`\n${figureTranscript(p)}\n`];
       return [];
     })
     .join("");

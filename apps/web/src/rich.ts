@@ -126,10 +126,11 @@ const CALLOUT_NAME: Record<string, string> = {
 
 const LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 export const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
-type Line = { text: string; at: number };
+type Line = { text: string; at: number; pending?: boolean };
 const subline = (line: Line, start: number, end?: number): Line => ({
   text: line.text.slice(start, end),
   at: line.at + start,
+  ...(line.pending && { pending: true }),
 });
 type LineRenderer = (line: Line, code?: boolean, cell?: boolean) => string;
 
@@ -206,6 +207,8 @@ function renderBlocks(lines: Line[], context: "reply" | "note", render: LineRend
       flush();
       continue;
     }
+    // 只等流式回复的末行。代码围栏已在上面处理，不能吞掉示例中的标记。
+    if (line.pending && /^(?:#{1,6}(?:\s.*)?|\s*>\s*(?:\[(?:!\w*)?)?)$/.test(t)) break;
     const h = (context === "note" ? /^ {0,3}(#{1,6})(?:[ \t]+(.*)|$)/ : /^(#{1,6})\s+(.*)$/).exec(
       t,
     );
@@ -256,7 +259,15 @@ function renderBlocks(lines: Line[], context: "reply" | "note", render: LineRend
       } else out.push(`<blockquote>${renderBlocks(q, context, render)}</blockquote>`);
       continue;
     }
-    if (t.includes("|") && TABLE_SEP.test(lines[i + 1]?.text ?? "")) {
+    const separator = lines[i + 1];
+    if (
+      t.includes("|") &&
+      separator &&
+      TABLE_SEP.test(separator.text) &&
+      (!separator.pending ||
+        (separator.text.trimEnd().endsWith("|") &&
+          renderCells(separator).length === renderCells(line).length))
+    ) {
       flush();
       const head = renderCells(line);
       const rows: string[][] = [];
@@ -293,8 +304,15 @@ function sourceLines(text: string): Line[] {
   return lines;
 }
 
-export function blocks(text: string, context: "reply" | "note" = "reply"): string {
-  return renderBlocks(sourceLines(text), context, (l, code, cell) =>
+export function blocks(
+  text: string,
+  context: "reply" | "note" = "reply",
+  streaming = false,
+): string {
+  const lines = sourceLines(text);
+  const last = lines.at(-1);
+  if (last && streaming && context === "reply") last.pending = true;
+  return renderBlocks(lines, context, (l, code, cell) =>
     code ? esc(l.text) : inline(cell ? l.text.replace(/\\\|/g, "|") : l.text),
   );
 }
@@ -306,7 +324,7 @@ export function richHtml(
   context: "reply" | "note" = "reply",
 ): { html: string; math: MathSeg[] } {
   const { text, math } = extractMath(src, streaming);
-  return { html: blocks(text, context), math };
+  return { html: blocks(text, context, streaming), math };
 }
 
 /** 只在题库字段上标记 DOM。offsets 将抽过公式的 UTF-16 偏移映射回原始字段。 */

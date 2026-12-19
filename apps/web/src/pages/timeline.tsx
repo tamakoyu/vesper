@@ -305,7 +305,11 @@ function ReplyBody({
           data-mid={part.k === "notes" ? undefined : part.mid || undefined}
         >
           {part.k === "ai" ? (
-            <RichText text={part.text} streaming={streaming && i === reply.parts.length - 1} />
+            <RichText
+              className="lesson"
+              text={part.text}
+              streaming={streaming && i === reply.parts.length - 1}
+            />
           ) : part.k === "figure" ? (
             <ItemGuard>
               <Figure figure={part.figure} caption={part.caption} />

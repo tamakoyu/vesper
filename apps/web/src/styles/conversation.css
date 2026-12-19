@@ -373,3 +373,60 @@ details.note-read summary,
     min-height: 44px;
   }
 }
+
+/* 仅主线和支线的讲解正文。字号跟随 iPad 的 .rich。 */
+.rich.lesson h3 {
+  font-size: 1.24em;
+  font-weight: 600;
+  line-height: 1.45;
+  margin: 22px 0 8px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.rich.lesson > h3:first-child {
+  margin-top: 4px;
+}
+.rich.lesson > p {
+  margin-bottom: 12px;
+}
+.rich.lesson .callout {
+  margin: 16px 0 4px;
+  padding: 8px 14px;
+}
+.rich.lesson .callout-t {
+  font-size: 1em;
+  font-weight: 600;
+  color: var(--ink);
+}
+.rich.lesson ol {
+  margin: 0 0 12px;
+}
+.rich.lesson li + li {
+  margin-top: 6px;
+}
+.rich.lesson .tbl {
+  max-width: 100%;
+  overscroll-behavior-x: contain;
+}
+.rich.lesson th {
+  font-size: 13.5px;
+  color: var(--ink2);
+}
+.rich.lesson :is(th, td) {
+  padding: 7px 24px 7px 0;
+}
+/* 放得下就一行，放不下时文字换行，列宽不压成一字一行。 */
+.rich.lesson th {
+  white-space: nowrap;
+}
+.rich.lesson td {
+  min-width: 5em;
+}
+.rich.lesson td:first-child {
+  color: var(--ink2);
+}
+@media (max-width: 700px) {
+  .rich.lesson :is(th, td) {
+    padding-right: 14px;
+  }
+}

@@ -6,7 +6,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Context } from "@earendil-works/pi-ai";
-import { figureCaption, localDay, SYLLABUS_LEAVES } from "@vesper/core";
+import { figureTranscript, localDay, SYLLABUS_LEAVES } from "@vesper/core";
 import { answerEvents, type Database, messages, sessionMarks, sessions } from "@vesper/db";
 import type { ModelRef, ModelService, ModelStreamOptions } from "@vesper/models";
 import { asc, eq } from "drizzle-orm";
@@ -267,7 +267,7 @@ async function sessionEvidence(
         if (p.type === "text") text.push(p.text);
         if (p.type === "figure") {
           flush();
-          fact(figureCaption(p.caption));
+          fact(figureTranscript(p));
         }
       }
       flush();
