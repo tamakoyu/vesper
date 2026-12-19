@@ -192,6 +192,10 @@ class Socket {
     if (!this.ws) this.connect();
   }
 
+  reconnect() {
+    if (this.ws?.readyState === WebSocket.CLOSED) this.connect();
+  }
+
   private connect() {
     if (leaving) return;
     const proto = location.protocol === "https:" ? "wss" : "ws";
@@ -220,7 +224,9 @@ class Socket {
       // 浏览器不提供升级响应的 HTTP 状态。用普通请求确认令牌是否仍然有效。
       if (isLanClient) void api("/api/appearance").catch(() => {});
       const delay = Math.min(5000, 300 * 2 ** this.retry++);
-      setTimeout(() => this.connect(), delay);
+      setTimeout(() => {
+        if (this.ws === ws) this.connect();
+      }, delay);
     };
   }
 
@@ -253,14 +259,26 @@ const sessionViewers = new Map<string, number>();
 socket.on((message) => {
   if (message.type !== "hello") return;
   for (const sessionId of sessionViewers.keys())
-    socket.send({ type: "session.watch", sessionId, watching: true, visible: !document.hidden });
+    socket.send({
+      type: "session.watch",
+      sessionId,
+      watching: true,
+      supportsArrangement: true,
+      visible: !document.hidden,
+    });
 });
 
 export function watchSession(sessionId: string) {
   const count = sessionViewers.get(sessionId) ?? 0;
   sessionViewers.set(sessionId, count + 1);
   if (count === 0 && socket.isConnected())
-    socket.send({ type: "session.watch", sessionId, watching: true, visible: !document.hidden });
+    socket.send({
+      type: "session.watch",
+      sessionId,
+      watching: true,
+      supportsArrangement: true,
+      visible: !document.hidden,
+    });
   return () => {
     const remaining = (sessionViewers.get(sessionId) ?? 1) - 1;
     if (remaining) sessionViewers.set(sessionId, remaining);

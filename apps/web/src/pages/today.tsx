@@ -20,7 +20,7 @@ const PHASE: Record<string, string> = {
   plan: "计划",
   teach: "讲解",
   practice: "练习",
-  review: "讲题",
+  review: "批改",
   settle: "结算",
 };
 const WEEK = "日一二三四五六";

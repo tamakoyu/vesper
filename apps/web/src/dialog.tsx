@@ -61,7 +61,7 @@ export function Dialog({
 
   return (
     <div
-      className={className ? `lb dlg ${className}` : "lb dlg"}
+      className={className ? `lightbox dlg ${className}` : "lightbox dlg"}
       data-closing={closing || undefined}
     >
       <button className="lb-scrim" type="button" aria-label="关闭" tabIndex={-1} onClick={close} />

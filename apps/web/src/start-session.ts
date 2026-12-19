@@ -4,7 +4,12 @@
  */
 import { useNavigate } from "@tanstack/react-router";
 
-let pending: string | null = null;
+import type { StudyMode } from "@vesper/core";
+export interface Opening {
+  text: string;
+  mode?: StudyMode;
+}
+let pending: Opening | null = null;
 
 export function takeStart() {
   const t = pending;
@@ -14,8 +19,8 @@ export function takeStart() {
 
 export function useStartSession() {
   const navigate = useNavigate();
-  return (text: string) => {
-    pending = text;
+  return (text: string, mode?: StudyMode) => {
+    pending = { text, ...(mode ? { mode } : {}) };
     navigate({ to: "/session/{-$id}", params: { id: undefined } });
   };
 }

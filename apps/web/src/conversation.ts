@@ -21,6 +21,7 @@ import { watchPaper } from "./paper-channel.ts";
 import { queryClient } from "./queries.ts";
 import {
   applyEvent,
+  arrangementFlags,
   buildTimeline,
   type FileRef,
   type ImageRef,
@@ -29,6 +30,7 @@ import {
   lastSeq,
   type Phase,
   RESULT_TEXT,
+  recoveredAfterDisconnect,
   type SessionView,
   type SettlePreview,
   startLive,
@@ -39,7 +41,7 @@ import {
 export const useSessionView = (id: string | undefined) =>
   useQuery({
     queryKey: ["session", id],
-    queryFn: () => api<SessionView>(`/api/sessions/${id}`),
+    queryFn: () => api<SessionView>(`/api/sessions/${id}?supportsArrangement=true`),
     enabled: !!id,
     refetchOnMount: "always",
   });
@@ -118,7 +120,19 @@ export function useConversation(
       if (m.type === "hello" && idRef.current) {
         const live = liveRef.current;
         if (live?.done) void finish(live);
-        else void queryClient.invalidateQueries({ queryKey: ["session", idRef.current] });
+        else {
+          const key = ["session", idRef.current];
+          void queryClient.invalidateQueries({ queryKey: key }).then(() => {
+            if (
+              live &&
+              liveRef.current === live &&
+              recoveredAfterDisconnect(live, queryClient.getQueryData<SessionView>(key))
+            ) {
+              liveRef.current = undefined;
+              setLive(undefined);
+            }
+          });
+        }
       }
       if (m.type === "session.started") {
         if (m.sessionId !== idRef.current) return;
@@ -140,7 +154,9 @@ export function useConversation(
             if (!turn || turn.sessionId !== m.sessionId) return;
             const fresh = queryClient
               .getQueryData<SessionView>(key)
-              ?.widgets.filter((w) => w.kind === "scope" && turn.widgets[w.id]);
+              ?.widgets.filter(
+                (w) => ["scope", "grading", "arrangement"].includes(w.kind) && turn.widgets[w.id],
+              );
             if (!fresh?.length) return;
             const widgets = { ...turn.widgets };
             for (const w of fresh) widgets[w.id] = w;
@@ -252,6 +268,7 @@ export function useConversation(
     const requestId = newRequestId();
     localRequest.current = requestId;
     const l = startLive(requestId, id, lastSeq(viewRef.current), t, images, files);
+    if (!id && !branch) l.opening = setup?.version === 2 ? setup : {};
     liveRef.current = l;
     setLive(l);
     optsRef.current.onActivity?.();
@@ -260,6 +277,7 @@ export function useConversation(
       requestId,
       ...(id ? { sessionId: id } : {}),
       text: t,
+      ...arrangementFlags(id, !!branch, t, setup),
       ...(!id && branch ? { branch } : {}),
       ...(!id && subject ? { subject } : {}),
       ...(setup === undefined ? {} : { setup }),
@@ -357,15 +375,20 @@ export function useConversation(
   }, [id, readOnly]);
 
   const correct = useCallback<WidgetActions["correct"]>(
-    async (w, to, row) => {
+    async (w, to, row, score) => {
       const from =
         row === undefined
           ? w.state?.result
           : w.state?.rows?.[(w.payload.rows ?? []).findIndex((r) => r.no === row)]?.result;
-      const apply = async (r: AnswerResult) => {
+      const before = w.state?.rows?.[(w.payload.rows ?? []).findIndex((r) => r.no === row)]?.score;
+      const apply = async (r: AnswerResult, points?: number | null) => {
         const next = await api<WidgetView>(`/api/widgets/${w.id}/correct`, {
           method: "POST",
-          body: { result: r, ...(row !== undefined ? { row } : {}) },
+          body: {
+            result: r,
+            ...(points !== undefined ? { score: points } : {}),
+            ...(row !== undefined ? { row } : {}),
+          },
         });
         patchWidget(id, next);
         setLive((l) =>
@@ -374,13 +397,17 @@ export function useConversation(
         return next;
       };
       try {
-        await apply(to);
+        await apply(to, score);
         toast(
           `${row !== undefined ? `第 ${row} 题` : ""}已纠正为「${RESULT_TEXT[to].name}」${w.payload.step ? "" : "· 拾星已重算"}`,
           {
             ...(from
               ? {
-                  undo: () => apply(from).catch((e: Error) => toast(`没撤销成功：${e.message}`)),
+                  undo: () =>
+                    apply(
+                      from,
+                      row && w.payload.paper?.arranged ? (before ?? null) : undefined,
+                    ).catch((e: Error) => toast(`没撤销成功：${e.message}`)),
                 }
               : {}),
           },

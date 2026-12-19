@@ -80,8 +80,8 @@ export function paperReviewUnits(rows: readonly GradedStudyQuestion[]): StudyUni
     const questionIds = group.map((q) => q.id);
     const error = group[0]?.cause?.kind;
     const goal = error
-      ? `找出 ${questionIds.join("、")} 的共同错因`
-      : `核对 ${questionIds[0]} 的解法`;
+      ? `讲第 ${questionIds.join("、")} 题的${questionIds.length > 1 ? "共同" : ""}错因`
+      : `对照第 ${questionIds[0]} 题的解法`;
     return {
       id,
       kind: "correction",
@@ -449,7 +449,21 @@ export function estimateStudy(input: StudyEstimateInput) {
       questionCount > ordered.length)
   )
     throw new Error("专项题量不合法或正式题不足");
-  const units = ordered.slice(0, questionCount).map((u) => expandUnit(u, mode, paceFactor));
+  // 主动复习且所选范围全会时，按 likely 的短回顾和复验计时。保留原始掌握证据。
+  const confirmKnown = mode === "refresh" && ordered.every((u) => u.tier === "known");
+  const units = ordered.slice(0, questionCount).map((u) => {
+    if (!confirmKnown) return expandUnit(u, mode, paceFactor);
+    const { levels } = expandUnit(
+      {
+        ...u,
+        tier: "likely",
+        additions: { intro: u.goal, ...u.additions },
+      },
+      mode,
+      paceFactor,
+    );
+    return { ...u, levels };
+  });
   const {
     done = [],
     active,

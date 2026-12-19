@@ -13,6 +13,7 @@ async function main() {
       "real-copy": { type: "boolean" },
       "vault-copy": { type: "string" },
       faux: { type: "boolean" },
+      "known-review": { type: "boolean" },
       data: { type: "string" },
       port: { type: "string", default: "4321" },
       token: { type: "string", default: "dev" },
@@ -20,8 +21,9 @@ async function main() {
     },
   });
   if (values.help) {
-    console.log(`用法：pnpm demo [--real-copy] [--vault-copy <笔记库>] [--faux] [--data <目录>]
+    console.log(`用法：pnpm demo [--real-copy] [--vault-copy <笔记库>] [--faux] [--known-review] [--data <目录>]
                [--port <端口>] [--token <令牌>]
+--known-review 启用假模型并加入复合函数求导已掌握的演示记录。
 默认使用空库、端口 4321、令牌 dev。--data 复用已有演示库，优先于 --real-copy。`);
     return;
   }
@@ -32,6 +34,7 @@ async function main() {
   if (values.data === "" || values["vault-copy"] === "") throw new Error("目录参数不能为空");
   const localPath = (path: string) =>
     resolve(process.env.INIT_CWD ?? process.cwd(), expandHomePath(path));
+  const faux = !!(values.faux || values["known-review"]);
   const { dataDir, checkVaultPath } = await prepareDemoData({
     realDir: join(appDataPath(), "Vesper"),
     tempRoot: tmpdir(),
@@ -39,7 +42,8 @@ async function main() {
     realCopy: values["real-copy"] ?? false,
     ...(values["vault-copy"] ? { vaultCopy: localPath(values["vault-copy"]) } : {}),
     ...(values.data ? { data: localPath(values.data) } : {}),
-    faux: values.faux ?? false,
+    faux,
+    knownReview: values["known-review"] ?? false,
   });
   const server = await startServer({
     dataDir,
@@ -47,7 +51,7 @@ async function main() {
     token: values.token,
     secrets: new MemorySecretStore(),
     dev: true,
-    ...(values.faux ? { fauxReply: demoFauxReply } : {}),
+    ...(faux ? { fauxReply: demoFauxReply } : {}),
     restoreIpad: false,
     setupPaths: {
       checkVaultPath,

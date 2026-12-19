@@ -251,7 +251,7 @@ function SheetBody({ q }: { q: QuestionDetail }) {
             type="button"
             onClick={() => {
               closeQuestion();
-              startSession(`【讲题】讲一下 ${questionTitle(q)}（题目 id：${q.id}）`);
+              startSession(`【讲题】讲一下 ${questionTitle(q)}（题目 id：${q.id}）`, "explain");
             }}
           >
             开会话讲这题

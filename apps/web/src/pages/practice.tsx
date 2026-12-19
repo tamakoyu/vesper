@@ -1445,6 +1445,7 @@ function Result({ set }: { set: PracticeSetView }) {
                       `【讲题】讲一下我刚才${set.title}里做错的 ${wrong.length} 道：${wrong
                         .map((q) => `${q.paper ?? ""} 第${q.number ?? "?"}题（题目 id：${q.id}）`)
                         .join("；")}`,
+                      "explain",
                     )
                   }
                 >

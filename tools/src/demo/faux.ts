@@ -1,5 +1,6 @@
 import { questionMath } from "@vesper/core";
 import type { ModelServiceOptions } from "@vesper/models";
+import { studyDemo } from "./study.ts";
 
 interface TypoRequest {
   stem: string;
@@ -10,6 +11,8 @@ interface TypoRequest {
 }
 
 export const demoFauxReply: NonNullable<ModelServiceOptions["fauxReply"]> = (context, purpose) => {
+  // 服务将回调值直接交给 fauxAssistantMessage，支持文字和工具块；服务的回调声明只列了文字。
+  if (purpose === "session") return studyDemo(context) as unknown as string | undefined;
   if (purpose !== "typo-fix") return undefined;
   const user = context.messages.findLast((message) => message.role === "user");
   const text =

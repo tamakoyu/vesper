@@ -2,11 +2,19 @@
  * 学习路线的树状图：专题 → 考点 → 细知识点。
  * 这次学的点标着顺序号，学会了打勾，以后学的收在各自的枝上，点开能看；点一下点在「这次 / 以后」之间换。
  */
-import { routeMinutesText } from "@vesper/core";
+
 import { useState } from "react";
+import { duration } from "../arrangement.ts";
 import type { PlanView, WidgetView } from "../session-model.ts";
 import { routeTreeOrder } from "./route-tree-order.ts";
-import { MARK_NAME, MARK_SIGN, pointMark, usePointAction } from "./scope-map.tsx";
+import {
+  MARK_NAME,
+  MARK_SIGN,
+  pointMark,
+  routeTime,
+  scopeCount,
+  usePointAction,
+} from "./scope-map.tsx";
 import "../route-tree.css";
 
 type Place = "now" | "later" | "done";
@@ -20,6 +28,16 @@ export function RouteTree({ w, plan }: { w: WidgetView; plan?: PlanView | null |
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   if (!route || !details) return null;
 
+  if (!scopeCount(w)) {
+    const time = routeTime(w);
+    return time ? (
+      <div className="route-tree">
+        <div className="rt-root">
+          <span>{time}</span>
+        </div>
+      </div>
+    ) : null;
+  }
   const order = new Map(route.now.map((id, i) => [id, i + 1]));
   const later = new Set(route.later);
   const learned = new Set(details.completed);
@@ -118,10 +136,10 @@ export function RouteTree({ w, plan }: { w: WidgetView; plan?: PlanView | null |
       <div className="rt-root">
         <b>{w.payload.title || "学习路线"}</b>
         <span>
-          整体约 {routeMinutesText(details.totalMinutes)} ·{" "}
+          整体约 {duration(details.totalMinutes)} ·{" "}
           {details.budget === null
             ? `共 ${total} 个点`
-            : `这次 ${route.now.length} 个点约 ${routeMinutesText(details.thisMinutes)}`}
+            : `这次${route.now.length ? ` ${route.now.length} 个点` : ""}约 ${duration(details.thisMinutes)}`}
           {details.share > 0 && ` · 占近年真题分 ${Math.round(details.share * 100)}%`}
           {details.sessionsLeft > 0 && ` · 大概再 ${details.sessionsLeft} 次`}
         </span>

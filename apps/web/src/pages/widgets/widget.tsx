@@ -10,7 +10,8 @@ import { useQuestion } from "../../data.ts";
 import { InlineRich } from "../../rich-text.tsx";
 import { solutionQuestionId, type WidgetView } from "../../session-model.ts";
 import { QuestionCard, ViewAnswerButton } from "../question-card.tsx";
-import { scopeCount } from "../scope-map.tsx";
+import { hasScopeContent, scopeCount } from "../scope-map.tsx";
+import { ArrangementWidget } from "./arrangement.tsx";
 import { Blank } from "./blank.tsx";
 import { Choice } from "./choice.tsx";
 import { Confirm } from "./confirm.tsx";
@@ -60,24 +61,47 @@ function BankWidget({ w, ...actions }: WidgetProps) {
 }
 
 function WidgetBody({ w, act, onViewAnswer }: WidgetProps) {
+  if (w.kind === "arrangement") {
+    const a = w.state?.arrangement;
+    if (!a) return null;
+    return (
+      <ArrangementWidget
+        a={a}
+        actions={act.arrangement}
+        direct={!!w.payload.direct}
+        expired={w.status === "expired"}
+      />
+    );
+  }
+  if (w.kind === "scope" && !hasScopeContent(w)) return null;
+  const grading = act.arrangement?.current;
   const label =
     w.payload.purpose === "learning" ? "学习路线" : w.payload.step ? "你来一步" : KIND_NAME[w.kind];
   const level = w.payload.difficulty ? LEVELS[w.payload.difficulty - 1]?.name : undefined;
   const side =
-    w.kind === "confirm"
-      ? w.status === "answered"
-        ? "已回答"
-        : ""
-      : w.kind === "scope"
-        ? w.payload.purpose !== "learning" && w.status === "answered"
-          ? "已确认"
-          : `${scopeCount(w)} 个知识点`
-        : w.kind === "settle"
-          ? settleSide(w)
-          : w.kind === "note"
-            ? noteSide(w)
-            : [w.payload.source, level].filter(Boolean).join(" · ");
-  const open = w.status === "open" && act.canAnswer;
+    w.kind === "grading" && grading?.gradingId === w.id && grading.gradingWaitMs != null
+      ? `${w.payload.stem} · 判卷 ${Math.ceil(grading.gradingWaitMs / 1000)} 秒`
+      : w.kind === "confirm"
+        ? w.status === "answered"
+          ? "已回答"
+          : ""
+        : w.kind === "scope"
+          ? w.payload.purpose !== "learning" && w.status === "answered"
+            ? "已确认"
+            : scopeCount(w)
+              ? `${scopeCount(w)} 个知识点`
+              : ""
+          : w.kind === "settle"
+            ? settleSide(w)
+            : w.kind === "note"
+              ? noteSide(w)
+              : [w.payload.source, level].filter(Boolean).join(" · ");
+  // 插卷期间，原学习尚未作答的控件保留原位，接回后才能继续。
+  const paused =
+    !!act.arrangement &&
+    !!w.payload.arrangementId &&
+    (w.payload.arrangementId !== act.arrangement.current.id || !!act.arrangement.current.paused);
+  const open = w.status === "open" && act.canAnswer && !paused;
   const header = (
     <div className="ctl-h">
       <b>{label}</b>

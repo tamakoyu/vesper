@@ -6,6 +6,7 @@
  * 只从 @vesper/agent 引类型：它的运行时代码要连数据库，不能打进前端。
  */
 import type {
+  Arrangement,
   BranchSummary,
   Phase,
   PlanView,
@@ -17,9 +18,10 @@ import type {
   SettlePreview,
   WidgetView,
 } from "@vesper/agent";
-import { type AnswerResult, DRAW_FIGURE, type FigureBlock } from "@vesper/core";
+import { type AnswerResult, DRAW_FIGURE, type FigureBlock, type StudySetup } from "@vesper/core";
 
 export type {
+  Arrangement,
   BranchSummary,
   Phase,
   PlanView,
@@ -36,7 +38,7 @@ export const PHASE_NAMES: Record<Phase, string> = {
   plan: "计划",
   teach: "讲解",
   practice: "练习",
-  review: "讲题",
+  review: "批改",
   settle: "结算",
 };
 /** 阶段条上的主线（讲题是岔出去的，单独放在右边） */
@@ -55,6 +57,7 @@ export const MAIN_PHASES: Phase[] = ["diagnose", "plan", "teach", "practice", "s
 
 /** 这些工具的效果界面上直接看得到（阶段分隔线、控件本身、控件里的判分），不再单独列一行 */
 const QUIET_TOOLS = new Set([
+  "propose_study",
   "set_phase",
   "ask_question",
   "ask_confirm",
@@ -195,8 +198,12 @@ export function buildTimeline(view: SessionView, maxSeq = Number.POSITIVE_INFINI
         if (p.type === "tool_result")
           results.set(p.id, { output: str(p.output), isError: !!p.isError });
   const byMsg = new Map<string, WidgetView[]>();
-  for (const w of [...view.widgets].sort((a, b) => (a.id < b.id ? -1 : 1)))
-    byMsg.set(w.messageId, [...(byMsg.get(w.messageId) ?? []), w]);
+  // 批改表和讲评安排可能在同一毫秒生成，UUID 的随机部分不能决定它们的先后。
+  const ordered = [...view.widgets].sort(
+    (a, b) =>
+      Number(a.kind === "arrangement") - Number(b.kind === "arrangement") || (a.id < b.id ? -1 : 1),
+  );
+  for (const w of ordered) byMsg.set(w.messageId, [...(byMsg.get(w.messageId) ?? []), w]);
 
   const out: Item[] = [];
   let turn = "";
@@ -295,6 +302,7 @@ export interface Live {
   sessionId: string | undefined;
   /** 这一回合开始时已有的最后一条消息：读出来的会话只显示到这里，后面的用流式事件显示 */
   baseSeq: number;
+  opening?: { mode?: import("@vesper/core").StudyMode };
   /** 学生这次发的话（控件作答时没有，作答显示在控件里） */
   user?: string;
   /** 这次一起发的图片、文本附件 */
@@ -436,7 +444,7 @@ export function applyEvent(live: Live, ev: SessionEvent, phase: Phase | null): L
       const fresh =
         ev.widget.status === "open" &&
         !ev.update &&
-        (!ev.widget.state || ev.widget.kind === "scope") &&
+        (!ev.widget.state || ["scope", "arrangement", "grading"].includes(ev.widget.kind)) &&
         !live.items.some((x) => x.k === "widget" && x.widgetId === ev.widget.id);
       return {
         ...live,
@@ -480,8 +488,28 @@ export function canRetry(error: string): boolean {
 }
 
 /** 走过的阶段：阶段条上标成「已过」 */
-export function visitedPhases(items: Item[]): Set<Phase> {
-  return new Set(items.flatMap((x) => (x.k === "phase" ? [x.phase] : [])));
+export function visitedPhases(
+  items: Item[],
+  current?: Arrangement,
+  widgets?: ReadonlyMap<string, WidgetView>,
+): Set<Phase> {
+  const visited = new Set<Phase>();
+  let active = !current;
+  for (const x of items) {
+    if (current && x.k === "widget") {
+      const w = widgets?.get(x.widgetId);
+      if (w?.kind === "arrangement") active = w.id === current.id;
+      else if (w?.kind === "grading" && w.payload.paper?.arranged)
+        active = w.id === current.gradingId;
+      else if (w?.kind === "scope" && w.payload.purpose === "learning") {
+        // 插卷接回会生成新路线。保留原路线至插卷之间走过的阶段。
+        if (w.id === current.routeId) active = true;
+        else if (current.mode === "paper-review") active = false;
+      } else if (w?.payload.arrangementId) active = w.payload.arrangementId === current.id;
+    }
+    if (active && x.k === "phase") visited.add(x.phase);
+  }
+  return visited;
 }
 
 /**
@@ -495,7 +523,13 @@ export function visitedPhases(items: Item[]): Set<Phase> {
 export function phaseTrack(
   items: Item[],
   phase: Phase | null,
+  arrangement?: Arrangement,
+  visited?: ReadonlySet<Phase>,
 ): { steps: Phase[]; alt: boolean } | null {
+  if (arrangement) {
+    const diagnosed = phase === "diagnose" || (visited ?? visitedPhases(items)).has("diagnose");
+    return { steps: arrangementPhases(arrangement, diagnosed), alt: false };
+  }
   const order = items.flatMap((x) => (x.k === "phase" ? [x.phase] : []));
   const first = order[0] ?? phase;
   if (!first) return null;
@@ -537,4 +571,49 @@ export function scoreText(score?: number | null, max?: number | null) {
   if (score == null) return "";
   const n = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
   return max != null ? `${n(score)} / ${n(max)}` : n(score);
+}
+
+export function arrangementPhases(a: Arrangement, diagnosed = false): Phase[] {
+  if (a.paused) return ["review", "settle"];
+  switch (a.mode) {
+    case "learn":
+      return ["plan", "teach", "practice", "settle"];
+    case "refresh":
+      return a.probeOnly
+        ? ["diagnose", "settle"]
+        : (a.probe !== "none" && a.levels[a.selected].probe.count) || (a.confirmed && diagnosed)
+          ? MAIN_PHASES
+          : ["plan", "teach", "practice", "settle"];
+    case "practice":
+    case "challenge":
+      return ["practice", "teach", "settle"];
+    case "explain":
+      return a.selected === "intro" ? ["teach", "settle"] : ["teach", "practice", "settle"];
+    case "paper-review":
+      return a.selected === "advanced" ? ["review", "practice", "settle"] : ["review", "settle"];
+  }
+}
+
+export function arrangementFlags(
+  sessionId: string | undefined,
+  branch: boolean,
+  text: string,
+  setup?: StudySetup | null,
+) {
+  if (sessionId || branch) return {};
+  return {
+    supportsArrangement: true,
+    ...(!text.trim() && setup?.version === 2 && setup.mode === "paper-review"
+      ? { paperForReview: true }
+      : {}),
+  };
+}
+
+/** 断线时服务端可能已经出卡，重新订阅后让完整记录替代截断的流。 */
+export function recoveredAfterDisconnect(live: Live, view?: SessionView) {
+  return (
+    live.error === "电脑连接已断开，请重试" &&
+    view?.id === live.sessionId &&
+    !!view?.widgets.some((w) => w.kind === "arrangement" && w.status !== "expired")
+  );
 }

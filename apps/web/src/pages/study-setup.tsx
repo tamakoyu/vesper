@@ -15,7 +15,7 @@ import "./study-setup.css";
 const kinds = Object.keys(STUDY_SETUP.kinds) as StudyKind[];
 const depths = Object.keys(STUDY_SETUP.depths) as StudyDepth[];
 
-function SetupRow({ label, children }: { label: string; children: ReactNode }) {
+export function SetupRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <fieldset className="study-setup-row">
       <legend className="study-setup-label">{label}</legend>
@@ -24,17 +24,25 @@ function SetupRow({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function SetupOption({
+export function SetupOption({
   selected,
+  disabled,
   onClick,
   children,
 }: {
-  selected: boolean;
+  selected: boolean | "mixed";
+  disabled?: boolean;
   onClick: () => void;
   children: ReactNode;
 }) {
   return (
-    <button type="button" className="study-setup-option" aria-pressed={selected} onClick={onClick}>
+    <button
+      type="button"
+      className="study-setup-option"
+      disabled={disabled}
+      aria-pressed={selected}
+      onClick={onClick}
+    >
       {children}
     </button>
   );

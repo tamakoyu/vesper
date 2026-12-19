@@ -16,14 +16,16 @@ import { useModels, useSessions } from "../queries.ts";
 import { lastContentAt, PHASE_NAMES, phaseTrack, visitedPhases } from "../session-model.ts";
 import { openSettings } from "../settings-dialog.tsx";
 import { useStudyTimer } from "../study-timer.ts";
+import { timerVisible } from "../study-timer-text.ts";
 import { useReloadBlock } from "../use-reload-block.ts";
 import { AskPopup, BranchPane, type BranchTarget } from "./branches.tsx";
 import { CtxRing } from "./ctx-ring.tsx";
 import { NewStudyEntry } from "./new-study-entry.tsx";
 import { PlanGraph } from "./plan-graph.tsx";
 import { RouteTree } from "./route-tree.tsx";
-import { ScopeActionsContext, ScopeLegend, ScopeMap } from "./scope-map.tsx";
+import { hasScopeContent, ScopeActionsContext, ScopeLegend, ScopeMap } from "./scope-map.tsx";
 import "./session-diagnosis.css";
+import { useArrangement } from "./session-arrangement.tsx";
 import { TimerButton, TimerDueCard } from "./session-timer.tsx";
 import { StudySetupBar } from "./study-setup.tsx";
 import {
@@ -64,6 +66,9 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     onActivity: () => stickRef.current(),
   });
   const scroll = useStickToBottom(conv, !!id || !!conv.live);
+  const timer = useStudyTimer(id && !conv.readOnly && !conv.view?.parentId ? id : undefined);
+  const study = useArrangement(id, conv, scroll.stick, timer?.seconds);
+  const arrangement = study.actions?.current;
   const scopeActions = conv.readOnly
     ? undefined
     : { retest: conv.retestScope, move: conv.pinRoute };
@@ -71,22 +76,35 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     scroll.stick.current = true;
   };
   const { view, live, readOnly, phase, plan } = conv;
-  const timer = useStudyTimer(id && !readOnly && !view?.parentId ? id : undefined);
-  const scope = [...conv.widgets.values()].findLast((w) => w.kind === "scope");
+
+  const lastScope = arrangement?.routeId
+    ? conv.widgets.get(arrangement.routeId)
+    : [...conv.widgets.values()].findLast((w) => w.kind === "scope");
+  const scope = lastScope && hasScopeContent(lastScope) ? lastScope : undefined;
   const progress = scope?.state?.scope?.progress;
   const route = scope?.state?.scope?.route;
   const completed = route?.details?.completed.length ?? 0;
   const routeTotal =
     route?.details?.budget === null ? (progress?.total ?? 0) : (route?.now.length ?? 0);
   const showDiagnosis = phase === "diagnose" && !!scope;
+  const showProgress = progress && (showDiagnosis || (route && routeTotal > 0));
   const selectedTab =
     sideTab && (sideTab !== "route" || scope) ? sideTab : showDiagnosis ? "route" : "plan";
   // 有题在等作答：问题在题目卡片里问，不出「补充一句」
-  const waiting = [...conv.widgets.values()].some(
-    (w) => w.status === "open" && ASK_KINDS.has(w.kind),
-  );
+  const waiting =
+    !!(arrangement && !arrangement.confirmed) ||
+    [...conv.widgets.values()].some(
+      (w) =>
+        w.status === "open" &&
+        !w.payload.continueStudy &&
+        ASK_KINDS.has(w.kind) &&
+        (!arrangement || !w.payload.arrangementId || w.payload.arrangementId === arrangement.id),
+    );
   const branches = view?.branches ?? [];
-  const visited = useMemo(() => visitedPhases(conv.items), [conv.items]);
+  const visited = useMemo(
+    () => visitedPhases(conv.items, arrangement, conv.widgets),
+    [conv.items, arrangement, conv.widgets],
+  );
 
   const title = view?.title ?? sessions.find((s) => s.id === id)?.title ?? (id ? "" : "新会话");
   const main = models?.slots.main;
@@ -237,7 +255,10 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const notFound = !!id && !!conv.loadError;
   const editableSetup = !!id && !!view && !view.parentId && !readOnly;
   const showPhases = !!id || !!live;
-  const track = useMemo(() => phaseTrack(conv.items, phase), [conv.items, phase]);
+  const track = useMemo(
+    () => phaseTrack(conv.items, phase, study.track, visited),
+    [conv.items, phase, study.track, visited],
+  );
   const curStep = phase && track ? track.steps.indexOf(phase) : -1;
   const messages = (
     <>
@@ -245,7 +266,9 @@ export function SessionPage({ id }: { id?: string | undefined }) {
       {conv.isLoading && id && !live && <div className="faint">加载中…</div>}
       <ScopeActionsContext.Provider value={scopeActions}>
         <Thread
-          conv={conv}
+          conv={
+            study.actions ? { ...conv, act: { ...conv.act, arrangement: study.actions } } : conv
+          }
           extras={{
             branchesFrom,
             openBranch: (bid) => openBranch({ kind: "open", id: bid }),
@@ -253,11 +276,13 @@ export function SessionPage({ id }: { id?: string | undefined }) {
           }}
         />
       </ScopeActionsContext.Provider>
+      {study.controls}
       {timer?.state.due && (
         <TimerDueCard
           key={timer.state.sessionId}
           timer={timer.state}
-          disabled={conv.busy || timer.state.busy}
+          disabled={conv.busy || timer.state.busy || !!study.actions?.saving}
+          onContinue={study.continueStudy}
           onSend={(text) => conv.send(text)}
           onSettle={() => conv.command("settle")}
         />
@@ -336,14 +361,15 @@ export function SessionPage({ id }: { id?: string | undefined }) {
           </div>
           {(!isLanClient || view?.subject || readOnly || editableSetup) && (
             <div className="meta study-setup-meta">
-              {(view?.subject || readOnly) && (
+              {!study.bar && (view?.subject || readOnly) && (
                 <span>
                   {[view?.subject, readOnly ? "LearnHarness 存档 · 只读" : null]
                     .filter(Boolean)
                     .join(" · ")}
                 </span>
               )}
-              {editableSetup && (
+              {study.bar}
+              {editableSetup && !study.bar && (
                 <StudySetupBar
                   key={view.id}
                   setup={view.setup}
@@ -388,14 +414,14 @@ export function SessionPage({ id }: { id?: string | undefined }) {
                   className={`alt${phase === "review" ? " cur" : " done"}`}
                   aria-current={phase === "review" ? "step" : undefined}
                 >
-                  讲题{phase === "review" ? " · 进行中" : ""}
+                  批改{phase === "review" ? " · 进行中" : ""}
                 </li>
               )}
             </ol>
           )}
-          {id && ((progress && (showDiagnosis || route)) || timer) && (
+          {id && (showProgress || timerVisible(timer?.state)) && (
             <div className="study-line">
-              {progress && (showDiagnosis || route) && (
+              {showProgress && (
                 <button
                   className="diagnosis-progress"
                   type="button"
@@ -436,7 +462,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
                   </span>
                 </button>
               )}
-              {timer && !readOnly && (
+              {timer && timerVisible(timer.state) && !readOnly && (
                 <TimerButton
                   key={timer.state.sessionId}
                   timer={timer.state}
@@ -454,6 +480,11 @@ export function SessionPage({ id }: { id?: string | undefined }) {
           </div>
         ) : (
           <NewStudyEntry
+            onContinue={(c) => {
+              study.setDestination(c);
+              setDraft("");
+              void navigate({ to: "/session/{-$id}", params: { id: c.sessionId } });
+            }}
             conv={conv}
             draft={draft}
             setDraft={setDraft}
@@ -556,9 +587,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
               {plan?.nodes.length ? (
                 <PlanGraph plan={plan} onPick={jumpTo} />
               ) : (
-                <p className="side-empty">
-                  还没有计划图。摸完底之后，夕星会按你的情况排一张，学到哪里在这里看，点节点跳到讲它的地方。
-                </p>
+                <p className="side-empty">还没有计划图</p>
               )}
             </div>
           ) : selectedTab === "route" && scope ? (

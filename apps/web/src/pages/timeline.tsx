@@ -37,13 +37,35 @@ export interface ThreadExtras {
 export function useStickToBottom(conv: Conversation, enabled = true) {
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const shownGrade = useRef<string | undefined>(undefined);
+  const lastWidget = conv.items.findLast((it) => it.k === "widget");
+  const w = lastWidget && conv.widgets.get(lastWidget.widgetId);
+  const arrangement = w?.state?.arrangement;
+  const grade =
+    w?.kind === "grading" && w.payload.paper?.arranged
+      ? w.id
+      : arrangement && !arrangement.confirmed
+        ? arrangement.gradingId
+        : undefined;
   const last = conv.live?.items.at(-1);
   const growth = `${conv.items.length}:${last?.k === "ai" ? last.text.length : 0}:${conv.live?.error ?? ""}:${conv.live?.thinking}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: growth / widgets 是滚动的触发条件
   useLayoutEffect(() => {
     const el = ref.current;
-    if (enabled && el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [enabled, growth, conv.widgets]);
+    if (!enabled || !el || !stick.current) return;
+    if (grade) {
+      if (shownGrade.current === grade) return;
+      const table = el.querySelector<HTMLElement>(`#widget-${grade}`);
+      if (table) {
+        shownGrade.current = grade;
+        stick.current = false;
+        table.scrollIntoView({ block: "start" });
+        return;
+      }
+    }
+    shownGrade.current = undefined;
+    el.scrollTop = el.scrollHeight;
+  }, [enabled, growth, conv.widgets, grade]);
   return {
     ref,
     stick,
@@ -125,7 +147,13 @@ export function Thread({ conv, extras }: { conv: ThreadConversation; extras: Thr
       {waiting && streamed.at(-1)?.k !== "reply" && (
         <div className="m ai">
           {!drewFigure && <div className="who">夕星{phase ? ` · ${PHASE_NAMES[phase]}` : ""}</div>}
-          <span className="caret" role="status" aria-label="正在回复" />
+          {live?.baseSeq === -1 && !live.items.length ? (
+            <span className="tool" role="status">
+              正在安排学习…
+            </span>
+          ) : (
+            <span className="caret" role="status" aria-label="正在回复" />
+          )}
         </div>
       )}
       {live?.error && (
@@ -300,7 +328,7 @@ function ItemBody({
       return <ToolLine it={it} />;
     case "widget":
       return widget ? (
-        <div data-mid={it.mid || undefined}>
+        <div id={`widget-${widget.id}`} tabIndex={-1} data-mid={it.mid || undefined}>
           <Widget w={widget} act={act} onViewAnswer={extras.onViewAnswer} />
         </div>
       ) : null;

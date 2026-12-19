@@ -39,13 +39,17 @@ export function Verdict({
 /** 「纠正为：对 / 部分对 / 错 · 算了」，当前结果是按下状态；Esc 关掉 */
 export function Rejudge({
   current,
+  points,
   onPick,
   onClose,
 }: {
   current: AnswerResult;
-  onPick: (r: AnswerResult) => void;
+  points?: { score: number | null; max: number | null };
+  onPick: (r: AnswerResult, score?: number | null) => void;
   onClose: () => void;
 }) {
+  const partial = current === "partial";
+  const input = useRef<HTMLInputElement>(null);
   const ref = useRef<HTMLFieldSetElement>(null);
   useEffect(() => {
     (ref.current?.querySelector('[aria-pressed="true"]') as HTMLElement | null)?.focus();
@@ -67,6 +71,10 @@ export function Rejudge({
           className="chip"
           aria-pressed={current === r}
           onClick={() => {
+            if (points && r === "partial" && partial) {
+              input.current?.focus();
+              return;
+            }
             onClose();
             if (r !== current) onPick(r);
           }}
@@ -78,6 +86,36 @@ export function Rejudge({
       <button className="btn txt sm" type="button" onClick={onClose}>
         算了
       </button>
+      {points && partial && (
+        <form
+          className="score-edit"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const score = input.current?.valueAsNumber;
+            if (score == null || !Number.isFinite(score)) return;
+            onClose();
+            onPick("partial", score);
+          }}
+        >
+          <label>
+            得分
+            <input
+              className="input"
+              ref={input}
+              type="number"
+              step="0.5"
+              min={0}
+              max={points.max ?? undefined}
+              required
+              defaultValue={points.score ?? ""}
+            />
+            {points.max != null && ` / ${points.max}`}
+          </label>
+          <button type="submit" className="btn sec sm">
+            补分
+          </button>
+        </form>
+      )}
     </fieldset>
   );
 }

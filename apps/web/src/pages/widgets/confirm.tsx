@@ -59,7 +59,8 @@ export function Confirm({ w, open, act }: { w: WidgetView; open: boolean; act: W
           <span className="txt">{custom}</span>
         </div>
       ) : (
-        !answered && (
+        !answered &&
+        !w.payload.continueStudy && (
           <AskInput value={text} setValue={setText} open={open} onSend={() => pick(text.trim())} />
         )
       )}

@@ -1,27 +1,20 @@
 import type { UnfinishedRoute } from "@vesper/agent";
-import { routeMinutesText, type StudySetup } from "@vesper/core";
+import { normalizeStudySetup, STUDY_MODES, type StudyMode, type StudySetup } from "@vesper/core";
 import { type ReactNode, useEffect, useState } from "react";
+import { duration } from "../arrangement.ts";
 import type { Conversation } from "../conversation.ts";
-import { useRecentStudySetup, useUnfinishedRoutes } from "../queries.ts";
-import { takeStart } from "../start-session.ts";
-import { StudySetupOptions } from "./study-setup.tsx";
+import { useUnfinishedRoutes } from "../queries.ts";
+import { type Opening, takeStart } from "../start-session.ts";
+import { SetupOption } from "./study-setup.tsx";
 import { type Attachments, Composer, type useStickToBottom } from "./timeline.tsx";
 import "./new-study-entry.css";
-
-function newSetup(recent: StudySetup | null | undefined): StudySetup | null {
-  const { depth, minutes } = recent ?? {};
-  if (depth === undefined && minutes === undefined) return null;
-  return {
-    ...(depth === undefined ? {} : { depth }),
-    ...(minutes === undefined ? {} : { minutes }),
-  };
-}
 
 export function NewStudyEntry({
   conv,
   draft,
   setDraft,
   onSend,
+  onContinue,
   attach,
   scroll,
   children,
@@ -29,48 +22,79 @@ export function NewStudyEntry({
   conv: Conversation;
   draft: string;
   setDraft: (text: string) => void;
+  onContinue: (c: NonNullable<UnfinishedRoute["continuation"]>) => void;
   onSend: (text: string, setup: StudySetup | null, subject?: string) => void;
   attach: Attachments;
   scroll: Pick<ReturnType<typeof useStickToBottom>, "ref" | "onScroll">;
   children: ReactNode;
 }) {
-  const recent = useRecentStudySetup();
   const unfinished = useUnfinishedRoutes();
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    if (!unfinished.isLoading) return;
+    const id = setTimeout(() => setLoading(true), 1500);
+    return () => clearTimeout(id);
+  }, [unfinished.isLoading]);
   const [route, setRoute] = useState<UnfinishedRoute>();
-  const [setupDraft, setSetupDraft] = useState<StudySetup | null>();
-  const [opening, setOpening] = useState<string>();
-  const setup = setupDraft === undefined ? newSetup(recent.data?.setup) : setupDraft;
+  const [mode, setMode] = useState<StudyMode>();
+  const [opening, setOpening] = useState<Opening>();
   const showOptions = !conv.live || !!conv.live.error;
   const { busy, send } = conv;
-
   useEffect(() => {
-    const text = takeStart();
-    if (text) setOpening(text);
+    const start = takeStart();
+    if (start) setOpening(start);
   }, []);
-
-  // 今日任务等入口带的开场白等最近设置读完再发。
   useEffect(() => {
-    if (opening && !recent.isFetching && !busy && send(opening, undefined, [], [], setup))
+    if (
+      opening &&
+      !busy &&
+      send(
+        opening.text,
+        undefined,
+        [],
+        [],
+        opening.mode ? { version: 2, mode: opening.mode } : { version: 2 },
+      )
+    )
       setOpening(undefined);
-  }, [opening, recent.isFetching, busy, send, setup]);
+  }, [opening, busy, send]);
 
   function select(entry?: UnfinishedRoute) {
     if (route?.sessionId === entry?.sessionId) return;
     setOpening(undefined);
     setRoute(entry);
-    setSetupDraft(entry && { kind: entry.kind, depth: entry.depth });
+    setMode(
+      entry?.continuation?.mode ??
+        (entry ? normalizeStudySetup({ kind: entry.kind }).mode : undefined),
+    );
     setDraft(entry ? `接着学${entry.topic}` : "");
   }
-
-  async function submit() {
+  function submit() {
     if (attach.uploading || busy || (!draft.trim() && !attach.items.length)) return;
-    const firstSetup =
-      setupDraft === undefined && recent.isFetching
-        ? newSetup((await recent.refetch({ cancelRefetch: false })).data?.setup)
-        : setup;
+    if (
+      route?.continuation &&
+      mode === route.continuation.mode &&
+      draft.trim() === `接着学${route.topic}` &&
+      !attach.items.length
+    ) {
+      return onContinue(route.continuation);
+    }
     const subject =
       route && draft.trim().startsWith(`接着学${route.topic}`) ? route.subject : undefined;
-    onSend(draft, firstSetup, subject);
+    const legacy =
+      route &&
+      !route.continuation &&
+      subject &&
+      mode === normalizeStudySetup({ kind: route.kind }).mode;
+    onSend(
+      draft,
+      legacy
+        ? { kind: route.kind, depth: route.depth }
+        : mode
+          ? { version: 2, mode }
+          : { version: 2 },
+      subject,
+    );
   }
 
   return (
@@ -80,6 +104,7 @@ export function NewStudyEntry({
           {showOptions && (
             <div className="conv-empty new-study-entry">
               <h2>开始一个学习会话</h2>
+              {loading && unfinished.isLoading && <span role="status">正在读取上次的专题…</span>}
               {/* 没有没学完的专题时只剩「从头开始」，整行不显示 */}
               {(!!unfinished.data?.length || unfinished.isError) && (
                 <fieldset className="study-setup-row">
@@ -103,16 +128,54 @@ export function NewStudyEntry({
                       >
                         <b>{entry.title}</b>
                         <small>
-                          已会 {entry.known} / {entry.total} · 还要约{" "}
-                          {routeMinutesText(entry.remainingMinutes)}
+                          {entry.continuation ? (
+                            <>
+                              已完成 {entry.continuation.completed.length} 项 · 还要约{" "}
+                              {duration(entry.continuation.remainingMinutes)}
+                            </>
+                          ) : (
+                            <>
+                              已会 {entry.known} / {entry.total} · 还要约{" "}
+                              {duration(entry.remainingMinutes)}
+                            </>
+                          )}
                         </small>
                       </button>
                     ))}
                   </div>
-                  {unfinished.isError && <p role="status">未能加载上次的专题</p>}
+                  {unfinished.isError && (
+                    <p role="alert">
+                      未能加载上次的专题{" "}
+                      <button
+                        type="button"
+                        className="btn sec sm"
+                        onClick={() => void unfinished.refetch()}
+                      >
+                        重试
+                      </button>
+                    </p>
+                  )}
                 </fieldset>
               )}
-              <StudySetupOptions setup={setup} onChange={setSetupDraft} />
+              <div className="study-setup-optionset">
+                <fieldset className="study-setup-row mode-line">
+                  <legend className="study-setup-label">学习情况</legend>
+                  <div className="study-setup-options">
+                    <SetupOption selected={!mode} onClick={() => setMode(undefined)}>
+                      智能判断
+                    </SetupOption>
+                    {(Object.keys(STUDY_MODES) as StudyMode[]).map((m) => (
+                      <SetupOption
+                        key={m}
+                        selected={mode === m}
+                        onClick={() => setMode(mode === m ? undefined : m)}
+                      >
+                        {STUDY_MODES[m]}
+                      </SetupOption>
+                    ))}
+                  </div>
+                </fieldset>
+              </div>
             </div>
           )}
           {children}

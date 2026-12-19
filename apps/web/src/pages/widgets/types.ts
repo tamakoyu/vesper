@@ -7,6 +7,7 @@ import type { SettleLevel, SettlePreview, WidgetView } from "../../session-model
 export type InkData = { strokes: number[][][]; width: number; height: number };
 
 export interface WidgetActions {
+  arrangement?: import("./arrangement.tsx").ArrangementActions;
   sessionId: string | undefined;
   /** 能不能作答：只读存档、这一回合还没结束时不能 */
   canAnswer: boolean;
@@ -32,7 +33,7 @@ export interface WidgetActions {
     options?: { paper?: boolean },
   ) => Promise<Outcome>;
   /** 纠正判分；批改表带题号 */
-  correct: (w: WidgetView, to: AnswerResult, row?: string) => void;
+  correct: (w: WidgetView, to: AnswerResult, row?: string, score?: number | null) => void;
   /** 填空、解答题「给点提示」：发一句话给夕星 */
   askHelp: (w: WidgetView) => void;
   /** 结算表：改了评估，按真实数据重算拾星 */

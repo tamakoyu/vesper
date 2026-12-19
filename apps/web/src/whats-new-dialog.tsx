@@ -20,11 +20,7 @@ export function WhatsNewDialog({
   onClose: () => void;
 }) {
   return createPortal(
-    <Dialog
-      className="lightbox whats-new-dialog"
-      title={`夕星 ${version} 更新了什么`}
-      onClose={onClose}
-    >
+    <Dialog className="whats-new-dialog" title={`夕星 ${version} 更新了什么`} onClose={onClose}>
       {(close) => (
         <>
           {/* biome-ignore lint/a11y/noNoninteractiveTabindex: 让键盘用户能滚动较长的更新历史。 */}

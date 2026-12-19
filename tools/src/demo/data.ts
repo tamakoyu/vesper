@@ -13,6 +13,7 @@ import { expandHomePath } from "@vesper/core/platform-paths";
 import { migrate, openDatabase, SettingsRepo } from "@vesper/db";
 import { FAUX_PROVIDER, type SlotConfig } from "@vesper/models";
 import { hasExistingStudyData, ONBOARDING_KEY } from "@vesper/server";
+import { seedKnownReview } from "./study.ts";
 
 const DB_FILE = "vesper.db";
 const VAULT_SETTING = "notes.vaultPath";
@@ -26,6 +27,7 @@ interface DemoDataOptions {
   vaultCopy?: string;
   data?: string;
   faux?: boolean;
+  knownReview?: boolean;
 }
 
 /** 新路径也要解析其已有的父目录，避免从符号链接写到正式目录。 */
@@ -184,6 +186,7 @@ export async function prepareDemoData(opts: DemoDataOptions) {
         }
         if (!(await settings.get(ONBOARDING_KEY)) && !hasExistingStudyData(database.sqlite))
           await settings.set(ONBOARDING_KEY, "skipped");
+        if (opts.faux && opts.knownReview) seedKnownReview(database);
         if (opts.faux) {
           const slots = await settings.get<SlotConfig>("models.slots", {});
           await settings.set("models.slots", {

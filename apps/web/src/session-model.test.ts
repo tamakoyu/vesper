@@ -1,18 +1,23 @@
 import type { FigureBlock } from "@vesper/core";
 import { describe, expect, it } from "vitest";
 import {
+  type Arrangement,
   applyEvent,
+  arrangementFlags,
   buildTimeline,
   canRetry,
   type Item,
   lastContentAt,
   lastSeq,
+  PHASE_NAMES,
   type Phase,
   phaseTrack,
+  recoveredAfterDisconnect,
   type SessionView,
   solutionQuestionId,
   startLive,
   threadItems,
+  visitedPhases,
   type WidgetView,
 } from "./session-model.ts";
 
@@ -560,4 +565,66 @@ describe("会话题目看答案入口", () => {
     expect(solutionQuestionId(widget({ status: "open" }))).toBeNull();
     expect(solutionQuestionId(widget({ status: "expired" }))).toBeNull();
   });
+});
+
+it("新主线声明能力，只有选了批改讲评且只有附件时标记试卷", () => {
+  const setup = { version: 2, mode: "paper-review" } as const;
+  expect(arrangementFlags(undefined, false, "", setup)).toEqual({
+    supportsArrangement: true,
+    paperForReview: true,
+  });
+  expect(arrangementFlags(undefined, false, "有文字", setup)).toEqual({
+    supportsArrangement: true,
+  });
+  expect(arrangementFlags(undefined, false, "", { version: 2, mode: "learn" })).toEqual({
+    supportsArrangement: true,
+  });
+  expect(arrangementFlags(undefined, true, "", setup)).toEqual({});
+  expect(arrangementFlags("s", false, "", setup)).toEqual({});
+  expect(PHASE_NAMES.review).toBe("批改");
+});
+it("批改、安排带初始状态，推送顺序和重连后的记录一致，不重复出卡", () => {
+  let live = startLive("r", "s1", 0);
+  const widgets = [
+    widget({ id: "z-grade", kind: "grading", state: { rows: [] } }),
+    widget({ id: "a-card", kind: "arrangement", state: {} }),
+  ];
+  for (const w of [...widgets, ...widgets])
+    live = applyEvent(live, { type: "widget", widget: w }, null);
+  expect(live.items.map((x) => x.k === "widget" && x.widgetId)).toEqual(["z-grade", "a-card"]);
+  const dropped = applyEvent(live, { type: "error", message: "电脑连接已断开，请重试" }, null);
+  expect(recoveredAfterDisconnect(dropped, view)).toBe(false);
+  expect(recoveredAfterDisconnect(dropped, { ...view, widgets })).toBe(true);
+  expect(
+    buildTimeline({ ...view, widgets }).flatMap((i) => (i.k === "widget" ? [i.widgetId] : [])),
+  ).toEqual(["z-grade", "a-card"]);
+});
+
+it("接回原安排保留原先走过的阶段，排除插卷的批改和结算", () => {
+  const steps: Item[] = [
+    { k: "widget", key: "a", mid: "1", widgetId: "a" },
+    { k: "phase", key: "teach", mid: "2", phase: "teach", reason: "" },
+    { k: "phase", key: "practice", mid: "3", phase: "practice", reason: "" },
+    { k: "widget", key: "paper", mid: "4", widgetId: "paper" },
+    { k: "phase", key: "review", mid: "5", phase: "review", reason: "" },
+    { k: "phase", key: "settle", mid: "6", phase: "settle", reason: "" },
+    { k: "widget", key: "route", mid: "7", widgetId: "route" },
+    { k: "phase", key: "teach2", mid: "8", phase: "teach", reason: "" },
+  ];
+  const cards = new Map(
+    ["a", "paper", "route"].map((id) => [
+      id,
+      widget({
+        id,
+        kind: id === "route" ? "scope" : "arrangement",
+        payload: { stem: "", purpose: "learning" },
+      }),
+    ]),
+  );
+  const current = { id: "a", mode: "learn", routeId: "route" } as Arrangement;
+  expect([...visitedPhases(steps, current, cards)]).toEqual(["teach", "practice"]);
+  expect([
+    ...visitedPhases(steps, { id: "paper", mode: "paper-review" } as Arrangement, cards),
+  ]).toEqual(["review", "settle"]);
+  expect(visitedPhases(steps).has("settle")).toBe(true);
 });

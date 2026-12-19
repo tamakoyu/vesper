@@ -1246,6 +1246,47 @@ lint、类型、主题和 LearnHarness 计分核查通过，3 个 LearnHarness �
 - **回归**　扩充引擎、安排、选题、批改、服务端和桌面测试，覆盖中途退出、同名不同目标、跨天续学、跳过后重开、只讲一半、未答题、批改后再讲、重复提交、仅控件或小步、自编无分值题一对一错正确率 0.5、批改判错但得分未知、只有待判题列为未确定、口头作答去重、补请求和排除条件。`apps/desktop/scripts/l-study-cases.ts` 增加 `l-explain-check`。`pnpm --filter @vesper/desktop l:replay --dry-run --arrangement` 和去掉 `--arrangement` 的旧流程各 7 例通过，假模型工具报错均为 0。另用安排卡干跑 `--case l-determinant --repeat 6 --max-turns 4` 和 `--case l-explain-check --repeat 2`，每次均出 1 题、兜底 0 次。
 - **验证与边界**　`pnpm lint`、`pnpm typecheck`、`git diff --check` 通过。`pnpm test` 在服务端因沙箱禁止监听本机端口失败 5 项（墨墨同步 3 项、版本检查 2 项），另跳过 1 项。补跑 `pnpm --filter @vesper/web --filter @vesper/desktop --filter @vesper/tools test` 通过，合计 886 项通过，含 agent 334 项。`pnpm --filter @vesper/tools lh:verify` 的 tsx 通信管道被沙箱拦截，改用 `pnpm --filter @vesper/tools exec node --import tsx src/cli/lh-verify.ts` 跑同一脚本，235 个考点、140 条证据一致，总分差 0。补充修改前，Claude 已在沙箱外跑通全包测试和 3 遍默认带题的讲题回放。本轮端口测试待沙箱外复跑。请 Claude 用真模型跑 `pnpm --filter @vesper/desktop l:replay --arrangement --case l-determinant --repeat 6 --max-turns 4`，核对 6 遍都出题，兜底尽量为 0。讲解位置依赖可见正文和细点，题目是否确属同考法及模型是否复述需真模型复核。未改界面，未做页面、真机点验或截图，工具按需加载留给 L12。
 
+##### L11 实施结果
+
+2026-12-19，`codex/l11`。Git 工作树索引在沙箱可写范围外，未提交，改动留在本工作树，待 Claude 复审、补充点验和代提交。未推送、合并或装机。
+
+- **入口和会话**　`apps/web/src/api.ts`、`conversation.ts`、`session-model.ts`、`start-session.ts`、`pages/new-study-entry.tsx` 及同名样式、`study-setup.tsx`、`today.tsx`、`question-sheet.tsx`、`practice.tsx`。Mac、iPad 新主线、订阅与重连、读取会话均声明安排能力。只交附件且选批改讲评时标记试卷。新入口保留智能判断和六种情况，有未完成专题才列出。今日任务和讲题入口不等最近设置，不沿用其程度和时间。明确讲题的入口传题目讲解，未指定情况的任务由引擎判断。旧会话沿用原弹窗和批改操作，保留「讲题记录」和开场文字。
+- **安排和进度**　新增 `arrangement.ts`、`pages/session-arrangement.tsx`、`pages/widgets/arrangement.tsx` 及样式。调整 `pages/session.tsx`、`timeline.tsx`、`session-timer.tsx`、`study-timer-text.ts`。四档、范围、测底、题量、时长和选讲共用一张卡。优先复用接口四档和单元，用 core 同一估时器重排。已开始的进度、超出模板的题量走 160 毫秒防抖预览，取消过期请求并核对选择和版本。提交防连点，版本冲突用最新安排替换并提示。确认后只读，顶栏可修改。等待安排时隐藏计时，插卷显示暂停，收尾可接回，包含只出批改表的情况。
+- **批改和续学**　`pages/widgets/` 下的 `types.ts`、`widget.tsx`、`confirm.tsx`、`grading.tsx`、`grading.css`、`verdict.tsx`。同一消息先显示表再显示安排。固定表格布局，「你的答案」列占 28%，表头不拆字，长答案换行，过宽公式可在单元格内滚动。新表读 `gradingSummary`，保留未定分，可在「纠正为」展开行补分和撤销。按题或错因选讲，表内讲题按钮联动安排。支持单按钮「继续」。新入口和会话按 `continuation` 回原安排、原单元，未答题直接定位，待判题走续学，过期刷新。收尾读 `closing`，未判、得分未知、待复验分列，无新增作答不画空表。
+- **与样板的差异及取舍**　按设计第 9 节第 12 条及 L10，「讲透同类」有一道检查题，阶段条含练习，「只讲原题」不含。确认后显示引擎回填的计时目标，可能短于所选上限。题量按 L6 限 1 至 500 道。仅摸底没有教学单元，接口的单元最低分钟数可能为零，此时用返回的范围和速度按同一估时器查能出首题的最短时长。未套用样板数字和开场匹配规则。续学按预填原文发送会接回旧会话，若改写开场、改情况或加附件则按新请求发送，避免丢掉修改。无 `continuation` 的旧专题仍沿用原路线信息。未改引擎、提示词、计分或标注读取。
+
+**Claude 浏览器点验剧本**　按第 14 节运行 `pnpm demo --real-copy --faux`，另开 `pnpm --filter @vesper/web dev`。只验合成开场也可用 `pnpm demo --faux`。每行新开会话，选表中情况，发送整句，默认选推荐档开始。剧本用于开场和首轮交互，不模拟完整课程。实现见 `tools/src/demo/faux.ts`、`study.ts`。假模型服务的回调类型只列了文字，底层支持工具块，在演示入口局部做了类型转换，未改共享接口。
+
+| 学习情况 | 开场白 | 点验重点 |
+|---|---|---|
+| 从零学习 | 演示行列式，数学一，从零学习行列式 | 改范围、切档，自定 1 分钟检查不足和一键改时长。开始后点顶栏修改。保留首题未答，另开新会话选刚才的行列式并发送预填文字，应定位原题。 |
+| 复习查漏 | 演示求导，数学一，复习复合函数求导 | 切直接复习和快速查漏，选全面摸底看「只做摸底」，切回默认开始。 |
+| 复习查漏（全会） | 演示已会，数学一，复习复合函数求导 | 单独运行 `pnpm demo --known-review`，另开 `pnpm --filter @vesper/web dev`。该参数启用假模型并在演示库加入单点独立答对记录。检查四档都有用时，改为 1 分钟应不可开始，按建议延长或改成 30 分钟后可回顾并复验。也可切「全面摸底」后按复习安排开始。 |
+| 拔高训练 | 演示极值，数学一，拔高训练参数与极值 | 确认后直接进训练题。 |
+| 专项练习 | 演示换元，数学一，出十道定积分换元法的题，30 分钟 | 切 5、10、15 道，检查本次与以后，试延长做完。 |
+| 题目讲解 | 演示配方，数学一，这道题怎么做？求 x²−6x+11 的最小值 | 默认先讲配方，再出一道检查题。 |
+| 批改讲评 | 演示批改，数学一，批改导数小测，第 1 题我写 4，第 2 题写 6 | 第 3 题有长答案、公式和未定分，点结果补分。其他题改部分对后再点结果补分。第 2、4 题同错因，可切换分组和表内选讲。 |
+| 从零学习 | 演示插卷，数学一，从零学习行列式 | 出现「继续」时点「补充一句」，发「批改新试卷，第 1 题写 4，第 2 题写 6」。核对暂停，确认讲评，结束点「接回原进度」。 |
+| 从零学习 | 演示续学，数学一，从零学习行列式 | 讲完停在「继续」，可直接点它出题。另跑一次，在点击前离开，新会话选最新的行列式，发送预填文字，应按原单元接回并出题。 |
+| 从零学习 | 演示出错，数学一，从零学习行列式 | 首次报「未能读取笔记」，点原消息的「重试」恢复出卡。 |
+
+**首轮验证**　扩充 `new-study-entry.test.tsx`、`session-model.test.ts`、`widget-history.test.tsx`、`study-timer.test.ts`，新增 `arrangement.test.tsx`、`grading.test.tsx`、`session-watch.test.ts` 及 `tools/src/demo/study.test.ts`。组件、请求和模拟重连测试覆盖六种情况、时间不足、乱序预览、旧版本、连点、改判补分、插卷、续学和旧会话。10 个演示用例用内存库和真实会话引擎跑通，含「继续」和从专题接回两条路径。
+
+- `pnpm lint`、`pnpm typecheck`、`pnpm --filter @vesper/tools theme:lint`、`git diff --check` 通过。`pnpm --filter @vesper/web build` 通过，Vite 提示主脚本压缩后约 1702 kB，超过 1500 kB 警告线。
+- `pnpm test` 在服务端因 `listen EPERM 127.0.0.1` 失败 5 项（墨墨启动同步 3 项、版本检查 2 项），另跳过 1 项。补跑 `pnpm --filter @vesper/web --filter @vesper/desktop --filter @vesper/tools test` 全过，分别 197、19、44 项。全仓合计 927 项通过。端口测试需沙箱外复跑。
+- **首轮沙箱外验收**　据 Claude 反馈，首轮 lint、typecheck 和各包测试通过。已用正式库拷贝点过六种情况、改判补分、插卷接回、续学定位、出错重试、8 个旧会话、三主题、720px 和 iPad 竖屏。以下改动发生在该次验收之后。
+
+**2026-12-19 补充修改**
+
+- **弹窗与等待**　`dialog.tsx` 外层改用已有的 `.lightbox` 固定全屏定位。逐一核对学习设置、修改安排、换笔记位置、错题本题卡和更新弹窗，移除 `mistakes.tsx`、`whats-new-dialog.tsx` 多补的类名，未改更新内容。`conversation.ts`、`session-model.ts` 和 `pages/session-arrangement.tsx` 用新主线开场信息和首条消息的能力标记区分新旧流程。安排出来前只显示科目、已选情况，不再打开旧设置。
+- **全会复习**　`packages/core/src/study-estimate.ts` 以所选范围判断。全会时保留原始掌握证据，按 likely 做简短回顾和复验，混合范围仍跳过已会项。`arrangement.ts` 只允许有本次单元或摸底题的安排开始学习，「只批改」仍可结束批改。用真实引擎核对全会的初始四档、预览、提交和开讲。普通复习与切到全面复习都能出题。
+- **引擎边界，交 Claude 接续**　全会时的「只做摸底」仍不能强制重测。本轮试过仅在估时器为该情况预留一题，实际出题时收到「这次要测的点都有结论了」。`packages/agent/src/scope.ts` 的历史结论带入逻辑把点标为已会，`diagnosisStop` 在待测数为零时结束，`retestScopePoint` 也不接受学习路线。按任务边界未改 agent，撤回了与实际出题不符的题数。全会范围下暂禁选「只做摸底」，已有纯摸底空安排可切回复习，禁止空提交。如要全会时强制纯摸底，需引擎为明确要求重测的安排传递重测范围，并同步估时与出题。
+- **滚动与阶段**　`pages/timeline.tsx` 批改表与安排卡同出时先停在批改表顶部。`pages/session-arrangement.tsx` 用消息区内题卡的可见性控制「回到未答题」，题卡在眼前时隐藏，剩余时间注明「整个安排」。`session-model.ts` 和 `pages/session.tsx` 按当前安排、路线及题卡归属统计走过的阶段，接回原学习不沿用插卷的结算。右栏空状态只显示「还没有计划图」。
+- **讲评、路线和用时**　`pages/widgets/arrangement.tsx` 按题号自然排序列出这次和以后讲的题。core 的 `paperReviewUnits` 区分单题错因、共同错因及对照正确解法。新生成的计划、收尾和续学使用新目标文字，未回写历史记录。`pages/route-tree.tsx`、`scope-map.tsx`、`widgets/widget.tsx` 隐藏空路线和零点数，无知识点时只列用时。新会话入口、安排卡、路线和续学行共用 `duration`，一小时起估时取最近 5 分钟，手填上限和一键可开始的最低时长保留精确分钟。修改弹窗优先显示当前计时器秒数。结算省去为零的计数，专项全部排下写「这次做完 N 道」。
+- **演示与回归**　`tools/src/cli/demo.mts`、`tools/src/demo/data.ts`、`study.ts` 增加上表「全会」剧本。普通演示不注入该记录，复用演示库不重复加题。修改前先跑新增测试，15 项断言失败，覆盖 10 条反馈。另复现并修复重复加题。新增 `session-layout.test.tsx`，扩充 `study-estimate.test.ts`、`arrangement.test.tsx`、`session-model.test.ts`、`new-study-entry.test.tsx`、`widget-history.test.tsx` 和演示测试，含模拟滚动和可见性观察、数据隔离及 12 个引擎演示用例。
+- **补充验证**　`pnpm lint`、`pnpm typecheck`、`pnpm --filter @vesper/tools theme:lint`、`git diff --check`、`pnpm demo --known-review --help` 通过。`pnpm --filter @vesper/web build` 通过，主脚本约 1705 kB，仍有 Vite 体积警告。`pnpm test` 在服务端因 `listen EPERM 127.0.0.1` 失败 5 项（墨墨启动同步 3 项、版本检查 2 项），另跳过 1 项。补跑 `pnpm --filter @vesper/web --filter @vesper/desktop --filter @vesper/tools test` 分别通过 211、19、47 项。全仓共 947 项通过，含 core 132 项、agent 334 项。
+- **未验证**　补充修改后未在沙箱内启动服务、点验浏览器或真机，无新增截图。请 Claude 复跑端口测试，重点复核弹窗覆盖、批改表滚动落点、未答题可见性、插卷接回及全会复习。正式数据和笔记库未写入，未提交、推送、合并或装机。
+
 #### F M8：编程题和科目包扩展（v0.4）
 
 | 编号 | 任务 | 交给 GPT | 做法和要点 | 完成标准 |

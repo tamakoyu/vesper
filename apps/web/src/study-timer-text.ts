@@ -25,3 +25,6 @@ export function timerText(state: TimerState, seconds: number) {
   if (left > 0 && left <= 600) return `还有 ${Math.ceil(left / 60)} 分`;
   return `${clockText(seconds)} / ${targetText(state.targetMinutes)}`;
 }
+
+export const timerVisible = (timer: TimerState | null | undefined) =>
+  !!timer && timer.paused !== "waiting";
