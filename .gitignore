@@ -18,3 +18,6 @@ Thumbs.db
 # 桌面版构建产物
 apps/desktop/web/
 /apps/desktop/e2e-results/
+
+# 本地分析和界面样板
+/.audit/

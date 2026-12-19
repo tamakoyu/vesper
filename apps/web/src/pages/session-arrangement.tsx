@@ -41,7 +41,6 @@ export function useArrangement(
   elapsed?: number,
 ) {
   const widget = currentArrangement(conv.widgets.values());
-  const [preview, setPreview] = useState<Arrangement>();
   const [edit, setEdit] = useState<string>();
   const [pick, setPick] = useState<ArrangementActions["pick"]>();
   const [saving, setSaving] = useState(false);
@@ -181,7 +180,6 @@ export function useArrangement(
                 void query.refetch();
               }
             },
-            onPreview: setPreview,
             submit,
             refresh,
           }
@@ -344,19 +342,16 @@ export function useArrangement(
       <span>{label}</span>
     ))
   );
-  const track =
-    current &&
-    !current.confirmed &&
-    preview?.id === current.id &&
-    preview.version === current.version
-      ? preview
-      : current;
   return {
     actions,
     bar,
     controls,
     setDestination,
-    track,
+    progressCard: previous?.paused
+      ? conv.widgets.get(previous.id)?.state
+      : widget && conv.widgets.get(widget.id)?.state,
+    snapshot: latest,
+    waiting: !!waiting,
     continueStudy: c ? () => resume(c) : undefined,
   };
 }
