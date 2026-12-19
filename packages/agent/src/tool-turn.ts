@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ToolCall } from "@earendil-works/pi-ai";
 import type { MessagePart } from "@vesper/db";
+import { repeatStepNotice } from "./step-repeat.ts";
 import { questionCalls } from "./teaching.ts";
 import type { ToolResult } from "./types.ts";
 
@@ -123,6 +124,7 @@ export class ToolTurn {
   private candidates = new Set<string>();
   private idleReads = 0;
   selected = false;
+  readonly stepGuard = { warned: false };
 
   get continueLesson() {
     return this.idleReads >= 3;
@@ -267,6 +269,11 @@ export class ToolTurn {
       return;
     }
     this.idleReads = 0;
+    // 换题建议只给一次，原样再发也不进入重复参数拦截。断线后由历史工具结果恢复。
+    if (name === "ask_question" && output === repeatStepNotice) {
+      this.stepGuard.warned = true;
+      return;
+    }
     if (output === reservedReply || output.startsWith("【先讲解】")) return;
     const last = this.previous.find(
       (e) =>

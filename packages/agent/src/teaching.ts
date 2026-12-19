@@ -11,12 +11,17 @@ export function teachingBeforeCard(parts: MessagePart[]) {
   }
   const body = text
     .map((p) => p.text)
-    .join("")
+    .join("\n")
+    // 方法标题和判分短句本身不能开放先讲后练的题卡。
+    .replace(/^[ \t]*##[ \t]+.*$/gm, "")
     .replace(/\s/g, "");
   const taught = text.flatMap((p) => p.taught ?? []);
   const visible =
     taught.length > 0 ||
     (body.length >= 12 &&
+      !/^(?:对|正确|答对了|你(?:做得对|找对了)|(?:这道题|你的答案)(?:是)?(?:完全)?正确)[。！!，,]*(?:答案(?:是|为)[^。！!]+[。！!]?)?$/.test(
+        body,
+      ) &&
       /[。；！.!＝=]/.test(body) &&
       !/^(?:好[的啊]?[，。！,!]?)?(?:现在|接下来|下面|我们|咱们|先|这节|今天).{0,24}(?:开始|准备|要学|来学|来讲|计划|安排|学完|试试|做一|做道|能做)[^。；！.!＝=]*[。！.!]?$/u.test(
         body,

@@ -34,7 +34,7 @@ describe.each(Object.keys(STUDY_MODES) as StudyMode[])("%s 的系统提示词", 
     if (phase === "teach" || phase === "practice") {
       for (const r of RULES.filter((r) => r !== "rules/setup"))
         expect(actual).toContain(PROMPTS[r]?.replace("{{difficulty_rubric}}", RUBRIC_SHORT));
-      expect(actual).toContain("主线每轮讲解都必须在同一条回复里调用工具结尾");
+      expect(actual).toContain("主线每轮讲解都在同一条回复里调用工具，以能点的控件结尾");
     }
     if ((!phase && mode !== "paper-review") || phase === "plan")
       expect(actual).toContain("## 学习安排");
@@ -97,11 +97,12 @@ describe.each(Object.keys(STUDY_MODES) as StudyMode[])("%s 流程归属", (mode)
     );
     expect(headings).toEqual(phase === "settle" ? [] : [STUDY_MODES[current]]);
     if (phase === "teach" || phase === "practice") {
-      expect(prompt.match(/主线每轮讲解都必须/g)).toHaveLength(1);
+      expect(prompt.match(/主线每轮讲解都在/g)).toHaveLength(1);
       for (const text of [
-        "先给能用的，再讲为什么",
-        "每一步都写出来",
-        "不给捷径",
+        "先给结论、条件和白话用法",
+        "原理放在用法之后",
+        "一步一行写全",
+        "独立做对同类题又主动问捷径",
         "先用一句白话解释",
         "错因待核实",
       ])
@@ -177,4 +178,57 @@ it("结算不能由正确率反推缺口", () => {
   const s = buildSystemPrompt(context("practice", "settle"));
   expect(s).toContain("待核实");
   expect(s).toContain("考到的步骤");
+});
+
+it.each(["数学", "408", "英语", "政治"])("%s 按方法组织讲解，按作答决定停顿", (subject) => {
+  const s = buildSystemPrompt({ ...context("learn", "teach"), subject });
+  for (const rule of [
+    "换到新方法才写一个二级标题",
+    "方法名和用途",
+    "为什么现在学",
+    "每条回复最多一个标题",
+    "讲评、答疑都不加标题",
+    "用一个完整例子",
+    "只有先后相依的决策才编号，2 到 4 步，每步以加粗的动作开头",
+    "`aligned` 对齐等号",
+    "两项计算并列用对照表",
+    "划去哪行哪列用图",
+    "408 用图和状态表",
+    "对照原文证据",
+    "`> [!important]` 重点框，每条回复最多一个",
+    "答对直接讲下一块，不复述、不确认",
+    "只有解法不同或确有值得补充的一点",
+    "解决前不引入新方法",
+    "题卡批语只写一句",
+    "有独立作答证明已会的内容直接用",
+    "确认一次，可并入后面的应用题",
+    "连续两次独立做对不同判断或正式题",
+    "不自动升档，不跳过安排的单元",
+    "发小步或正式题卡",
+    "推进单元，接着讲下一项",
+    "5 到 7 次",
+    "独立应用另计",
+  ])
+    expect(s).toContain(rule);
+  expect(s).not.toMatch(/做对简单确认|按行编号|只差数字|每行旁注|可以只换一个数字/);
+});
+
+it("小步考一个判断，保留错后补讲次数和基础例外", () => {
+  const s = buildSystemPrompt(context("learn", "teach"));
+  for (const rule of [
+    "已有正式题能检查同一能力就直接出",
+    "只考一个判断",
+    "解答题，能打字或拍照",
+    "只记得上一句能直接答吗",
+    "学生自己要做哪个判断",
+    "答对和答错后我会怎样分别讲",
+    "刚讲的例子只换数字不出",
+    "刚答错、选不会、点没懂或基础操作本身就是目标",
+    "同一步连续两次没做出来先补前置小表",
+    "三次仍卡住就标 weak",
+    "小步不算计分题连错",
+    "计分题连续两次做不出",
+    "难度从 1 开始",
+  ])
+    expect(s).toContain(rule);
 });

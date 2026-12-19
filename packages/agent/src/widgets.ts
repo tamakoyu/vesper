@@ -700,7 +700,7 @@ function saveAnswer(
       { status: "answered", eventId, at: now },
     );
     const review = w.payload.drill
-      ? `\n本次题干：${q.stem}\n参考解析：${q.analysis ?? ""}\n学生只提交了上面的答案。讲评时可解释解法，不能据此断言学生采用了某个步骤。`
+      ? `\n本次题干：${q.stem}\n参考解析：${q.analysis ?? ""}\n学生只提交了上面的答案。不能据此断言学生采用了某个步骤。`
       : "";
     return {
       widget,
@@ -726,7 +726,7 @@ function saveAnswer(
     : "";
   return {
     widget,
-    note: `${noteStart}${w.kind === "blank" ? "填空题" : "解答题"}（控件 ${w.id}）：\n${text || "（没打字）"}${pics}\n\n${step ? `本步题干：${q.stem}\n参考答案：${q.answer ?? ""}\n` : ""}请先调用 grade_answer 判分，再讲评。${retried ? "这道单步题本次会话前面没做对，这次做对按 hinted 记。" : ""}`,
+    note: `${noteStart}${w.kind === "blank" ? "填空题" : "解答题"}（控件 ${w.id}）：\n${text || "（没打字）"}${pics}\n\n${step ? `本步题干：${q.stem}\n参考答案：${q.answer ?? ""}\n` : ""}请先调用 grade_answer 判分，批语简短，不复述答案。${retried ? "这道单步题本次会话前面没做对，这次做对按 hinted 记。" : ""}`,
   };
 }
 

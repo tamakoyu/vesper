@@ -30,7 +30,6 @@ import {
   DELETED_SESSION,
   type MessagePart,
   messages,
-  questions,
   runSync,
   SCORE_SETTING_KEYS,
   type SettingsRepo,
@@ -660,20 +659,12 @@ export class SessionEngine {
       res.widget.state?.result === "correct" &&
       res.widget.questionId
     ) {
-      const q = await this.db
-        .select({ analysis: questions.analysis })
-        .from(questions)
-        .where(eq(questions.id, res.widget.questionId))
-        .get();
-      const feedback = `无提示复验答对了，你提交的答案是 $${res.widget.state.text}$。\n\n参考解法：${q?.analysis ?? ""}`;
-      const messageId = await this.append(sessionId, "assistant", [
-        { type: "text", text: feedback },
-      ]);
-      yield { type: "text", delta: feedback };
       if (unfinishedArrangement(this.deps.database, sessionId)) {
         yield* this.run(sessionId, opts);
         return;
       }
+      // 判定和参考解法留在原题卡，旧会话直接给下一步选择。
+      const messageId = await this.append(sessionId, "assistant", []);
       const widget = await createWidget(
         this.deps.database,
         {
@@ -1775,6 +1766,7 @@ export class SessionEngine {
         ...(brief ? { studyBrief: brief } : {}),
         ...(this.deps.filesDir ? { filesDir: this.deps.filesDir } : {}),
         figureCount: () => figureCount,
+        stepGuard: turn.stepGuard,
       };
       // 答错后模型常把讲解只写进思考（学生看不到）就直接出「看懂了吗」。正文没讲解时把控件退回去，
       // 让它先写讲解再出；同批的其他工具（记错因等）照常执行。测底只记结论不讲解（H10），不退回。
@@ -2156,7 +2148,7 @@ export class SessionEngine {
       (await this.systemPrompt(sessionId, load)) +
       (load.allowNotes === false ? "\n本轮不用笔记，不查阅或引用笔记，按其他现有材料继续。" : "") +
       (nudged
-        ? "\n上段讲解已展示，不要复述。还没推进单元。按本次流程处理，已达完成条件就用 plan_update，确实还缺练习才发题卡。"
+        ? "\n上段已展示，不要复述。按流程用 plan_update 推进后接着讲或收尾。还需作答就发正式题或有判断价值的小步，别为补控件凑题。"
         : "");
     const allowNotes = load.allowNotes !== false;
     let summary = session.summary;

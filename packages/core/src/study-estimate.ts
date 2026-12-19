@@ -132,11 +132,11 @@ function unitLevel(
       const base =
         mode === "explain" ? midpoint(STUDY_COSTS.explain[depth]) : STUDY_COSTS[mode][depth];
       if (mode === "learn" && u.tier === "known") {
-        // 旧路线用 3 分钟确认。保留目标，压缩为一句回顾和动手确认。
+        // 保留原估时，给衔接或应用留出时间。
         mastery = STUDY_COSTS.confirmation / base;
         minutes.teaching = base / 3;
         minutes.guided = base - minutes.teaching;
-        content = `简述：${u.goal}，你来一步确认`;
+        content = `应用已学内容：${u.goal}`;
         break;
       }
       // 简短回顾与复验共用确认时间。高两档各多一道独立题，只加该档的练习份额。

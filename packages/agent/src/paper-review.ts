@@ -142,7 +142,7 @@ export const logPaper: ToolDef<Paper> = {
             maxScore: { type: "number", description: "这道题的卷面分值" },
             note: {
               type: "string",
-              description: "一句话：错在哪，或者为什么给这个分；全对可以不写",
+              description: "一句点明首错或给分依据，不复述答案。全对可省略",
             },
             errorType: { type: "string", enum: ERROR_TYPES, description: "有依据才填" },
             diagnosis: {

@@ -141,12 +141,12 @@ it("十道换元同法，按控件计正式题、跳过、引导和复验，满�
       细点: [method],
       题型: "填空",
     });
-    expect((await ask(method, { stem: `合成换元题${i}` })).terminal).toBe(true);
+    expect((await ask(method, { stem: `合成换元题${i + 2}` })).terminal).toBe(true);
     if (i === 2) await answerWidget(d, last.id, { skip: true }, now + 1);
     else await answer();
     expect((await ask(method)).isError).toBe(true);
     if (i === 0) {
-      expect((await ask(method, { step: true })).terminal).toBe(true);
+      expect((await ask(method, { step: true, stem: "合成换元题8" })).terminal).toBe(true);
       await answerWidget(d, last.id, { stepAction: "explain" }, now + 1);
       expect((await ask(method, { retest: true })).terminal).toBe(true);
       await answer();
@@ -516,4 +516,66 @@ it("重测只收单点，本次答错依现有证据记弱，改时长后只测�
   expect(d.sqlite.prepare("SELECT result FROM answer_events WHERE id='prior0'").get()?.result).toBe(
     "correct",
   );
+});
+
+it.each([
+  "wrong",
+  "hinted",
+  "careless",
+  "partial",
+  "unknown",
+  "explain",
+  "draw",
+  "pending",
+] as const)("上一题 %s 不越过它按更早的正确题拦小步", async (result) => {
+  await review("none", 60);
+  expect((await ask(method, { stem: "求 5 减 4 的差" })).terminal).toBe(true);
+  await answer();
+  expect((await ask(method, { step: true, stem: "求 6 加 3 的和" })).terminal).toBe(true);
+  if (result === "unknown") await answerWidget(d, last.id, { unknown: true }, now + 2);
+  else if (result === "explain" || result === "draw")
+    await answerWidget(d, last.id, { stepAction: result }, now + 2);
+  else {
+    await answerWidget(d, last.id, { text: "8" }, now + 2);
+    if (result !== "pending")
+      await gradeWidget(d, last.id, { result, feedback: "核对计算" }, now + 3);
+  }
+  expect(await ask(method, { step: true, stem: "求 7 减 6 的差" })).toMatchObject({
+    terminal: true,
+  });
+});
+
+it("只比较近期正确题，正式题和复验照常，拦下不写题卡也不写题目", async () => {
+  await review("none", 60);
+  for (const extra of [{}, { retest: true }, { step: true, retest: true }]) {
+    expect(await ask(method, { stem: "求 5 减 4 的差", ...extra })).toMatchObject({
+      terminal: true,
+    });
+    const { widget } = await answer();
+    if (widget.state?.pending)
+      await gradeWidget(d, last.id, { result: "correct", feedback: "差值正确" }, now + 1);
+  }
+  expect((await ask(method, { stem: "求 8 除以 8 的商" })).terminal).toBe(true);
+  await answer();
+  const counts = () =>
+    d.sqlite.prepare("SELECT (SELECT count(*) FROM questions) q, count(*) w FROM widgets").get();
+  const before = counts();
+  const repeated = { step: true, stem: "求 7 减 6 的差" };
+  expect(await ask(method, repeated)).toMatchObject({
+    isError: true,
+    output: expect.stringContaining("直接出正式题"),
+  });
+  expect(counts()).toEqual(before);
+  expect((await ask(method, repeated)).terminal).toBe(true);
+});
+
+it("超出最近五张不拦", async () => {
+  await review("none", 60);
+  for (let i = 0; i < 6; i++) {
+    expect((await ask(method, { stem: i ? "求 8 除以 8 的商" : "求 5 减 4 的差" })).terminal).toBe(
+      true,
+    );
+    await answer();
+  }
+  expect((await ask(method, { step: true, stem: "求 7 减 6 的差" })).terminal).toBe(true);
 });

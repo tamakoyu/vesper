@@ -203,7 +203,7 @@ function alternative(flow: Flow, arranged: boolean) {
   if (!flow.planned) return "先用 set_phase 进入 plan，show_scope 排路线，plan_init 建计划。";
   if (flow.phase !== "teach") return "用 set_phase 进入 teach，先讲再练。";
   if (!flow.current.length) return "请用 plan_update 开始当前单元，再在正文讲清方法。";
-  return "本单元还没有可见讲解。请在题卡前用正文讲清方法和例子，再出题。";
+  return "本单元还没有可见讲解。请在题卡前用正文讲清方法和例子，已会的直接示范应用。";
 }
 
 export function studyDenial(ctx: ToolContext, name: string, args: Record<string, unknown>) {
@@ -271,10 +271,10 @@ export function studyDenial(ctx: ToolContext, name: string, args: Record<string,
       card?.status === "open"
         ? "检查题已发出，等学生作答，不再出题。"
         : card?.pending
-          ? "检查题已作答但尚未判分。用 grade_answer 判分，再反馈并结束单元。"
+          ? "检查题已作答但尚未判分。用 grade_answer 判分，答错再讲，随后结束单元。"
           : undefined;
     if (questions.has(name) || name === "next_question") {
-      if (card) return waiting ?? "同考法检查题已出，不追加题目。按学生的答案反馈并结束单元。";
+      if (card) return waiting ?? "同考法检查题已出，不追加题目。答错讲清首错，答对直接结束单元。";
       if (name === "open_probe" || args.step || args.retest)
         return "请出一道同考法的独立正式题，不用引导或复验。";
       if (!tasksFor(ctx.database, a.id).find((t) => t.unitId === a.active)?.resumeMessageId)

@@ -861,7 +861,11 @@ function routeReport(widget: WidgetView) {
     id,
     名称: POINT_BY_ID.get(id)?.name ?? id,
     ...(widget.payload.purpose === "learning"
-      ? { 讲法: details.compressible?.includes(id) ? "压缩讲解，一两句加一个你来一步" : "先讲后练" }
+      ? {
+          讲法: details.compressible?.includes(id)
+            ? "独立做对过就直接用，仅自述会可在应用中确认"
+            : "先讲后练",
+        }
       : { 结论: widget.state?.scope?.marks[id] ?? "待测" }),
   });
   const resume = details.resume;
