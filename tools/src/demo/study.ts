@@ -153,6 +153,18 @@ export function studyDemo(context: Context): FauxContentBlock[] | undefined {
   const paper = mode === "paper-review" || visible.some((s) => s.includes("批改新试卷"));
   if (paper && !calls.includes("log_paper")) return [grade()];
   if (!calls.length) return [propose(mode)];
+  if (name === "演示已会" && calls.includes("next_probe") && calls.includes("ask_question")) {
+    if (calls.includes("set_phase")) {
+      if (context.tools?.some((t) => t.name === "ask_question")) {
+        if (!calls.includes("plan_update"))
+          return [call("plan_update", { nodeId: "u1", status: "doing" })];
+        return [fauxText("对 (x+5)² 求导，外层导数是 2(x+5)，再乘内层导数 1。代入 x=1 得 12。")];
+      }
+      return [fauxText("摸底结束，复合函数求导的作答已记录。")];
+    }
+    const only = context.systemPrompt?.includes("只测不讲，收尾只报告");
+    return [call("set_phase", { phase: only ? "settle" : "teach", reason: "复合函数求导已测完" })];
+  }
   if (step?.role === "toolResult" && step.toolName === "set_phase") return [fauxText("讲评结束。")];
   if (paper && !last.includes("接回原进度") && !last.includes("【续学】")) {
     return [
@@ -188,7 +200,9 @@ export function studyDemo(context: Context): FauxContentBlock[] | undefined {
       return !calls.includes("next_probe") && context.tools?.some((t) => t.name === "next_probe")
         ? [call("next_probe", {})]
         : [
-            fauxText("对复合函数求导，先求外层导数，再乘内层导数。"),
+            ...(name === "演示已会" && calls.includes("next_probe")
+              ? []
+              : [fauxText("对复合函数求导，先求外层导数，再乘内层导数。")]),
             ask("求 (x+5)² 在 x=1 处的导数。", "12", { pointIds: derivative }),
           ];
     case "challenge":

@@ -3,6 +3,7 @@ import { readQuestionKnowledge, ScoreRepo } from "@vesper/db";
 import { candidates, compose } from "./question-selection.ts";
 import { isSplitRoute } from "./route.ts";
 import {
+  arrangedRetest,
   diagnosisProgress,
   diagnosisStop,
   pointDiagnostics,
@@ -121,7 +122,10 @@ export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
       pointId,
       low,
       high,
-      probe: { single: warming || !!followUp.length, legacy: !widget.payload.arrangementVersion },
+      probe: {
+        single: warming || !!followUp.length || arrangedRetest(widget),
+        legacy: !widget.payload.arrangementVersion,
+      },
     };
     let choicesFromBank = candidates(ctx, { ...selection, types: [...SHORT_TYPES] }, bank);
     if (processOnly && !choicesFromBank.length)

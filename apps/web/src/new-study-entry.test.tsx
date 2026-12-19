@@ -12,7 +12,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { Conversation } from "./conversation.ts";
 import { ReturnIcon } from "./icons.tsx";
 import { NewStudyEntry } from "./pages/new-study-entry.tsx";
-import { Composer, useStickToBottom } from "./pages/timeline.tsx";
+import { Composer } from "./pages/timeline.tsx";
 
 const hooks = vi.hoisted(() => ({
   cursor: 0,
@@ -291,38 +291,4 @@ it("续学走原安排和单元，不发新消息", async () => {
   } finally {
     delete route.continuation;
   }
-});
-
-function Scroll({ conv, root }: { conv: Conversation; root: HTMLDivElement }) {
-  const scroll = useStickToBottom(conv);
-  scroll.ref.current = root;
-  return null;
-}
-it("同一回合出批改表和安排卡，首次停在表顶，后续更新不滚回底部", () => {
-  const table = { scrollIntoView: vi.fn() };
-  const root = { scrollTop: 0, scrollHeight: 2000, querySelector: () => table };
-  const conv = {
-    items: [
-      { k: "widget", widgetId: "g" },
-      { k: "widget", widgetId: "a" },
-    ],
-    widgets: new Map([
-      ["g", { id: "g", kind: "grading", payload: { paper: { arranged: true } } }],
-      [
-        "a",
-        {
-          id: "a",
-          kind: "arrangement",
-          state: { arrangement: { id: "a", gradingId: "g", confirmed: false } },
-        },
-      ],
-    ]),
-  } as unknown as Conversation;
-  hooks.effects = [];
-  renderToStaticMarkup(<Scroll conv={conv} root={root as unknown as HTMLDivElement} />);
-  for (const effect of hooks.effects) effect();
-  expect(table.scrollIntoView).toHaveBeenCalledWith({ block: "start" });
-  for (const effect of hooks.effects) effect();
-  expect(table.scrollIntoView).toHaveBeenCalledTimes(1);
-  expect(root.scrollTop).toBe(0);
 });

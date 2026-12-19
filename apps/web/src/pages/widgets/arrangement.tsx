@@ -433,7 +433,6 @@ export function ArrangementCard({
               ))}
               {a.probe === "full" && !started && (
                 <SetupOption
-                  disabled={!a.probeOnly && a.units.every((u) => u.tier === "known")}
                   selected={!!a.probeOnly}
                   onClick={() => change({ probeOnly: !a.probeOnly })}
                 >

@@ -44,6 +44,7 @@ import { choiceKey, ERROR_TYPES, logPaper, SUBJECTS } from "./paper-review.ts";
 import { nextProbe } from "./probe.ts";
 import { bankDenial, nextQuestion, trainingDenial } from "./question-selection.ts";
 import {
+  arrangedRetest,
   buildScopeTools,
   currentScope,
   diagnosisProgress,
@@ -2122,6 +2123,11 @@ export function buildTools(): ToolDef[] {
                   "多点错题只能补测一道涉及的单点题，按 next_probe 给的细点出题。",
                 );
               if (widget.payload.arrangementVersion) {
+                if (arrangedRetest(widget) && targets?.length !== 1)
+                  return failure(
+                    "不允许",
+                    "全面重测每题只考一个细点，按 next_probe 返回的完整 id 填 pointIds。",
+                  );
                 const pending = probePointIds(widget).filter(
                   (id) => !widget.state?.scope?.marks[id],
                 );

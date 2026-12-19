@@ -403,15 +403,24 @@ it("只选已掌握内容时四档按 likely 复验，混合范围仍跳过已�
   expect(estimateStudy({ ...base, units: [known], minutes: 1 }).levels.solid.later).toEqual(["u0"]);
 });
 
-it("全会时全面复习安排复验，不把已有结论的点虚报为待测题", () => {
+it("全会且全面摸底按不同细点重测，受时间和已经发出的题数限制", () => {
   const base = {
     ...input("refresh", null),
-    units: [lesson(0, { tier: "known" })],
+    units: [lesson(0, { tier: "known" }), lesson(1, { tier: "known" })],
     probe: "full",
     probeOnly: true,
   } as const;
-  expect(estimateStudy({ ...base, probeOnly: false }).levels.solid.now).toEqual(["u0"]);
-  expect(estimateStudy(base).levels.solid.probe.count).toBe(0);
+  for (const probeOnly of [true, false]) {
+    const level = estimateStudy({ ...base, probeOnly }).levels.solid;
+    expect(level.now).toEqual(probeOnly ? [] : ["u0", "u1"]);
+    expect(level.probe.count).toBe(1);
+    expect(level.probe.minutes).toBe(STUDY_COSTS.probe);
+  }
+  expect(
+    estimateStudy({ ...base, progress: { spent: STUDY_COSTS.probe, probeCount: 1 } }).levels.solid
+      .probe.count,
+  ).toBe(0);
+  expect(estimateStudy({ ...base, probe: "quick" }).levels.solid.probe.count).toBe(0);
   expect(estimateStudy({ ...base, minutes: 1 }).levels.solid.probe.count).toBe(0);
 });
 
@@ -421,4 +430,27 @@ it("讲评单元的目标区分单题、同错因和正确题", () => {
       paper.slice(0, 4).map((q, i) => ({ ...q, id: ["2", "4", "3", "1"][i] ?? "" })),
     ).map((u) => u.goal),
   ).toEqual(["讲第 2、4 题的共同错因", "讲第 3 题的错因", "对照第 1 题的解法"]);
+});
+
+it("全面重测的题数不超过本次排入的不同细点和原有时间、题数上限", () => {
+  const pointIds = Array.from({ length: 42 }, (_, i) => `代数#第${i}点`);
+  const base = {
+    ...input("refresh", null),
+    scope: { ...scope, pointIds },
+    probe: "full" as const,
+    units: pointIds.map((id, i) => lesson(i, { tier: "known", pointIds: [id] })),
+  };
+  expect(estimateStudy({ ...base, probeOnly: true }).levels.solid.probe.count).toBe(40);
+  expect(estimateStudy({ ...base, minutes: 15, probeOnly: true }).levels.solid.probe.count).toBe(2);
+  const limited = estimateStudy({
+    ...base,
+    minutes: 15,
+    progress: { spent: 0, allowedNow: ["u0"] },
+  }).levels.solid;
+  expect(limited.probe).toMatchObject({
+    count: 1,
+    retest: [pointIds[0]],
+    minutes: STUDY_COSTS.probe,
+  });
+  expect(limited.now).toEqual(["u0"]);
 });

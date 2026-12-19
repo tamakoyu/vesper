@@ -5,7 +5,7 @@
  */
 import { useNavigate } from "@tanstack/react-router";
 import type { StudySetup } from "@vesper/core";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isLanClient } from "../api.ts";
 import { useConversation } from "../conversation.ts";
 import { NoteIcon, PanelIcon, SayIcon, StarIcon, StopIcon } from "../icons.tsx";
@@ -41,6 +41,8 @@ type SideTab = "plan" | "route" | "branch";
 /** 等学生作答的控件 */
 const ASK_KINDS = new Set(["choice", "multi", "blank", "essay", "confirm", "scope"]);
 
+const narrow = () => matchMedia("(max-width: 1180px)").matches;
+
 export function SessionPage({ id }: { id?: string | undefined }) {
   const navigate = useNavigate();
   const { data: sessions = [] } = useSessions();
@@ -69,9 +71,10 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const timer = useStudyTimer(id && !conv.readOnly && !conv.view?.parentId ? id : undefined);
   const study = useArrangement(id, conv, scroll.stick, timer?.seconds);
   const arrangement = study.actions?.current;
-  const scopeActions = conv.readOnly
-    ? undefined
-    : { retest: conv.retestScope, move: conv.pinRoute };
+  const scopeActions = useMemo(
+    () => (conv.readOnly ? undefined : { retest: conv.retestScope, move: conv.pinRoute }),
+    [conv.readOnly, conv.retestScope, conv.pinRoute],
+  );
   stickRef.current = () => {
     scroll.stick.current = true;
   };
@@ -100,7 +103,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
         ASK_KINDS.has(w.kind) &&
         (!arrangement || !w.payload.arrangementId || w.payload.arrangementId === arrangement.id),
     );
-  const branches = view?.branches ?? [];
+  const branches = useMemo(() => view?.branches ?? [], [view?.branches]);
   const visited = useMemo(
     () => visitedPhases(conv.items, arrangement, conv.widgets),
     [conv.items, arrangement, conv.widgets],
@@ -197,21 +200,23 @@ export function SessionPage({ id }: { id?: string | undefined }) {
       }),
   };
 
-  const narrow = () => matchMedia("(max-width: 1180px)").matches;
   // 右栏：窄窗口是抽屉，宽窗口可以收起。打开时（抽屉）焦点移进去，关上时回到打开它的按钮
-  function openSide(tab?: SideTab) {
-    setSideTab(tab ?? (showDiagnosis ? "route" : undefined));
-    sideTrigger.current =
-      document.activeElement instanceof HTMLElement && !document.activeElement.closest("#rside")
-        ? document.activeElement
-        : null;
-    setSideOff(false);
-    setSideOpen(true);
-    if (narrow())
-      requestAnimationFrame(() =>
-        sideFirst.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus(),
-      );
-  }
+  const openSide = useCallback(
+    (tab?: SideTab) => {
+      setSideTab(tab ?? (showDiagnosis ? "route" : undefined));
+      sideTrigger.current =
+        document.activeElement instanceof HTMLElement && !document.activeElement.closest("#rside")
+          ? document.activeElement
+          : null;
+      setSideOff(false);
+      setSideOpen(true);
+      if (narrow())
+        requestAnimationFrame(() =>
+          sideFirst.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus(),
+        );
+    },
+    [showDiagnosis, setSideOff],
+  );
   function closeSide() {
     const inside = document.activeElement?.closest("#rside");
     if (narrow()) setSideOpen(false);
@@ -224,10 +229,18 @@ export function SessionPage({ id }: { id?: string | undefined }) {
       });
   }
 
-  function openBranch(target: BranchTarget) {
-    setBranch(target);
-    openSide("branch");
-  }
+  const openBranch = useCallback(
+    (target: BranchTarget) => {
+      setBranch(target);
+      openSide("branch");
+    },
+    [openSide],
+  );
+  const openExisting = useCallback((id: string) => openBranch({ kind: "open", id }), [openBranch]);
+  const act = useMemo(
+    () => (study.actions ? { ...conv.act, arrangement: study.actions } : conv.act),
+    [conv.act, study.actions],
+  );
 
   function jumpTo(messageId: string) {
     const el = scroll.ref.current?.querySelector<HTMLElement>(
@@ -266,12 +279,10 @@ export function SessionPage({ id }: { id?: string | undefined }) {
       {conv.isLoading && id && !live && <div className="faint">加载中…</div>}
       <ScopeActionsContext.Provider value={scopeActions}>
         <Thread
-          conv={
-            study.actions ? { ...conv, act: { ...conv.act, arrangement: study.actions } } : conv
-          }
+          conv={{ ...conv, act }}
           extras={{
             branchesFrom,
-            openBranch: (bid) => openBranch({ kind: "open", id: bid }),
+            openBranch: openExisting,
             onViewAnswer: scroll.pause,
           }}
         />

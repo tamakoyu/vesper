@@ -1261,7 +1261,8 @@ lint、类型、主题和 LearnHarness 计分核查通过，3 个 LearnHarness �
 |---|---|---|
 | 从零学习 | 演示行列式，数学一，从零学习行列式 | 改范围、切档，自定 1 分钟检查不足和一键改时长。开始后点顶栏修改。保留首题未答，另开新会话选刚才的行列式并发送预填文字，应定位原题。 |
 | 复习查漏 | 演示求导，数学一，复习复合函数求导 | 切直接复习和快速查漏，选全面摸底看「只做摸底」，切回默认开始。 |
-| 复习查漏（全会） | 演示已会，数学一，复习复合函数求导 | 单独运行 `pnpm demo --known-review`，另开 `pnpm --filter @vesper/web dev`。该参数启用假模型并在演示库加入单点独立答对记录。检查四档都有用时，改为 1 分钟应不可开始，按建议延长或改成 30 分钟后可回顾并复验。也可切「全面摸底」后按复习安排开始。 |
+| 复习查漏（全会） | 演示已会，数学一，复习复合函数求导 | 单独运行 `pnpm demo --known-review`，另开 `pnpm --filter @vesper/web dev`。该参数启用假模型并在演示库加入单点独立答对记录。检查四档都有用时，改为 1 分钟应不可开始，按建议延长或改成 30 分钟后可回顾并复验。 |
+| 复习查漏（全会重测） | 演示已会，数学一，复习复合函数求导 | 同上启动 `pnpm demo --known-review`。保留默认范围，选 30 分钟和「全面摸底」。四个单元共用一个细点，应先测 1 道。出题后刷新仍是原题，答 `12` 后进入讲解。另开会话重复，勾选「只做摸底」后开始，答 `12` 后直接结算。 |
 | 拔高训练 | 演示极值，数学一，拔高训练参数与极值 | 确认后直接进训练题。 |
 | 专项练习 | 演示换元，数学一，出十道定积分换元法的题，30 分钟 | 切 5、10、15 道，检查本次与以后，试延长做完。 |
 | 题目讲解 | 演示配方，数学一，这道题怎么做？求 x²−6x+11 的最小值 | 默认先讲配方，再出一道检查题。 |
@@ -1280,12 +1281,21 @@ lint、类型、主题和 LearnHarness 计分核查通过，3 个 LearnHarness �
 
 - **弹窗与等待**　`dialog.tsx` 外层改用已有的 `.lightbox` 固定全屏定位。逐一核对学习设置、修改安排、换笔记位置、错题本题卡和更新弹窗，移除 `mistakes.tsx`、`whats-new-dialog.tsx` 多补的类名，未改更新内容。`conversation.ts`、`session-model.ts` 和 `pages/session-arrangement.tsx` 用新主线开场信息和首条消息的能力标记区分新旧流程。安排出来前只显示科目、已选情况，不再打开旧设置。
 - **全会复习**　`packages/core/src/study-estimate.ts` 以所选范围判断。全会时保留原始掌握证据，按 likely 做简短回顾和复验，混合范围仍跳过已会项。`arrangement.ts` 只允许有本次单元或摸底题的安排开始学习，「只批改」仍可结束批改。用真实引擎核对全会的初始四档、预览、提交和开讲。普通复习与切到全面复习都能出题。
-- **引擎边界，交 Claude 接续**　全会时的「只做摸底」仍不能强制重测。本轮试过仅在估时器为该情况预留一题，实际出题时收到「这次要测的点都有结论了」。`packages/agent/src/scope.ts` 的历史结论带入逻辑把点标为已会，`diagnosisStop` 在待测数为零时结束，`retestScopePoint` 也不接受学习路线。按任务边界未改 agent，撤回了与实际出题不符的题数。全会范围下暂禁选「只做摸底」，已有纯摸底空安排可切回复习，禁止空提交。如要全会时强制纯摸底，需引擎为明确要求重测的安排传递重测范围，并同步估时与出题。
 - **滚动与阶段**　`pages/timeline.tsx` 批改表与安排卡同出时先停在批改表顶部。`pages/session-arrangement.tsx` 用消息区内题卡的可见性控制「回到未答题」，题卡在眼前时隐藏，剩余时间注明「整个安排」。`session-model.ts` 和 `pages/session.tsx` 按当前安排、路线及题卡归属统计走过的阶段，接回原学习不沿用插卷的结算。右栏空状态只显示「还没有计划图」。
 - **讲评、路线和用时**　`pages/widgets/arrangement.tsx` 按题号自然排序列出这次和以后讲的题。core 的 `paperReviewUnits` 区分单题错因、共同错因及对照正确解法。新生成的计划、收尾和续学使用新目标文字，未回写历史记录。`pages/route-tree.tsx`、`scope-map.tsx`、`widgets/widget.tsx` 隐藏空路线和零点数，无知识点时只列用时。新会话入口、安排卡、路线和续学行共用 `duration`，一小时起估时取最近 5 分钟，手填上限和一键可开始的最低时长保留精确分钟。修改弹窗优先显示当前计时器秒数。结算省去为零的计数，专项全部排下写「这次做完 N 道」。
 - **演示与回归**　`tools/src/cli/demo.mts`、`tools/src/demo/data.ts`、`study.ts` 增加上表「全会」剧本。普通演示不注入该记录，复用演示库不重复加题。修改前先跑新增测试，15 项断言失败，覆盖 10 条反馈。另复现并修复重复加题。新增 `session-layout.test.tsx`，扩充 `study-estimate.test.ts`、`arrangement.test.tsx`、`session-model.test.ts`、`new-study-entry.test.tsx`、`widget-history.test.tsx` 和演示测试，含模拟滚动和可见性观察、数据隔离及 12 个引擎演示用例。
 - **补充验证**　`pnpm lint`、`pnpm typecheck`、`pnpm --filter @vesper/tools theme:lint`、`git diff --check`、`pnpm demo --known-review --help` 通过。`pnpm --filter @vesper/web build` 通过，主脚本约 1705 kB，仍有 Vite 体积警告。`pnpm test` 在服务端因 `listen EPERM 127.0.0.1` 失败 5 项（墨墨启动同步 3 项、版本检查 2 项），另跳过 1 项。补跑 `pnpm --filter @vesper/web --filter @vesper/desktop --filter @vesper/tools test` 分别通过 211、19、47 项。全仓共 947 项通过，含 core 132 项、agent 334 项。
 - **未验证**　补充修改后未在沙箱内启动服务、点验浏览器或真机，无新增截图。请 Claude 复跑端口测试，重点复核弹窗覆盖、批改表滚动落点、未答题可见性、插卷接回及全会复习。正式数据和笔记库未写入，未提交、推送、合并或装机。
+
+**2026-12-19 第二次补充修改**
+
+- **控件归档**　`session-model.ts` 原先给同一个控件生成两种 key，`pages/timeline.tsx` 又把历史和流式内容分成两个兄弟数组，回合收尾会卸载整张卡。现在共用 `widgetItem` 生成稳定的 `w:<id>`，历史行、学生气泡、流式行在同一个列表里协调。等待光标、报错、整理笔记进度沿用原位置。主线和支线共用 `Thread`。`conversation.ts`、`pages/session.tsx`、`pages/session-arrangement.tsx` 缓存历史、控件和操作回调，只给编辑弹窗传入每秒更新的已用时间。
+- **批改表落点**　演示引擎确认 `log_paper` 发出「批改提交的作答」阶段事件。流式视图在表前显示阶段行，历史消息里没有对应的 `set_phase`，归档时该行消失。原先 `shownGrade` 只滚一次，表头随前文上移。现在在归档、安排到达时按表顶与消息区顶的实际距离校正，`ResizeObserver` 观察消息区和内容高度。忽略自身滚动产生的事件，学生滚动后放开本张表。不设定时器或固定偏移。
+- **全会重测**　原先估时只统计没有结论的单元，诊断又直接带入历史掌握结论。现在 `packages/core/src/study-estimate.ts` 仅在复习查漏、全面摸底且所选范围全会时，按不同细点每点一道估时。纯摸底取所选范围，先测后讲只测本次排入的点，沿用时间预算和题数上限。安排卡允许勾选「只做摸底」。`packages/agent/src/study-arrangement.ts` 在确认时把相同范围传给路线的 `scope.retest`，`probe.ts`、`tools.ts` 按单点选题并校验，`scope.ts` 在末题未答或未判时等待。保留原始掌握记录，重测结果沿用现有证据规则。混合范围、快速查漏、直接复习和旧会话不触发该分支。假模型见 `tools/src/demo/study.ts`，触发方式见上表「全会重测」。
+- **改前复现与回归**　`timeline.test.tsx` 用 jsdom 挂载 React，改前安排卡、填空、改判输入的节点均被替换。用真实阶段事件与历史构造、模拟几何尺寸，复现表顶从 110 移到 74。改后节点、焦点、输入、选项均保留，覆盖主支线历史渲染次数、安排晚到、归档、尺寸变化和学生滚动。`arrangement.test.tsx`、`study-estimate.test.ts`、`question-selection.test.ts` 改前分别复现纯测禁用、单点估零题、两点估零题。改后覆盖去重、限时、上限、改时长、混合范围、答错后记弱、末题等待、测完收尾和先测后讲。`study.test.ts` 用内存库重建引擎，确认只有原来的未答题，13 个剧本通过。
+- **本轮验收**　`pnpm lint`、`pnpm typecheck`、`git diff --check`、`pnpm --filter @vesper/web build` 通过，主脚本约 1706 kB，仍有 Vite 体积警告。`pnpm --filter @vesper/desktop l:replay --dry-run` 带和不带 `--arrangement` 各通过 7 例。`pnpm --filter @vesper/tools lh:verify` 的 tsx 启动器监听 IPC 管道被沙箱拒绝，改用 `pnpm --filter @vesper/tools exec node --import tsx src/cli/lh-verify.ts` 执行同一脚本，235 个考点和其余校验全部一致。
+- **各包测试**　`pnpm test` 在服务端因 `listen EPERM 127.0.0.1` 失败 5 项（墨墨启动同步 3 项、版本检查 2 项），服务端另有 143 项通过、1 项跳过。补跑 `pnpm --filter @vesper/web --filter @vesper/desktop --filter @vesper/tools test` 分别通过 217、20、48 项。全仓共通过 1111 项，含 core 133 项、agent 489 项。
+- **未验证**　根目录新增测试依赖 `jsdom@29.1.1`。沙箱内从 npm 离线缓存校验并解包依赖，合入离线生成的依赖锁定记录，用 `pnpm_config_verify_deps_before_run=false` 运行检查。pnpm 离线缓存缺少完整元数据，未验证全新安装。请 Claude 在沙箱外安装锁定依赖、复跑端口测试，复点出卡即选、批改表定位和全会重测。未开浏览器、未做真机点验、无新增截图，未跑 desktop e2e。未碰正式库或笔记库，未提交、推送、合并或装机。
 
 ##### L12 实施结果
 

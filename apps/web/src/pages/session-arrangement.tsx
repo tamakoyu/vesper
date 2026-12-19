@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { Arrangement, ArrangementChange, SessionView } from "@vesper/agent";
 import { STUDY_MODES } from "@vesper/core";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api, socket } from "../api.ts";
 import {
   type ArrangementView,
@@ -86,47 +86,50 @@ export function useArrangement(
     setLocate(undefined);
   }, [id]);
   const busy = conv.busy || !online;
-  async function submit(change: ArrangementChange) {
-    if (!id || submitting.current || busy) return false;
-    submitting.current = true;
-    setSaving(true);
-    setFailure("");
-    try {
-      const reply = await api<{ applied: boolean; arrangement: Arrangement; requestId?: string }>(
-        path(id),
-        { method: "POST", body: change },
-      );
-      if (!reply.applied) {
-        refresh(reply.arrangement);
-        return false;
-      }
-      if (change.restore && !reply.requestId) {
-        const open = [...conv.widgets.values()].findLast(
-          (w) =>
-            w.status === "open" &&
-            w.questionId &&
-            (!w.payload.arrangementId || w.payload.arrangementId === reply.arrangement.id),
+  const submit = useCallback(
+    async (change: ArrangementChange) => {
+      if (!id || submitting.current || busy) return false;
+      submitting.current = true;
+      setSaving(true);
+      setFailure("");
+      try {
+        const reply = await api<{ applied: boolean; arrangement: Arrangement; requestId?: string }>(
+          path(id),
+          { method: "POST", body: change },
         );
-        if (open) setLocate(open.id);
+        if (!reply.applied) {
+          refresh(reply.arrangement);
+          return false;
+        }
+        if (change.restore && !reply.requestId) {
+          const open = [...conv.widgets.values()].findLast(
+            (w) =>
+              w.status === "open" &&
+              w.questionId &&
+              (!w.payload.arrangementId || w.payload.arrangementId === reply.arrangement.id),
+          );
+          if (open) setLocate(open.id);
+        }
+        if (reply.requestId) stick.current = true;
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["session", id] }),
+          queryClient.invalidateQueries({ queryKey: ["routes"] }),
+        ]);
+        return true;
+      } catch (e) {
+        const message = (e as Error).message;
+        setFailure(message);
+        toast(message);
+        void queryClient.invalidateQueries({ queryKey: ["session", id] });
+        void queryClient.invalidateQueries({ queryKey: ["routes"] });
+        return false;
+      } finally {
+        submitting.current = false;
+        setSaving(false);
       }
-      if (reply.requestId) stick.current = true;
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["session", id] }),
-        queryClient.invalidateQueries({ queryKey: ["routes"] }),
-      ]);
-      return true;
-    } catch (e) {
-      const message = (e as Error).message;
-      setFailure(message);
-      toast(message);
-      void queryClient.invalidateQueries({ queryKey: ["session", id] });
-      void queryClient.invalidateQueries({ queryKey: ["routes"] });
-      return false;
-    } finally {
-      submitting.current = false;
-      setSaving(false);
-    }
-  }
+    },
+    [id, busy, refresh, conv.widgets, stick],
+  );
   function resume(c: Continuation) {
     const action = continuationAction(c);
     if (action.widgetId) setLocate(action.widgetId);
@@ -160,28 +163,42 @@ export function useArrangement(
     } else if (current) refresh(current);
     setLocate(undefined);
   }, [locate, conv.view, conv.widgets, stick, current, refresh]);
-  const actions: ArrangementActions | undefined =
-    id && current && !conv.readOnly
-      ? {
-          sessionId: id,
-          current,
-          progress: latest?.progress ?? null,
-          ...(elapsed !== undefined ? { elapsed } : {}),
-          busy,
-          saving,
-          ...(pick ? { pick } : {}),
-          choose(nos) {
-            setPick({ version: current.version, nos });
-            if (current.confirmed) {
-              setEdit(current.id);
-              void query.refetch();
-            }
-          },
-          onPreview: setPreview,
-          submit,
-          refresh,
-        }
-      : undefined;
+  // 只有编辑弹窗显示已用时间，计时器每秒跳动不必重绘整段历史。
+  const actions = useMemo<ArrangementActions | undefined>(
+    () =>
+      id && current && !conv.readOnly
+        ? {
+            sessionId: id,
+            current,
+            progress: latest?.progress ?? null,
+            busy,
+            saving,
+            ...(pick ? { pick } : {}),
+            choose(nos) {
+              setPick({ version: current.version, nos });
+              if (current.confirmed) {
+                setEdit(current.id);
+                void query.refetch();
+              }
+            },
+            onPreview: setPreview,
+            submit,
+            refresh,
+          }
+        : undefined,
+    [
+      id,
+      current,
+      conv.readOnly,
+      latest?.progress,
+      busy,
+      saving,
+      pick,
+      query.refetch,
+      submit,
+      refresh,
+    ],
+  );
   const previous = current?.paused
     ? current
     : current?.previousId
@@ -189,7 +206,7 @@ export function useArrangement(
       : undefined;
   const c = latest?.continuation;
   const closing = conv.phase === "settle";
-  // 流式控件转为历史消息时 DOM 会替换，等本轮落库后再观察最终那一张题卡。
+  // 等本轮落库后，再按最新续学位置观察未答题。
   const unanswered =
     c && !c.pendingGrade && (!conv.live || conv.live.error) ? c.widgetId : undefined;
   const [offscreen, setOffscreen] = useState<string>();
@@ -313,7 +330,13 @@ export function useArrangement(
             title="学习安排"
             onClose={() => setEdit(undefined)}
           >
-            {(close) => <ArrangementCard key={current.version} actions={actions} close={close} />}
+            {(close) => (
+              <ArrangementCard
+                key={current.version}
+                actions={elapsed === undefined ? actions : { ...actions, elapsed }}
+                close={close}
+              />
+            )}
           </Dialog>
         )}
       </>

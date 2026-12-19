@@ -1,7 +1,15 @@
 /**
  * 会话的消息流（主线和支线共用）：AI 回复、学生气泡、阶段切换、工具调用、控件、并入的支线结论。
  */
-import { Component, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Component,
+  type ReactNode,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { isLanClient } from "../api.ts";
 import type { Conversation } from "../conversation.ts";
 import { Figure } from "../figure.tsx";
@@ -37,7 +45,11 @@ export interface ThreadExtras {
 export function useStickToBottom(conv: Conversation, enabled = true) {
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const shownGrade = useRef<string | undefined>(undefined);
+  const anchor = useRef<{ id: string; top: number; released: boolean } | undefined>(undefined);
+  const pause = useCallback(() => {
+    stick.current = false;
+    if (anchor.current) anchor.current.released = true;
+  }, []);
   const lastWidget = conv.items.findLast((it) => it.k === "widget");
   const w = lastWidget && conv.widgets.get(lastWidget.widgetId);
   const arrangement = w?.state?.arrangement;
@@ -49,31 +61,49 @@ export function useStickToBottom(conv: Conversation, enabled = true) {
         : undefined;
   const last = conv.live?.items.at(-1);
   const growth = `${conv.items.length}:${last?.k === "ai" ? last.text.length : 0}:${conv.live?.error ?? ""}:${conv.live?.thinking}`;
+  // log_paper 的临时 phase 行不会写入消息。归档时它消失，表格上方的高度会变。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 归档和控件到达时，在绘制前重新量一次
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!enabled || !el || !grade) {
+      anchor.current = undefined;
+      return;
+    }
+    const table = el.querySelector<HTMLElement>(`#widget-${grade}`);
+    if (!table) return;
+    if (anchor.current?.id !== grade)
+      anchor.current = { id: grade, top: el.scrollTop, released: !stick.current };
+    const pinned = anchor.current;
+    if (pinned.released) return;
+    const align = () => {
+      if (pinned.released || !stick.current) return;
+      const delta = table.getBoundingClientRect().top - el.getBoundingClientRect().top;
+      if (Math.abs(delta) >= 0.5) el.scrollTop += delta;
+      pinned.top = el.scrollTop;
+    };
+    align();
+    const observer = new ResizeObserver(align);
+    observer.observe(el);
+    if (table.parentElement) observer.observe(table.parentElement);
+    return () => observer.disconnect();
+  }, [enabled, grade, conv.history, conv.widgets]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: growth / widgets 是滚动的触发条件
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!enabled || !el || !stick.current) return;
-    if (grade) {
-      if (shownGrade.current === grade) return;
-      const table = el.querySelector<HTMLElement>(`#widget-${grade}`);
-      if (table) {
-        shownGrade.current = grade;
-        stick.current = false;
-        table.scrollIntoView({ block: "start" });
-        return;
-      }
-    }
-    shownGrade.current = undefined;
-    el.scrollTop = el.scrollHeight;
+    if (enabled && el && stick.current && !anchor.current) el.scrollTop = el.scrollHeight;
   }, [enabled, growth, conv.widgets, grade]);
   return {
     ref,
     stick,
-    pause: () => {
-      stick.current = false;
-    },
+    pause,
     onScroll: (e: React.UIEvent<HTMLElement>) => {
       const el = e.currentTarget;
+      const pinned = anchor.current;
+      if (pinned && !pinned.released) {
+        if (Math.abs(el.scrollTop - pinned.top) < 0.5) return;
+        pause();
+        return;
+      }
       stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     },
   };
@@ -97,40 +127,57 @@ export function Thread({ conv, extras }: { conv: ThreadConversation; extras: Thr
   const { live, busy, phase } = conv;
   const waiting = busy && !live?.noteProgress && (live?.items.at(-1)?.k !== "ai" || live.thinking);
   const drewFigure = live?.items.some((item) => item.k === "figure");
-  const history = useMemo(() => threadItems(conv.history), [conv.history]);
-  const streamed = threadItems(live?.items ?? []);
-  const body = (it: ThreadItem, active = false) => (
-    <ItemGuard key={it.key}>
-      {it.k === "reply" ? (
-        <ReplyBody
-          reply={it}
-          streaming={active && !waiting}
-          waiting={active && waiting}
-          extras={extras}
-        />
-      ) : (
-        <ItemBody
-          it={it}
-          widget={it.k === "widget" ? conv.widgets.get(it.widgetId) : undefined}
-          act={conv.act}
-          extras={extras}
-        />
-      )}
-    </ItemGuard>
+  const { act, widgets } = conv;
+  const { branchesFrom, openBranch, onViewAnswer } = extras;
+  const actions = useMemo(
+    () => ({
+      ...(branchesFrom && { branchesFrom }),
+      ...(openBranch && { openBranch }),
+      onViewAnswer,
+    }),
+    [branchesFrom, openBranch, onViewAnswer],
   );
+  const body = useCallback(
+    (it: ThreadItem, streaming = false, waiting = false) => {
+      return (
+        <ItemGuard key={it.key}>
+          {it.k === "reply" ? (
+            <ReplyBody reply={it} streaming={streaming} waiting={waiting} extras={actions} />
+          ) : (
+            <ItemBody
+              it={it}
+              widget={it.k === "widget" ? widgets.get(it.widgetId) : undefined}
+              act={act}
+              extras={actions}
+            />
+          )}
+        </ItemGuard>
+      );
+    },
+    [act, widgets, actions],
+  );
+  const saved = useMemo(() => threadItems(conv.history), [conv.history]);
+  const history = useMemo(() => saved.map((it) => body(it)), [saved, body]);
+  const streamed = threadItems(live?.items ?? []);
+  // 控件归档时必须留在同一层兄弟节点中，分开两个 map 即使 key 相同也会重建。
+  const rows = [...history];
+  if (live?.user || live?.images?.length || live?.files?.length)
+    rows.push(
+      <div className="m me" key={`live:user:${live.requestId}`}>
+        <div className="bub">
+          <Thumbs images={live.images ?? []} />
+          <FileChips files={live.files ?? []} />
+          {live.user}
+        </div>
+      </div>,
+    );
+  streamed.forEach((it, i) => {
+    const active = busy && i === streamed.length - 1;
+    rows.push(body(it, active && !waiting, active && waiting));
+  });
   return (
     <>
-      {history.map((it) => body(it))}
-      {(live?.user || live?.images?.length || live?.files?.length) && (
-        <div className="m me">
-          <div className="bub">
-            <Thumbs images={live.images ?? []} />
-            <FileChips files={live.files ?? []} />
-            {live.user}
-          </div>
-        </div>
-      )}
-      {streamed.map((it, i) => body(it, busy && i === streamed.length - 1))}
+      {rows}
       {live?.noteProgress &&
         busy &&
         !Object.values(live.widgets).some((w) => w.kind === "note") && (

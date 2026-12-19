@@ -186,6 +186,11 @@ export const lastContentAt = (view: SessionView | undefined) =>
 export const lastSeq = (view: SessionView | undefined) =>
   view?.messages.reduce((a, m) => Math.max(a, m.seq), -1) ?? -1;
 
+// 流式与归档必须用同一个身份，控件中的草稿和焦点才能随节点一起保留。
+function widgetItem(w: WidgetView): Item {
+  return { k: "widget", key: `w:${w.id}`, mid: w.messageId, widgetId: w.id };
+}
+
 /**
  * 读出来的会话 → 时间线。`maxSeq` 以后的消息不要（这一回合还在流式输出时，那部分用流式事件显示，避免重复）。
  * 控件挂在出它的那条助手消息后面。作答（answer）不显示成气泡，结果在控件里看。
@@ -242,8 +247,7 @@ export function buildTimeline(view: SessionView, maxSeq = Number.POSITIVE_INFINI
             text: p.text,
           });
     } else if (m.role === "assistant") out.push(...assistantItems(m, results, turn));
-    for (const w of byMsg.get(m.id) ?? [])
-      out.push({ k: "widget", key: `w:${w.id}`, mid: m.id, widgetId: w.id });
+    for (const w of byMsg.get(m.id) ?? []) out.push(widgetItem(w));
   }
   return out;
 }
@@ -449,12 +453,7 @@ export function applyEvent(live: Live, ev: SessionEvent, phase: Phase | null): L
       return {
         ...live,
         widgets,
-        items: fresh
-          ? [
-              ...live.items,
-              { k: "widget", key: key("w"), mid: ev.widget.messageId, widgetId: ev.widget.id },
-            ]
-          : live.items,
+        items: fresh ? [...live.items, widgetItem(ev.widget)] : live.items,
       };
     }
     case "phase":

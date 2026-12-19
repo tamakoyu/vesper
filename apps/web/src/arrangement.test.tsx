@@ -1,12 +1,5 @@
 import type { Arrangement, SessionView, WidgetView } from "@vesper/agent";
-import {
-  estimateStudy,
-  type GradedStudyQuestion,
-  paperReviewUnits,
-  STUDY_MODES,
-  type StudyMode,
-  type StudyUnitDraft,
-} from "@vesper/core";
+import { paperReviewUnits, STUDY_MODES, type StudyMode } from "@vesper/core";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 import { api } from "./api.ts";
@@ -23,6 +16,7 @@ import {
   previewProblem,
   selection,
 } from "./arrangement.ts";
+import { fixture } from "./arrangement-fixture.ts";
 import type { Conversation } from "./conversation.ts";
 import { toast } from "./motion.tsx";
 import { Closing, observeQuestion, useArrangement } from "./pages/session-arrangement.tsx";
@@ -45,56 +39,6 @@ vi.mock("./queries.ts", () => ({
 }));
 vi.mock("./motion.tsx", () => ({ toast: vi.fn() }));
 
-function fixture(mode: StudyMode = "learn"): Arrangement {
-  const graded: GradedStudyQuestion[] = ["1", "2", "3"].map((id) => ({
-    id,
-    type: "blank",
-    cause: id === "1" ? null : { kind: "calculation", id: "calculation:漏负号" },
-  }));
-  const practice = mode === "practice";
-  const source: StudyUnitDraft[] =
-    mode === "paper-review"
-      ? paperReviewUnits(graded)
-      : Array.from({ length: practice ? 10 : 3 }, (_, i) => ({
-          id: `u${i}`,
-          kind: practice ? "question" : "lesson",
-          goal: `阶段${i}`,
-          pointIds: [],
-          leaves: [],
-          materials: ["原话"],
-          required: [],
-          optional: [],
-          completion: "会算",
-          additions: { intro: "跟算", solid: "独立", deep: "变式", advanced: "综合运用" },
-          ...(practice ? { exercise: { type: "blank" } } : {}),
-        }));
-  const materials = ["原话", "1", "2", "3"];
-  const estimate = estimateStudy({
-    mode,
-    scope: { pointIds: [], leaves: [], materials },
-    recommended: "solid",
-    minutes: 30,
-    units: source,
-  });
-  return {
-    ...estimate,
-    id: "card",
-    version: 3,
-    title: "定积分",
-    reason: "先独立做题",
-    confirmed: false,
-    source,
-    materials,
-    done: [],
-    spent: 0,
-    selected: "solid",
-    minutes: 30,
-    targetMinutes: 30,
-    ...(practice ? { questionCount: 10 } : {}),
-    ...(mode === "refresh" ? { probe: "quick" } : {}),
-    ...(mode === "paper-review" ? { graded, gradingId: "g", gradingWaitMs: 12345 } : {}),
-  };
-}
 function render(current: Arrangement, edit = false, elapsed?: number) {
   const actions: ArrangementActions = {
     sessionId: "s",
@@ -483,10 +427,12 @@ it("专项全部排下时不写以后 0 道，收尾不写零项", () => {
   expect(result).not.toMatch(/跳过 0|缺口 0|未测 0/);
 });
 
-it("缩小到全部已掌握的范围，恢复四档短回顾和复验，不提交空的纯摸底", () => {
+it("缩小到全部已掌握的范围，恢复四档短回顾和复验，可选择纯摸底", () => {
   const a = fixture("refresh");
   const source = a.source.map((u, i) => ({
     ...u,
+    pointIds: ["代数#行列式"],
+    leaves: ["代数"],
     tier: i === 1 ? ("known" as const) : ("none" as const),
   }));
   const preview = localPreview(
@@ -497,11 +443,12 @@ it("缩小到全部已掌握的范围，恢复四档短回顾和复验，不提�
   expect(Object.values(preview.levels).every((l) => l.minutes > 0 && l.now.includes("u1"))).toBe(
     true,
   );
-  expect(render(preview)).toMatch(/disabled=""[^>]*>只做摸底/);
+  expect(render(preview)).not.toMatch(/disabled=""[^>]*>只做摸底/);
   expect(render(preview)).not.toMatch(/disabled=""[^>]*>开始学习/);
   const only = localPreview(preview, { version: 3, probeOnly: true });
   if (!only) throw new Error();
-  expect(canBegin(only)).toBe(false);
+  expect(canBegin(only)).toBe(true);
+  expect(only.levels.solid.probe.count).toBe(1);
 });
 
 it("未答题移出消息区才提供回跳，返回可见区域移除，切换时停止观察", () => {
