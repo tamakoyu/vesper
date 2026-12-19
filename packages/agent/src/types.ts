@@ -413,6 +413,8 @@ export interface StudyUnit {
 }
 
 export interface StudyArrangement {
+  /** 讲原题时已核对过目录，未匹配到细点。 */
+  pointLookupMiss?: boolean;
   initialMinutes?: number;
   version: number;
   mode: StudyMode;

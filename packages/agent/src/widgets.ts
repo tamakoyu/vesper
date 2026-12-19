@@ -418,8 +418,8 @@ export async function answerWidget(
       widget,
       note:
         action === "draw"
-          ? `${DRAW_REQUEST}${context}「${DRAW_LABEL}」：用 draw_figure 把刚才讲的这一步画出来（需要的话先构造一个具体的函数或数据当模型再画），对着图重讲这一步，再出一个「你来一步」。`
-          : `【没懂】${context}「这一步没懂」：换个讲法，只重讲这一步，再出一个「你来一步」。`,
+          ? `${DRAW_REQUEST}${context}「${DRAW_LABEL}」：用 draw_figure 把刚才讲的这一步画出来（需要的话先构造一个具体的函数或数据当模型再画），原题卡已关闭，不能再填。对着图重讲这一步，在同一条回复里再出一个「你来一步」，拆得更小，用 ask_question，step=true。`
+          : `【没懂】${context}「这一步没懂」：只重讲这一步，补齐中间动作，不原话重复。原题卡已关闭，再出一个「你来一步」，拆得更小。`,
     };
   }
 
@@ -430,7 +430,7 @@ export async function answerWidget(
     const stem = w.payload.stem.replace(/\s+/g, " ").slice(0, 60);
     return {
       widget,
-      note: `【跳过】他在这道题（控件 ${w.id}：${stem}）上点了「已经会了，下一个」，说这个已经会了：不判分、不记作答。按当前阶段的说明直接进入下一个点或节点，不要追问，也不要再出这个点的题。`,
+      note: `【跳过】他在这道题（控件 ${w.id}：${stem}）上点了「已经会了，下一个」，说这个已经会了：不判分、不记作答。按当前阶段的说明直接进入下一个点或节点，不要追问，不把跳过当作掌握。`,
     };
   }
 
@@ -452,7 +452,7 @@ export async function answerWidget(
     );
     return {
       widget,
-      note: `${DRAW_REQUEST}他在「${w.payload.stem}」这里点了「${DRAW_LABEL}」：用 draw_figure 把刚才讲的内容画出来（需要的话先构造一个具体的函数或数据当模型再画），对着图重讲一遍，讲完再用 ask_confirm（explain: true）问一次看懂没有。`,
+      note: `${DRAW_REQUEST}他在「${w.payload.stem}」这里点了「${DRAW_LABEL}」：用 draw_figure 把刚才讲的内容画出来（需要的话先构造一个具体的函数或数据当模型再画），对着图讲清卡点，再按当前流程继续。`,
     };
   }
 
@@ -518,7 +518,7 @@ export async function answerWidget(
       { status: "answered", at: now },
     );
     if (w.payload.continueStudy)
-      return { widget, note: "【继续】从刚才停下的地方继续，直接出题或推进单元，不重复讲解。" };
+      return { widget, note: "【继续】从刚才停下的地方按本次安排继续，不重复讲解。" };
     return { widget, note: `【作答】确认问题「${w.payload.stem}」：${pick}` };
   }
 
@@ -570,7 +570,7 @@ export async function answerWidget(
       ? "只补讲这一步，帮他从卡住的地方接下去。"
       : diagnosing
         ? "单点结论已自动记录，多点题没有步骤就保留待验证，不要重复 scope_mark。一句话记下卡点，用 next_probe 继续，若已收尾则不加题。只测不讲时不承诺补讲。"
-        : "按「答错之后」里「他选了『不会』」完整讲。";
+        : "按「答错之后」完整讲。";
     return {
       widget,
       note: `${noteStart}他在这道题（控件 ${w.id}）上选了「不会」，没有作答。服务端已按没做出来记录${recorded}，不要再调用 grade_answer。${key ? `\n标准答案：${key}` : ""}${text ? `\n他写到的地方：\n${text}` : ""}${!images.length ? "" : seesImages ? "\n他卡住前写的草稿在这条消息的图片里，先看图认出写到了哪一步。" : "\n他写了草稿，但你现在看不了图，别猜草稿内容。"}\n\n他没有答错，不要编他的错因、不要说他把什么当成了什么。${followUp}`,
@@ -623,7 +623,7 @@ export async function answerWidget(
         .join("、");
     return {
       widget,
-      note: `${noteStart}${w.kind === "multi" ? "多选题" : "选择题"}：选了 ${spell(pick)}，正确答案 ${spell(key)}，${result === "correct" ? "答对" : "答错"}（服务端已判分并记录${step || result === "correct" ? "" : "，已进错题本"}）。${thinking ? `\n他写的思路：\n${thinking}` : images.length ? "" : "他没写思路。"}${!images.length ? "" : seesImages ? "\n他在白板上手写了草稿 / 思路，在这条消息的图片里，讲评时先看图认出他是怎么想的。" : "\n他在白板上手写了草稿 / 思路，但你现在看不了图，讲评时别猜草稿内容，需要就请他口头说一下怎么想的。"}`,
+      note: `${noteStart}${w.kind === "multi" ? "多选题" : "选择题"}：选了 ${spell(pick)}，正确答案 ${spell(key)}，${result === "correct" ? "答对" : "答错"}（服务端已判分并记录${step || result === "correct" ? "" : "，已进错题本"}）。${thinking ? `\n他写的思路：\n${thinking}` : images.length || result === "correct" ? "" : "他没写思路，错因待核实。"}${!images.length ? "" : seesImages ? "\n他在白板上手写了草稿 / 思路，在这条消息的图片里，讲评时先看图认出他是怎么想的。" : "\n他在白板上手写了草稿 / 思路，但你现在看不了图，只按可见作答讲评，别猜草稿内容。"}`,
     };
   }
 
@@ -654,7 +654,7 @@ export async function answerWidget(
     return {
       widget,
       note: retried
-        ? `【作答】填空题：写了「${text}」，和标准答案一致。本次会话里这道单步题前面没做对，讲解后再做对，已记为提示后做对。下一步换无提示新题复验。${review}`
+        ? `【作答】填空题：写了「${text}」，和标准答案一致。本次会话里这道单步题前面没做对，讲解后再做对，已记为提示后做对。有复验安排时换无提示新题。${review}`
         : `【作答】填空题：写了「${text}」，和标准答案一致，已判对并记录。${review}`,
     };
   }

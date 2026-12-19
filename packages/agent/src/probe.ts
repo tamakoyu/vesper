@@ -34,8 +34,7 @@ function difficultyRange(
 export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
   name: "next_probe",
   phase: "diagnose",
-  description:
-    "测底阶段、学生确认范围后使用。按优先级给下一个待测点和最多三道选择题或填空题，或给可用的单步诊断、自编建议。候选题已带题面和判分资料，核对后直接 open_question，不再查询。多点题答错看不出是哪一点时，只补一道单点题。工具返回收尾时停止出题。skip 只影响这次选题。",
+  description: "给出下一个待测点、候选题与判分资料，缺题时给单步诊断或自编建议。",
   parameters: {
     type: "object",
     properties: {
@@ -51,16 +50,16 @@ export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
   run: async (ctx, a) => {
     const session = scopeSession(ctx.database, ctx.sessionId);
     if (session.phase !== "diagnose")
-      return { output: "next_probe 只在测底阶段可用。", isError: true };
+      return { output: "当前不在测底阶段，请按当前学习任务继续。", isError: true };
     const status = await diagnosisProgress(ctx.database, ctx.sessionId);
-    if (!status) return { output: "请先用 show_scope 给出范围。", isError: true };
+    if (!status) return { output: "还没有诊断范围，先核对本次设置和路线。", isError: true };
     const { widget, attempts, followUp, warm } = status;
     const scope = widget.state?.scope;
     const stop = diagnosisStop(status);
     if (stop) return { output: { 收尾: stop, 进度: scope?.progress } };
     if (widget.status !== "answered") return { output: "先等学生确认测底范围。", isError: true };
     if (attempts.some((q) => q.status === "open"))
-      return { output: "上一道测底题还在等作答。", isError: true };
+      return { output: "上一道测底题还在等作答，请等学生提交后继续。", isError: true };
     if (attempts.at(-1)?.pending)
       return { output: "先用 grade_answer 批改上一道测底题。", isError: true };
 

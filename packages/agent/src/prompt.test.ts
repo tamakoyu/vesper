@@ -85,3 +85,96 @@ it("设置逐段覆盖，安排分隔符、难度替换和固定前缀保留", (
   expect(buildSystemPrompt({ ...ctx, arrangement: "" }, custom)).toContain("旧设置");
   expect(buildSystemPrompt(context("learn", null), custom)).not.toContain("自定义讲法");
 });
+
+describe.each(Object.keys(STUDY_MODES) as StudyMode[])("%s 流程归属", (mode) => {
+  it.each(phases)("%s 新流程隔离旧路线和无关情况", (phase) => {
+    const ctx = context(mode, phase);
+    const prompt = buildSystemPrompt(ctx);
+    expect(prompt).not.toMatch(/plan_init|show_scope/);
+    const current = phase === "review" ? "paper-review" : mode;
+    const headings = Object.values(STUDY_MODES).filter((title) =>
+      prompt.includes(`### ${title}\n`),
+    );
+    expect(headings).toEqual(phase === "settle" ? [] : [STUDY_MODES[current]]);
+    if (phase === "teach" || phase === "practice") {
+      expect(prompt.match(/主线每轮讲解都必须/g)).toHaveLength(1);
+      for (const text of [
+        "先给能用的，再讲为什么",
+        "每一步都写出来",
+        "不给捷径",
+        "先用一句白话解释",
+        "错因待核实",
+      ])
+        expect(prompt).toContain(text);
+    }
+    if (phase !== "diagnose" || mode !== "refresh")
+      expect(prompt).not.toContain("## 现在的阶段：测底");
+    const legacy = buildSystemPrompt({ ...ctx, arrangement: "" });
+    expect(legacy).not.toContain("propose_study");
+    if (phase === "plan") {
+      expect(legacy).toContain("show_scope");
+      expect(legacy).toContain("plan_init");
+    }
+  });
+});
+
+it("批改表后沿用细点，支线不带主线推进，整段覆盖不依赖内置标题", () => {
+  const ctx = context("paper-review", "review");
+  const load = {
+    phase: ctx.phase,
+    subject: ctx.subject,
+    mode: "paper-review",
+    arranged: true,
+    reviewed: true,
+    knownPoints: true,
+  } as const;
+  const review = buildSystemPrompt({ ...ctx, load });
+  expect(review).not.toMatch(/find_points|exam_focus|plan_init|show_scope/);
+  expect(review).toContain("只有讲评并巩固才换题练");
+  const branch = buildSystemPrompt({
+    ...ctx,
+    load: { ...load, branch: true, arranged: false },
+    arrangement: "",
+    branch: { quote: "某一步", parentTitle: "原题", source: null, recent: "" },
+  });
+  expect(branch).not.toMatch(/plan_update|propose_study|这一轮怎么结束/);
+  expect(branch).toContain("一条支线追问");
+  const custom = buildSystemPrompt(
+    { ...ctx, load },
+    { "phases/review": "自定批改", "rules/flow": "自定流程" },
+  );
+  expect(custom).toContain("自定批改");
+  expect(custom).toContain("自定流程");
+});
+
+it("复习测底为零或直接复习也先回忆，不用新课流程", () => {
+  for (const phase of [null, "teach", "practice"] as const) {
+    const s = buildSystemPrompt(context("refresh", phase));
+    expect(s).toContain("默认推荐 solid");
+    expect(s).toContain("测底题数为 0");
+    expect(s).toContain("先回忆或做代表题");
+    expect(s).not.toContain("## 现在的阶段：讲解");
+  }
+});
+it("保留教学约定和画图后的两条路径，不要求向学生报细点名", () => {
+  const s = buildSystemPrompt(context("learn", "teach"));
+  expect(s).not.toContain("写明本次讲的细点名称");
+  for (const rule of [
+    "原题卡已关闭",
+    "更小的「你来一步」",
+    "判完分",
+    "公式既要理解也要记住",
+    "新概念和卡住的地方展开",
+    "这个坑怎么避开",
+    "对照选项原文",
+    "严格对照标准答案",
+    "不确定就说不确定",
+    "数学式子保持严谨",
+  ])
+    expect(s).toContain(rule);
+});
+it("结算不能由正确率反推缺口", () => {
+  const s = buildSystemPrompt(context("practice", "settle"));
+  expect(s).toContain("待核实");
+  expect(s).toContain("考到的步骤");
+});

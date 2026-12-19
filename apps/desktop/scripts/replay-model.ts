@@ -11,6 +11,12 @@ import {
 } from "../../../packages/models/src/index.ts";
 
 const fauxRef = { provider: "faux", model: "faux-echo" } satisfies ModelRef;
+/** 多个回放共读设置时，给 SQLite 短暂持锁留出时间。 */
+export function openReplaySource(file: string) {
+  const uri = pathToFileURL(file);
+  uri.search = "?mode=ro";
+  return new DatabaseSync(uri.href, { readOnly: true, timeout: 5000 });
+}
 export async function openReplayModel(dry: boolean) {
   const workDir = dirname(fileURLToPath(import.meta.url));
   const secrets = new MemorySecretStore();
@@ -27,9 +33,7 @@ export async function openReplayModel(dry: boolean) {
       app.setPath("userData", profile);
       app.setPath("sessionData", profile);
       await app.whenReady();
-      const uri = pathToFileURL(join(dir, "vesper.db"));
-      uri.search = "?mode=ro";
-      source = new DatabaseSync(uri.href, { readOnly: true });
+      source = openReplaySource(join(dir, "vesper.db"));
       const setting = <T>(key: string) => {
         const row = source?.prepare("SELECT value FROM settings WHERE key = ?").get(key);
         return row ? (JSON.parse(String(row.value)) as T) : undefined;

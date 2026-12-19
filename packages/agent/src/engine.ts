@@ -250,7 +250,7 @@ const MAX_HOLDS = 2;
 export const HOLD_MARK = "【先讲解】";
 const DRAW_RETRY = "draw-retry";
 const DRAW_REMINDER = `${DRAW_REQUEST}这次还没画出图。请先调用 draw_figure，再在正文里指着图讲解。`;
-const HOLD_DRAW = `${HOLD_MARK}这个控件还没出给学生。${DRAW_REMINDER}讲完后再重新调用控件。`;
+const HOLD_DRAW = `${HOLD_MARK}这个控件还没出给学生。${DRAW_REMINDER}讲完按当前流程继续。`;
 /** grade_answer 判成这几种，后面要讲 */
 const NOT_RIGHT = new Set(["wrong", "partial", "careless"]);
 
@@ -274,7 +274,7 @@ export function needsExplanation(w: WidgetView, answer: WidgetAnswer): string | 
 }
 
 const holdNote = (why: string, tool: string) =>
-  `${HOLD_MARK}这个控件没有出给学生：${why}，可你这一轮还没在正文里给他写讲解（思考过程他看不到）。先在正文里把讲解写出来。「你来一步」只补讲当前这一步；普通题答错的按「答错之后」讲（正确答案、他对的部分、第一处错、从那一步接着讲完、一句话规律，再出「你来一步」让他重做那一步）；他点了某一步就只把那一步讲透；他打字提问就先回答他的问题。讲完再在同一条回复里重新调用 ${tool}。`;
+  `${HOLD_MARK}${why}，但还没有可见讲解，${tool} 未发出。先在正文回应具体问题，按实际作答讲清卡点，再按当前流程发题或推进。`;
 
 const explanationText = (p: MessagePart) =>
   p.type === "text" ? [p.text] : p.type === "figure" ? [figureCaption(p.caption)] : [];
@@ -951,7 +951,7 @@ export class SessionEngine {
         name: "settle",
         text: readArrangement(this.deps.database, s.id)
           ? "【结算】已进入结算阶段，按程序提供的收尾数据简报。只有新增可评估内容才调用 settle，不再切换阶段。"
-          : "【结算】学生点了「结算」，已经进入结算阶段。回看整段会话，先用一两句话总结，再调用 settle 给出结算表。",
+          : "【结算】学生点了「结算」，已经进入结算阶段。按记录总结，有新增可评估内容才调用 settle。",
       },
       ...(await this.timeParts(s.id)),
     ]);
@@ -1434,6 +1434,7 @@ export class SessionEngine {
         branch: isBranch,
         manualDraw: drawRequested,
         directLesson,
+        firstTurn: turnStart === 0,
         selected,
       });
     if (turn.stalled) {
@@ -1719,9 +1720,12 @@ export class SessionEngine {
           const hint =
             c.name === "next_question" && live.load.beforeExplanation
               ? "先在正文讲清原题，再用 ask_question 出一道同考法检查题。"
-              : c.name === "find_points" && live.load.knownPoints
-                ? "沿用当前单元已有的细点。"
-                : "";
+              : live.load.pointLookupMiss &&
+                  ["find_points", "exam_focus", "mark_taught", "next_question"].includes(c.name)
+                ? "原题已查，没有匹配细点。按原题讲解，需要检查时自编题并省略 pointIds。"
+                : c.name === "find_points" && live.load.knownPoints
+                  ? "沿用当前单元已有的细点。"
+                  : "";
           return {
             isError: true,
             output: `【不允许】${isBranch ? "支线追问" : (live.phase ?? "开场")} 本次不能调用 ${c.name}。${hint}${next}`,
@@ -1736,8 +1740,7 @@ export class SessionEngine {
           if (searches.some((input) => isDeepStrictEqual(input, c.arguments)))
             return {
               isError: true,
-              output:
-                "【不允许】本回合已查过相同参数。沿用首次结果，不重复检索，缺题可用 ask_question 自编。",
+              output: "【不允许】本回合已查过相同参数。沿用首次结果。确需补查时请更正条件。",
             };
           searches.push(c.arguments);
         }
@@ -1943,8 +1946,8 @@ export class SessionEngine {
                       ? paperResult(grading)
                       : "")
                   : s?.setup?.version === 2 && s.setup.mode === "paper-review"
-                    ? "先判卷。看清题目和作答，独立解题再判分，字迹不清先问。用 log_paper 一次交齐，超过 80 行才分批。"
-                    : "复用开场资料，用 propose_study 提交教学内容。",
+                    ? "待批改，尚未出表。"
+                    : "等待提交学习安排。",
             }
           : {}),
         learning: learningSetup(s?.setup),
@@ -2016,7 +2019,7 @@ export class SessionEngine {
     const systemPrompt =
       (await this.systemPrompt(sessionId, load)) +
       (nudged
-        ? "\n上段讲解已展示，不要复述。学生没有常驻输入框。现在直接调用出题工具，或用 plan_update 推进单元。已经答过的题不再出。"
+        ? "\n上段讲解已展示，不要复述。还没推进单元。按本次流程处理，已达完成条件就用 plan_update，确实还缺练习才发题卡。"
         : "");
     let summary = session.summary;
     let history = await this.history(sessionId, summary ? session.summaryUpTo : null, turnStart);

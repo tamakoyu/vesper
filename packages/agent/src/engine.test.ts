@@ -455,7 +455,7 @@ describe("画图讲解", () => {
       (ctx) => {
         attempts++;
         expect(ctx.messages.at(-1)?.content).toBe(
-          "【画图】他在「看懂渐近线了吗？」这里点了「画图讲一下」：用 draw_figure 把刚才讲的内容画出来（需要的话先构造一个具体的函数或数据当模型再画），对着图重讲一遍，讲完再用 ask_confirm（explain: true）问一次看懂没有。\n\n〔已学 0 分钟〕",
+          "【画图】他在「看懂渐近线了吗？」这里点了「画图讲一下」：用 draw_figure 把刚才讲的内容画出来（需要的话先构造一个具体的函数或数据当模型再画），对着图讲清卡点，再按当前流程继续。\n\n〔已学 0 分钟〕",
         );
         return fauxAssistantMessage("正切函数有渐近线。");
       },
@@ -519,6 +519,9 @@ describe("画图讲解", () => {
           expect(input).toContain("再出一个「你来一步」");
           if (stepAction === "draw") {
             expect(input).toContain("用 draw_figure 把刚才讲的这一步画出来");
+            expect(input).toContain("原题卡已关闭");
+            expect(input).toContain("同一条回复");
+            expect(input).not.toContain("仍需动手时");
             return call(fauxText("看图中的变化。"), draw());
           }
           return fauxAssistantMessage("我们只重新看这一行。");
@@ -2684,7 +2687,7 @@ describe("学习安排", () => {
     one("SELECT count(*) n FROM messages m, json_each(m.parts) p WHERE p.value->>'$.studyNudge'=1")
       .n;
   const point = exactPoints("数学", ["行列式的概念"])[0]?.id ?? "";
-  const proposal = (mode = "learn", count = 6) =>
+  const proposal = (mode = "learn", count = 6, pointIds = [point]) =>
     fauxAssistantMessage(
       [
         fauxToolCall("propose_study", {
@@ -2698,7 +2701,7 @@ describe("学习安排", () => {
               goal,
               id: `n${i}`,
               kind: "lesson",
-              pointIds: [point],
+              pointIds,
               materials: ["原话"],
               required: [],
               optional: [],
@@ -3132,6 +3135,100 @@ describe("学习安排", () => {
     },
   );
 
+  it.each([true, false])("安排多细点按本单元正文开放小步或检查，step=%s", async (step) => {
+    const { engine, models } = await setup();
+    const other = exactPoints("数学", ["行列式的基本性质"])[0]?.id ?? "";
+    const outside = exactPoints("数学", ["复合函数求导"])[0]?.id ?? "";
+    expect(other && outside).toBeTruthy();
+    const q = (ids?: string[]) =>
+      fauxToolCall("ask_question", {
+        subject: "数学",
+        type: "填空",
+        stem: "主、副对角线乘积是 9 和 2，行列式等于多少？",
+        answer: "7",
+        step,
+        ...(step ? {} : { difficulty: 2 }),
+        ...(ids ? { pointIds: ids } : {}),
+      });
+    const batch = (...parts: ReturnType<typeof fauxAssistantMessage>["content"]) =>
+      fauxAssistantMessage(parts, { stopReason: "toolUse" });
+    models.scriptFaux([
+      proposal("learn", 1, [point, other]),
+      batch(q([point]), fauxText(lesson)),
+      batch(fauxText("现在我们正式开始学习行列式这一章的内容。"), q([point])),
+      batch(fauxText(lesson), q(), q([point, outside]), q([point, other])),
+    ]);
+    const ev = await drain(
+      engine.send({ text: "从零学行列式，直接开始", subject: "数学", supportsArrangement: true }),
+    );
+    expect(widgets(ev).filter((w) => w.kind === "blank")).toHaveLength(1);
+    expect(
+      ev.filter((e) => e.type === "tool" && e.name === "ask_question" && e.status === "error"),
+    ).toHaveLength(4);
+    expect(JSON.stringify((await engine.getSession(sid(ev)))?.messages)).not.toContain(
+      "写明这次讲的细点名称",
+    );
+  });
+
+  it.each([true, false])("材料讲题查无匹配后不重查，未查仍可补查，已查=%s", async (lookup) => {
+    const { engine, models } = await setup();
+    const snapshots: { names: string[]; prompt: string }[] = [];
+    const capture: FauxResponseFactory = (ctx) => {
+      snapshots.push({
+        names: getCurrentTools(ctx.messages).map((t) => t.name),
+        prompt: getCurrentSystemPrompt(ctx.messages),
+      });
+      return snapshots.length === 1
+        ? fauxAssistantMessage("配方时把一次项系数减半，先补成完全平方，再减去补上的数。")
+        : fauxAssistantMessage(
+            [
+              fauxToolCall("ask_question", {
+                subject: "数学",
+                type: "填空",
+                stem: "求 x²+4x+5 的最小值。",
+                answer: "1",
+                difficulty: 2,
+              }),
+            ],
+            { stopReason: "toolUse" },
+          );
+    };
+    models.scriptFaux([
+      ...(lookup
+        ? [
+            fauxAssistantMessage(
+              [fauxToolCall("find_points", { terms: ["二次函数配方求最小值"] })],
+              { stopReason: "toolUse" },
+            ),
+          ]
+        : []),
+      proposal("explain", 1, []),
+      capture,
+      capture,
+    ]);
+    const first = await drain(
+      engine.send({
+        text: "这道题怎么做？求 x²−6x+11 的最小值。",
+        subject: "数学",
+        supportsArrangement: true,
+      }),
+    );
+    const id = sid(first);
+    submitArrangement(d, id, { version: 1 });
+    const resumed = await drain(engine.resume(id));
+    expect(widgets(resumed).filter((w) => w.kind === "blank")).toHaveLength(1);
+    expect(snapshots).toHaveLength(2);
+    for (const s of snapshots) {
+      expect(s.names).not.toContain("mark_taught");
+      if (lookup) expect(s.names).not.toContain("next_question");
+      for (const name of ["find_points", "exam_focus"])
+        expect(s.names.includes(name)).toBe(!lookup);
+      if (lookup) {
+        expect(s.prompt).toContain("未匹配到考纲细点");
+        expect(s.prompt).not.toMatch(/find_points|exam_focus|mark_taught/);
+      }
+    }
+  });
   it("讲原题前不给选题，安排已有细点不补查，跨阶段不重复选题", async () => {
     const { engine, models } = await setup();
     const select = () => fauxToolCall("next_question", {});
@@ -3203,6 +3300,10 @@ describe("学习安排", () => {
       fauxAssistantMessage("记住相减。"),
     ]);
     await drain(engine.answer(q?.id ?? "", { choice: ["B"] }));
+    const feedback = (await engine.getSession(id))?.messages
+      .flatMap((m) => m.parts)
+      .find((p) => p.type === "answer" && p.widgetId === q?.id);
+    expect(feedback).toMatchObject({ text: expect.stringContaining("错因待核实") });
     expect(one("SELECT count(*) n FROM widgets WHERE question_id IS NOT NULL").n).toBe(1);
     expect(one("SELECT count(*) n FROM answer_events WHERE result='wrong'").n).toBe(1);
     expect(one("SELECT count(*) n FROM mistakes").n).toBe(1);
@@ -3224,6 +3325,11 @@ describe("学习安排", () => {
       fauxAssistantMessage("对。"),
     ]);
     await drain(engine.answer(q?.id ?? "", { choice: ["A"] }));
+    const feedback = (await engine.getSession(id))?.messages
+      .flatMap((m) => m.parts)
+      .find((p) => p.type === "answer" && p.widgetId === q?.id);
+    expect(feedback).toMatchObject({ text: expect.stringContaining("答对") });
+    expect(feedback).not.toMatchObject({ text: expect.stringContaining("错因待核实") });
     const item = { point: point.split("#")[0] ?? "", result: "基本会", note: "会算二阶行列式" };
     const request = fauxAssistantMessage(
       [

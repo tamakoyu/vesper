@@ -942,8 +942,7 @@ export function buildScopeTools(): ToolDef[] {
   const tools: ToolDef<any>[] = [
     {
       name: "find_points",
-      description:
-        "把一个概念、一道题里用到的方法、或者学生说的「我不会 xx」对到细知识点：返回细知识点 id、所属考点、通用度、学生做过几题对几题。学生拿一道具体的题来问时，先用它把题目涉及的知识点找全。",
+      description: "仅补查缺失的细点。按概念或方法返回细点 id、所属考点、通用度和作答统计。",
       parameters: {
         type: "object",
         properties: {
@@ -972,7 +971,13 @@ export function buildScopeTools(): ToolDef[] {
           }
           for (const p of guessPoints(subject, t)) found.set(p.id, t);
         }
-        if (!found.size) return { output: "没找到对应的细知识点，换个说法（用教材里的叫法）" };
+        if (!found.size)
+          return {
+            output: {
+              pointLookupMiss: true,
+              说明: "没找到对应的细知识点。讲原题或批卷沿用材料，不换词重查，不编 id。",
+            },
+          };
         const ids = [...found.keys()].slice(0, 30);
         const stats = pointStats(ctx.database, ids);
         const degree = toolDegree(ctx.database, subject);
@@ -994,7 +999,7 @@ export function buildScopeTools(): ToolDef[] {
     {
       name: "show_scope",
       description:
-        "程序按学习情况生成路线。从零学习只排教学路线，不测底、不问范围、不结束回合，接着 plan_init。仅诊断用途才画测底导图：按考点分组列出细知识点，包括这个主题本身的考点（core）和做题要用到的别的考点的工具知识点（tool）。学生可以确认或者说要调整。调用后这一回合结束。历史已会、已知不会的点直接带入，学生要求重测的点填 retest。确认后用 next_probe 选题；作答会自动更新结论。",
+        "旧会话用。新学生成路线，复习测底展示范围。按考点分组，core 是主题本身，tool 是必要工具点。仅学生要求重测时填 retest。",
       parameters: {
         type: "object",
         properties: {
@@ -1075,7 +1080,7 @@ export function buildScopeTools(): ToolDef[] {
         if (a.topic || catalog.points.length) {
           if (!catalog.points.length)
             return {
-              output: `请先确认范围：${catalog.choices.join("、") || a.topic}`,
+              output: `专题有多个匹配。先从已选范围核对，仍有歧义才澄清：${catalog.choices.join("、") || a.topic}`,
               isError: true,
             };
           const bank = learning ? [] : readQuestionKnowledge(ctx.database.sqlite, { subject });
@@ -1281,7 +1286,7 @@ export function buildScopeTools(): ToolDef[] {
       summary: () => "查看本次路线",
       run: async (ctx) => {
         const w = await currentScope(ctx);
-        if (!w) return { output: "还没有范围，请用 show_scope" };
+        if (!w) return { output: "还没有范围，请核对当前学习设置和路线。" };
         if (w.payload.purpose === "learning" && !w.state?.scope?.progress)
           return { output: { 专题: w.payload.title, ...routeReport(w) } };
         const evidence = answerEvidence(ctx.database, ctx.sessionId);
@@ -1377,7 +1382,7 @@ export function buildScopeTools(): ToolDef[] {
           .where(and(eq(widgets.sessionId, ctx.sessionId), eq(widgets.kind, "scope")))
           .orderBy(desc(widgets.createdAt), sql`widgets.rowid DESC`)
           .get();
-        if (!row) return { output: "这次会话还没有测底范围，先用 show_scope", isError: true };
+        if (!row) return { output: "还没有测底范围，请先核对本次是否需要诊断。", isError: true };
         const payload = row.payload as WidgetPayload;
         if (
           payload.purpose === "learning" &&

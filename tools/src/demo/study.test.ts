@@ -6,6 +6,7 @@ import {
   studyContinuation,
   submitArrangement,
 } from "@vesper/agent";
+import { displayStudyMinutes } from "@vesper/core";
 import { migrate, openDatabase, SettingsRepo } from "@vesper/db";
 import { FAUX_PROVIDER, MemorySecretStore, ModelService } from "@vesper/models";
 import { expect, it } from "vitest";
@@ -92,6 +93,13 @@ it.each(cases)("演示开场 %s %s", async (mode, text) => {
       if (text.includes("演示已会")) {
         expect(a.source.map((u) => u.tier)).toEqual(["known", "known", "known", "known"]);
         expect(Object.values(a.levels).every((level) => level.minutes > 0)).toBe(true);
+        const { intro, solid, deep, advanced } = a.levels;
+        expect([intro, solid, deep, advanced].map((l) => displayStudyMinutes(l.minutes))).toEqual([
+          14, 14, 43, 56,
+        ]);
+        expect(intro.minutes).toBe(solid.minutes);
+        expect(deep.minutes).toBeGreaterThan(solid.minutes);
+        expect(advanced.minutes).toBeGreaterThan(deep.minutes);
         if (full) {
           expect(preview.levels.solid.probe.count).toBe(1);
           expect(preview.levels.solid.now).toEqual(probeOnly ? [] : ["u1", "u2", "u3", "u4"]);

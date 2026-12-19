@@ -4,7 +4,7 @@
  * 还能命中缓存（A6 真模型实测：GPT-6.2 Sol 的命中率从 79.7% 提到 86.7%，教学质量试课不变）。
  * 每一段都是 prompts/ 下的 Markdown，设置里可以按段覆盖（键 prompts.<段名>，比如 prompts.phases/teach）。
  */
-import { RUBRIC_SHORT, type StudySetup, studySetupLabel } from "@vesper/core";
+import { RUBRIC_SHORT, STUDY_MODES, type StudySetup, studySetupLabel } from "@vesper/core";
 import { PROMPTS } from "./prompts.gen.ts";
 import { type LoadContext, studyLoad } from "./study-load.ts";
 import { PHASE_NAMES, type Phase, type PlanView } from "./types.ts";
@@ -41,63 +41,24 @@ export interface PromptContext {
 
 const STATUS = { todo: "未开始", doing: "进行中", done: "已完成", weak: "需巩固" } as const;
 
-/** 只从内置正文挑选原段落。若 L13 调整了标题或分段，回退到完整规则。 */
-function baseForTask(
-  base: string,
-  load: LoadContext,
-  { task, lesson, questions, names }: ReturnType<typeof studyLoad>,
-) {
-  if (lesson) return base;
-  const headings = [
-    "## 会话的阶段",
-    "## 问学生的问题一律走控件",
-    "## 考点、题库和笔记",
-    "- 先读【开场资料】",
-  ];
-  const [stages, actions, resources, sources] = headings.map((h) => base.indexOf(h));
-  if (
-    stages == null ||
-    actions == null ||
-    resources == null ||
-    sources == null ||
-    stages < 0 ||
-    stages >= actions ||
-    actions >= resources ||
-    resources >= sources
-  )
-    return base;
-  const sections = [base.slice(0, stages).trimEnd()];
-  if (!load.arranged && task !== "settle") sections.push(base.slice(stages, actions).trimEnd());
-  if (questions) sections.push(base.slice(actions, resources).trimEnd());
-  // 保留资料的信任边界。补查和笔记用法只在能调用对应工具时带入。
-  const lines = base.slice(sources).split("\n");
-  const tips = lines.filter(
-    (line, i) =>
-      i === 0 ||
-      (line.startsWith("同一回合里") && names.size > 1) ||
-      [...line.matchAll(/`([a-z_]+)`/g)].some(([, tool]) => tool && names.has(tool)),
-  );
-  sections.push(tips.join("\n"));
-  return sections.join("\n\n");
-}
-
-function reviewForTask(full: string, grading: boolean) {
-  const start = full.indexOf("### 还没有批改表");
-  const end = full.indexOf("### 已有批改表");
-  if (start < 0 || end < start) return full;
-  return grading ? full.slice(0, end).trimEnd() : full.slice(0, start) + full.slice(end);
+/** 内置规则按独立小节装配，用户覆盖的整段不依赖标题。 */
+function section(full: string, title: string, includeIntro = true) {
+  const [intro, ...parts] = full.split("\n### ");
+  const found = parts.find((part) => part.startsWith(`${title}\n`));
+  if (!found) throw new Error(`提示词缺少小节：${title}`);
+  return [includeIntro && intro?.trimEnd(), `### ${found.trimEnd()}`].filter(Boolean).join("\n\n");
 }
 
 export function buildSystemPrompt(
   ctx: PromptContext,
   overrides: Record<string, string> = {},
 ): string {
-  const learning = ctx.learning ?? (ctx.setup?.version === 2 && ctx.setup.mode === "learn");
+  const useArrangement = ctx.load?.arranged ?? !!ctx.arrangement;
   const part = (name: string) => {
     const [original = "", arranged] = (overrides[name] ?? PROMPTS[name] ?? "").split(
       "\n\n<!-- arrangement -->\n\n",
     );
-    return (ctx.arrangement && arranged ? arranged : original).replace(
+    return (useArrangement && arranged ? arranged : original).replace(
       "{{difficulty_rubric}}",
       RUBRIC_SHORT,
     );
@@ -105,17 +66,64 @@ export function buildSystemPrompt(
   const load = ctx.load ?? {
     phase: ctx.phase,
     subject: ctx.subject,
-    arranged: !!ctx.arrangement,
+    arranged: useArrangement,
     branch: !!ctx.branch,
     gradingOnly: !!ctx.gradingOnly,
     mode: ctx.setup?.version === 2 ? ctx.setup.mode : undefined,
   };
   const profile = studyLoad(load);
   const { task, lesson, canTeach, questions, figure } = profile;
-  // 整段覆盖仍按原样使用，不要求用户遵循内置标题格式。
-  const base = part("base");
-  const sections = [overrides.base === undefined ? baseForTask(base, load, profile) : base];
-  if (!ctx.branch) sections.push(part("rules/setup"));
+  const { mode } = load;
+  // 旧版直接讲一个知识点时，切换或取消章节设置只改上下文行。
+  // 尚未进入阶段，保留初学和复习两种讲法，由本次设置和原话选择。
+  const directTopic =
+    !useArrangement &&
+    task === "teach" &&
+    !load.phase &&
+    (!mode || ctx.setup?.kind === "chapter-review");
+  const sections = [part("base")];
+  if (task !== "branch") {
+    sections.push(part("rules/setup"));
+    const flow = part("rules/flow");
+    const name =
+      task === "grade" || task === "summary" || task === "review"
+        ? "paper-review"
+        : (mode ?? (ctx.learning ? "learn" : undefined));
+    if (task !== "settle") {
+      const teaching = canTeach || task === "diagnose";
+      if (overrides["rules/flow"] !== undefined) sections.push(flow);
+      else if (directTopic)
+        sections.push(section(flow, STUDY_MODES.learn), section(flow, STUDY_MODES.refresh, false));
+      else if (name) sections.push(section(flow, STUDY_MODES[name], teaching));
+      else sections.push(teaching ? flow : flow.slice(flow.indexOf("### ")));
+    }
+    if (lesson) {
+      const progress = part("rules/progress");
+      // 旧版直接讲知识点且没有计划时，不下发单元进度和续学操作。
+      sections.push(
+        directTopic && !ctx.plan && overrides["rules/progress"] === undefined
+          ? section(progress, "用时", false)
+          : progress,
+      );
+    }
+  }
+  if (questions || lesson) sections.push(part("rules/answers"));
+  if (profile.names.has("notes_read")) {
+    const resources = part("rules/resources");
+    sections.push(
+      overrides["rules/resources"] !== undefined
+        ? resources
+        : resources
+            .split("\n")
+            .filter(
+              (line) =>
+                !line.startsWith("- ") ||
+                !/(?:[a-z]+_|coverage)/.test(line) ||
+                [...profile.names].some((name) => line.includes(name)),
+            )
+            .join("\n"),
+    );
+  }
   const required = {
     "rules/figure": figure,
     "rules/method": canTeach,
@@ -128,22 +136,26 @@ export function buildSystemPrompt(
   function phaseRules() {
     if (task === "branch") return part("branch");
     if (task === "summary")
-      return "只批改或全对。简报结果、估分、未知题数和错因分布，提醒可纠正。未知分不补零。有暂存安排就提醒可接回。到此结束，不安排讲评或结算。";
+      return "简报估分、已确定得分、未知题号和有依据的错因，提醒可纠正。有暂存安排就提醒可接回原进度。";
     if (task === "grade" || task === "review") {
       const full = part("phases/review");
       return overrides["phases/review"] === undefined
-        ? reviewForTask(full, task === "grade")
+        ? section(full, task === "grade" ? "还没有批改表" : "已有批改表")
         : full;
     }
-    if (ctx.phase === "teach" && load.mode === "explain") return part("phases/explain");
-    if (ctx.arrangement && (!ctx.phase || ctx.phase === "plan")) return part("phases/plan");
-    if (learning && (!ctx.phase || ctx.phase === "diagnose"))
-      return "## 从零学习开场\n复用开场资料，依次用 set_phase 进入 plan、show_scope 排学习路线、plan_init 建计划。禁止测底和热身。";
-    return ctx.phase
-      ? part(`phases/${ctx.phase}`)
-      : "## 现在的阶段：还没开始\n\n先弄清学生这次想学什么、学到哪了，再决定从测底、讲解还是练习开始，用 `set_phase` 进入。";
+    if (task === "diagnose") {
+      if (mode && mode !== "refresh") return "";
+      return [!load.arranged && part("phases/plan"), part("phases/diagnose")]
+        .filter(Boolean)
+        .join("\n\n");
+    }
+    if (task === "opening" || task === "plan") return part("phases/plan");
+    if (task === "teach" && mode === "explain") return part("phases/explain");
+    if (task === "teach" && !directTopic && mode && mode !== "learn") return "";
+    return part(`phases/${task}`);
   }
-  sections.push(phaseRules());
+  const phase = phaseRules();
+  if (phase) sections.push(phase);
 
   const info: string[] = [`- 今天：${ctx.today}`];
   if (ctx.examDate) {
@@ -153,24 +165,12 @@ export function buildSystemPrompt(
     info.push(`- 考试日期：${ctx.examDate}（还有 ${days} 天）`);
   }
   if (ctx.subject) info.push(`- 这次会话的科目：${ctx.subject}`);
-  if (ctx.arrangement) {
-    info.push(ctx.arrangement);
-    if (learning)
-      info.push("从零学习和续学都不测底、不热身。先在正文讲解进行中节点，再检查已讲的 pointIds。");
-    if (ctx.phase === "diagnose")
-      info.push(
-        "用 next_probe 选题。收尾时只测模式直接报告后进入 settle，其他复习进入 teach，再用 plan_update 开始本次第一项。",
-      );
-  } else if (learning)
-    info.push(
-      "- 从零学习。包括续学都不测底、不热身、不确认范围。先介绍计划，最多确认一次。plan_init 把首节点标 doing，进入 teach 后正文讲解再出题，包括你来一步都填已讲的 pointIds。",
-    );
+  if (ctx.arrangement) info.push(ctx.arrangement);
   else if (ctx.phase === "diagnose" && ctx.setup?.kind === "chapter-study")
     info.push("- 这是升级前已经开始测底的旧会话，继续当前诊断范围和进度，按测底阶段的规则收尾。");
   if (ctx.setup && !ctx.arrangement)
     info.push(`- 这次的学习设置：${studySetupLabel(ctx.setup, true)}`);
-  if (ctx.arrangement && ctx.setup?.version === 2 && ctx.setup.mode)
-    info.push(`学习情况 ${ctx.setup.mode}`);
+
   if (!ctx.branch)
     info.push(
       `- 当前阶段：${ctx.phase === "review" ? "批改" : ctx.phase ? PHASE_NAMES[ctx.phase] : "还没开始"}`,

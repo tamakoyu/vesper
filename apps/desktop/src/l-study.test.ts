@@ -7,7 +7,7 @@ import { expect, it } from "vitest";
 import { migrate } from "../../../packages/db/src/index.ts";
 import { cases, checkOpening, replay } from "../scripts/l-study-cases.ts";
 import { collectStats, markdown } from "../scripts/l-study-report.ts";
-import { openReplayModel } from "../scripts/replay-model.ts";
+import { openReplayModel, openReplaySource } from "../scripts/replay-model.ts";
 
 it.each(cases)("假模型走主线引擎与用量落库 · $name", async (c) => {
   const model = await openReplayModel(true);
@@ -21,11 +21,12 @@ it.each(cases)("假模型走主线引擎与用量落库 · $name", async (c) => 
   expect(s.total.requests).toBeGreaterThan(0);
   expect(s.firstContext?.system).toBeGreaterThan(0);
   expect(s.firstContext?.tools).toBeGreaterThan(0);
-  expect(s.firstContext?.systemAndTools).toBeLessThanOrEqual(20878 * 0.6);
+  const limit = c.mode === "learn" ? 6402 : c.mode === "paper-review" ? 6642 : 12412;
+  expect(s.firstContext?.systemAndTools).toBeLessThanOrEqual(limit);
   expect(s.tools.total.missing).toBe(0);
   expect(s.tools.total.chars).toBe(s.total.returnChars);
   expect(s.total.cacheRead).toBe(0);
-  if (c.mode === "learn") {
+  if (c.name === "l-determinant") {
     expect(s).toMatchObject({
       diagnostic: 0,
       untaught: 0,
@@ -38,7 +39,7 @@ it.each(cases)("假模型走主线引擎与用量落库 · $name", async (c) => 
     });
     expect(s.question?.elapsedMs).toBeGreaterThanOrEqual(s.lecture?.elapsedMs ?? Infinity);
   } else if (c.mode === "refresh") expect(s.diagnostic).toBe(1);
-  else if (c.mode === "practice")
+  else if (c.name === "l-practice")
     expect(s).toMatchObject({
       questions: 10,
       confirmations: 0,
@@ -49,9 +50,39 @@ it.each(cases)("假模型走主线引擎与用量落库 · $name", async (c) => 
     expect(s).toMatchObject({ diagnostic: 0, questions: 1, lecture: null });
   else if (c.mode === "paper-review")
     expect(s).toMatchObject({ grading: { calls: 2 }, question: null });
-  else if (c.name === "l-explain-check")
+  else if (c.name === "l-explain-check" || c.name === "l-unknown")
     expect(s).toMatchObject({ formalQuestions: 1, questions: 1, untaught: 0 });
-  else expect(s).toMatchObject({ question: null, lecture: { requests: 2 } });
+  else if (c.mode === "explain")
+    expect(s).toMatchObject({ question: null, lecture: { requests: 2 } });
+  else if (c.name === "l-wrong-twice") expect(s.formalQuestions).toBe(2);
+  else
+    expect(s).toMatchObject({
+      diagnostic: 0,
+      untaught: 0,
+      confirmations: c.name === "l-direct" ? 0 : 1,
+      questions: c.name === "l-direct" ? 1 : 2,
+    });
+});
+
+it.each(cases)("安排卡流程与 L12 同情况开场上限 · $name", async (c) => {
+  const model = await openReplayModel(true);
+  model.source.close();
+  const { stats, failures } = await replay(c, model, true, 16, true);
+  expect(failures).toEqual([]);
+  const s = stats.sessions[0];
+  const limit = {
+    learn: 4640,
+    refresh: 4603,
+    challenge: 4603,
+    practice: 4603,
+    explain: 5218,
+    "paper-review": 4707,
+  };
+  expect(s?.firstContext?.systemAndTools).toBeLessThanOrEqual(limit[c.mode]);
+  expect(s?.tools.total.missing).toBe(0);
+  expect(s?.confirmations).toBe(
+    ["l-direct", "l-draft", "l-explain", "l-probe-only", "l-grade-only"].includes(c.name) ? 0 : 1,
+  );
 });
 
 // 固定时钟，用量行与学生回合故意不一一对应，结果也故意迟于题卡。
@@ -319,7 +350,7 @@ it("只读 CLI 支持含特殊字符的路径、JSON 与筛选，源文件不变
   }
 });
 
-it("只有回放写每个工具的原始错误，按 Unicode 字符截取 300 字", () => {
+it("仅回放 JSON 写入参数和完整错误，Markdown 仍按 Unicode 字符截取 300 字", () => {
   const db = new DatabaseSync(":memory:");
   try {
     fixture(db);
@@ -329,11 +360,11 @@ it("只有回放写每个工具的原始错误，按 Unicode 字符截取 300 �
     ).run(`${prefix}截断`);
     const stats = collectStats(db, {}, true);
     expect(stats.toolErrors).toEqual([
-      { id: "a", seq: 1, name: "bank_get", error: "甲🌙" },
-      { id: "b", seq: 1, name: "coverage", error: prefix },
+      { id: "a", seq: 1, name: "bank_get", input: JSON.stringify({ b: 1, a: 2 }), error: "甲🌙" },
+      { id: "b", seq: 1, name: "coverage", input: "{}", error: `${prefix}截断` },
     ]);
     expect(markdown(stats)).toContain(prefix);
-    expect(JSON.stringify(stats)).not.toContain("截断");
+    expect(markdown(stats)).not.toContain("截断");
     expect(collectStats(db).toolErrors).toBeUndefined();
   } finally {
     db.close();
@@ -385,6 +416,94 @@ it.each(["teach", "review"])("%s 按正文和题卡的先后判断，不被前�
       untaught: 1,
       lecture: null,
     });
+  } finally {
+    db.close();
+  }
+});
+
+it("回放只读连接等待写锁，不能修改设置", () => {
+  const dir = mkdtempSync(join(tmpdir(), "l-replay-source-"));
+  try {
+    const file = join(dir, "vesper.db");
+    const seed = new DatabaseSync(file);
+    seed.exec("CREATE TABLE settings(key TEXT); INSERT INTO settings VALUES ('x')");
+    seed.close();
+    const db = openReplaySource(file);
+    try {
+      expect(Number(db.prepare("PRAGMA busy_timeout").get()?.timeout)).toBeGreaterThanOrEqual(1000);
+      expect(db.prepare("SELECT key FROM settings").get()?.key).toBe("x");
+      expect(() => db.exec("DELETE FROM settings")).toThrow(/readonly/);
+    } finally {
+      db.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+function replaySession(db: DatabaseSync) {
+  const s = collectStats(db, {}, true).sessions[0];
+  if (!s) throw new Error("缺少回放会话");
+  return s;
+}
+it("复习首题前可简述任务，不能先给完整推导，包括 practice 阶段和同条回复", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    fixture(db);
+    db.prepare("UPDATE sessions SET setup=?").run(JSON.stringify({ version: 2, mode: "refresh" }));
+    db.exec("UPDATE messages SET phase='practice' WHERE seq IN (4,6)");
+    const report = (text: string) => {
+      db.prepare("UPDATE messages SET parts=json_set(parts,'$[0].text',?) WHERE id='m4'").run(text);
+      const s = replaySession(db);
+      return checkOpening("refresh", s);
+    };
+    db.exec("UPDATE messages SET parts=json_remove(parts,'$[0]') WHERE id='m6'");
+    expect(report("先做一道同型题。直接写导数，不用展开。")).toEqual([]);
+    expect(report("先用你举的例子热个身，直接写出导数就行。")).toEqual([]);
+    expect(report("先用链式法则求外层导数，再乘内层导数。")).toContain("复习首题前已讲解");
+    expect(report("复合函数求导要先求外层导数，再乘内层导数。")).toContain("复习首题前已讲解");
+    expect(report("先求外层导数，再乘内层导数。1. 外层导数是 2x。2. 内层是 1。")).toContain(
+      "复习首题前已讲解",
+    );
+    db.prepare("UPDATE messages SET parts=? WHERE id='m6'").run(
+      JSON.stringify([
+        { type: "text", text: "先求外层导数。再乘内层导数。所以结果是两者之积。" },
+        { type: "tool_call", name: "ask_question", id: "d", input: {} },
+      ]),
+    );
+    expect(report("先做一道题。")).toContain("复习首题前已讲解");
+  } finally {
+    db.close();
+  }
+});
+it("小步画图后不能夹继续卡，兜底两次也不通过", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    fixture(db);
+    db.exec(`UPDATE widgets SET state='{"stepAction":"draw"}', payload='{"step":true}' WHERE id='q';
+  INSERT INTO widgets(id,session_id,message_id,kind,status,payload,state,created_at) VALUES('c','s','m9','confirm','answered','{"continueStudy":true}','{}',9010),('s2','s','m10','blank','open','{"step":true}',null,9110)`);
+    const failures = () => checkOpening("learn", replaySession(db), 10, "l-draw");
+    expect(failures()).toContain("画图后出现继续确认");
+    db.exec("DELETE FROM widgets WHERE id='c'");
+    expect(failures()).toEqual([]);
+    db.exec(
+      `UPDATE messages SET parts=json_insert(parts,'$[#]',json('{"type":"provider_message","message":{},"studyNudge":true}')) WHERE id IN ('m6','m9')`,
+    );
+    expect(failures()).toContain("画图兜底超过一次");
+  } finally {
+    db.close();
+  }
+});
+it("讲题确认后不得重查已有未匹配结论的细点", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    fixture(db);
+    db.prepare("UPDATE sessions SET setup=?").run(JSON.stringify({ version: 2, mode: "explain" }));
+    db.exec(`UPDATE widgets SET state=json_set(state,'$.arrangement',json('{"pointLookupMiss":true}')) WHERE id='card';
+  UPDATE messages SET parts=json_set(parts,'$[1].name','find_points') WHERE id='m4'`);
+    const s = replaySession(db);
+    expect(checkOpening("explain", s)).toContain("未匹配考纲细点后重复查询");
+    db.exec("UPDATE messages SET parts=json_set(parts,'$[1].name','bank_get') WHERE id='m4'");
+    expect(checkOpening("explain", replaySession(db))).toContain("未匹配考纲细点却给题目填了 id");
   } finally {
     db.close();
   }

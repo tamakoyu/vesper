@@ -91,8 +91,7 @@ interface Paper {
 
 export const logPaper: ToolDef<Paper> = {
   name: "log_paper",
-  description:
-    "批改学生提交的作答。先核对所有页，逐题提交一次，分开判的小问分别写 part。用 diagnosis 写具体首错，同一错因用相同表述。程序按行记分、生成批改表和错因分布。不要再记作答或询问讲题顺序。",
+  description: "批改正式交卷，按行记分并生成批改表。",
   parameters: {
     type: "object",
     properties: {
@@ -144,8 +143,11 @@ export const logPaper: ToolDef<Paper> = {
               type: "string",
               description: "一句话：错在哪，或者为什么给这个分；全对可以不写",
             },
-            errorType: { type: "string", enum: ERROR_TYPES, description: "错了才写" },
-            diagnosis: { type: "string", description: "错了才写：第一处出错的步骤" },
+            errorType: { type: "string", enum: ERROR_TYPES, description: "有依据才填" },
+            diagnosis: {
+              type: "string",
+              description: "引用第一处错。无步骤只写答案差异，注明错因待核实",
+            },
             difficulty: { type: "number", description: "难度档 1–5" },
             questionId: { type: "string", description: "在题库里找到了原题就写它的 id" },
             pointIds: { type: "array", items: { type: "string" } },
@@ -355,7 +357,8 @@ export function finishPaper(ctx: ToolContext, w: WidgetView) {
         output: `已保存题号 ${w.payload.rows?.map((r) => r.no).join("、")}。继续用 log_paper 提交剩余题，最后一批省略 more，勿重复提交已保存的行。`,
       };
     const summary = paperResult(w);
-    if (!w.payload.paper?.arranged) return { output: `${summary} 简短总结，等学生选择。` };
+    if (!w.payload.paper?.arranged)
+      return { output: `${summary} 按学生要求简报。需要选讲时沿用批改表。` };
     const current = readArrangement(ctx.database, ctx.sessionId);
     if (current?.gradingId === w.id) {
       if (current.paused)

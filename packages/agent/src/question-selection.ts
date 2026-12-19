@@ -133,8 +133,7 @@ type Request = {
 };
 export const nextQuestion: ToolDef<Request> = {
   name: "next_question",
-  description:
-    "专项、拔高、讲后练习、复验每题至多选一次。按当前单元筛选，返回题面与判分依据。核对后直接 open_question，不另查题。没有合适题就 ask_question 自编。你来一步直接自编。",
+  description: "按当前单元选正式练习或复验题，返回题面与判分依据。",
   parameters: {
     type: "object",
     properties: {
@@ -161,7 +160,8 @@ export const nextQuestion: ToolDef<Request> = {
           ? flow.current
           : [args.pointId ?? args.methodId ?? ""]
     ).filter(
-      (id) => POINT_BY_ID.get(id)?.subject === session.subject && (!flow || flow.taught.has(id)),
+      (id) =>
+        POINT_BY_ID.get(id)?.subject === session.subject && (!flow || flow.allowedPoints.has(id)),
     );
     if (
       (args.pointId && !points.includes(args.pointId)) ||

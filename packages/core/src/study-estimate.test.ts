@@ -382,6 +382,37 @@ it("仅展示时进到整分，浮点尾差不会凭空多出一分钟", () => {
   expect(plan.levels.solid.minutes).toBe(50);
 });
 
+it.each(["known", "likely"] as const)(
+  "%s 短回顾只在高两档多计一道练习，速度和复杂度各乘一次",
+  (tier) => {
+    const { teaching, practice } = STUDY_SHARES.refresh;
+    const units = [lesson(0, { tier, complexity: 1.5 })];
+    const plan = estimateStudy({
+      ...input("refresh", null),
+      units,
+      paceFactor: 1.2,
+      probe: "none",
+    });
+    const levels = plan.units[0]?.levels;
+    if (!levels) throw new Error("缺少复习单元");
+    expect(levels.intro.rawMinutes).toBeCloseTo(STUDY_COSTS.confirmation * 1.5);
+    expect(levels.solid.minutes).toEqual(levels.intro.minutes);
+    for (const d of ["deep", "advanced"] as const) {
+      const extra = (STUDY_COSTS.refresh[d] * practice) / (teaching + practice);
+      expect(levels[d].minutes).toMatchObject({
+        teaching: levels.solid.minutes.teaching,
+        correction: levels.solid.minutes.correction,
+      });
+      expect(levels[d].minutes.practice - levels.solid.minutes.practice).toBeCloseTo(
+        extra * 1.5 * 1.2,
+      );
+      expect(levels[d].rawMinutes).toBeCloseTo((STUDY_COSTS.confirmation + extra) * 1.5);
+    }
+    expect(plan.levels.advanced.minutes).toBeGreaterThan(plan.levels.deep.minutes);
+    expect(plan.levels.deep.minutes).toBeGreaterThan(plan.levels.solid.minutes);
+  },
+);
+
 it("只选已掌握内容时四档按 likely 复验，混合范围仍跳过已掌握点", () => {
   const known = lesson(0, { tier: "known" });
   const base = input("refresh", null);

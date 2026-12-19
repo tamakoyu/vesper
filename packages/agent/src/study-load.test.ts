@@ -57,8 +57,10 @@ function definitions(mode: StudyMode, phase: Phase | null) {
     phase,
     JSON.stringify({ version: 2, mode: current }),
   );
-  db.exec("DELETE FROM widgets");
+  db.exec("DELETE FROM widgets; DELETE FROM plan_nodes; DELETE FROM plans");
   if (phase && !grading) {
+    db.exec(`INSERT INTO plans(id,session_id,title,updated_at) VALUES('plan','s','计划',1);
+     INSERT INTO plan_nodes(id,plan_id,label,point_ids,status,ord) VALUES('plan:u','plan','当前单元','["p"]','doing',0)`);
     const arrangement = {
       id: "a",
       mode,
@@ -71,12 +73,17 @@ function definitions(mode: StudyMode, phase: Phase | null) {
     };
     db.prepare(
       "INSERT INTO widgets(id,session_id,message_id,kind,status,payload,state,created_at) VALUES('a','s','m','arrangement','answered','{}',?,0)",
-    ).run(JSON.stringify({ arrangement, tasks: [{ unitId: "u", taught: ["p"] }] }));
+    ).run(
+      JSON.stringify({
+        arrangement,
+        tasks: [{ unitId: "u", status: "doing", resumeMessageId: "m", taught: ["p"] }],
+      }),
+    );
   }
   const c = { phase, mode: current, reviewed, arranged: true, subject: "数学", knownPoints: true };
-  return requestTools(tools, c, arrangementFlow(database, "s"), studyFlow(database, "s"))
-    .map((t) => t.name)
-    .sort();
+  const offered = requestTools(tools, c, arrangementFlow(database, "s"), studyFlow(database, "s"));
+  expect(JSON.stringify(offered)).not.toMatch(/plan_init|show_scope/);
+  return offered.map((t) => t.name).sort();
 }
 describe.each(Object.keys(STUDY_MODES) as StudyMode[])("%s 任务工具上限", (mode) => {
   it.each(phases)("%s 再与安排、讲解证据和阶段权限取交集", (phase) => {
@@ -340,3 +347,36 @@ it.each([true, false])(
     });
   },
 );
+
+it("旧会话直接讲题首轮保留画图和检查，判分工具等作答后加载", () => {
+  const load = {
+    phase: null,
+    subject: "数学",
+    mode: "explain",
+    directLesson: true,
+    arranged: false,
+  } as const;
+  const first = studyLoad({ ...load, firstTurn: true }).names;
+  for (const name of ["draw_figure", "ask_question", "open_question", "set_phase"])
+    expect(first.has(name)).toBe(true);
+  for (const name of ["grade_answer", "log_mistake", "plan_init", "record_question"]) {
+    expect(first.has(name)).toBe(false);
+    expect(studyLoad({ ...load, firstTurn: false }).names.has(name)).toBe(true);
+  }
+});
+
+it("安排申报的模式与当前模式一致，标记讲过只接受已有考点路径的提示", () => {
+  const load = { mode: "challenge", subject: "数学", phase: null, arranged: true } as const;
+  const defs = requestTools(
+    tools,
+    load,
+    { mode: "challenge", phase: null, a: null, waiting: false, clarified: false },
+    undefined,
+  );
+  expect(defs.find((t) => t.name === "propose_study")?.parameters).toMatchObject({
+    properties: { mode: { enum: ["challenge"] } },
+  });
+  const mark = tools.find((t) => t.name === "mark_taught");
+  expect(mark?.description).toContain("没有就不调用");
+  expect(JSON.stringify(mark?.parameters)).toContain("完整考点 id");
+});

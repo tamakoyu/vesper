@@ -102,24 +102,32 @@ const string = { type: "string" };
 const questionType = { type: "string", enum: ["choice", "multi", "blank", "essay"] };
 export const proposeStudy: ToolDef<Proposal> = {
   name: "propose_study",
-  description:
-    "按开场资料一次提交教学单元，按教学顺序给稳定短 id、目标、细点、材料、必需和可选前置、完成条件与四档新增内容。推荐一档并说明理由。专项用 kind=question，每题 exercise.type 必填，同法可重复，goal 写明不同题面。其余一般用 lesson。题目讲解用一个 lesson，默认推荐 solid，先讲原题再出正好一道同考法的正式检查题，明确只讲原题才用 intro，不带题。程序估时、切分和建计划，不报分钟，不再确认。批卷用 log_paper。",
+  description: "按本次学习情况提交教学单元。目标、依据、前置、完成条件和逐档增量必填。",
   parameters: {
     type: "object",
     properties: {
-      title: string,
-      mode: { type: "string", enum: Object.keys(STUDY_MODES).filter((m) => m !== "paper-review") },
+      title: { ...string, description: "非空的学习主题" },
+      mode: {
+        type: "string",
+        enum: Object.keys(STUDY_MODES).filter((m) => m !== "paper-review"),
+        description:
+          "从零学习 learn，复习查漏 refresh，拔高训练 challenge，专项练习 practice，题目讲解 explain。",
+      },
       recommended: { type: "string", enum: STUDY_DEPTHS },
-      reason: string,
+      reason: { ...string, description: "推荐该档的具体理由，不能为空" },
       units: {
         type: "array",
         minItems: 1,
         items: {
           type: "object",
           properties: {
-            id: string,
-            kind: { type: "string", enum: ["lesson", "question"] },
-            goal: string,
+            id: { ...string, description: "唯一短 id，不含首尾空格" },
+            kind: {
+              type: "string",
+              enum: ["lesson", "question"],
+              description: "通常用 lesson，专项每题一个 question，题目讲解只用一个 lesson。",
+            },
+            goal: { ...string, description: "具体目标，不重复单元。同法多题写明条件或问法差异。" },
             pointIds: {
               ...list,
               description:
@@ -134,14 +142,18 @@ export const proposeStudy: ToolDef<Proposal> = {
               description:
                 '学生文字固定填 ["原话"]，不抄内容。图片填图片1，文件填原文件名，笔记填返回的 path。无则填 []。',
             },
-            required: { ...list, description: "必需前置的单元短 id，不能填知识点。无则 []。" },
+            required: {
+              ...list,
+              description:
+                "必需前置的单元短 id，须覆盖本单元各档。不得自指、循环或与 optional 重复。无则 []。",
+            },
             optional: { ...list, description: "其他可选前置的单元短 id，无则 []。" },
-            completion: string,
+            completion: { ...string, description: "可检查的完成条件，不能为空" },
             additions: {
               type: "object",
               properties: { intro: string, solid: string, deep: string, advanced: string },
               description:
-                "首个基础单元及每道专项题从 intro 起逐档填到 advanced。高档新增单元省略较低档键，不填空串。",
+                "至少一个单元及每道专项题从 intro 起填。每个单元从首个适用档连续填到 advanced，不跳档，省略未适用的低档，不填空串。",
             },
             exercise: {
               type: "object",
@@ -202,7 +214,28 @@ export function readArrangement(database: Database, id: string): Arrangement | n
       "SELECT state FROM widgets WHERE session_id=? AND kind='arrangement' AND status!='expired' ORDER BY rowid DESC LIMIT 1",
     )
     .get(id);
-  return row ? JSON.parse(String(row.state)).arrangement : null;
+  if (!row) return null;
+  const a = JSON.parse(String(row.state)).arrangement as Arrangement;
+  // 同批提交、确认后才首次补查或断线恢复时，沿用落库的工具结果。
+  if (
+    a?.mode === "explain" &&
+    !a.pointLookupMiss &&
+    !a.units.some((u) => u.pointIds.length) &&
+    missedPoints(database, id)
+  )
+    a.pointLookupMiss = true;
+  return a;
+}
+
+function missedPoints(database: Database, id: string) {
+  const row = database.sqlite
+    .prepare(`SELECT p.value->>'$.output' AS output
+    FROM messages m,json_each(m.parts) p WHERE m.session_id=? AND m.role='tool'
+    AND p.value->>'$.name'='find_points' AND p.value->>'$.isError' IS NOT 1
+    ORDER BY m.seq DESC,p.key DESC LIMIT 1`)
+    .get(id);
+  const output = String(row?.output ?? "");
+  return output.includes('"pointLookupMiss":true');
 }
 
 export function arrangementProgress(database: Database, id: string) {
@@ -1023,7 +1056,12 @@ function confirmedSource(
     };
     return draft;
   });
-  return { source: validateStudyUnits(source, scope), materials };
+  const miss = input.mode === "explain" && !ids.length && missedPoints(database, ctx.sessionId);
+  return {
+    source: validateStudyUnits(source, scope),
+    materials,
+    ...(miss ? { pointLookupMiss: true } : {}),
+  };
 }
 
 function propose(
@@ -1323,16 +1361,16 @@ export function arrangementSummary(a: Arrangement, grading?: WidgetView) {
   const unit = a.units.find((u) => u.id === key);
   const action =
     a.mode === "challenge"
-      ? `首题直接出难度 ${challengeLevel(a.selected, unit)} 的正式训练题。`
+      ? `目标难度 ${challengeLevel(a.selected, unit)}。`
       : a.mode === "practice"
         ? unit
-          ? `本次剩 ${level.now.length} 个单元，每单元一道正式题，可连续同法，本题 ${unit.exercise?.type}，${unit.exercise?.retest ? `另有一次 ${unit.exercise.retest} 复验` : "不另加复验"}。`
+          ? `本次剩 ${level.now.length} 个单元，本题 ${unit.exercise?.type}，${unit.exercise?.retest ? `另有一次 ${unit.exercise.retest} 复验` : "不另加复验"}。`
           : "本次题量已满，停止出题并收尾。"
         : a.mode === "refresh"
           ? a.probeOnly
             ? "只测不讲，收尾只报告。"
             : level.probe.count
-              ? "只测本次待测细点。"
+              ? ""
               : "直接复习，不测底。"
           : "";
   const nos = reviewNos(unit?.review?.questionIds ?? [], a.selected, grading);
@@ -1345,23 +1383,26 @@ export function arrangementSummary(a: Arrangement, grading?: WidgetView) {
       ? [
           unit?.review
             ? unspoken.length
-              ? `本组仅讲第 ${unspoken.join("、")} 题，细点 ${unit.pointIds.join("、") || "见批改表"}。同一错因合讲一次，正确题仅在全部讲评档对照。`
+              ? `本组仅讲第 ${unspoken.join("、")} 题，细点 ${unit.pointIds.join("、") || "见批改表"}。`
               : nos.length
                 ? "本组已经讲过，不重复。按档位巩固或结束该组。"
                 : "本组已改判为全对，直接结束该组。"
             : "",
-          "按批改表和学生纠正讲解，资料不全才补查。不要重复记分。",
           a.previousId ? "批改或讲评结束提醒可从学习安排接回原进度。" : "",
         ].join("")
       : "";
   const next = unit
     ? `${a.active ? "进行中" : "下一项"} ${key}${unit.review ? "" : `（${unit.goal}）`}。`
     : "";
-  const check =
-    a.mode === "explain" && a.selected === "solid"
-      ? "讲透同类。讲完原题只出一道同考法的正式检查题，时间已包含。判完讲清首错后结束单元，不加题。"
+  // 混合范围已跳过 known。全会时仍保留原始证据，教学与估时同按 likely。
+  const tier =
+    unit && a.mode === "refresh" && !a.probeOnly
+      ? `本单元${unit.tier === "known" ? "已会，本次按大概会复习" : unit.tier === "likely" ? "大概会" : unit.tier === "weak" ? "已知薄弱" : "尚无掌握证据"}。`
       : "";
-  return `学习安排已确认，${check}${STUDY_MODES[a.mode]}，${a.selected}，本次约 ${a.targetMinutes ?? displayStudyMinutes(level.nowMinutes)} 分钟，测底 ${level.probe.count} 题。按当前计划继续，不再确认范围或计划。${next}${action}${review}${a.mode === "paper-review" && a.selected === "intro" ? "只批改，简短总结，不出题。" : ""}${a.mode === "explain" && a.selected === "intro" ? "只讲原题，不追加练习。" : ""}`;
+  const points = a.pointLookupMiss
+    ? "原题已查，未匹配到考纲细点。沿用原题讲解，出题省略 pointIds，不再查考点。"
+    : "";
+  return `学习安排已确认，${STUDY_MODES[a.mode]}，${a.selected}，本次约 ${a.targetMinutes ?? displayStudyMinutes(level.nowMinutes)} 分钟，测底 ${level.probe.count} 题。${next}${points}${tier}${action}${review}`;
 }
 
 export function unfinishedArrangement(database: Database, id: string) {
@@ -1436,9 +1477,7 @@ export function advanceUnit(ctx: ToolContext, key: string, status: string, detai
       throw new Error("先结束测底，再开始单元。");
     if (start && level.now[0] !== key)
       throw new Error(
-        level.now.length
-          ? `请按顺序开始 ${level.now[0]}。`
-          : "剩余时间不够完整单元，只复验或收尾。",
+        level.now.length ? `请按顺序开始 ${level.now[0]}。` : "剩余时间不够完整单元，请收尾。",
       );
     const skipped =
       !start && tasksFor(database, a.id).some((t) => t.unitId === key && t.excluded === "skip");
@@ -1481,7 +1520,7 @@ export function advanceUnit(ctx: ToolContext, key: string, status: string, detai
     }
     return pending.length
       ? `已更新。重估后本次剩 ${pending.length} 个完整单元，接下来用 plan_update 开始 ${pending[0]}。`
-      : "本次没有能再开始的完整单元。只复验已学内容或收尾，到点等学生选择。";
+      : "本次没有能再开始的完整单元。请收尾，到点等学生选择。";
   });
 }
 

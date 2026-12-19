@@ -834,7 +834,7 @@ export class StudyTimer {
       (cost === undefined || available + 1e-9 < cost) &&
       this.where(id, a).phase !== "diagnose"
     )
-      parts.push("按当前估时不再开新单元，结束当前单元后按重排结果复验或收尾");
+      parts.push("按当前估时不再开新单元，结束当前单元后按重排结果继续或收尾");
     if (spent !== undefined)
       parts.push(spent < MINUTE ? "这题不到 1 分" : `这题用时 ${Math.round(spent / MINUTE)} 分`);
     return `〔${parts.join("；")}〕`;

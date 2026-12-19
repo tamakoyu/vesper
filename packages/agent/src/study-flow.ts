@@ -31,19 +31,25 @@ export function studyFlow(database: Database, sessionId: string) {
     )
     .get(sessionId);
   const arrangement = readArrangement(database, sessionId);
-  // 精确到进行中的单元。旧会话仍按整段会话的讲解记录判断。
-  const taught = new Set(
-    arrangement?.confirmed && !arrangement.paused && arrangement.active
-      ? (tasksFor(database, arrangement.id).find((t) => t.unitId === arrangement.active)?.taught ??
-          [])
+  const node = nodes?.length === 1 ? nodes[0] : undefined;
+  const current = (JSON.parse(String(node?.point_ids ?? "[]")) ?? []) as string[];
+  // 单元有可见讲解才开放其范围。出题权限不扩大续学和结算的逐点证据。
+  const active = arrangement?.confirmed && !arrangement.paused ? arrangement.active : undefined;
+  const task =
+    arrangement && active && node?.id === `${plan?.id}:${active}`
+      ? tasksFor(database, arrangement.id).find((t) => t.unitId === active && t.status === "doing")
+      : undefined;
+  const allowedPoints = new Set(
+    arrangement
+      ? task?.resumeMessageId
+        ? current
+        : []
       : db
           .prepare(`SELECT DISTINCT p.value AS id FROM messages m, json_each(m.parts) j, json_each(j.value,'$.taught') p
     WHERE m.session_id=? AND m.role='assistant' AND m.phase='teach' AND j.value->>'$.type'='text'`)
           .all(sessionId)
           .map((r) => String(r.id)),
   );
-  const node = nodes?.length === 1 ? nodes[0] : undefined;
-  const current = (JSON.parse(String(node?.point_ids ?? "[]")) ?? []) as string[];
   const waiting =
     confirm?.status === "open" ||
     !!db
@@ -59,12 +65,23 @@ export function studyFlow(database: Database, sessionId: string) {
     ? ["settle"]
     : ["plan", "settle"];
   if (plan && !waiting) phases.push("teach");
-  if (taught.size && !waiting) phases.push("practice");
-  const canAsk = !waiting && (phase === "teach" || phase === "practice") && taught.size > 0;
+  if (allowedPoints.size && !waiting) phases.push("practice");
+  const canAsk = !waiting && (phase === "teach" || phase === "practice") && allowedPoints.size > 0;
   // 开讲前最多一次计划确认。讲后多次尝试仍卡住，可以按 H10 选择换点或收尾。
   const canConfirm =
-    (!confirm && !!plan && phase === "plan" && !taught.size) || (canAsk && remedial);
-  return { phase, phases, canAsk, canConfirm, waiting, current, taught, planned: !!plan, remedial };
+    (!confirm && !!plan && phase === "plan" && !allowedPoints.size) || (canAsk && remedial);
+  return {
+    phase,
+    phases,
+    canAsk,
+    canConfirm,
+    waiting,
+    current,
+    allowedPoints,
+    arranged: !!arrangement,
+    planned: !!plan,
+    remedial,
+  };
 }
 type Flow = NonNullable<ReturnType<typeof studyFlow>>;
 
@@ -73,7 +90,17 @@ export function markTeaching(flow: Flow | undefined, parts: MessagePart[]) {
   if (flow?.phase !== "teach" || flow.waiting || !flow.current.length) return;
   const { visible, body, first } = teachingBeforeCard(parts);
   if (!visible || !first) return;
-  // 同一节点可能包含多个点，不因讲了其中一点就开放整个节点的检查题。
+  // 多细点时，安排卡用随讲解提交的题目细点留证，不为了开放出题把整个单元记成已讲。
+  if (flow.arranged && flow.current.length > 1) {
+    const card = parts.find((p) => p.type === "tool_call" && questions.has(p.name));
+    const ids =
+      card?.type === "tool_call" && card.name === "ask_question"
+        ? (card.input as { pointIds?: unknown })?.pointIds
+        : undefined;
+    if (Array.isArray(ids) && ids.every((id) => flow.current.includes(id)))
+      first.taught = flow.current.filter((id) => ids.includes(id));
+    return;
+  }
   first.taught = flow.current.filter((id) => {
     const point = POINT_BY_ID.get(id);
     return (
@@ -102,7 +129,7 @@ export function learningTools(flow: Flow | undefined, tool: ToolDef) {
       ...tool,
       description:
         flow.phase === "plan"
-          ? "介绍计划后确认一次，程序提供开始或调整的选项。"
+          ? "仍需确认计划时，程序提供开始或调整的选项。"
           : "讲后仍不会，程序提供换点或结算的选项。",
     };
   if (tool.name === "set_phase") {
@@ -116,7 +143,7 @@ export function learningTools(flow: Flow | undefined, tool: ToolDef) {
           phase: {
             type: "string",
             enum: flow.phases,
-            description: "从零学习先排计划，再讲解，讲过后可练习。",
+            description: "按当前进度切换阶段。",
           },
         },
       },
@@ -152,11 +179,13 @@ function targets(ctx: ToolContext, name: string, args: Record<string, unknown>) 
   );
 }
 
-function alternative(flow: Flow) {
+function alternative(flow: Flow, arranged: boolean) {
+  if (arranged && !flow.planned) return "按学习安排开始当前单元，先讲后练。";
   if (flow.waiting) return "先等学生回答，之后用 set_phase 进入 teach。";
   if (!flow.planned) return "先用 set_phase 进入 plan，show_scope 排路线，plan_init 建计划。";
   if (flow.phase !== "teach") return "用 set_phase 进入 teach，先讲再练。";
-  return "用 plan_update 只将当前一个节点标为 doing，下一条回复在正文讲清方法。一个节点有多个细点时写明这次讲的细点名称，再用 ask_question 检查已讲的 pointIds。";
+  if (!flow.current.length) return "请用 plan_update 开始当前单元，再在正文讲清方法。";
+  return "请先在正文讲清当前单元的方法和例子，再检查相关的 pointIds。";
 }
 
 export function studyDenial(ctx: ToolContext, name: string, args: Record<string, unknown>) {
@@ -185,7 +214,7 @@ export function studyDenial(ctx: ToolContext, name: string, args: Record<string,
       AND (json_extract(w.state,'$.rows['||r.key||'].result')!='correct' OR ?='deep') LIMIT 1`)
         .get(a.gradingId ?? "", JSON.stringify(ids), a.selected)
     )
-      return "当前错因组还没有讲解。先在正文讲清第一处错和改法，再结束单元。";
+      return "当前错因组还没有讲解。先在正文按可见步骤纠错，无步骤就完整示范，再结束单元。";
   }
   if (!arranged && (diagnosis.has(name) || (name === "set_phase" && args.phase === "diagnose"))) {
     const row = ctx.database.sqlite
@@ -212,7 +241,7 @@ export function studyDenial(ctx: ToolContext, name: string, args: Record<string,
             ?.leaves.some((l) => l === args.point || l.split("/").at(-1) === args.point),
       )
     )
-      return "跳过的单元不记学过或掌握。";
+      return "跳过的单元不记学过或掌握。可记 skipped 后继续。";
   }
   if (a?.confirmed && !a.paused && a.mode === "explain" && a.selected === "solid") {
     const card = ctx.database.sqlite
@@ -220,8 +249,14 @@ export function studyDenial(ctx: ToolContext, name: string, args: Record<string,
         "SELECT status,state->>'$.pending' pending FROM widgets WHERE payload->>'$.arrangementId'=? AND payload->>'$.priorAttempt' IS NOT 1 AND question_id IS NOT NULL AND status!='expired' LIMIT 1",
       )
       .get(a.id);
+    const waiting =
+      card?.status === "open"
+        ? "检查题已发出，等学生作答，不再出题。"
+        : card?.pending
+          ? "检查题已作答但尚未判分。用 grade_answer 判分，再反馈并结束单元。"
+          : undefined;
     if (questions.has(name) || name === "next_question") {
-      if (card) return "同考法检查题已出，不追加题目。按学生的答案反馈并结束单元。";
+      if (card) return waiting ?? "同考法检查题已出，不追加题目。按学生的答案反馈并结束单元。";
       if (name === "open_probe" || args.step || args.retest)
         return "请出一道同考法的独立正式题，不用引导或复验。";
       if (!tasksFor(ctx.database, a.id).find((t) => t.unitId === a.active)?.resumeMessageId)
@@ -232,21 +267,21 @@ export function studyDenial(ctx: ToolContext, name: string, args: Record<string,
         name !== "next_question" &&
         !targets(ctx, name, args).some((id) => ids.includes(id))
       )
-        return "检查题请沿用原题考法和细点。";
+        return "检查题细点与原题不符，请沿用当前单元的 pointIds。";
     }
     if (
       arranged?.phase !== "settle" &&
       ((name === "plan_update" && args.status !== "doing") ||
         name === "settle" ||
         (name === "set_phase" && args.phase === "settle")) &&
-      (!card || card.status === "open" || card.pending)
+      (!card || waiting)
     )
-      return "讲透同类还需完成一道正式检查题并判分，再结束单元。";
+      return waiting ?? "还没有检查题。讲清原题后发一道同考法的正式题。";
     if (name === "record_question") return "检查题用正式题卡，只记一次。";
   }
   if (!permitted(arranged, name, args))
     return arranged
-      ? "此操作不符合学习安排。按已确认的安排继续，未安排时先提交教学内容或批改表。"
+      ? "此操作不符合当前阶段或档位。按本次范围推进，未安排时提交教学内容或批改表。"
       : "没有这个工具：propose_study";
   if (arranged && name === "ask_confirm" && (!arranged.a?.confirmed || arranged.a.paused)) {
     if (args.reason !== "scope" && args.reason !== "material")
@@ -262,9 +297,7 @@ export function studyDenial(ctx: ToolContext, name: string, args: Record<string,
   ) {
     const next = arranged.a.levels[arranged.a.selected].now[0];
     if (!next && arranged.a.mode === "practice") return "本次正式题已出满，停止出题，直接收尾。";
-    return next
-      ? `请用 plan_update 开始 ${next} 再出题。`
-      : "本次没有可开始的完整单元，只复验已学内容或收尾。";
+    return next ? `请用 plan_update 开始 ${next} 再出题。` : "本次没有可开始的完整单元，请收尾。";
   }
   if (arranged && name === "plan_update") {
     if (
@@ -284,7 +317,7 @@ export function studyDenial(ctx: ToolContext, name: string, args: Record<string,
       (node && node.status !== "todo" && args.status === "todo") ||
       (node?.status === "done" && args.status !== "done")
     )
-      return "保留已经开始或完成的单元。";
+      return "已开始或完成的单元不能退回。保留原进度，按本次未完成的部分继续。";
     if (
       args.status === "doing" &&
       ctx.database.sqlite
@@ -293,7 +326,7 @@ export function studyDenial(ctx: ToolContext, name: string, args: Record<string,
         )
         .get(ctx.sessionId, String(args.nodeId))
     )
-      return "请先结束当前单元。";
+      return "已有进行中的单元，请先完成该单元再开下一项。";
   }
   if (
     !questions.has(name) &&
@@ -308,9 +341,9 @@ export function studyDenial(ctx: ToolContext, name: string, args: Record<string,
     name === "log_paper" ||
     (name === "set_phase" && !flow.phases.includes(args.phase as Phase))
   )
-    return `从零学习不允许这项操作。${alternative(flow)}`;
+    return `从零学习不允许这项操作。${alternative(flow, !!arranged)}`;
   if (name === "ask_confirm" && !flow.canConfirm)
-    return `开讲前只确认一次计划。${alternative(flow)}`;
+    return `当前不能再确认计划。${alternative(flow, !!arranged)}`;
   if (name === "plan_init") {
     if (
       !Array.isArray(args.nodes) ||
@@ -324,12 +357,20 @@ export function studyDenial(ctx: ToolContext, name: string, args: Record<string,
       return "请用 exam_focus 或 find_points 核对细点，每个节点填有效的 pointIds 再 plan_init。";
   }
   if (questions.has(name) || name === "record_question") {
-    if (!flow.canAsk) return `尚不能让学生答题。${alternative(flow)}`;
+    if (!flow.canAsk) return `尚不能让学生答题。${alternative(flow, !!arranged)}`;
     if (name === "open_probe" && !flow.remedial)
-      return "还没有错后补强的依据，请用 ask_question 检查已讲的细点。";
+      return "还没有错后补强的依据，请按当前单元继续讲练。";
+    if (
+      flow.arranged &&
+      name === "ask_question" &&
+      (!Array.isArray(args.pointIds) || !args.pointIds.length)
+    )
+      return "自编题缺少 pointIds。请填当前单元实际考查的完整细点 id，小步也要填。";
     const ids = targets(ctx, name, args);
-    if (!ids.length || ids.some((id) => !flow.taught.has(id)))
-      return `题目缺少细点或涉及没讲过的内容。${alternative(flow)}`;
+    if (!ids.length || ids.some((id) => !flow.allowedPoints.has(id)))
+      return flow.arranged
+        ? "题目细点不在当前单元内。请只选本单元的 pointIds。"
+        : `题目缺少细点或涉及没讲过的内容。${alternative(flow, !!arranged)}`;
   }
 }
 
@@ -441,6 +482,17 @@ function permitted(state: ArrangementFlow, name: string, args?: Record<string, u
 export function arrangementTool(state: ArrangementFlow, t: ToolDef) {
   if (!permitted(state, t.name)) return;
   if (!state) return t;
+  if (t.name === "propose_study" && state.mode) {
+    const schema = structuredClone(t.parameters) as {
+      properties: { mode: { enum: string[]; description: string } };
+    };
+    schema.properties.mode = {
+      ...schema.properties.mode,
+      enum: [String(state.mode)],
+      description: `本次只填 ${state.mode}。`,
+    };
+    return { ...t, parameters: schema };
+  }
   if (t.name === "settle") {
     const schema = structuredClone(t.parameters) as {
       properties: { items: { items: { properties: Record<string, unknown> } } };
@@ -499,12 +551,6 @@ export function arrangementTool(state: ArrangementFlow, t: ToolDef) {
       },
     };
   }
-  if (t.name === "log_paper")
-    return {
-      ...t,
-      description:
-        "核对所有页后一次提交本批作答。同题不同小问用 part 区分，错题用 diagnosis 写具体首错，同一错因用相同表述。先出估分表，再由程序按错因安排讲评。全对或只批改时简报结果直接结束。",
-    };
   if (t.name === "ask_confirm" && (!state.a?.confirmed || state.a.paused)) {
     const schema = t.parameters as { properties: object; required: string[] };
     return {

@@ -139,11 +139,14 @@ function unitLevel(
         content = `简述：${u.goal}，你来一步确认`;
         break;
       }
-      if (mode === "refresh" && u.tier === "likely")
-        mastery = u.masteryFactor ?? STUDY_COSTS.confirmation / base;
+      // 简短回顾与复验共用确认时间。高两档各多一道独立题，只加该档的练习份额。
+      const brief = mode === "refresh" && u.tier === "likely";
+      const lesson = brief ? STUDY_COSTS.confirmation : base;
       const onlyOriginal = mode === "explain" && depth === "intro";
-      minutes.practice = onlyOriginal ? 0 : (base * practice) / (teaching + practice);
-      const explanation = base - minutes.practice;
+      minutes.practice = onlyOriginal ? 0 : (lesson * practice) / (teaching + practice);
+      const explanation = lesson - minutes.practice;
+      if (brief && (depth === "deep" || depth === "advanced"))
+        minutes.practice += (base * practice) / (teaching + practice);
       if (mode === "learn") minutes.guided = explanation / 3;
       if (mode === "challenge" || mode === "refresh") minutes.correction = explanation / 2;
       minutes.teaching = explanation - minutes.guided - minutes.correction;
