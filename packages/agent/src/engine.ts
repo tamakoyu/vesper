@@ -1050,14 +1050,14 @@ export class SessionEngine {
       error?: Error;
     };
     if (error || !notes) return yield { type: "error", message: error?.message ?? "没整理出来" };
+    const pending = missed.length
+      ? `还有 ${missed.length} 篇待处理：${missed.map((m) => `${m.path.replace(/\.md$/, "")}（${m.reason}）`).join("、")}。`
+      : "";
+    if (!notes.length) return yield { type: "error", message: pending || "没整理出来" };
     const messageId = await this.append(sessionId, "assistant", [
       {
         type: "text",
-        text: `整理好了 ${notes.length} 篇笔记草稿，看过再写进笔记库：${notes.map((n) => n.path.replace(/\.md$/, "")).join("、")}。${
-          missed.length
-            ? `\n\n原本还要写 ${missed.length} 篇，模型两次都没写出来：${missed.map((m) => `${m.path.replace(/\.md$/, "")}（${m.reason}）`).join("、")}。需要的话再点一次「整理到笔记」。`
-            : ""
-        }`,
+        text: `整理好了 ${notes.length} 篇笔记草稿，看过再写进笔记库：${notes.map((n) => n.path.replace(/\.md$/, "")).join("、")}。${pending ? `\n\n${pending}` : ""}`,
       },
     ]);
     const widget = await createWidget(
