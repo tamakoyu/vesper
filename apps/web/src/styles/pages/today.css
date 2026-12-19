@@ -102,8 +102,10 @@
 .cell .k .btn {
   margin-right: -8px;
 }
+/* 列宽不随标题变长，否则长标题会把按钮撑到右边一栏 */
 .cont {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .cont .pri {
