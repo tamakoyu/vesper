@@ -117,7 +117,8 @@ async function study(models: CaptureModel, engine: SessionEngine) {
 
   let compacted = false;
   for (let i = 1; i <= 8; i++) {
-    const long = Array.from({ length: 72 }, (_, k) => {
+    // 合成历史要足够长，在假模型的 128000 窗口下走到真实的压缩路径。
+    const long = Array.from({ length: 96 }, (_, k) => {
       const a = i + k;
       return `样例 ${k + 1}。设内半径为 ${a}、外半径为 ${a + 2}，先算四分之一圆环。角度从零到直角，半径从内边界到外边界。对半径积分时保留面积元素中的半径因子，角度积分数值用弧度。最后用两个扇形面积相减验算，检查取值顺序和单位。\n`;
     }).join("");
@@ -139,7 +140,7 @@ async function study(models: CaptureModel, engine: SessionEngine) {
   assert(before?.plan?.nodes.length === 2);
   assert(
     before.messages.some((message) =>
-      message.parts.some((part) => part.type === "text" && part.text.includes("样例 72")),
+      message.parts.some((part) => part.type === "text" && part.text.includes("样例 96")),
     ),
   );
   await models.measure(

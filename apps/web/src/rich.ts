@@ -133,6 +133,41 @@ const subline = (line: Line, start: number, end?: number): Line => ({
 });
 type LineRenderer = (line: Line, code?: boolean, cell?: boolean) => string;
 
+/** 每层列表独立计数。只移动行游标，保留题面映射用的原始偏移。 */
+function renderList(lines: Line[], start: number, first: RegExpExecArray, render: LineRenderer) {
+  const indent = first[1]?.length ?? 0;
+  const ordered = /\d/.test(first[2] ?? "");
+  const tag = ordered ? "ol" : "ul";
+  const number = Number(first[2]?.slice(0, -1));
+  const attr = ordered && number !== 1 && Number.isSafeInteger(number) ? ` start="${number}"` : "";
+  const items: string[] = [];
+  let i = start;
+  while (i < lines.length) {
+    const line = lines[i] as Line;
+    if (!line.text.trim()) {
+      let next = i + 1;
+      while (next < lines.length && !lines[next]?.text.trim()) next++;
+      if (!LIST.test(lines[next]?.text ?? "")) break;
+      i = next;
+      continue;
+    }
+    const m = LIST.exec(line.text);
+    const depth = line.text.length - line.text.trimStart().length;
+    if (m && depth === indent && /\d/.test(m[2] ?? "") === ordered) {
+      items.push(render(subline(line, line.text.length - (m[3] ?? "").length)));
+    } else if (items.length && depth > indent && m) {
+      const child = renderList(lines, i, m, render);
+      items[items.length - 1] += child.html;
+      i = child.next;
+      continue;
+    } else if (!m && depth >= indent + 2) {
+      items[items.length - 1] += `<br>${render({ text: line.text.trim(), at: line.at + depth })}`;
+    } else break;
+    i++;
+  }
+  return { html: `<${tag}${attr}>${items.map((t) => `<li>${t}</li>`).join("")}</${tag}>`, next: i };
+}
+
 /** 解析块时带上每行的起点。引用前缀、表格分隔线等只影响显示，不占可选文本。 */
 function renderBlocks(lines: Line[], context: "reply" | "note", render: LineRenderer): string {
   const out: string[] = [];
@@ -236,21 +271,9 @@ function renderBlocks(lines: Line[], context: "reply" | "note", render: LineRend
     const li = LIST.exec(t);
     if (li) {
       flush();
-      const ordered = /\d/.test(li[2] ?? "");
-      const items: string[] = [];
-      for (; i < lines.length; i++) {
-        const l = lines[i] as Line;
-        const m = LIST.exec(l.text);
-        if (m && /\d/.test(m[2] ?? "") === ordered)
-          items.push(render(subline(l, l.text.length - (m[3] ?? "").length)));
-        else if (l.text.trim() && /^\s{2,}/.test(l.text) && items.length)
-          items[items.length - 1] +=
-            `<br>${render({ text: l.text.trim(), at: l.at + l.text.length - l.text.trimStart().length })}`;
-        else break;
-      }
-      i--;
-      const tag = ordered ? "ol" : "ul";
-      out.push(`<${tag}>${items.map((t) => `<li>${t}</li>`).join("")}</${tag}>`);
+      const list = renderList(lines, i, li, render);
+      out.push(list.html);
+      i = list.next - 1;
       continue;
     }
     para.push(line);

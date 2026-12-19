@@ -944,18 +944,26 @@ describe("学习会话引擎（假模型）", () => {
     expect((await engine.getSession(sessionId))?.messages).toHaveLength(6);
   });
 
-  it("摘要输出中断时保留原文和旧游标，再次发言可以重试", async () => {
+  it("两次截断无完整段落且超窗，临时保留最近对话和旧游标，下次可重试", async () => {
     const { engine, models } = await setup();
     const long = "历史材料".repeat(22_000);
     models.scriptFaux([fauxAssistantMessage(long)]);
     const start = await drain(engine.send({ text: "开始" }));
     const sessionId = start.find((e) => e.type === "session")?.sessionId as string;
-    models.scriptFaux([fauxAssistantMessage("只写了一半", { stopReason: "length" })]);
+    let actual = "";
+    models.scriptFaux([
+      fauxAssistantMessage("只写了一半", { stopReason: "length" }),
+      fauxAssistantMessage("第二次也没写完", { stopReason: "length" }),
+      (ctx) => {
+        actual = JSON.stringify(ctx.messages);
+        return fauxAssistantMessage("接着讲。");
+      },
+    ]);
     const interrupted = await drain(engine.send({ sessionId, text: "继续" }));
-    expect(interrupted.at(-1)).toMatchObject({
-      type: "error",
-      message: expect.stringContaining("完整摘要"),
-    });
+    expect(interrupted.at(-1)?.type).toBe("done");
+    expect(actual).toContain("继续");
+    expect(actual).not.toContain("历史材料");
+    expect(actual).not.toContain("只写了一半");
     expect(one("SELECT summary, summary_up_to FROM sessions WHERE id = ?", sessionId)).toEqual({
       summary: null,
       summary_up_to: null,
@@ -967,6 +975,198 @@ describe("学习会话引擎（假模型）", () => {
     expect(
       view?.messages.some((m) => m.parts.some((p) => p.type === "text" && p.text === long)),
     ).toBe(true);
+  });
+
+  it("未超过真实窗口时摘要报错继续用原文，不向学生报工具失败", async () => {
+    const { engine, models } = await setup();
+    const long = "旧".repeat(70000);
+    models.scriptFaux([fauxAssistantMessage(long)]);
+    const sessionId = (await drain(engine.send({ text: "开始" }))).find((e) => e.type === "session")
+      ?.sessionId as string;
+    let replayed = false;
+    models.scriptFaux([
+      fauxAssistantMessage("", { stopReason: "error", errorMessage: "服务不可用" }),
+      (ctx) => {
+        replayed = JSON.stringify(ctx.messages).includes(long);
+        return fauxAssistantMessage(
+          [fauxToolCall("bank_search", { query: "极坐标", subject: "数学" })],
+          { stopReason: "toolUse" },
+        );
+      },
+      fauxAssistantMessage("继续讲。"),
+    ]);
+    const events = await drain(engine.send({ sessionId, text: "继续" }));
+    expect(
+      events.filter(
+        (e) => e.type === "tool" && e.name === "compact_history" && e.status === "running",
+      ),
+    ).toHaveLength(1);
+    expect(
+      events.filter((e) => e.type === "error" || (e.type === "tool" && e.status === "error")),
+    ).toEqual([]);
+    expect(events.at(-1)?.type).toBe("done");
+    expect(replayed).toBe(true);
+    expect(
+      one("select summary_up_to from sessions where id=?", sessionId).summary_up_to,
+    ).toBeNull();
+  });
+
+  it("摘要时停止不再重写、降级或调用主模型", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([fauxAssistantMessage("旧".repeat(120000))]);
+    const sessionId = (await drain(engine.send({ text: "开始" }))).find((e) => e.type === "session")
+      ?.sessionId as string;
+    const controller = new AbortController();
+    let called = false;
+    models.scriptFaux([
+      () => {
+        controller.abort();
+        return fauxAssistantMessage("未完", { stopReason: "length" });
+      },
+      () => {
+        called = true;
+        return fauxAssistantMessage("不应调用");
+      },
+    ]);
+    expect(
+      (await drain(engine.send({ sessionId, text: "继续" }, { signal: controller.signal }))).at(-1),
+    ).toMatchObject({ type: "error", message: "已停止" });
+    expect(called).toBe(false);
+  });
+
+  it("旧会话作答已落库，重启后重试即使摘要服务故障也只判一次", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [fauxText("材料".repeat(50000)), fauxToolCall("open_question", { id: "q-polar" })],
+        { stopReason: "toolUse" },
+      ),
+    ]);
+    const start = await drain(engine.send({ text: "考我" }));
+    const id = start.find((e) => e.type === "session")?.sessionId as string;
+    const widget = start.find((e) => e.type === "widget")?.widget as WidgetView;
+    const iter = engine.answer(widget.id, { choice: ["A"] });
+    for await (const e of iter) if (e.type === "tool" && e.name === "compact_history") break;
+    const answer = () =>
+      one("select count(*) as n,id,result from answer_events where session_id=?", id);
+    const before = answer();
+    expect(before).toMatchObject({ n: 1, result: "wrong" });
+    // 升级前写入的原始回复没有请求前缀信息。
+    d.sqlite.exec(
+      "update messages set parts=json_remove(parts,'$[#-1].request') where role='assistant'",
+    );
+    const restart = reopenStudy(models);
+    expect(await restart.prepareResume(id)).toBeNull();
+    let seen = "";
+    models.scriptFaux([
+      fauxAssistantMessage("", { stopReason: "error", errorMessage: "不可用" }),
+      (ctx) => {
+        seen = JSON.stringify(ctx.messages);
+        return fauxAssistantMessage("回答有误，接着讲。");
+      },
+    ]);
+    expect((await drain(restart.resume(id))).at(-1)?.type).toBe("done");
+    expect(seen).toContain("q-polar");
+    expect(seen).toContain("A");
+    expect(seen).not.toContain("材料材料材料");
+    expect(answer()).toEqual(before);
+  });
+
+  it("强制压缩两次截断，用完整段落和程序核对的节点、未答卡继续", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("plan_init", {
+            title: "面积",
+            nodes: [
+              { id: "n1", label: "面积元素", status: "doing" },
+              { id: "n2", label: "积分", after: ["n1"] },
+            ],
+          }),
+          fauxToolCall("open_question", { id: "q-polar" }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+    ]);
+    const start = await drain(engine.send({ text: "从极坐标开始", subject: "数学" }));
+    const sessionId = start.find((e) => e.type === "session")?.sessionId as string;
+    const widget = start.find((e) => e.type === "widget")?.widget as WidgetView;
+    let first = "";
+    models.scriptFaux([
+      fauxAssistantMessage("", { stopReason: "error", errorMessage: "context_length_exceeded" }),
+      fauxAssistantMessage("第一回未完", { stopReason: "length" }),
+      fauxAssistantMessage("有完整记录。\n\n截断内容", { stopReason: "length" }),
+      (ctx) => {
+        first = JSON.stringify(ctx.messages.find((m) => m.role === "user"));
+        return fauxAssistantMessage("接着讲。");
+      },
+    ]);
+    const events = await drain(engine.send({ sessionId, text: "先给提示" }));
+    expect(events.at(-1)?.type).toBe("done");
+    expect(first).toContain("有完整记录。");
+    expect(first).toContain("记录不完整");
+    expect(first).not.toContain("截断内容");
+    expect(first).toContain(widget.id);
+    expect(first).toContain("q-polar");
+    expect(first).toContain("n1");
+  });
+
+  it("接口真实拒绝后摘要报错仍裁剪，只重发保留完整思考与工具组的请求", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([fauxAssistantMessage("旧的讲解")]);
+    const sessionId = (await drain(engine.send({ text: "起点" }))).find((e) => e.type === "session")
+      ?.sessionId as string;
+    let received = "";
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          { type: "thinking", thinking: "思考过程" },
+          fauxToolCall("bank_search", { query: "极坐标", subject: "数学" }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("", { stopReason: "error", errorMessage: "context_length_exceeded" }),
+      fauxAssistantMessage("", { stopReason: "error", errorMessage: "摘要失败" }),
+      (ctx) => {
+        received = JSON.stringify(ctx.messages);
+        return fauxAssistantMessage("继续讲。");
+      },
+    ]);
+    const events = await drain(engine.send({ sessionId, text: "接着学" }));
+    expect(events.at(-1)?.type).toBe("done");
+    expect(received).not.toContain("旧的讲解");
+    expect(received).toContain("接着学");
+    expect(received).toContain("思考过程");
+    expect(received).toContain("toolResult");
+    expect(received).toContain("bank_search");
+    expect(one("select count(*) as n from messages where role='tool'").n).toBe(1);
+  });
+
+  it("旧摘要加本轮已超窗，只有一条新消息也能临时保留原话；单条仍超窗才报错", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([fauxAssistantMessage("旧的讲解")]);
+    const sessionId = (await drain(engine.send({ text: "起点" }))).find((e) => e.type === "session")
+      ?.sessionId as string;
+    d.sqlite
+      .prepare("update sessions set summary=?,summary_up_to=1 where id=?")
+      .run("旧".repeat(100000), sessionId);
+    let seen = "";
+    models.scriptFaux([
+      (ctx) => {
+        seen = JSON.stringify(ctx.messages);
+        return fauxAssistantMessage("收到。");
+      },
+    ]);
+    const events = await drain(engine.send({ sessionId, text: "新的原话" }));
+    expect(events.at(-1)?.type).toBe("done");
+    expect(seen).toContain("新的原话");
+    expect(seen).not.toContain("旧旧旧");
+    const error = await drain(engine.send({ sessionId, text: "整".repeat(100000) }));
+    expect(error.at(-1)).toMatchObject({
+      type: "error",
+      message: expect.stringContaining("请缩短输入"),
+    });
   });
 
   it("出了控件就结束这一回合，不再调用模型", async () => {

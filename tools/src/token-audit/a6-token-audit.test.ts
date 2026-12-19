@@ -32,7 +32,8 @@ it("记录实际工具结果、整页图片、A3 额外调用与各独立判分�
   const stats = measureCalls(calls);
   const summary = calls.find((call) => call.purpose === "A3 摘要");
   expect(summary?.request.context.tools).toBeUndefined();
-  expect(summary?.request.maxTokens).toBe(1024);
+  expect(summary?.request.maxTokens).toBe(8000);
+  expect(JSON.stringify(summary?.request.context.messages)).not.toContain("两段同心圆弧");
   expect(JSON.stringify(summary?.request.context.messages)).toContain("math-choice");
   const resumed = calls.find((call) => call.purpose === "沿摘要续聊");
   expect(resumed?.request.context.messages[0]?.content).toContain("【早期学习会话摘要】");

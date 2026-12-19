@@ -488,7 +488,18 @@ export type MessagePart =
   | { type: "time"; text: string }
   | { type: "reasoning"; text: string }
   /** 模型返回的原始消息（含思考签名等），下一轮原样交回同一个提供商；界面不显示 */
-  | { type: "provider_message"; message: unknown; studyNudge?: true };
+  | {
+      type: "provider_message";
+      message: unknown;
+      studyNudge?: true;
+      /** 上次请求的前缀估算与回放范围。临时裁剪过的请求不能作为基线。 */
+      request?: {
+        system: number;
+        tools: number;
+        summaryUpTo: number | null;
+        allowNotes: boolean;
+      } | null;
+    };
 
 export const messages = sqliteTable(
   "messages",
