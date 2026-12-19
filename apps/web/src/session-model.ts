@@ -18,7 +18,14 @@ import type {
   SettlePreview,
   WidgetView,
 } from "@vesper/agent";
-import { type AnswerResult, DRAW_FIGURE, type FigureBlock, type StudySetup } from "@vesper/core";
+import {
+  type AnswerResult,
+  DRAW_FIGURE,
+  type FigureBlock,
+  type NoteTrace,
+  noteTrace,
+  type StudySetup,
+} from "@vesper/core";
 
 export type {
   Arrangement,
@@ -135,17 +142,154 @@ export type Item =
       status: "running" | "done" | "error";
       input?: unknown;
       output?: string;
+      note?: NoteTrace;
+      breakAfter?: boolean;
     }
   | { k: "phase"; key: string; mid: string; phase: Phase; reason: string }
   /** 并入主线的支线结论 */
   | { k: "quote"; key: string; mid: string; branchId: string; quote: string; text: string }
   | { k: "widget"; key: string; mid: string; widgetId: string };
 
-type ReplyPart = AssistantPart | Extract<Item, { k: "tool" }>;
-export type Reply = { k: "reply"; key: string; phase: Phase | null; parts: ReplyPart[] };
-export type ThreadItem = Exclude<Item, AssistantPart> | Reply;
+type Tool = Extract<Item, { k: "tool" }>;
+type Source = NoteTrace["sources"][number];
+type Sources = { id: string; query: string; sources: Source[] };
+export type NoteRow = {
+  k: "notes";
+  key: string;
+  turn: string;
+  mids: string[];
+  summary: string;
+  running: boolean;
+  groups: Sources[];
+};
 
-function isAssistantPart(item: Item): item is AssistantPart {
+const withoutNumber = (s: string) =>
+  s
+    .trim()
+    .replace(
+      /^(?:第[一二三四五六七八九十百\d]+[章节]|[（(][一二三四五六七八九十\d]+[）)]|(?:\d+(?:\.\d+)*|[一二三四五六七八九十]+)[.、．)）\s_-]+)[\s:：]*/,
+      "",
+    );
+
+function noteTitle(path: string) {
+  const name = withoutNumber(path.split("/").at(-1)?.replace(/\.md$/i, "") ?? "");
+  return /(?:^|\/)公式速查\//.test(path) && !name.endsWith("速查") ? `${name}速查` : name;
+}
+
+function noteSection(path: string, section: string) {
+  const parts = section.split(" / ").map(withoutNumber);
+  const last = parts.pop() ?? "";
+  const label = /^(知识点|做题方法|易错点|例题|解题步骤|注意事项)$/.test(last)
+    ? (parts.pop() ?? last)
+    : last;
+  const title = noteTitle(path);
+  return label === title || label === title.replace(/速查$/, "") || label === "篇首" ? "" : label;
+}
+
+// 运行中和读取失败时没有命中来源。引擎在摘要中带着请求的路径。
+function requestedPath(tool: Tool) {
+  const path = (tool.input as { path?: unknown } | undefined)?.path;
+  return typeof path === "string" && path
+    ? path
+    : (tool.summary.match(/^读了笔记 · (.+)$/)?.[1] ?? "");
+}
+
+function noteRow(first: Tool, tools: Tool[]): NoteRow {
+  const groups: Sources[] = [];
+  const paths = new Map<string, string>();
+  const seen = new Set<string>();
+  const running = tools.findLast((t) => t.status === "running");
+  const failed = tools.find((t) => t.note?.status === "error");
+  let section = "";
+  for (const { id, note } of tools) {
+    if (!note || note.status === "repeat") continue;
+    const query = note.query?.trim() ?? "";
+    const sources: Source[] = [];
+    const hits = note.status === "hit" || note.status === "partial" ? note.sources : [];
+    for (const src of hits) {
+      const path = src.path.replace(/\.md$/i, "");
+      const label = noteSection(path, src.section);
+      const key = JSON.stringify([path, label]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      paths.set(path, noteTitle(path));
+      section ||= label;
+      sources.push({ path: src.path, section: label });
+    }
+    if (sources.length || (query && !groups.some((g) => g.query === query)))
+      groups.push({ id, query, sources });
+  }
+  const names = [...paths.values()];
+  let summary = "";
+  if (running) {
+    const title = noteTitle(requestedPath(running) || running.note?.sources[0]?.path || "");
+    summary = title ? `正在查笔记 · ${title} …` : "正在查笔记 …";
+  } else if (names.length > 1) {
+    const list = names.length > 3 ? `${names.slice(0, 2).join("、")}等` : names.join("、");
+    summary = `读了 ${names.length} 篇笔记 · ${list}`;
+  } else if (names.length) {
+    summary = `读了笔记 · ${names[0]}${section ? ` › ${section}` : ""}`;
+  } else if (failed) {
+    const path = requestedPath(failed) || failed.note?.sources[0]?.path;
+    summary = path ? `没能读取笔记 · ${noteTitle(path)}` : "没能读取笔记";
+    if (path) {
+      const source = { path, section: "" };
+      const group = groups.find((g) => g.id === failed.id);
+      if (group) group.sources.push(source);
+      else groups.push({ id: failed.id, query: "", sources: [source] });
+    }
+  } else if (tools.some((t) => t.note?.status === "miss")) {
+    const query = groups[0]?.query;
+    summary = query ? `笔记里没找到「${query}」` : "笔记里没找到相关内容";
+  }
+  return {
+    k: "notes",
+    key: `notes:${first.id}`,
+    turn: first.turn,
+    mids: [...new Set(tools.map((t) => t.mid).filter(Boolean))],
+    summary,
+    running: !!running,
+    groups,
+  };
+}
+
+function isNoteRead(item: Item | undefined): item is Tool {
+  return (
+    item?.k === "tool" &&
+    (!!item.note ||
+      (item.status === "running" && /^(?:kaoyan_)?notes_(?:read|search)$/.test(item.name)))
+  );
+}
+
+// 保留原始工具事件供后续更新。只在生成显示行时收拢同一回合连续的查询。
+function mergeNoteReads(items: Item[]) {
+  const rows: (Item | NoteRow)[] = [];
+  const pending: Tool[] = [];
+  function flush() {
+    if (!pending[0]) return;
+    const row = noteRow(pending[0], pending);
+    if (row.summary || row.mids.length) rows.push(row);
+    pending.length = 0;
+  }
+  for (const item of items) {
+    if (isNoteRead(item)) {
+      if (pending[0] && pending[0].turn !== item.turn) flush();
+      pending.push(item);
+      if (item.breakAfter) flush();
+    } else {
+      flush();
+      rows.push(item);
+    }
+  }
+  flush();
+  return rows;
+}
+
+type ReplyPart = AssistantPart | Tool | NoteRow;
+export type Reply = { k: "reply"; key: string; phase: Phase | null; parts: ReplyPart[] };
+export type ThreadItem = Exclude<Item, AssistantPart> | NoteRow | Reply;
+
+function isAssistantPart(item: Item | NoteRow): item is AssistantPart {
   return item.k === "ai" || item.k === "figure";
 }
 
@@ -155,7 +299,9 @@ export function threadItems(items: Item[]): ThreadItem[] {
   let parts: ReplyPart[] = [];
   function push(part: ReplyPart) {
     out.push(
-      part.k === "tool" ? part : { k: "reply", key: part.key, phase: part.phase, parts: [part] },
+      part.k === "tool" || part.k === "notes"
+        ? part
+        : { k: "reply", key: part.key, phase: part.phase, parts: [part] },
     );
   }
   function flush() {
@@ -164,13 +310,16 @@ export function threadItems(items: Item[]): ThreadItem[] {
       const start = parts.indexOf(first);
       const end = parts.findLastIndex(isAssistantPart) + 1;
       parts.slice(0, start).forEach(push);
-      out.push({ k: "reply", key: first.key, phase: first.phase, parts: parts.slice(start, end) });
+      const body = parts.slice(start, end);
+      // 图文回复的外层也须有跨流式、历史一致的 key，才能保留里面展开的出处。
+      const key = body.find((p) => p.k === "notes")?.key ?? first.key;
+      out.push({ k: "reply", key, phase: first.phase, parts: body });
       parts.slice(end).forEach(push);
     } else parts.forEach(push);
     parts = [];
   }
-  for (const item of items) {
-    if (isAssistantPart(item) || item.k === "tool") {
+  for (const item of mergeNoteReads(items)) {
+    if (isAssistantPart(item) || item.k === "tool" || item.k === "notes") {
       if (parts[0] && parts[0].turn !== item.turn) flush();
       parts.push(item);
     } else {
@@ -261,7 +410,7 @@ export function buildTimeline(view: SessionView, maxSeq = Number.POSITIVE_INFINI
             quote: p.quote,
             text: p.text,
           });
-    } else if (m.role === "assistant") out.push(...assistantItems(m, results, turn));
+    } else if (m.role === "assistant") assistantItems(m, results, turn, out);
     for (const w of byMsg.get(m.id) ?? []) out.push(widgetItem(w));
   }
   return out;
@@ -271,8 +420,8 @@ function assistantItems(
   m: SessionMessageView,
   results: Map<string, { output: string; isError: boolean }>,
   turn: string,
-): Item[] {
-  const out: Item[] = [];
+  out: Item[],
+) {
   m.parts.forEach((p, i) => {
     const source = { key: `${m.id}:${i}`, mid: m.id, phase: m.phase, turn };
     if (p.type === "text" && p.text.trim()) out.push({ ...source, k: "ai", text: p.text });
@@ -292,10 +441,16 @@ function assistantItems(
         });
         return;
       }
-      if (QUIET_TOOLS.has(p.name)) return;
+      if (QUIET_TOOLS.has(p.name)) {
+        // 隐去的判分、写入等仍隔开前后的笔记查询。
+        const last = out.at(-1);
+        if (isNoteRead(last)) last.breakAfter = true;
+        return;
+      }
       const r = results.get(p.id);
       // 没写讲解就出的控件被引擎退回了（engine.ts HOLD_MARK），没到学生面前，不显示
       if (r?.isError && r.output.startsWith("【先讲解】")) return;
+      const note = noteTrace(p.name, p.input, r);
       out.push({
         k: "tool",
         key: `${m.id}:${i}`,
@@ -306,11 +461,11 @@ function assistantItems(
         summary: p.summary || legacySummary(p.name) || p.name,
         status: r ? (r.isError ? "error" : "done") : "done",
         input: p.input,
+        ...(note && { note }),
         ...(r ? { output: r.output } : {}),
       });
     }
   });
-  return out;
 }
 
 /* ───────── 流式的这一回合 ───────── */
@@ -428,13 +583,20 @@ export function applyEvent(live: Live, ev: SessionEvent, phase: Phase | null): L
           return { ...live, noteProgress: { label, completed }, thinking: false };
         }
       }
-      if (QUIET_TOOLS.has(ev.name)) return live;
+      if (QUIET_TOOLS.has(ev.name)) {
+        const last = live.items.at(-1);
+        // 一批调用先依次发 running，再依次发结果。结束事件不隔断排在后面的并行查询。
+        if (!isNoteRead(last) || (ev.status !== "running" && last.status === "running"))
+          return live;
+        return { ...live, items: [...live.items.slice(0, -1), { ...last, breakAfter: true }] };
+      }
       const at = live.items.findIndex((x) => x.k === "tool" && x.id === ev.id);
       if (at >= 0) {
         const items = [...live.items];
         items[at] = {
           ...(items[at] as Extract<Item, { k: "tool" }>),
           status: ev.status,
+          ...(ev.note && { note: ev.note }),
           summary: ev.summary,
         };
         return { ...live, items };
@@ -453,6 +615,7 @@ export function applyEvent(live: Live, ev: SessionEvent, phase: Phase | null): L
             name: ev.name,
             summary: ev.summary,
             status: ev.status,
+            ...(ev.note && { note: ev.note }),
           },
         ],
       };

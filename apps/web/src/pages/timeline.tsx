@@ -23,6 +23,7 @@ import {
   canRetry,
   type FileRef,
   type Item,
+  type NoteRow,
   PHASE_NAMES,
   type Reply,
   type ThreadItem,
@@ -142,7 +143,13 @@ export function Thread({ conv, extras }: { conv: ThreadConversation; extras: Thr
       return (
         <ItemGuard key={it.key}>
           {it.k === "reply" ? (
-            <ReplyBody reply={it} streaming={streaming} waiting={waiting} extras={actions} />
+            <ReplyBody
+              openNote={act.openNote}
+              reply={it}
+              streaming={streaming}
+              waiting={waiting}
+              extras={actions}
+            />
           ) : (
             <ItemBody
               it={it}
@@ -268,11 +275,13 @@ class ItemGuard extends Component<{ children: ReactNode }, { error: Error | null
 }
 
 function ReplyBody({
+  openNote,
   reply,
   streaming,
   waiting,
   extras,
 }: {
+  openNote: WidgetActions["openNote"];
   reply: Reply;
   streaming: boolean;
   waiting: boolean;
@@ -280,7 +289,9 @@ function ReplyBody({
 }) {
   const phase = reply.phase;
   const mids = new Set(
-    reply.parts.flatMap((part) => (part.k !== "tool" && part.mid ? [part.mid] : [])),
+    reply.parts.flatMap((part) =>
+      part.k !== "tool" && part.k !== "notes" && part.mid ? [part.mid] : [],
+    ),
   );
   const branches =
     extras.openBranch && extras.branchesFrom ? [...mids].flatMap(extras.branchesFrom) : [];
@@ -288,13 +299,19 @@ function ReplyBody({
     <div className="m ai figure-reply">
       <div className="who">夕星{phase ? ` · ${PHASE_NAMES[phase]}` : ""}</div>
       {reply.parts.map((part, i) => (
-        <div className="assistant-part" key={part.key} data-mid={part.mid || undefined}>
+        <div
+          className={part.k === "notes" && !part.summary ? undefined : "assistant-part"}
+          key={part.key}
+          data-mid={part.k === "notes" ? undefined : part.mid || undefined}
+        >
           {part.k === "ai" ? (
             <RichText text={part.text} streaming={streaming && i === reply.parts.length - 1} />
           ) : part.k === "figure" ? (
             <ItemGuard>
               <Figure figure={part.figure} caption={part.caption} />
             </ItemGuard>
+          ) : part.k === "notes" ? (
+            <NoteLine it={part} openNote={openNote} />
           ) : (
             <ToolLine it={part} />
           )}
@@ -371,6 +388,8 @@ function ItemBody({
           <Folded text={it.text} />
         </section>
       );
+    case "notes":
+      return <NoteLine it={it} openNote={act.openNote} />;
     case "tool":
       return <ToolLine it={it} />;
     case "widget":
@@ -413,6 +432,49 @@ export function Quote({ text, max }: { text: string; max: number }) {
     <blockquote className="quote">
       <InlineRich text={clipTex(text, max)} />
     </blockquote>
+  );
+}
+
+function NoteLine({ it, openNote }: { it: NoteRow; openNote: WidgetActions["openNote"] }) {
+  // 锚点留在收起后仍可定位的位置，重复调用本身不占一行。
+  const anchors = it.mids.map((mid) => <span className="note-anchor" data-mid={mid} key={mid} />);
+  if (!it.summary) return <>{anchors}</>;
+  const label = <span role={it.running ? "status" : undefined}>{it.summary}</span>;
+  if (!it.groups.length)
+    return (
+      <div className="tool note-read">
+        {anchors}
+        {label}
+      </div>
+    );
+  return (
+    <details className="tool note-read">
+      <summary>
+        {anchors}
+        {label}
+      </summary>
+      <ul className="note-sources">
+        {it.groups.map(({ id, query, sources }) => (
+          <li key={id}>
+            {query && <span>找「{query}」</span>}
+            {sources.map(({ path, section }) => (
+              <a
+                key={`${path}#${section}`}
+                href={`obsidian://open?file=${encodeURIComponent(path)}`}
+                title="在 Obsidian 里打开"
+                onClick={(e) => {
+                  e.preventDefault();
+                  openNote(path);
+                }}
+              >
+                {path.replace(/\.md$/i, "")}
+                {section && ` › ${section}`}
+              </a>
+            ))}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
