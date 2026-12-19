@@ -42,6 +42,7 @@ import {
   widgets,
 } from "@vesper/db";
 import {
+  estimatePrefix,
   isConnectionDrop,
   type ModelRef,
   type ModelService,
@@ -52,8 +53,11 @@ import { and, asc, desc, eq, gt, max } from "drizzle-orm";
 import {
   contextMessages,
   contextPlan,
+  fitsWindow,
   type HistoryEntry,
   materialBudget,
+  type Prefix,
+  recentContext,
   summarize,
   withFigureCaptions,
 } from "./compaction.ts";
@@ -147,6 +151,13 @@ export interface EngineDeps {
   filesDir?: string;
   /** 计时器（H8）：学生发消息、作答时开始走，并在那条消息末尾附一行给模型看 */
   timer?: StudyTimer;
+}
+
+interface PreparedContext {
+  context: Context;
+  prior: Prefix | null;
+  request: NonNullable<HistoryEntry["request"]> | null;
+  deferSummary: boolean;
 }
 
 export interface RunOptions {
@@ -1514,6 +1525,8 @@ export class SessionEngine {
       return;
     }
     let retryOverflow = false;
+    // 一个学生回合可能包含多次工具往返。摘要服务故障时下回合再试。
+    let deferSummary = false;
     // 连接断开后已经静默重发了几次（每次模型请求单独计）
     let drops = 0;
     // 这一回合正文写了多少字、退回过几次没讲解就出的控件
@@ -1526,6 +1539,7 @@ export class SessionEngine {
     let lastLesson = false;
     for (let step = 0; step < maxSteps; step++) {
       let context: Context;
+      let request: PreparedContext["request"];
       let delivery: ReturnType<NoteTurn["forUnit"]> | undefined;
       let windowBudget = 0;
       const { phase, flow, state, load, tools } = permissions();
@@ -1550,19 +1564,28 @@ export class SessionEngine {
             !!notes?.strict,
           );
         } else brief = "";
-        context = yield* this.modelContext(
+        const prepared: PreparedContext = yield* this.modelContext(
           sessionId,
           ref,
-          tools,
+          lastLesson
+            ? []
+            : turn.continueLesson
+              ? tools.filter((t) => !turn.skipRead(t.name))
+              : tools,
           load,
           usage,
           opts,
-          retryOverflow,
+          retryOverflow ? "force" : deferSummary ? "defer" : "auto",
           turnStart,
           remind,
+          turn.remindLesson ? proceed : "",
         );
+        opts.signal?.throwIfAborted();
+        context = prepared.context;
+        request = prepared.request;
+        deferSummary = prepared.deferSummary;
         const model = this.deps.models.getModel(ref);
-        if (notes && model) windowBudget = materialBudget(model, context);
+        if (notes && model) windowBudget = materialBudget(model, context, prepared.prior);
         const user = context.messages.findLast((m) => m.role === "user");
         if (user?.role === "user" && !isBranch) {
           let extra = "";
@@ -1590,9 +1613,6 @@ export class SessionEngine {
           message: opts.signal?.aborted ? "已停止" : (err as Error).message,
         };
       }
-      if (turn.remindLesson) context.systemPrompt += `\n${proceed}`;
-      if (turn.continueLesson) context.tools = tools.filter((t) => !turn.skipRead(t.name));
-      if (lastLesson) context.tools = [];
       remind = false;
       let final: AssistantMessage | undefined;
       let failed = false;
@@ -1703,6 +1723,7 @@ export class SessionEngine {
       parts.push({
         type: "provider_message",
         message: final,
+        request,
         ...(delivery?.receipt ? { noteReceipt: delivery.receipt } : {}),
         ...(missingControl && !nudged ? { studyNudge: true } : {}),
       });
@@ -2144,10 +2165,11 @@ export class SessionEngine {
     load: LoadContext,
     usage: TokenUsage,
     opts: RunOptions,
-    force: boolean,
+    policy: "force" | "auto" | "defer",
     turnStart: number,
     nudged: boolean,
-  ): AsyncGenerator<SessionEvent, Context> {
+    reminder: string,
+  ): AsyncGenerator<SessionEvent, PreparedContext> {
     const model = this.deps.models.getModel(ref);
     if (!model) throw new Error("找不到主模型");
     const session = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
@@ -2157,57 +2179,157 @@ export class SessionEngine {
       (load.allowNotes === false ? "\n本轮不用笔记，不查阅或引用笔记，按其他现有材料继续。" : "") +
       (nudged
         ? "\n上段讲解已展示，不要复述。还没推进单元。按本次流程处理，已达完成条件就用 plan_update，确实还缺练习才发题卡。"
-        : "");
+        : "") +
+      (reminder ? `\n${reminder}` : "");
     const allowNotes = load.allowNotes !== false;
-    let summary = session.summary;
-    let history = await this.history(
+    const summary = session.summary;
+    const history = await this.history(
       sessionId,
       summary ? session.summaryUpTo : null,
       turnStart,
       allowNotes,
     );
-    const cut = contextPlan(model, systemPrompt, tools, history, summary, force);
-    const upTo = history[cut - 1]?.seq;
-    if (upTo !== undefined) {
+    let prior = this.previousPrefix(history, session, ref, allowNotes);
+    const force = policy === "force";
+    const cut = contextPlan(model, systemPrompt, tools, history, summary, force, prior);
+    const context: Context = { systemPrompt, tools, messages: contextMessages(summary, history) };
+    let summaryUpTo = session.summaryUpTo;
+    let temporary = false;
+    let deferSummary = policy === "defer";
+    if (cut !== 0) {
       const progress = {
         type: "tool",
         id: newId(this.now()),
         name: "compact_history",
         summary: "整理早期会话",
       } as const;
-      yield { ...progress, status: "running" };
-      try {
-        const compact = await summarize(
-          this.deps.models,
-          ref,
-          sessionId,
-          model,
-          summary,
-          history.slice(0, cut),
-          opts.signal,
-        );
-        history = history.slice(cut);
-        summary = compact.summary;
-        if (contextPlan(model, systemPrompt, tools, history, summary))
-          throw new Error("摘要太长，请重试");
-        const saved = this.deps.database.sqlite
-          .prepare(
-            `UPDATE sessions SET summary = ?, summary_up_to = ?
-           WHERE id = ? AND archived_from IS NULL AND summary_up_to IS ? AND updated_at = ?`,
-          )
-          .run(summary, upTo, sessionId, session.summaryUpTo, session.updatedAt.getTime());
-        if (!saved.changes) throw new Error("整理期间会话已变动，请重试");
-        usage.input += compact.usage.input;
-        usage.output += compact.usage.output;
-        usage.cacheRead += compact.usage.cacheRead;
-        usage.cacheWrite += compact.usage.cacheWrite;
-      } catch (err) {
-        yield { ...progress, status: "error" };
-        throw err;
+      const upTo = deferSummary ? undefined : history[cut - 1]?.seq;
+      let compact: Awaited<ReturnType<typeof summarize>> | undefined;
+      if (upTo !== undefined) {
+        yield { ...progress, status: "running" };
+        try {
+          compact = await summarize(
+            this.deps.models,
+            ref,
+            sessionId,
+            model,
+            summary,
+            history.slice(0, cut),
+            opts.signal,
+            usage,
+          );
+        } catch {
+          opts.signal?.throwIfAborted();
+        }
       }
-      yield { ...progress, status: "done" };
+      if (compact && upTo !== undefined) {
+        const text = compact.partial
+          ? `${compact.summary}\n\n${await this.compactionFacts(sessionId)}`
+          : compact.summary;
+        const messages = contextMessages(text, history.slice(cut));
+        // 摘要替换了历史，不能沿用前一请求的用量，也不应吞掉并发更新错误。
+        if (fitsWindow(model, { ...context, messages })) {
+          opts.signal?.throwIfAborted();
+          const saved = this.deps.database.sqlite
+            .prepare(
+              `UPDATE sessions SET summary = ?, summary_up_to = ?
+             WHERE id = ? AND archived_from IS NULL AND summary_up_to IS ? AND updated_at = ?`,
+            )
+            .run(text, upTo, sessionId, session.summaryUpTo, session.updatedAt.getTime());
+          if (!saved.changes) throw new Error("整理期间会话已变动，请重试");
+          context.messages = messages;
+          summaryUpTo = upTo;
+          prior = null;
+        }
+      }
+      deferSummary = summaryUpTo === session.summaryUpTo;
+      if (deferSummary && (force || !fitsWindow(model, context, prior))) {
+        context.messages = recentContext(
+          model,
+          context,
+          history,
+          await this.compactionFacts(sessionId),
+          force,
+        );
+        prior = null;
+        temporary = true;
+      }
+      opts.signal?.throwIfAborted();
+      if (upTo !== undefined) yield { ...progress, status: "done" };
     }
-    return { systemPrompt, tools, messages: contextMessages(summary, history) };
+    return {
+      context,
+      prior,
+      deferSummary,
+      request: temporary ? null : { ...estimatePrefix(context), summaryUpTo, allowNotes },
+    };
+  }
+
+  private previousPrefix(
+    history: HistoryEntry[],
+    session: { id: string; summaryUpTo: number | null },
+    ref: ModelRef,
+    allowNotes: boolean,
+  ): Prefix | null {
+    const last = history.findLast((e) => e.message.role === "assistant");
+    const stamp = last?.request;
+    if (stamp && stamp.summaryUpTo === session.summaryUpTo && stamp.allowNotes === allowNotes)
+      return stamp;
+    if (
+      stamp === undefined &&
+      session.summaryUpTo === null &&
+      allowNotes &&
+      last?.message.role === "assistant"
+    ) {
+      // 升级前已卡住的会话没有请求前缀记录。只能匹配最后一次成功的同一主线/支线
+      // 请求，不能把随后失败的摘要、整理笔记或其他槽位的用量当作基线。
+      const row = this.deps.database.sqlite
+        .prepare(`
+        SELECT provider,model,context_tokens,output_tokens,breakdown
+        FROM model_usage WHERE session_id=? AND purpose IN ('session','branch') AND ok=1
+        ORDER BY at DESC,rowid DESC LIMIT 1`)
+        .get(session.id);
+      const u = last.message.usage;
+      if (
+        row &&
+        u &&
+        row.provider === ref.provider &&
+        row.model === ref.model &&
+        row.context_tokens === u.input + u.cacheRead + u.cacheWrite &&
+        row.output_tokens === u.output &&
+        typeof row.breakdown === "string"
+      ) {
+        try {
+          return JSON.parse(row.breakdown);
+        } catch {
+          /* 旧明细损坏则整估。 */
+        }
+      }
+    }
+    return null;
+  }
+
+  /** 只从结构化状态补事实，不复制工具参数、笔记、题面或整段作答。 */
+  private async compactionFacts(sessionId: string) {
+    const plan = await loadPlan(this.deps.database, sessionId);
+    const db = this.deps.database.sqlite;
+    const open = db
+      .prepare(`SELECT id,kind,question_id FROM widgets
+      WHERE session_id=? AND status='open' ORDER BY created_at DESC LIMIT 12`)
+      .all(sessionId);
+    const answers = db
+      .prepare(`SELECT question_id,result FROM answer_events
+      WHERE session_id=? ORDER BY at DESC LIMIT 6`)
+      .all(sessionId);
+    return [
+      "早期记录不完整。以下为整理时的状态，最新进度以当前指令和后续对话为准。",
+      ...(plan?.nodes ?? [])
+        .sort((a, b) => Number(b.status === "doing") - Number(a.status === "doing"))
+        .slice(0, 12)
+        .map((n) => `计划节点 ${n.id} ${n.status} ${clip(n.label, 60)}`),
+      ...open.map((w) => `未关闭控件 ${w.id} ${w.kind} ${w.question_id ?? ""}`),
+      ...answers.map((a) => `最近作答 ${a.question_id} ${a.result}`),
+    ].join("\n");
   }
 
   /** 已有消息还原成模型上下文。助手消息用存下来的原始消息；出错没存原始消息的跳过。 */
@@ -2229,8 +2351,11 @@ export class SessionEngine {
     );
     let lastAssistantHadRaw = false;
     for (const r of rows) {
-      const push = (message: Message, captions?: ReadonlyMap<string, string>) =>
-        out.push({ seq: r.seq, message, ...(captions ? { captions } : {}) });
+      const push = (
+        message: Message,
+        captions?: ReadonlyMap<string, string>,
+        request?: HistoryEntry["request"],
+      ) => out.push({ seq: r.seq, message, request, ...(captions ? { captions } : {}) });
       const t = r.createdAt.getTime();
       if (r.role === "user") {
         // 文本附件：内容直接放进这条消息
@@ -2303,7 +2428,7 @@ export class SessionEngine {
           !Array.isArray(message.content) ||
           !message.content.some((c) => c.type === "toolCall" && c.name === DRAW_FIGURE)
         ) {
-          push(message);
+          push(message, undefined, raw.request);
           continue;
         }
         const captions = new Map<string, string>();
@@ -2312,10 +2437,10 @@ export class SessionEngine {
           if (part.type === "tool_call" && part.name === DRAW_FIGURE && next?.type === "figure")
             captions.set(part.id, figureCaption(next.caption));
         }
-        if (r.seq > turnStart) push(message, captions);
+        if (r.seq > turnStart) push(message, captions, raw.request);
         else {
           const compact = withFigureCaptions(message, captions);
-          if (compact) push(compact);
+          if (compact) push(compact, undefined, raw.request);
         }
       } else if (r.role === "tool" && lastAssistantHadRaw) {
         for (const p of r.parts)

@@ -88,3 +88,18 @@ it("代码字符串内的反引号不会提前关闭围栏，也不会把代码�
   const formula = f.pieces.filter((p) => p.hasAttribute()).map((p) => Number(p.dataset.from));
   expect(formula).toEqual([source.lastIndexOf("$x$")]);
 });
+
+it("列表合并、嵌套和重起不改变题面重复文字和公式的原文位置", () => {
+  const src = "3. 重复\r\n\r\n  5. $a+b$\r\n\r\n4. **重复**\n说明\n7. $a+b$";
+  const f = field(src);
+  expect(f.html.match(/<ol[^>]*>/g)).toEqual([
+    '<ol start="3">',
+    '<ol start="5">',
+    '<ol start="7">',
+  ]);
+  expect(f.select(2, 0, 2, 2)).toMatchObject({ start: src.lastIndexOf("重复"), selected: "重复" });
+  expect(f.select(4, 0, 4, 1)).toMatchObject({
+    start: src.lastIndexOf("$a+b$"),
+    selected: "$a+b$",
+  });
+});

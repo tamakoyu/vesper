@@ -14,4 +14,4 @@ export {
 } from "./service.ts";
 export * from "./types.ts";
 export type { ModelTraceRecord, ModelUsageRecord } from "./usage.ts";
-export { contentTokens } from "./usage.ts";
+export { contentTokens, estimatePrefix, imageDimensions } from "./usage.ts";

@@ -116,3 +116,19 @@ describe("unescapeTex：模型多转义的公式", () => {
     expect(extractMath(String.raw`设 $\\frac{1}{2}$`).math[0]?.tex).toBe(String.raw`\frac{1}{2}`);
   });
 });
+
+it("空行不打断有序列表，正文后按原文起号，流式和笔记预览一致", () => {
+  const src = "1. 甲\n\n2. 乙\n \n\n3. 丙\n说明\n5) 丁";
+  const expected =
+    '<ol><li>甲</li><li>乙</li><li>丙</li></ol><p>说明</p><ol start="5"><li>丁</li></ol>';
+  expect(blocks(src)).toBe(expected);
+  expect(richHtml(`${src}$x`, true).html).toBe(expected);
+  expect(richHtml(src, false, "note").html).toBe(expected);
+  expect(blocks("0. 零\n1. 一")).toBe('<ol start="0"><li>零</li><li>一</li></ol>');
+});
+
+it("子列表独立起号，缩进续行留在原列表项内", () => {
+  expect(blocks("3. 甲\n  续\n\n  6. 子\n\n  7. 次\n\n4. 乙\n  - 一\n  - 二")).toBe(
+    '<ol start="3"><li>甲<br>续<ol start="6"><li>子</li><li>次</li></ol></li><li>乙<ul><li>一</li><li>二</li></ul></li></ol>',
+  );
+});
