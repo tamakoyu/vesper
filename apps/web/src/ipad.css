@@ -55,6 +55,13 @@
   width: 100%;
   background: var(--nav-bg);
   padding-inline: 16px;
+  justify-content: space-between;
+  color: var(--signal);
+  font-size: 14px;
+  font-weight: 500;
+}
+[data-device="ipad"] .nav-status.compact::before {
+  content: none;
 }
 [data-device="ipad"] :is(.opt-row, .order label, .hist.sets .r, .mrow, .strip .row) {
   min-height: 44px;

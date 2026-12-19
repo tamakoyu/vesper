@@ -26,7 +26,7 @@ import {
   ArrangementWidget,
   schedulePreview,
 } from "./pages/widgets/arrangement.tsx";
-import { phaseTrack } from "./session-model.ts";
+import { sessionProgress } from "./session-progress.ts";
 
 vi.mock("./api.ts", () => ({
   api: vi.fn(),
@@ -69,8 +69,25 @@ it.each(Object.keys(STUDY_MODES) as StudyMode[])("四档、推荐和时长 %s", 
   expect(content).toContain("这次多久");
   expect(content).toContain("开始学习");
   expect(content).toContain('aria-pressed="true"');
-  expect(phaseTrack([], null, a)?.steps).toContain("settle");
-  if (mode !== "refresh") expect(phaseTrack([], null, a)?.steps).not.toContain("diagnose");
+  expect(sessionProgress({ phase: null, card: { arrangement: a } })).toBeNull();
+  const arrangement = { ...a, confirmed: true };
+  const now = arrangement.levels[arrangement.selected].now;
+  const progress = { done: [] as string[], active: "", skipped: [], spent: 0, used: 0 };
+  const source = { card: { arrangement }, snapshot: { arrangement, progress } };
+  const phase =
+    mode === "paper-review"
+      ? "review"
+      : mode === "challenge" || mode === "practice"
+        ? "practice"
+        : "teach";
+  const start = sessionProgress({ ...source, phase });
+  expect(start?.total).toBe(now.length);
+  expect(start?.goal).toBe(a.units.find((u) => u.id === now[0])?.goal ?? "");
+  expect(start?.stage).toBe(phase === "review" ? "批改" : phase === "practice" ? "练习" : "讲解");
+  progress.done = [...now];
+  expect(sessionProgress({ ...source, phase: "settle" })?.stage).toBe(
+    now.length ? "待结算" : "结算",
+  );
 });
 
 it("切档、改时间和范围即时重排，过短有一键时长，确认后只读", () => {
@@ -113,11 +130,15 @@ it("复习、讲解与讲评的可选阶段", () => {
   if (!only) throw new Error();
   expect(render(only)).toContain("只做摸底");
   expect(render(only)).not.toContain("预计总用时");
-  expect(phaseTrack([], null, only)?.steps).toEqual(["diagnose", "settle"]);
-  expect(phaseTrack([], null, { ...a, probe: "none" })?.steps).not.toContain("diagnose");
-  expect(phaseTrack([], null, fixture("explain"))?.steps).toContain("practice");
+  const previewStage = (a: Arrangement, phase: SessionView["phase"]) =>
+    sessionProgress({ phase, card: { arrangement: a } })?.label;
+  expect(previewStage(only, "diagnose")).toBe("测底");
+  expect(previewStage(only, "settle")).toBe("结算");
+  expect(previewStage({ ...a, probe: "none" }, "teach")).toBe("讲解");
+  expect(previewStage(fixture("explain"), "practice")).toBe("练习");
   const g = fixture("paper-review");
-  expect(phaseTrack([], null, g)?.steps).toEqual(["review", "settle"]);
+  expect(previewStage(g, "review")).toBe("批改");
+  expect(previewStage(g, "settle")).toBe("结算");
   expect(groups(g, true)[1]).toEqual({ label: "漏负号 · 2、3", nos: ["2", "3"] });
   expect(selection(g)).toEqual(["2", "3"]);
   expect(
@@ -234,7 +255,8 @@ it("插卷时标出暂停，收尾接回原进度，忽略过期的讲评", asyn
   expect(controller([card(a)], "settle").content).toContain("接回原进度");
   const widgets = [card(a), card(paper)];
   expect(controller(widgets, "review").content).toContain("已暂停");
-  const { actions, content } = controller(widgets, "settle");
+  const { actions, content, progressCard } = controller(widgets, "settle");
+  expect(progressCard?.arrangement).toBe(a);
   expect(content).toContain("接回原进度");
   vi.mocked(api).mockResolvedValueOnce({ applied: true, arrangement: a });
   await actions?.submit({ version: 5, restore: true });

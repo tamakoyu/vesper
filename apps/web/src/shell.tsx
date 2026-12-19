@@ -35,15 +35,21 @@ const watchWidth = (listener: () => void) => {
   return () => ipadNarrow?.removeEventListener("change", listener);
 };
 
-function IpadStatus({ compact = false }: { compact?: boolean }) {
+export function IpadStatus({ compact = false }: { compact?: boolean }) {
   const connected = useSyncExternalStore(socket.onConnection, socket.isConnected);
+  if (compact && connected) return null;
   return (
     <div
       className={`nav-status${compact ? " compact" : ""}`}
       data-connected={connected}
-      role="status"
+      role={compact ? "alert" : "status"}
     >
       {connected ? "已连上电脑" : "没连上电脑"}
+      {compact && (
+        <button className="btn sec sm" type="button" onClick={() => socket.reconnect()}>
+          重新连接
+        </button>
+      )}
     </div>
   );
 }

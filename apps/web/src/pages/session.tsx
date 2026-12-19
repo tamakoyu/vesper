@@ -1,5 +1,5 @@
 /**
- * 学习会话页（plan.md 5、6.2）：阶段条、消息流、右栏（计划图 / 路线 / 支线追问）。
+ * 学习会话页（plan.md 5、6.2）：单元进度、消息流、右栏（计划图 / 路线 / 支线追问）。
  * 样子照 docs/m3-sample.html，交互照 docs/motion.md。数据和动作在 conversation.ts，消息流在 timeline.tsx，
  * 划词追问在 branches.tsx。
  */
@@ -13,13 +13,8 @@ import { type FileRef, type ImageRef, uploadImage, uploadTextFile } from "../ima
 import { prefersReduced, Tabs, toast } from "../motion.tsx";
 import { useStoredFlag } from "../prefs.ts";
 import { useModels, useSessions } from "../queries.ts";
-import {
-  lastContentAt,
-  PHASE_NAMES,
-  phaseTrack,
-  visitedPhases,
-  waitingForAnswer,
-} from "../session-model.ts";
+import { lastContentAt, waitingForAnswer } from "../session-model.ts";
+import { sessionProgress, weakPointsByRoute } from "../session-progress.ts";
 import { openSettings } from "../settings-dialog.tsx";
 import { useStudyTimer } from "../study-timer.ts";
 import { timerVisible } from "../study-timer-text.ts";
@@ -30,6 +25,7 @@ import { NewStudyEntry } from "./new-study-entry.tsx";
 import { PlanGraph } from "./plan-graph.tsx";
 import { RouteTree } from "./route-tree.tsx";
 import { hasScopeContent, ScopeActionsContext, ScopeLegend, ScopeMap } from "./scope-map.tsx";
+import { ProgressLine } from "./session-progress.tsx";
 import "./session-diagnosis.css";
 import { useArrangement } from "./session-arrangement.tsx";
 import { TimerButton, TimerDueCard } from "./session-timer.tsx";
@@ -75,8 +71,15 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const study = useArrangement(id, conv, scroll.stick, timer?.seconds);
   const arrangement = study.actions?.current;
   const scopeActions = useMemo(
-    () => (conv.readOnly ? undefined : { retest: conv.retestScope, move: conv.pinRoute }),
-    [conv.readOnly, conv.retestScope, conv.pinRoute],
+    () =>
+      conv.readOnly
+        ? undefined
+        : {
+            retest: conv.retestScope,
+            move: conv.pinRoute,
+            weakByRoute: weakPointsByRoute(conv.widgets.values()),
+          },
+    [conv.readOnly, conv.retestScope, conv.pinRoute, conv.widgets],
   );
   stickRef.current = () => {
     scroll.stick.current = true;
@@ -87,23 +90,13 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     ? conv.widgets.get(arrangement.routeId)
     : [...conv.widgets.values()].findLast((w) => w.kind === "scope");
   const scope = lastScope && hasScopeContent(lastScope) ? lastScope : undefined;
-  const progress = scope?.state?.scope?.progress;
   const route = scope?.state?.scope?.route;
-  const completed = route?.details?.completed.length ?? 0;
-  const routeTotal =
-    route?.details?.budget === null ? (progress?.total ?? 0) : (route?.now.length ?? 0);
   const showDiagnosis = phase === "diagnose" && !!scope;
-  const showProgress = progress && (showDiagnosis || (route && routeTotal > 0));
   const selectedTab =
     sideTab && (sideTab !== "route" || scope) ? sideTab : showDiagnosis ? "route" : "plan";
   // 有题在等作答：问题在题目卡片里问，不出「补充一句」
   const waiting = waitingForAnswer(conv.widgets.values(), arrangement);
   const branches = useMemo(() => view?.branches ?? [], [view?.branches]);
-  const visited = useMemo(
-    () => visitedPhases(conv.items, arrangement, conv.widgets),
-    [conv.items, arrangement, conv.widgets],
-  );
-
   const title = view?.title ?? sessions.find((s) => s.id === id)?.title ?? (id ? "" : "新会话");
   const main = models?.slots.main;
   const mainName = main
@@ -262,12 +255,22 @@ export function SessionPage({ id }: { id?: string | undefined }) {
 
   const notFound = !!id && !!conv.loadError;
   const editableSetup = !!id && !!view && !view.parentId && !readOnly;
-  const showPhases = !!id || !!live;
-  const track = useMemo(
-    () => phaseTrack(conv.items, phase, study.track, visited),
-    [conv.items, phase, study.track, visited],
+  const { progressCard, snapshot, waiting: waitingForArrangement } = study;
+  const progress = useMemo(
+    () =>
+      sessionProgress({
+        phase,
+        plan,
+        scope,
+        readOnly,
+        settled: !fresh,
+        card: progressCard ?? undefined,
+        snapshot,
+        waiting: waitingForArrangement,
+      }),
+    [phase, plan, scope, readOnly, fresh, progressCard, snapshot, waitingForArrangement],
   );
-  const curStep = phase && track ? track.steps.indexOf(phase) : -1;
+  const compact = isLanClient && !readOnly;
   const messages = (
     <>
       {notFound && <p className="err">{conv.loadError?.message}</p>}
@@ -296,13 +299,50 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     </>
   );
 
+  const meta = (!isLanClient || view?.subject || readOnly || editableSetup) && (
+    <div className="meta study-setup-meta">
+      {!study.bar && (view?.subject || readOnly) && (
+        <span>
+          {[view?.subject, readOnly ? "LearnHarness 存档 · 只读" : null]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+      )}
+      {study.bar}
+      {editableSetup && !study.bar && (
+        <StudySetupBar
+          key={view.id}
+          setup={view.setup}
+          busy={conv.busy}
+          onSave={conv.changeStudySetup}
+        />
+      )}
+      {!isLanClient && (
+        <span>
+          {(view?.subject || readOnly) && !editableSetup && "· "}
+          {mainName ? (
+            <>主模型 {mainName}</>
+          ) : (
+            <>
+              还没选主模型 ·{" "}
+              <button type="button" className="link" onClick={() => openSettings("models")}>
+                去设置
+              </button>
+            </>
+          )}
+        </span>
+      )}
+    </div>
+  );
+
   return (
     <div className={`sess${id ? "" : " no-side"}${sideOff ? " side-off" : ""}`}>
       <div className="conv">
-        <header className="chead">
+        <header className="chead" data-compact={compact || undefined}>
           <div className="r1">
-            <h1>{notFound ? "会话不存在" : title}</h1>
+            <h1 title={compact ? title : undefined}>{notFound ? "会话不存在" : title}</h1>
             <span className="sp" />
+            {compact && meta}
             {/* 顶栏工具：同一种安静的按钮（图标 + 字）；切换右栏是看的东西，用竖线和动作隔开 */}
             <div className="head-acts">
               {!!id && !readOnly && <CtxRing sessionId={id} />}
@@ -359,116 +399,27 @@ export function SessionPage({ id }: { id?: string | undefined }) {
                     onClick={() => openSide()}
                   >
                     <PanelIcon side="right" />
-                    {showDiagnosis ? "路线" : branches.length ? "计划图 · 支线" : "计划图"}
+                    <span>
+                      {showDiagnosis ? (
+                        "路线"
+                      ) : branches.length ? (
+                        <>
+                          计划图<span className="side-extra"> · 支线</span>
+                        </>
+                      ) : (
+                        "计划图"
+                      )}
+                    </span>
                   </button>
                 </>
               )}
             </div>
           </div>
-          {(!isLanClient || view?.subject || readOnly || editableSetup) && (
-            <div className="meta study-setup-meta">
-              {!study.bar && (view?.subject || readOnly) && (
-                <span>
-                  {[view?.subject, readOnly ? "LearnHarness 存档 · 只读" : null]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
-              )}
-              {study.bar}
-              {editableSetup && !study.bar && (
-                <StudySetupBar
-                  key={view.id}
-                  setup={view.setup}
-                  busy={conv.busy}
-                  onSave={conv.changeStudySetup}
-                />
-              )}
-              {!isLanClient && (
-                <span>
-                  {(view?.subject || readOnly) && !editableSetup && "· "}
-                  {mainName ? (
-                    <>主模型 {mainName}</>
-                  ) : (
-                    <>
-                      还没选主模型 ·{" "}
-                      <button type="button" className="link" onClick={() => openSettings("models")}>
-                        去设置
-                      </button>
-                    </>
-                  )}
-                </span>
-              )}
-            </div>
-          )}
-          {showPhases && !readOnly && track && (
-            <ol className="phases" aria-label="会话阶段">
-              {track.steps.map((p, i) => {
-                const cur = p === phase;
-                const done = !cur && (visited.has(p) || (curStep >= 0 && i < curStep));
-                return (
-                  <li
-                    key={p}
-                    className={cur ? "cur" : done ? "done" : undefined}
-                    aria-current={cur ? "step" : undefined}
-                  >
-                    {PHASE_NAMES[p]}
-                  </li>
-                );
-              })}
-              {track.alt && (
-                <li
-                  className={`alt${phase === "review" ? " cur" : " done"}`}
-                  aria-current={phase === "review" ? "step" : undefined}
-                >
-                  批改{phase === "review" ? " · 进行中" : ""}
-                </li>
-              )}
-            </ol>
-          )}
-          {id && (showProgress || timerVisible(timer?.state)) && (
+          {!compact && meta}
+          {!readOnly && (progress || timerVisible(timer?.state)) && (
             <div className="study-line">
-              {showProgress && (
-                <button
-                  className="diagnosis-progress"
-                  type="button"
-                  aria-controls="rside"
-                  title="查看学习路线"
-                  onClick={() => openSide("route")}
-                >
-                  <span className="diagnosis-progress-label">
-                    {showDiagnosis ? (
-                      <span>
-                        {progress.asked > 0 && `第 ${progress.asked} 题 · `}约{" "}
-                        {Math.max(
-                          progress.asked,
-                          Math.min(progress.cap, progress.asked + progress.left),
-                        )}{" "}
-                        题
-                      </span>
-                    ) : (
-                      <span>
-                        这次 {completed} / {routeTotal} 个点
-                      </span>
-                    )}
-                  </span>
-                  <span className="diagnosis-progress-track" aria-hidden="true">
-                    <span
-                      style={{
-                        width: `${
-                          showDiagnosis
-                            ? progress.total
-                              ? (100 * progress.decided) / progress.total
-                              : 0
-                            : routeTotal
-                              ? (100 * completed) / routeTotal
-                              : 0
-                        }%`,
-                      }}
-                    />
-                  </span>
-                </button>
-              )}
-              {timer && timerVisible(timer.state) && !readOnly && (
+              {progress && <ProgressLine progress={progress} openSide={openSide} />}
+              {timer && timerVisible(timer.state) && (
                 <TimerButton
                   key={timer.state.sessionId}
                   timer={timer.state}
@@ -600,7 +551,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
             <div className="body diagnosis-pane" id="pane-route" role="tabpanel" aria-label="路线">
               <ScopeActionsContext.Provider value={scopeActions}>
                 {route?.details ? (
-                  <RouteTree key={scope.id} w={scope} plan={plan} />
+                  <RouteTree key={scope.id} w={scope} plan={plan} sidebar />
                 ) : (
                   <>
                     <ScopeMap key={scope.id} w={scope} names />

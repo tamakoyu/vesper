@@ -31,7 +31,6 @@ export interface ArrangementActions {
   choose: (nos: string[]) => void;
   submit: (change: ArrangementChange) => Promise<boolean>;
   refresh: (a: Arrangement) => void;
-  onPreview?: (a: Arrangement) => void;
 }
 
 function goal(a: Arrangement, id?: string) {
@@ -332,10 +331,6 @@ export function ArrangementCard({
       ? displayStudyMinutes(a.levels[a.selected].nowMinutes) || a.targetMinutes
       : a.minutes;
   const custom = customInput || (minutes !== null && !times.includes(minutes));
-  const { onPreview } = actions;
-  useEffect(() => {
-    if (preview && !preview.confirmed) onPreview?.(preview);
-  }, [preview, onPreview]);
   const setTime = (n: number | null) => {
     setCustom(n !== null && !times.includes(n));
     change({ minutes: n });

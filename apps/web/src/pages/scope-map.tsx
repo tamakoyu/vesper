@@ -25,9 +25,10 @@ type Mark =
 
 type OnRetest = (w: WidgetView, pointId: string, on: boolean) => Promise<boolean>;
 type OnMove = (w: WidgetView, pointId: string, to: "now" | "later" | null) => Promise<boolean>;
-export const ScopeActionsContext = createContext<{ retest: OnRetest; move: OnMove } | undefined>(
-  undefined,
-);
+export const ScopeActionsContext = createContext<
+  | { retest: OnRetest; move: OnMove; weakByRoute?: ReadonlyMap<string, ReadonlySet<string>> }
+  | undefined
+>(undefined);
 
 export const MARK_SIGN: Record<Mark, string> = {
   "": "○",
@@ -222,7 +223,7 @@ export function usePointAction(w: WidgetView) {
       setPending(undefined);
     }
   }
-  return { action, pending };
+  return { action, pending, weakPoints: actions?.weakByRoute?.get(w.id) };
 }
 
 /** names：只写知识点名字（右栏），结论看符号，依据不列 */

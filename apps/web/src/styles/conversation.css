@@ -44,6 +44,7 @@
   min-height: 0;
 }
 .chead {
+  border-bottom: 1px solid var(--rule);
   padding: 14px 28px 0;
   flex: none;
 }
@@ -71,82 +72,8 @@
   color: var(--ink3);
   margin-top: 1px;
 }
-/* 阶段条：一条线上的几个刻度（按会话类型变，见 phaseTrack），当前阶段用强调色；学习中途讲题岔在右边 */
-.phases {
-  display: flex;
-  margin: 12px 0 0;
-  padding: 0;
-  list-style: none;
-  border-top: 1px solid var(--rule);
-  font-size: 12px;
-  position: relative;
-}
-.phases li {
-  flex: 1;
-  padding: 6px 0 8px;
-  color: var(--ink3);
-  position: relative;
-}
-.phases li::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: -1px;
-  width: 1px;
-  height: 5px;
-  background: var(--rule3);
-}
-.phases li.done {
-  color: var(--ink2);
-}
-.phases li.done::after,
-.phases li.cur::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: -1px;
-  height: 1px;
-  background: var(--ink2);
-}
-.phases li.cur {
-  color: var(--signal);
-}
-.phases li.cur::after {
-  right: 50%;
-  background: var(--signal-fill);
-}
-.phases li.cur::before {
-  background: var(--signal-fill);
-  height: 7px;
-  top: -3px;
-}
-.phases .alt {
-  flex: none;
-  padding-left: 14px;
-}
-.phases .alt::before {
-  display: none;
-}
-.phases .alt.cur::after {
-  display: none;
-}
-.phases .alt.done::after {
-  display: none;
-}
-/* 阶段条第一次出现、或者多出一格（中途进了讲题）时淡入，不跳 */
-.phases li {
-  animation: phase-in var(--t-enter) var(--e-enter) both;
-}
-@keyframes phase-in {
-  from {
-    opacity: 0;
-  }
-}
-/* 没有阶段条时（只读存档）用一条细线和消息流分开 */
-.chead:not(:has(.phases)) {
+.chead:not(:has(.study-line)) {
   padding-bottom: 12px;
-  border-bottom: 1px solid var(--rule);
 }
 
 .msgs {
