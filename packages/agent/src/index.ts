@@ -50,9 +50,11 @@ export {
   arrangementProgress,
   previewArrangement,
   readArrangement,
+  startFollowingLesson,
   studyContinuation,
   submitArrangement,
 } from "./study-arrangement.ts";
+export { completedLesson, finishedLessons, type LessonLink } from "./study-history.ts";
 export { studySummary } from "./study-summary.ts";
 export {
   paceFactor,

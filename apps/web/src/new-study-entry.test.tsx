@@ -1,5 +1,5 @@
 import type { UnfinishedRoute } from "@vesper/agent";
-import { STUDY_MODES, type StudySetup } from "@vesper/core";
+import { STUDY_MODES, type StudySetup, studyTopics } from "@vesper/core";
 import {
   Children,
   type ComponentProps,
@@ -11,7 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { Conversation } from "./conversation.ts";
 import { ReturnIcon } from "./icons.tsx";
-import { NewStudyEntry } from "./pages/new-study-entry.tsx";
+import { lessonHint, NewStudyEntry } from "./pages/new-study-entry.tsx";
 import { Composer } from "./pages/timeline.tsx";
 
 const hooks = vi.hoisted(() => ({
@@ -291,4 +291,20 @@ it("续学走原安排和单元，不发新消息", async () => {
   } finally {
     delete route.continuation;
   }
+});
+
+it("同范围提示匹配到已学完的课，不把其他科目、明确跳过的内容或新主题带进来", () => {
+  const link = {
+    sessionId: "f",
+    title: "定积分练习",
+    subject: "数学",
+    pointIds: studyTopics("数学", "定积分").flatMap((m) => m.points.map((p) => p.id)),
+    depth: "intro" as const,
+    at: 1,
+  };
+  expect(link.pointIds.length).toBeGreaterThan(0);
+  expect(lessonHint([link], "我想学定积分")).toBe(link);
+  expect(lessonHint([link], "跳过定积分")).toBeUndefined();
+  expect(lessonHint([link], "二叉树")).toBeUndefined();
+  expect(lessonHint([link], "定积分和行列式")).toBeUndefined();
 });

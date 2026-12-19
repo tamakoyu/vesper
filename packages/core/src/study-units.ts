@@ -36,6 +36,9 @@ export interface StudyUnitDraft {
   additions: Partial<Record<StudyDepth, string>>;
   completion: string;
   tier?: StudyTier;
+  /** 由程序按目标档分别求得。旧草稿的 tier 只作兼容。 */
+  tiers?: Record<StudyDepth, StudyTier>;
+  covered?: Partial<Record<StudyDepth, "verified" | "check">>;
   /** 程序已校准的系数，或题目步骤与同题型典型步数。缺省按普通单元。 */
   complexity?: number | { steps: number; typicalSteps: number };
   /** 有掌握证据时可传入修正系数。已会的新学和复习仍按各自规则处理。 */
@@ -56,6 +59,7 @@ export interface StudyUnitLevel {
   /** 四项合计为预计用时，复验已含在 practice 内。 */
   minutes: StudyMinutesByActivity;
   retestMinutes: number;
+  checkMinutes?: number;
   /** 任务开始时记录 rawMinutes，供日后按实际用时校准速度。 */
   rawMinutes: number;
   estimatedMinutes: number;
@@ -195,4 +199,34 @@ export function validateStudyUnits(units: readonly StudyUnitDraft[], scope: Stud
   }
   for (const u of units) visit(u);
   return ordered;
+}
+
+export function tierAt(u: StudyUnitDraft, depth: StudyDepth) {
+  return u.tiers?.[depth] ?? u.tier;
+}
+
+/** 同一个单元可同时有已验证的基础、待检查的步骤和新目标。 */
+export function lessonParts(u: StudyUnitDraft, depth: StudyDepth) {
+  const verified: string[] = [],
+    check: string[] = [],
+    fresh: string[] = [];
+  for (const d of STUDY_DEPTHS) {
+    const text = u.additions[d];
+    if (text) {
+      const status = u.covered?.[d];
+      (status === "verified" ? verified : status === "check" ? check : fresh).push(text);
+    }
+    if (d === depth) break;
+  }
+  return { verified, check, fresh };
+}
+
+/** 原目标用于跨课核对，展示与推进时则以这次要学的内容为准。 */
+export function studyGoal(
+  unit: StudyUnitDraft,
+  arrangement: { mode: string; selected: StudyDepth; startedDepths?: Record<string, StudyDepth> },
+) {
+  if (arrangement.mode !== "learn" || !unit.covered) return unit.goal;
+  const parts = lessonParts(unit, arrangement.startedDepths?.[unit.id] ?? arrangement.selected);
+  return parts.fresh.at(-1) ?? parts.check.at(-1) ?? unit.goal;
 }

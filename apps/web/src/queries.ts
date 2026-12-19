@@ -1,5 +1,5 @@
 import { QueryClient, useQuery } from "@tanstack/react-query";
-import type { UnfinishedRoute } from "@vesper/agent";
+import type { LessonLink, UnfinishedRoute } from "@vesper/agent";
 import {
   type Appearance,
   DEFAULT_APPEARANCE,
@@ -99,13 +99,20 @@ export const useTimerSetting = () =>
     queryFn: () => api<{ enabled: boolean }>("/api/study-timer"),
   });
 
-export const useUnfinishedRoutes = () =>
-  useQuery({
+export const useUnfinishedRoutes = () => {
+  const lessons = useQuery({
+    queryKey: ["routes", "lessons"],
+    queryFn: () => api<LessonLink[]>("/api/lessons"),
+    refetchOnMount: "always",
+  });
+  const routes = useQuery({
     queryKey: ["routes"],
     queryFn: () => api<UnfinishedRoute[]>("/api/routes"),
     refetchOnMount: "always",
   });
 
+  return { ...routes, lessons };
+};
 export const useRecentStudySetup = () =>
   useQuery({
     queryKey: ["study-setup"],

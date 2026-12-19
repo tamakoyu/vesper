@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
+import { exactPoints } from "@vesper/core";
 import { migrate, openDatabase, SCORE_SETTING_KEYS, SettingsRepo } from "@vesper/db";
 import {
   FAUX_PROVIDER,
@@ -1442,4 +1443,68 @@ it("学习安排仅显式开启，预览不调模型，双端并发提交只开�
     now.mockRestore();
     ws.terminate();
   }
+});
+
+it("从已学完的课另开同范围草稿，等确认才开讲，旧会话保持不变", async () => {
+  const database = openDatabase(":memory:");
+  const f = await make(undefined, database);
+  const db = database.sqlite;
+  const point = exactPoints("数学", ["函数的奇偶性"])[0] ?? exactPoints("数学", ["奇偶性"])[0];
+  if (!point) throw new Error("找不到测试细点");
+  const unit = {
+    id: "a",
+    goal: "看图",
+    kind: "lesson",
+    pointIds: [point.id],
+    leaves: [point.leaf],
+    materials: [],
+    required: [],
+    optional: [],
+    completion: "会判断",
+    additions: { intro: "读图", solid: "证明", deep: "分段判断", advanced: "综合" },
+  };
+  db.exec(`INSERT INTO sessions(id,title,subject,updated_at) VALUES('s','函数','数学',0);
+ INSERT INTO messages(id,session_id,seq,role,parts) VALUES('m','s',0,'user','[]')`);
+  const state = JSON.stringify({
+    arrangement: {
+      id: "a",
+      title: "函数",
+      confirmed: true,
+      mode: "learn",
+      selected: "intro",
+      startedDepths: { a: "intro" },
+      levels: { intro: { later: [] } },
+      done: ["a"],
+      units: [unit],
+      source: [unit],
+    },
+    tasks: [{ unitId: "a", status: "done", answerIds: [], teachingIds: ["m"] }],
+  });
+  db.prepare(
+    "INSERT INTO widgets(id,session_id,message_id,kind,status,payload,state) VALUES('a','s','m','arrangement','answered','{}',?)",
+  ).run(state);
+  expect(allowedIpadRoute("POST", "/api/sessions/:id/follow")).toBe(true);
+  expect(allowedIpadRoute("GET", "/api/lessons")).toBe(true);
+  expect((await f.inject({ url: "/api/lessons", headers: h })).json()).toMatchObject([
+    { sessionId: "s", depth: "intro", next: "solid" },
+  ]);
+  const response = await f.inject({
+    url: "/api/sessions/s/follow",
+    method: "POST",
+    headers: h,
+    payload: { review: false },
+  });
+  expect(response.statusCode).toBe(200);
+  const id = response.json().sessionId;
+  const view = (
+    await f.inject({ url: `/api/sessions/${id}?supportsArrangement=true`, headers: h })
+  ).json();
+  expect(view.subject).toBe("数学");
+  expect(view.widgets[0]).toMatchObject({
+    kind: "arrangement",
+    status: "open",
+    state: { arrangement: { selected: "solid", confirmed: false } },
+  });
+  expect(view.messages[0].id).toBe(view.widgets[0].messageId);
+  expect(db.prepare("SELECT state FROM widgets WHERE id='a'").get()?.state).toBe(state);
 });
