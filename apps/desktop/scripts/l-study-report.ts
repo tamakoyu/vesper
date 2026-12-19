@@ -32,6 +32,7 @@ interface Usage {
   at: number;
   ms: number | null;
   cached_tokens: number | null;
+  context_tokens: number | null;
   cache_write_tokens: number | null;
   breakdown: { system: number; tools: number; toolResults: number } | null;
 }
@@ -219,15 +220,16 @@ function readSession(db: DatabaseSync, s: Session, filter: Filter) {
       }),
     ) as Widget[];
   const first = messages.find((m) => m.role === "user");
-  const opening = first?.parts.find((p) => p.type === "text")?.text;
+  const openingText = first?.parts.find((p) => p.type === "text")?.text;
   const grading = widgets.find((w) => w.kind === "grading");
-  const mode = normalizeStudySetup(JSON.parse(s.setup ?? "null"), opening, !!grading).mode;
+  const mode = normalizeStudySetup(JSON.parse(s.setup ?? "null"), openingText, !!grading).mode;
   if (filter.mode && filter.mode !== mode && !(mode && STUDY_MODES[mode] === filter.mode)) return;
-  const usage = read(`SELECT at,ms,cached_tokens,cache_write_tokens,breakdown FROM model_usage
+  const usage =
+    read(`SELECT at,ms,cached_tokens,context_tokens,cache_write_tokens,breakdown FROM model_usage
     WHERE session_id=? AND purpose='session' AND slot='main' ORDER BY at,rowid`).map((u) => ({
-    ...u,
-    breakdown: JSON.parse(String(u.breakdown)),
-  })) as Usage[];
+      ...u,
+      breakdown: JSON.parse(String(u.breakdown)),
+    })) as Usage[];
   const segments = read("SELECT started_at,ended_at,seconds FROM study_time WHERE session_id=?");
   const phases = read(
     "SELECT phase, message_id, at FROM session_phases WHERE session_id=? ORDER BY at,rowid",
@@ -253,6 +255,11 @@ function readSession(db: DatabaseSync, s: Session, filter: Filter) {
     created_at: Math.max(messages.at(-1)?.created_at ?? start, widgets.at(-1)?.created_at ?? start),
   };
   type Cut = { seq: number; created_at: number };
+  function cacheRate(requests: Usage[]) {
+    const context = complete(requests.map((u) => u.context_tokens));
+    const cached = complete(requests.map((u) => u.cached_tokens));
+    return context && cached != null ? cached / context : null;
+  }
   function measure(cut: Cut) {
     const included = messages.filter((m) => m.seq <= cut.seq);
     const replies = included.filter((m) => m.role === "assistant");
@@ -306,6 +313,8 @@ function readSession(db: DatabaseSync, s: Session, filter: Filter) {
   const firstContent = [lecture, question, grading]
     .filter((c) => !!c)
     .sort((a, b) => a.seq - b.seq)[0];
+  const opening = at(firstContent);
+  const firstContext = usage[0]?.breakdown;
   const diagnostic = questions.filter(
     (w) => (w.payload.phase ?? messages.find((m) => m.id === w.message_id)?.phase) === "diagnose",
   );
@@ -353,13 +362,18 @@ function readSession(db: DatabaseSync, s: Session, filter: Filter) {
       id: s.id,
       date: s.date,
       mode: mode ?? null,
-      firstContext: usage[0]?.breakdown ?? null,
+      firstContext: firstContext
+        ? { ...firstContext, systemAndTools: firstContext.system + firstContext.tools }
+        : null,
+      firstCacheRate: cacheRate(usage.slice(0, 1)),
+      openingCacheRate: opening ? cacheRate(usage.slice(0, opening.requests)) : null,
+      cacheRate: cacheRate(usage),
       scope: at(scope),
       arrangement: at(card),
       lecture: at(lecture),
       question: at(question),
       grading: at(grading),
-      opening: at(firstContent),
+      opening,
       total,
       estimates: estimates(widgets, complete(segments.map((t) => Number(t.seconds) * 1000))),
       untaught: mode === "learn" || mode === "explain" || mode === "paper-review" ? untaught : null,
@@ -543,10 +557,31 @@ export function markdown(report: ReturnType<typeof collectStats>) {
       "",
       `平均到范围卡 ${seconds(avg.scopeMs) ?? "—"} 秒，到首题 ${seconds(avg.elapsedMs)} 秒，其中模型 ${seconds(avg.modelMs) ?? "—"} 秒，学生等待 ${seconds(avg.waitMs)} 秒。`,
     );
-  table("会话", "首请求系统", "首请求工具定义", "两项合计");
+  lines.push(
+    "",
+    "缓存命中率按缓存读取 token 除以供应商输入总量计算。开场截止到首次讲解、首题或批改表。",
+  );
+  const rate = (ratio: number | null) => (ratio == null ? null : `${(ratio * 100).toFixed(1)}%`);
+  table(
+    "会话",
+    "首请求系统",
+    "首请求工具定义",
+    "两项合计",
+    "首请求命中率",
+    "开场命中率",
+    "全程命中率",
+  );
   for (const s of report.sessions) {
     const c = s.firstContext;
-    row(s.id.slice(0, 8), c?.system, c?.tools, c && c.system + c.tools);
+    row(
+      s.id.slice(0, 8),
+      c?.system,
+      c?.tools,
+      c?.systemAndTools,
+      rate(s.firstCacheRate),
+      rate(s.openingCacheRate),
+      rate(s.cacheRate),
+    );
   }
   const tasks = report.sessions.flatMap((s) => s.estimates.tasks.map((t) => ({ ...t, id: s.id })));
   if (tasks.length) {

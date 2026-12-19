@@ -87,7 +87,7 @@ import {
   type ToolDef,
   type WidgetKind,
 } from "./types.ts";
-import { createWidget, getWidget, gradeWidget } from "./widgets.ts";
+import { createWidget, gradeWidget } from "./widgets.ts";
 
 const PHASE_IDS = Object.keys(PHASE_NAMES) as Phase[];
 const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -1654,7 +1654,16 @@ export function buildTools(): ToolDef[] {
         if (!ANSWER_RESULTS.includes(a.result))
           return { output: `结果只能是 ${ANSWER_RESULTS.join(" / ")}`, isError: true };
         const widgetId = str(a.widgetId);
-        const step = (await getWidget(ctx.database, widgetId))?.payload.step === true;
+        // 补路线也会写入，必须在它之前核对归属和待判状态。
+        const target = ctx.database.sqlite
+          .prepare(
+            "SELECT state->>'$.pending' pending,payload->>'$.step' step FROM widgets WHERE id=? AND session_id=?",
+          )
+          .get(widgetId, ctx.sessionId);
+        if (!target) return failure("不允许", "只能判当前会话的作答。请核对控件 id。");
+        if (!target.pending)
+          return failure("不允许", "这道题不需要判，或者已经判过了。请沿用已有结果。");
+        const step = target.step === 1;
         let route: ReturnType<typeof usedRoute>;
         // 题库外的题：学生走了没列出的路线，补上这条并记为他走的路线
         if (!step && a.addRoute) {

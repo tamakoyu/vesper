@@ -93,18 +93,13 @@ import {
   unfinishedArrangement,
 } from "./study-arrangement.ts";
 import { attachmentText, openingSubject, studyBrief } from "./study-brief.ts";
-import {
-  arrangementFlow,
-  arrangementTool,
-  learningSetup,
-  learningTools,
-  markTeaching,
-  studyFlow,
-} from "./study-flow.ts";
+import { learningSetup, markTeaching } from "./study-flow.ts";
+import { type LoadContext, studyPermissions } from "./study-load.ts";
 import { closingInstructions, studySummary } from "./study-summary.ts";
 import { recordTaskAnswer, updateTask } from "./study-tasks.ts";
 import type { StudyTimer } from "./study-time.ts";
 import { teachingBeforeCard } from "./teaching.ts";
+import { runBatch, ToolTurn } from "./tool-turn.ts";
 import { buildTools, loadPlan } from "./tools.ts";
 import type {
   NoteDraft,
@@ -227,22 +222,9 @@ export interface SessionView {
 
 const outputText = (o: ToolResult["output"]) => (typeof o === "string" ? o : JSON.stringify(o));
 
-/** 支线追问里不给的工具：支线不推进主线的阶段和计划 */
-const MAIN_ONLY = new Set([
-  "log_paper",
-  "propose_study",
-  "set_phase",
-  "plan_init",
-  "plan_update",
-  "settle",
-  "show_scope",
-  "scope_mark",
-  "next_probe",
-  "next_question",
-]);
-
 /** 连接中途断开时，同一个模型请求最多悄悄重发几次 */
 const MAX_DROP_RETRIES = 2;
+const REPEATED_FAILURE = "同一工具连续失败，已停止重复调用。请调整要求后继续。";
 /** 等一会儿；学生点了停止就马上返回 */
 const wait = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((done) => {
@@ -714,6 +696,18 @@ export class SessionEngine {
     yield* this.run(sessionId, opts, needsExplanation(res.widget, answer));
   }
 
+  /** 只展示的路线和批改表不结束回合。重试检查也要识别已经作答的历史控件。 */
+  private waitingMessages(sessionId: string, openOnly: boolean) {
+    const rows = this.deps.database.sqlite
+      .prepare(
+        `SELECT DISTINCT message_id FROM widgets WHERE session_id=? AND (?=0 OR status='open')
+        AND (kind!='scope' OR payload->>'$.purpose' IS NOT 'learning')
+        AND payload->>'$.direct' IS NOT 1 AND kind!='grading'`,
+      )
+      .all(sessionId, Number(openOnly));
+    return new Set(rows.map((row) => String(row.message_id)));
+  }
+
   /**
    * 重试前的准备：这一回合中途出错（接口断了、连接断了）时，学生的话和做完的步骤都已经在库里，
    * 只差模型接着回。这里检查能不能接着回，并删掉出错时留下的半截回复（重试会重新写一遍，不然显示两遍）。
@@ -729,18 +723,7 @@ export class SessionEngine {
       .where(eq(messages.sessionId, sessionId))
       .orderBy(desc(messages.seq))
       .all();
-    const withWidget = new Set(
-      (
-        this.deps.database.sqlite
-          .prepare(
-            `SELECT DISTINCT message_id AS id FROM widgets w WHERE session_id = ?
-              AND (kind != 'scope' OR payload->>'$.purpose' IS NOT 'learning')
-              AND payload->>'$.direct' IS NOT 1
-              AND kind!='grading'`,
-          )
-          .all(sessionId) as { id: string }[]
-      ).map((r) => r.id),
-    );
+    const withWidget = this.waitingMessages(sessionId, false);
     // 出错时只存了文字、没存原始消息的半截回复（模型看不到它们）
     const partial = (r: (typeof rows)[number]) =>
       r.role === "assistant" &&
@@ -1410,9 +1393,10 @@ export class SessionEngine {
       ? plainText(latestInput.parts).startsWith(DRAW_REQUEST)
       : false;
     const current = await this.db
-      .select({ parts: messages.parts })
+      .select({ id: messages.id, role: messages.role, parts: messages.parts })
       .from(messages)
       .where(and(eq(messages.sessionId, sessionId), gt(messages.seq, turnStart)))
+      .orderBy(asc(messages.seq))
       .all();
     const currentParts = current.flatMap((row) => row.parts);
     let figureCount = currentParts.filter((part) => part.type === "figure").length;
@@ -1428,8 +1412,34 @@ export class SessionEngine {
       p.type === "tool_call" && p.name === "bank_search" ? [p.input] : [],
     );
     const selectionTools = new Set(["bank_search", "bank_get", "next_question", "next_probe"]);
-    let selected = currentParts.some((p) => p.type === "tool_call" && selectionTools.has(p.name));
-    let invalidQuery: string | undefined;
+    let selected = currentParts.some(
+      (p) => p.type === "tool_result" && !p.isError && p.name && selectionTools.has(p.name),
+    );
+    const openMessages = current.length ? this.waitingMessages(sessionId, true) : new Set<string>();
+    const turn = new ToolTurn(current, openMessages);
+    // 直接恢复也可能绕过 prepareResume。上次已出卡时，连首次重试请求也省去。
+    if (current.some((row) => openMessages.has(row.id))) {
+      yield { type: "done", usage };
+      return;
+    }
+    // 无安排的旧流程允许不切阶段直接讲。改设置只替换设置行，保留原来的学习任务。
+    const inputText = plainText(latestInput?.parts ?? []);
+    const directLesson =
+      !!latestInput?.parts.some((p) => p.type === "answer") ||
+      /^(?:请|帮我|给我)?(?:讲|解释|对比|演示|为什么)/.test(
+        inputText.startsWith("【设置】") ? this.opening(sessionId) : inputText,
+      );
+    const permissions = () =>
+      studyPermissions(this.deps.database, sessionId, this.tools, {
+        branch: isBranch,
+        manualDraw: drawRequested,
+        directLesson,
+        selected,
+      });
+    if (turn.stalled) {
+      yield { type: "error", message: REPEATED_FAILURE };
+      return;
+    }
     let retryOverflow = false;
     // 连接断开后已经静默重发了几次（每次模型请求单独计）
     let drops = 0;
@@ -1442,22 +1452,7 @@ export class SessionEngine {
     let remind = false;
     for (let step = 0; step < maxSteps; step++) {
       let context: Context;
-      const phase = scopeSession(this.deps.database, sessionId).phase;
-      const flow = studyFlow(this.deps.database, sessionId);
-      const state = arrangementFlow(this.deps.database, sessionId);
-      const tools: Tool[] = this.tools
-        .filter((t) => !(isBranch && MAIN_ONLY.has(t.name)) && (!t.phase || t.phase === phase))
-        .flatMap((t) => {
-          const candidate = arrangementTool(state, t);
-          const allowed =
-            candidate &&
-            (state && !state.a?.confirmed && t.name === "ask_confirm"
-              ? candidate
-              : learningTools(flow, candidate));
-          return allowed
-            ? [{ name: t.name, description: allowed.description, parameters: allowed.parameters }]
-            : [];
-        });
+      const { phase, flow, state, load, tools } = permissions();
       try {
         if (
           !isBranch &&
@@ -1481,6 +1476,7 @@ export class SessionEngine {
           sessionId,
           ref,
           tools,
+          load,
           usage,
           opts,
           retryOverflow,
@@ -1592,6 +1588,7 @@ export class SessionEngine {
           parts.push({ type: "tool_call", id: c.id, name: c.name, input: c.arguments });
       }
       markTeaching(flow, parts);
+      turn.beginReply(parts);
       const a = state?.a;
       const missingControl =
         !calls.length &&
@@ -1696,9 +1693,9 @@ export class SessionEngine {
       };
       // 答错后模型常把讲解只写进思考（学生看不到）就直接出「看懂了吗」。正文没讲解时把控件退回去，
       // 让它先写讲解再出；同批的其他工具（记错因等）照常执行。测底只记结论不讲解（H10），不退回。
-      const graded = calls.find(
-        (c) => c.name === "grade_answer" && NOT_RIGHT.has(String(c.arguments?.result)),
-      );
+      const graded =
+        tools.some((t) => t.name === "grade_answer") &&
+        calls.find((c) => c.name === "grade_answer" && NOT_RIGHT.has(String(c.arguments?.result)));
       if (graded) why ??= "你刚判了他没做对";
       const hold = new Set(
         why && phase !== "diagnose" && wrote < MIN_EXPLAIN && holds < MAX_HOLDS
@@ -1706,44 +1703,47 @@ export class SessionEngine {
           : [],
       );
       if (hold.size) holds++;
-      // 先验完这批图，再决定同批的终止工具是否需要退回。图块仍按原始消息中的工具位置落库。
+      // 两次权限取交集。新阶段新增的工具要等下一次模型请求，旧阶段的权限即时失效。
       const drawings = new Map<string, ToolResult>();
-      for (const c of calls) {
-        if (c.name !== DRAW_FIGURE) continue;
-        const result = await this.exec(ctx, c, isBranch);
-        if (result.figure) figureCount++;
-        drawings.set(c.id, result);
-      }
-      const holdForFigure = new Set(
-        needsFigure()
-          ? calls.filter((c) => ASK_TOOLS.has(c.name) || c.name === "settle").map((c) => c.id)
-          : [],
-      );
-      if (holdForFigure.size) drawRetried = true;
-      const shown = calls.filter(
-        (c) => !hold.has(c.id) && !holdForFigure.has(c.id) && !drawings.has(c.id),
-      );
+      const holdForFigure = new Set<string>();
+      const shown = calls.filter((c) => !hold.has(c.id) && c.name !== DRAW_FIGURE);
       for (const c of shown)
         yield { type: "tool", id: c.id, name: c.name, summary: this.summary(c), status: "running" };
-      const runOne = (c: ToolCall): Promise<ToolResult> => {
-        const drawing = drawings.get(c.id);
-        if (drawing) return Promise.resolve(drawing);
-        if (holdForFigure.has(c.id)) return Promise.resolve({ output: HOLD_DRAW, isError: true });
-        if (hold.has(c.id))
-          return Promise.resolve({ output: holdNote(why as string, c.name), isError: true });
+      let interruptedPaper = false;
+      const execute = async (c: ToolCall): Promise<ToolResult> => {
+        if (interruptedPaper) return { isError: true, output: "批改表已保存，先恢复讲评安排。" };
+        const live = permissions();
+        if (!tools.some((t) => t.name === c.name) || !live.tools.some((t) => t.name === c.name)) {
+          const options = live.tools.map((t) => t.name).join("、");
+          const next = options ? `当前可用：${options}` : "按当前安排简报结果。";
+          const hint =
+            c.name === "next_question" && live.load.beforeExplanation
+              ? "先在正文讲清原题，再用 ask_question 出一道同考法检查题。"
+              : c.name === "find_points" && live.load.knownPoints
+                ? "沿用当前单元已有的细点。"
+                : "";
+          return {
+            isError: true,
+            output: `【不允许】${isBranch ? "支线追问" : (live.phase ?? "开场")} 本次不能调用 ${c.name}。${hint}${next}`,
+          };
+        }
+        if (needsFigure() && (ASK_TOOLS.has(c.name) || c.name === "settle")) {
+          holdForFigure.add(c.id);
+          return { output: HOLD_DRAW, isError: true };
+        }
+        if (hold.has(c.id)) return { output: holdNote(why as string, c.name), isError: true };
         if (c.name === "bank_search") {
           if (searches.some((input) => isDeepStrictEqual(input, c.arguments)))
-            return Promise.resolve({
+            return {
               isError: true,
               output:
                 "【不允许】本回合已查过相同参数。沿用首次结果，不重复检索，缺题可用 ask_question 自编。",
-            });
+            };
           searches.push(c.arguments);
         }
         if (!isBranch && selectionTools.has(c.name)) {
           // 同批 set_phase 也会改变出题阶段，按执行时状态判定。原题核对、批卷不受练习次数限制。
-          const live = scopeSession(ctx.database, ctx.sessionId);
-          const mode = live.setup?.version === 2 ? live.setup.mode : undefined;
+          const mode = live.load.mode;
           const choosing =
             live.phase === "practice" ||
             live.phase === "diagnose" ||
@@ -1751,55 +1751,38 @@ export class SessionEngine {
             mode === "challenge" ||
             mode === "practice" ||
             c.name.startsWith("next_");
-          if (!choosing) return this.exec(ctx, c, isBranch);
-          if (selected)
-            return Promise.resolve({
+          if (choosing && selected)
+            return {
               isError: true,
               output:
                 "【不允许】本题已选过一次。核对现有题面后直接 open_question，缺合适题就 ask_question 自编。测底收到收尾时停止。",
-            });
-          selected = true;
+            };
+          if (choosing) selected = true;
         }
-        if (invalidQuery && invalidQuery === JSON.stringify([c.name, c.arguments]))
-          return Promise.resolve({
-            isError: true,
-            output:
-              "【参数错误】相同参数已被拒绝。按上一条修正层级或格式，资料不全先按已知信息继续。",
-          });
-        return this.exec(ctx, c, isBranch);
+        return turn.before(c, live.phase) ?? this.exec(ctx, c);
       };
-      const ordered =
-        !!state ||
-        calls.some(
-          (c) =>
-            ASK_TOOLS.has(c.name) ||
-            [
-              "show_scope",
-              "scope_mark",
-              "set_phase",
-              "plan_init",
-              "grade_answer",
-              "log_paper",
-              "next_probe",
-            ].includes(c.name),
-        );
-      const results: ToolResult[] = [];
-      if (ordered) {
-        for (const c of calls) results.push(await runOne(c));
-      } else {
-        results.push(...(await Promise.all(calls.map(runOne))));
-      }
-      const previousResult = results.at(-1);
-      const previousCall = calls.at(-1);
-      invalidQuery =
-        previousCall &&
-        ["coverage", "exam_focus", "notes_search", "notes_read", "bank_search"].includes(
-          previousCall.name,
-        ) &&
-        previousResult?.isError &&
-        String(previousResult.output).startsWith("【参数错误】")
-          ? JSON.stringify([previousCall.name, previousCall.arguments])
-          : undefined;
+      const results = await runBatch(
+        calls,
+        async (c) => {
+          const result = await execute(c);
+          if (c.name === "log_paper" && result.isError && pendingPaper(ctx.database, sessionId))
+            interruptedPaper = true;
+          if (result.figure) {
+            figureCount++;
+            drawings.set(c.id, result);
+          }
+          return result;
+        },
+        (c, result) =>
+          turn.record(
+            c.name,
+            c.arguments,
+            outputText(result.output),
+            !!result.isError,
+            result.terminal,
+          ),
+      );
+      if (holdForFigure.size) drawRetried = true;
       const withDrawings = drawings.size
         ? parts.flatMap((part): MessagePart[] => {
             const figure = part.type === "tool_call" ? drawings.get(part.id)?.figure : undefined;
@@ -1812,6 +1795,18 @@ export class SessionEngine {
           .set({ parts: withDrawings })
           .where(eq(messages.id, messageId))
           .run();
+      // 在向客户端交付完成事件前保存配对返回，断开后可从工具结果继续。
+      await this.append(
+        sessionId,
+        "tool",
+        calls.map((c, i) => ({
+          type: "tool_result",
+          id: c.id,
+          name: c.name,
+          output: outputText(results[i]?.output ?? ""),
+          ...(results[i]?.isError ? { isError: true } : {}),
+        })),
+      );
       for (const [i, c] of calls.entries())
         if (shown.includes(c))
           yield {
@@ -1832,23 +1827,13 @@ export class SessionEngine {
           }
         }
       while (pending.length) yield pending.shift() as SessionEvent;
-      await this.append(
-        sessionId,
-        "tool",
-        calls.map((c, i) => ({
-          type: "tool_result",
-          id: c.id,
-          name: c.name,
-          output: outputText(results[i]?.output ?? ""),
-          ...(results[i]?.isError ? { isError: true } : {}),
-        })),
-      );
       if (results.some((r) => r.terminal)) break;
-      if (
-        calls.some((c) => c.name === "log_paper") &&
-        pendingPaper(this.deps.database, sessionId)
-      ) {
+      if (interruptedPaper) {
         yield { type: "error", message: "批改表已保存，重试可继续生成讲评安排。" };
+        return;
+      }
+      if (turn.stalled) {
+        yield { type: "error", message: REPEATED_FAILURE };
         return;
       }
       if (step === maxSteps - 1 && holdForFigure.size) step--;
@@ -1877,15 +1862,9 @@ export class SessionEngine {
     }
   }
 
-  private async exec(ctx: ToolContext, c: ToolCall, isBranch = false): Promise<ToolResult> {
+  private async exec(ctx: ToolContext, c: ToolCall): Promise<ToolResult> {
     const t = this.byName.get(c.name);
-    if (!t || (isBranch && MAIN_ONLY.has(c.name)))
-      return {
-        output: t
-          ? `支线追问里不能用 ${c.name}：阶段和计划只在主线里改`
-          : `没有这个工具：${c.name}`,
-        isError: true,
-      };
+    if (!t) return { output: `没有这个工具：${c.name}`, isError: true };
     if (c.argumentsError)
       return {
         output: `【参数错误】请按工具定义重写合法 JSON，${c.argumentsError}`,
@@ -1903,7 +1882,7 @@ export class SessionEngine {
         ["plan_update", "set_phase", "propose_study", "log_paper", "settle"].includes(c.name) &&
         supportsArrangement(ctx.database, ctx.sessionId);
       if (timed) this.deps.timer?.checkpoint(ctx.sessionId);
-      const result = await t.run(ctx, c.arguments as never);
+      const result = await t.run(ctx, structuredClone(c.arguments) as never);
       if (timed) this.deps.timer?.locationChanged(ctx.sessionId);
       return result;
     } catch (err) {
@@ -1920,7 +1899,7 @@ export class SessionEngine {
       .run(id);
   }
 
-  private async systemPrompt(sessionId: string) {
+  private async systemPrompt(sessionId: string, load: LoadContext) {
     const s = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
     const open = this.deps.database.sqlite
       .prepare(
@@ -1947,17 +1926,13 @@ export class SessionEngine {
         : undefined;
     return buildSystemPrompt(
       {
+        load,
         phase: s?.phase ?? null,
         subject: s?.subject ?? null,
         setup: enabled ? (s?.setup ?? null) : setup,
         ...(enabled
           ? {
-              gradingOnly: !!(
-                arrangement?.confirmed &&
-                !arrangement.paused &&
-                arrangement.mode === "paper-review" &&
-                arrangement.selected === "intro"
-              ),
+              gradingOnly: !!load.gradingOnly,
               arrangement:
                 arrangement?.confirmed && !arrangement.paused
                   ? (closing
@@ -2026,6 +2001,7 @@ export class SessionEngine {
     sessionId: string,
     ref: ModelRef,
     tools: Tool[],
+    load: LoadContext,
     usage: TokenUsage,
     opts: RunOptions,
     force: boolean,
@@ -2038,7 +2014,7 @@ export class SessionEngine {
     const session = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
     if (!session || session.archivedFrom) throw new Error("会话不可用");
     const systemPrompt =
-      (await this.systemPrompt(sessionId)) +
+      (await this.systemPrompt(sessionId, load)) +
       (nudged
         ? "\n上段讲解已展示，不要复述。学生没有常驻输入框。现在直接调用出题工具，或用 plan_update 推进单元。已经答过的题不再出。"
         : "");
