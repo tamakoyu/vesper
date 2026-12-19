@@ -46,6 +46,8 @@ export interface NoteDraft {
   reason: string;
   /** 新建，还是修改已有的 */
   action: "create" | "update";
+  /** 按原文顺序。新增的 before 为空，删除的 after 为空。 */
+  changes?: { section: string; before: string; after: string }[];
   /** 写进去的完整内容 */
   content: string;
   /** 修改时起草那一刻原文的指纹：写入前对一下，Obsidian 里改过就不覆盖 */

@@ -19,7 +19,7 @@ function renderMath(m: MathSeg) {
  */
 function paint(el: HTMLElement, src: string, streaming: boolean, born: number[], mapped = false) {
   // 笔记正文按段编辑，草稿整篇预览。两处均保留原文标题。
-  const context = el.closest(".nin, .note-draft") ? "note" : "reply";
+  const context = el.closest(".nin, .note-draft, .note-change") ? "note" : "reply";
   if (mapped) {
     fieldSources.set(el, src);
   } else fieldSources.delete(el);

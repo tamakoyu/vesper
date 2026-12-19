@@ -125,7 +125,7 @@ const CALLOUT_NAME: Record<string, string> = {
 };
 
 const LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
-const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+export const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 type Line = { text: string; at: number };
 const subline = (line: Line, start: number, end?: number): Line => ({
   text: line.text.slice(start, end),

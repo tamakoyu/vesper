@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { api } from "../../api.ts";
 import { Dialog } from "../../dialog.tsx";
 import { SubmitButton, toast } from "../../motion.tsx";
 import { RichText } from "../../rich-text.tsx";
 import type { WidgetView } from "../../session-model.ts";
+import { changePreviews, type Draft } from "./note-changes.ts";
 import { hhmm } from "./time.ts";
 import type { WidgetActions } from "./types.ts";
 
@@ -81,17 +82,26 @@ export function NoteDraftView({ w, act }: { w: WidgetView; act: WidgetActions })
               )}
             </div>
             {n?.reason && <p className="note-reason">{n.reason}</p>}
-            {n?.warn && <p className="note-warn">{n.warn}</p>}
+            {n?.warn
+              ?.split(/\r?\n/)
+              .filter(Boolean)
+              .map((warning) => (
+                <p className="note-warn" key={warning}>
+                  {warning}
+                </p>
+              ))}
             {r && (
               <p className={r.ok ? "note-ok" : "note-bad"} role={r.ok ? undefined : "alert"}>
                 {r.ok ? "✓ 已写入" : `✗ 没写：${r.error}`}
               </p>
             )}
-            {!gone && n && (
-              <div className="note-draft">
-                <RichText text={stripFrontmatter(n.content)} />
-              </div>
-            )}
+            {!gone &&
+              n &&
+              (n.action === "update" && n.changes?.length ? (
+                <Changes key={path} content={n.content} changes={n.changes} />
+              ) : (
+                <FullNote content={n.content} />
+              ))}
           </div>
         );
       })}
@@ -151,6 +161,72 @@ export function NoteDraftView({ w, act }: { w: WidgetView; act: WidgetActions })
         />
       )}
     </>
+  );
+}
+
+function FullNote({ content }: { content: string }) {
+  return (
+    <div className="note-draft">
+      <RichText text={stripFrontmatter(content)} />
+    </div>
+  );
+}
+
+function FragmentPreview({ text, raw }: { text: string; raw?: boolean }) {
+  return raw ? <pre>{text}</pre> : <RichText text={text} />;
+}
+
+function Changes({
+  content,
+  changes,
+}: {
+  content: string;
+  changes: NonNullable<Draft["changes"]>;
+}) {
+  const [all, setAll] = useState(false);
+  const [full, setFull] = useState(false);
+  const previews = useMemo(() => changePreviews(content, changes), [content, changes]);
+  return (
+    <div className="note-changes">
+      <p>改了 {changes.length} 处，其余没动</p>
+      {previews.slice(0, all ? undefined : 5).map(({ number, section, before, after }) => {
+        const rewrite = before.text && after.text;
+        return (
+          <section className="note-change" key={number}>
+            <h4>
+              <b>{!before.text ? "新增" : !after.text ? "删除" : "改写"}</b>
+              {section.replaceAll(" / ", " › ")}
+            </h4>
+            {before.text && (
+              <div className="note-before">
+                {rewrite && <span>原来</span>}
+                <FragmentPreview {...before} />
+              </div>
+            )}
+            {after.text && (
+              <div className="note-after">
+                {rewrite && <span>改成</span>}
+                <FragmentPreview {...after} />
+              </div>
+            )}
+          </section>
+        );
+      })}
+      {!all && changes.length > 5 && (
+        <button type="button" className="btn txt sm" onClick={() => setAll(true)}>
+          再看 {changes.length - 5} 处
+        </button>
+      )}
+      <button
+        type="button"
+        className="btn txt sm"
+        aria-expanded={full}
+        onClick={() => setFull(!full)}
+      >
+        {full ? "收起全文" : "看全文"}
+      </button>
+      {full && <FullNote content={content} />}
+    </div>
   );
 }
 
