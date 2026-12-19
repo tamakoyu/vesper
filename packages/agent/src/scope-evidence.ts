@@ -1,4 +1,4 @@
-import type { AnswerResult, StudyDepth } from "@vesper/core";
+import { type AnswerResult, STUDY_DEPTHS, type StudyDepth } from "@vesper/core";
 import { type Database, readQuestionKnowledge } from "@vesper/db";
 import type { ScopeMark, ScopePrior, WidgetPayload, WidgetState } from "./types.ts";
 
@@ -21,6 +21,7 @@ interface AnswerRow {
   widget_payload: string | null;
   widget_row: number | null;
   widget_at: number | null;
+  lesson_depth: StudyDepth | null;
 }
 
 /** 学生作答证据保留原题结果。未观察到使用的可选方法不产生证据。 */
@@ -31,10 +32,13 @@ export function answerEvidence(database: Database, sessionId?: string) {
       `SELECT e.id, e.question_id, e.result, e.at, e.point_ids, e.answer_text, e.answer_choice,
               e.session_id, e.photo_path, e.ink_id, q.type, coalesce(e.difficulty, d.level) AS difficulty,
               w.state AS widget_state, w.payload AS widget_payload, w.rowid AS widget_row,
-              w.created_at AS widget_at
+              w.created_at AS widget_at,
+              CASE WHEN a.state->>'$.arrangement.mode'='learn'
+                THEN coalesce(json_extract(a.state,'$.arrangement.startedDepths.' || json_quote(w.payload->>'$.unitId')), 'intro') END AS lesson_depth
          FROM answer_events e JOIN questions q ON q.id=e.question_id
          LEFT JOIN question_difficulty d ON d.question_id=q.id
          LEFT JOIN widgets w ON w.rowid=(SELECT rowid FROM widgets WHERE session_id=e.session_id AND event_id=e.id LIMIT 1)
+         LEFT JOIN widgets a ON a.id=w.payload->>'$.arrangementId' AND a.session_id=e.session_id
          ${filter} ORDER BY e.at, e.rowid`,
     )
     .all(...(sessionId === undefined ? [] : [sessionId])) as unknown as AnswerRow[];
@@ -46,13 +50,15 @@ export function answerEvidence(database: Database, sessionId?: string) {
     const observed: string[] = JSON.parse(r.point_ids ?? "[]") ?? [];
     const tested = points.get(r.question_id) ?? [];
     const state = JSON.parse(widget_state ?? "null") as WidgetState | null;
+    const payload = JSON.parse(widget_payload ?? "null") as WidgetPayload | null;
     const route = state?.route;
     const ids = observed.length ? observed : tested;
     return {
       ...r,
       route,
       unknown: state?.unknown === true && !state.corrected,
-      phase: (JSON.parse(widget_payload ?? "null") as WidgetPayload | null)?.phase,
+      phase: payload?.phase,
+      informal: !!(payload?.step || payload?.priorAttempt || state?.skipped),
       tested,
       // 只记实际解法用到的可选方法，排除被该解法绕开的目标。
       ids: [
@@ -217,12 +223,35 @@ export function pointPriors(
   depth?: StudyDepth,
   options?: { evidence?: Evidence[]; learned?: Readonly<Record<string, number>> },
 ): Record<string, ScopePrior> {
+  return priorReader(database, ids, now, options)(depth);
+}
+
+// 1、2 级都在入门范围。扎实至少 3 级，深入和综合沿用 3、4 级下限。
+// 难度只作必要条件：须独立答对、实际考到此点，不能靠搭配、推断或低档任务越级。
+// 同点的不同教学目标在 study-history 里还要核对单元和该档新增内容。
+export function qualifies(e: Evidence, id: string, depth: StudyDepth = "intro") {
+  if (e.informal || e.result !== "correct" || isWrong(e) || !e.ids.includes(id)) return false;
+  if (depth === "intro") return true;
+  return (
+    (e.difficulty ?? 0) >= (depth === "advanced" ? 4 : 3) &&
+    (!e.lesson_depth || STUDY_DEPTHS.indexOf(e.lesson_depth) >= STUDY_DEPTHS.indexOf(depth)) &&
+    (e.tested.includes(id) || (!e.tested.length && isSingle(e)))
+  );
+}
+
+// 一次读取证据和标记，四档各自筛选。
+export function priorReader(
+  database: Database,
+  ids: string[],
+  now: number,
+  options?: { evidence?: Evidence[]; learned?: Readonly<Record<string, number>> },
+) {
   const evidence = options?.evidence ?? answerEvidence(database);
   const conclusions = priorConclusions(database, evidence);
   const wanted = new Set(ids);
   const byPoint = new Map<string, Evidence[]>();
   for (const e of evidence) {
-    if (e.at > now) continue;
+    if (e.at > now || e.informal) continue;
     for (const id of new Set([...e.ids, ...(conclusions.get(e.id)?.keys() ?? [])])) {
       if (!wanted.has(id)) continue;
       const list = byPoint.get(id) ?? [];
@@ -232,89 +261,99 @@ export function pointPriors(
   }
 
   const flagged = weakMarks(database, now);
-  const minimum = depth === "advanced" ? 4 : depth === "deep" ? 3 : 0;
-  const within = (e: Evidence, days: number) => now - e.at <= days * DAY_MS;
-  return Object.fromEntries(
-    ids.map((id): [string, ScopePrior] => {
-      const history = byPoint.get(id) ?? [];
-      const scoped = (e: Evidence) => conclusions.get(e.id)?.get(id);
-      const missed = (e: Evidence) =>
-        scoped(e) === "warmup-miss" || scoped(e) === "weak" || (isSingle(e) && isWrong(e));
-      const independent = (e: Evidence) =>
-        e.result === "correct" && !isWrong(e) && scoped(e) !== "unverified" && scoped(e) !== "weak";
-      // 标过「薄弱」、之后没独立做对过：不算会，下次先确认
-      const flaggedAt = flagged.get(id);
-      if (flaggedAt !== undefined && !history.some((e) => e.at > flaggedAt && independent(e))) {
-        const days = Math.floor((now - flaggedAt) / DAY_MS);
-        return [
-          id,
-          { tier: "none", at: flaggedAt, why: `${days ? `${days} 天前` : "今天"}标了薄弱` },
-        ];
-      }
-      const lastMiss = history.findLastIndex(missed);
-      const successes = history
-        .slice(lastMiss + 1)
-        .filter((e) => independent(e) || scoped(e) === "known");
-      const qualified = successes.filter((e) => !minimum || (e.difficulty ?? 0) >= minimum);
-      const single = qualified.findLast(
-        (e) =>
-          (scoped(e) === "known" && within(e, 30)) ||
-          (independent(e) &&
-            options?.learned?.[id] !== undefined &&
-            e.at >= options.learned[id] &&
-            within(e, 30)) ||
-          (independent(e) &&
-            isSingle(e) &&
-            ((["填空", "解答"].includes(e.type) && within(e, 30)) ||
-              (["单选", "多选"].includes(e.type) && within(e, 14)))),
-      );
-      const latest = qualified.findLast((e) => independent(e) && within(e, 30));
-      const another =
-        latest &&
-        qualified.findLast(
-          (e) => e.question_id !== latest.question_id && independent(e) && within(e, 30),
-        );
-      if (single && (!another || !latest || single.at >= latest.at))
-        return [
-          id,
-          priorFrom(single, "known", now, scoped(single) === "known" ? "摸底判为会" : "做对"),
-        ];
-      if (latest && another)
-        return [
-          id,
-          {
-            ...priorFrom(latest, "known", now, "做对，近 30 天共做对两道不同的题"),
-            supporting: [latest, another].map((e) => ({ eventId: e.id, result: e.result })),
-          },
-        ];
-      const miss = history[lastMiss];
-      if (miss && scoped(miss) === "warmup-miss" && !successes.length)
-        return [id, { tier: "none", at: miss.at, why: "热身后待确认" }];
-      if (
-        miss &&
-        within(miss, 14) &&
-        !history
+  return (depth?: StudyDepth): Record<string, ScopePrior> => {
+    const within = (e: Evidence, days: number) => now - e.at <= days * DAY_MS;
+    return Object.fromEntries(
+      ids.map((id): [string, ScopePrior] => {
+        const history = byPoint.get(id) ?? [];
+        const scoped = (e: Evidence) => conclusions.get(e.id)?.get(id);
+        const missed = (e: Evidence) =>
+          scoped(e) === "warmup-miss" || scoped(e) === "weak" || (isSingle(e) && isWrong(e));
+        const independent = (e: Evidence) =>
+          e.result === "correct" &&
+          !isWrong(e) &&
+          scoped(e) !== "unverified" &&
+          scoped(e) !== "weak";
+        // 标过「薄弱」、之后没独立做对过：不算会，下次先确认
+        const flaggedAt = flagged.get(id);
+        if (flaggedAt !== undefined && !history.some((e) => e.at > flaggedAt && independent(e))) {
+          const days = Math.floor((now - flaggedAt) / DAY_MS);
+          return [
+            id,
+            { tier: "none", at: flaggedAt, why: `${days ? `${days} 天前` : "今天"}标了薄弱` },
+          ];
+        }
+        const lastMiss = history.findLastIndex(missed);
+        const successes = history
           .slice(lastMiss + 1)
-          .some((e) => independent(e) || e.result === "hinted" || scoped(e) === "known")
-      )
+          .filter((e) => independent(e) || scoped(e) === "known");
+        // 新档位下，后来的部分对、粗心和多点错题也要再验证，但不把每个搭配点一概标为薄弱。
+        const retry = depth
+          ? history.findLastIndex((e) => e.result !== "correct" || isWrong(e))
+          : -1;
+        const qualified = history
+          .slice(Math.max(lastMiss, retry) + 1)
+          .filter((e) => independent(e) && qualifies(e, id, depth));
+        const single = qualified.findLast(
+          (e) =>
+            (scoped(e) === "known" && within(e, 30)) ||
+            (independent(e) &&
+              options?.learned?.[id] !== undefined &&
+              e.at >= options.learned[id] &&
+              within(e, 30)) ||
+            (independent(e) &&
+              isSingle(e) &&
+              ((["填空", "解答"].includes(e.type) && within(e, 30)) ||
+                (["单选", "多选"].includes(e.type) && within(e, 14)))),
+        );
+        const latest = qualified.findLast((e) => independent(e) && within(e, 30));
+        const another =
+          latest &&
+          qualified.findLast(
+            (e) => e.question_id !== latest.question_id && independent(e) && within(e, 30),
+          );
+        if (single && (!another || !latest || single.at >= latest.at))
+          return [
+            id,
+            priorFrom(single, "known", now, scoped(single) === "known" ? "摸底判为会" : "做对"),
+          ];
+        if (latest && another)
+          return [
+            id,
+            {
+              ...priorFrom(latest, "known", now, "做对，近 30 天共做对两道不同的题"),
+              supporting: [latest, another].map((e) => ({ eventId: e.id, result: e.result })),
+            },
+          ];
+        const miss = history[lastMiss];
+        if (miss && scoped(miss) === "warmup-miss" && !successes.length)
+          return [id, { tier: "none", at: miss.at, why: "热身后待确认" }];
+        if (
+          miss &&
+          within(miss, 14) &&
+          !history
+            .slice(lastMiss + 1)
+            .some((e) => independent(e) || e.result === "hinted" || scoped(e) === "known")
+        )
+          return [
+            id,
+            priorFrom(
+              miss,
+              "weak",
+              now,
+              miss.unknown ? "选了不会" : scoped(miss) === "weak" ? "摸底判为不会" : "做错",
+            ),
+          ];
+        const success = successes.at(-1);
         return [
           id,
-          priorFrom(
-            miss,
-            "weak",
-            now,
-            miss.unknown ? "选了不会" : scoped(miss) === "weak" ? "摸底判为不会" : "做错",
-          ),
+          success
+            ? priorFrom(success, "likely", now, scoped(success) === "known" ? "摸底判为会" : "做对")
+            : { tier: "none" },
         ];
-      const success = successes.at(-1);
-      return [
-        id,
-        success
-          ? priorFrom(success, "likely", now, scoped(success) === "known" ? "摸底判为会" : "做对")
-          : { tier: "none" },
-      ];
-    }),
-  );
+      }),
+    );
+  };
 }
 
 /** 在作答、批改或改判落库后同步当前范围。自动项能从原始事件重建，不压过人工修正。 */

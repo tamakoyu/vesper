@@ -435,7 +435,7 @@ function deriveScope(
     : undefined;
   const history = setup ? routeHistory(database, row, w.payload, session.subject, all) : undefined;
   const priors = setup
-    ? pointPriors(database, ids, row.created_at, setup.depth, {
+    ? pointPriors(database, ids, row.created_at, setup.evidenceDepth, {
         evidence: past,
         ...(history ? { learned: history.learned } : {}),
       })
@@ -1204,7 +1204,10 @@ export function buildScopeTools(): ToolDef[] {
           subject,
           all,
         );
-        const priors = pointPriors(ctx.database, ids, now, setup.depth, { evidence: all, learned });
+        const priors = pointPriors(ctx.database, ids, now, setup.evidenceDepth, {
+          evidence: all,
+          learned,
+        });
         const prior: Record<string, ScopePrior> = {};
         const marks: Record<string, ScopeMark> = {};
         const reasons: Record<string, ScopeReason> = {};

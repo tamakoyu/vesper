@@ -1,5 +1,11 @@
 import type { Arrangement, ArrangementChange } from "@vesper/agent";
-import { displayStudyMinutes, STUDY_DEPTHS, STUDY_MODES } from "@vesper/core";
+import {
+  displayStudyMinutes,
+  lessonParts,
+  STUDY_DEPTHS,
+  STUDY_MODES,
+  studyGoal,
+} from "@vesper/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api.ts";
 import {
@@ -14,7 +20,9 @@ import {
   previewProblem,
   selection,
 } from "../../arrangement.ts";
+import { InlineRich } from "../../rich-text.tsx";
 import { clockText } from "../../study-timer-text.ts";
+import { lessonDate } from "../follow-lesson.tsx";
 import { SetupOption, SetupRow } from "../study-setup.tsx";
 import "./arrangement.css";
 
@@ -24,6 +32,7 @@ export interface ArrangementActions {
   sessionId: string;
   current: Arrangement;
   progress: ArrangementView["progress"];
+  completed?: ArrangementView["completed"];
   elapsed?: number;
   busy: boolean;
   saving: boolean;
@@ -35,8 +44,59 @@ export interface ArrangementActions {
 
 function goal(a: Arrangement, id?: string) {
   const unit = a.units.find((u) => u.id === id);
-  return unit?.review ? `第 ${unit.review.questionIds.join("、")} 题` : unit?.goal;
+  if (!unit) return;
+  return unit.review ? `第 ${unit.review.questionIds.join("、")} 题` : studyGoal(unit, a);
 }
+function LessonGroups({ a }: { a: Arrangement }) {
+  if (!a.previousLesson) return null;
+  const level = a.levels[a.selected];
+  const rows = a.units
+    .filter((u) => level.now.includes(u.id) || level.later.includes(u.id))
+    .map((u) => {
+      const d = a.startedDepths?.[u.id] ?? a.selected;
+      const part = lessonParts(u, d);
+      const minutes = u.levels[d].estimatedMinutes;
+      const check = u.levels[d].checkMinutes ?? 0;
+      return {
+        id: u.id,
+        part,
+        check,
+        fresh: part.fresh.length ? minutes - check : 0,
+        verified: !part.fresh.length && !check ? minutes : 0,
+      };
+    });
+  return (
+    <div className="lesson-groups">
+      <div className="progress-note">接着 {lessonDate(a.previousLesson)}</div>
+      {a.mode === "learn" &&
+        (["verified", "check", "fresh"] as const).map((key) => {
+          const group = rows.filter((r) => r.part[key].length);
+          const minutes = group.reduce((n, r) => n + r[key], 0);
+          const label = { verified: "不再重讲", check: "先做一题，做对就过", fresh: "这次新学" }[
+            key
+          ];
+          return (
+            <div key={key}>
+              <b>{label}</b>
+              {minutes > 0 && (
+                <span className="progress-note"> · 约 {duration(minutes, true)}</span>
+              )}
+              {group.length ? (
+                group.map((r) => (
+                  <div key={r.id}>
+                    <InlineRich text={r.part[key].join(" ")} />
+                  </div>
+                ))
+              ) : (
+                <div className="progress-note">暂无</div>
+              )}
+            </div>
+          );
+        })}
+    </div>
+  );
+}
+
 function Preview({ a, extend }: { a: Arrangement; extend?: (n: number) => void }) {
   const level = a.levels[a.selected];
   const { now, later, questions, probe } = level;
@@ -141,6 +201,7 @@ export function ArrangementWidget({
           {a.mode === "refresh" && !a.probeOnly && ` · ${probes[a.probe ?? "quick"]}`}
           {a.graded && a.selected !== "intro" && ` · 第 ${selection(a).join("、")} 题`}
         </div>
+        <LessonGroups a={a} />
         <Preview a={a} />
       </div>
     </section>
@@ -217,7 +278,7 @@ function Scope({ a, change }: { a: Arrangement; change: Patch }) {
         {a.source.map((u) =>
           a.done.includes(u.id) || a.active === u.id ? (
             <span className="muted" key={u.id}>
-              ✓ {u.goal}
+              ✓ {studyGoal(u, a)}
             </span>
           ) : (
             <SetupOption
@@ -231,7 +292,7 @@ function Scope({ a, change }: { a: Arrangement; change: Patch }) {
                 })
               }
             >
-              {u.goal}
+              {studyGoal(u, a)}
             </SetupOption>
           ),
         )}
@@ -363,6 +424,7 @@ export function ArrangementCard({
             项{g.active && ` · 正在学${goal(base, g.active)}`}
           </div>
         )}
+        <LessonGroups a={a} />
         <div className="level-head">
           <Scope a={a} change={change} />
           {!a.probeOnly && <span>预计总用时</span>}

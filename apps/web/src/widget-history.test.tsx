@@ -243,3 +243,61 @@ it.each([false, true])("插卷中原题保留并禁用，接回后原选项恢�
   ).toContain('aria-disabled="true"');
   expect(option(a)).not.toContain('aria-disabled="true"');
 });
+
+vi.mock("@tanstack/react-router", async (original) => ({
+  ...(await original<typeof import("@tanstack/react-router")>()),
+  useNavigate: () => vi.fn(),
+}));
+it("只在本档收尾的结算卡提供下一步，保留确认和笔记按钮", () => {
+  const card: WidgetView = {
+    ...question,
+    kind: "settle",
+    questionId: null,
+    payload: { stem: "小结", settle: { items: [], coversUpTo: 1 } },
+  };
+  const arrangement: NonNullable<WidgetActions["arrangement"]> = {
+    current: fixture(),
+    progress: null,
+    sessionId: "old",
+    busy: false,
+    saving: false,
+    submit: vi.fn(),
+    refresh: vi.fn(),
+    choose: vi.fn(),
+  };
+  const show = (w = card) => render(w, { arrangement, organize: vi.fn() });
+  expect(show()).not.toContain("接着提高");
+  const link = {
+    sessionId: "old",
+    subject: "数学",
+    depth: "intro" as const,
+    title: "定积分",
+    at: 1,
+    pointIds: ["p"],
+  };
+  arrangement.completed = {
+    link: { ...link, next: "solid" },
+    settleId: card.id,
+    independent: ["求面积"],
+    taught: ["分段积分"],
+    hint: "利用对称性。",
+  };
+  const html = show();
+  for (const label of [
+    "能独立做的",
+    "求面积",
+    "只讲过，还没单独做对题",
+    "分段积分",
+    "利用对称性",
+    "接着提高 · 扎实",
+    "复习查漏",
+    "确认结算",
+    "整理到笔记",
+    "拾星",
+  ])
+    expect(html).toContain(label);
+  expect(show({ ...card, id: "earlier" })).not.toContain("接着提高");
+  arrangement.completed.link = { ...link, depth: "advanced" };
+  expect(show()).toContain("综合训练");
+  expect(show()).not.toContain("接着提高");
+});

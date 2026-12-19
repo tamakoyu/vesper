@@ -13,6 +13,7 @@ import {
   type StudyMode,
   type StudySetup,
   studyBudget,
+  studyGoal,
 } from "@vesper/core";
 import type { Database, SessionTimer } from "@vesper/db";
 import {
@@ -816,7 +817,7 @@ export class StudyTimer {
     const available = studyBudget(a.mode, target, elapsed, Math.max(0, estimate - used)).available;
     if (unit)
       parts.push(
-        `当前单元「${unit.goal}」用了 ${Math.round(used)} 分，预估 ${displayStudyMinutes(estimate)}`,
+        `当前单元「${studyGoal(unit, a)}」用了 ${Math.round(used)} 分，预估 ${displayStudyMinutes(estimate)}`,
       );
     if (task && estimate > 0 && used > estimate * 1.5 && !task.overrun) {
       a = reflowArrangement(this.deps.database, id, a, clock.lastTick);
@@ -829,7 +830,7 @@ export class StudyTimer {
         .map((k) => {
           const u = a.units.find((x) => x.id === k);
           return u
-            ? `${k}（${u.goal.slice(0, 24)}，约 ${displayStudyMinutes(u.levels[a.selected].estimatedMinutes)} 分）`
+            ? `${k}（${studyGoal(u, a).slice(0, 24)}，约 ${displayStudyMinutes(u.levels[a.selected].estimatedMinutes)} 分）`
             : k;
         });
       parts.push(

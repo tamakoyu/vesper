@@ -519,3 +519,27 @@ it("直接开始隐藏卡片，仍可从顶栏修改安排", () => {
   expect(content).toContain("扎实");
   expect(html(<ArrangementWidget a={a} actions={actions} expired={false} direct />)).toBe("");
 });
+
+it("接着学的安排按所选档显示三组和来源，保留时长、范围与开始操作", () => {
+  const a = fixture();
+  a.previousLesson = {
+    sessionId: "old",
+    title: "定积分",
+    subject: "数学",
+    pointIds: ["p"],
+    at: new Date(2026, 0, 10).getTime(),
+    depth: "intro",
+    next: "solid",
+  };
+  const content = render(a);
+  for (const label of [
+    "接着 1 月 10 日的入门课",
+    "不再重讲",
+    "先做一题，做对就过",
+    "这次新学",
+    "这次多久",
+    "范围",
+    "开始学习",
+  ])
+    expect(content).toContain(label);
+});

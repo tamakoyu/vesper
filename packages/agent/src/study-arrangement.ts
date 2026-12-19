@@ -18,13 +18,22 @@ import {
   type StudyUnitDraft,
   type StudyUnitScope,
   spokenMode,
+  studyGoal,
+  tierAt,
   validateStudyUnits,
 } from "@vesper/core";
 import { type Database, type MessagePart, STUDY_SETUP_KEY } from "@vesper/db";
 import { notesAllowed } from "./note-access.ts";
 import { noteHistory, sessionVault } from "./note-session.ts";
-import { pointPriors } from "./scope-evidence.ts";
 import { atomic } from "./study/study-days.ts";
+import {
+  evaluatedUnits,
+  historyBrief,
+  type LessonLink,
+  lessonForStart,
+  matchingLesson,
+  refreshLesson,
+} from "./study-history.ts";
 import {
   practiceCounts,
   saveTasks,
@@ -77,6 +86,7 @@ export interface Arrangement extends StudyArrangement, Options {
   planId?: string;
   routeId?: string;
   previousId?: string;
+  previousLesson?: LessonLink;
   paused?: { phase: Phase; setup: StudySetupV2; timer: string | null; atSeconds?: number };
   done: string[];
   active?: string;
@@ -365,6 +375,7 @@ type Base = Pick<
       | "planId"
       | "routeId"
       | "previousId"
+      | "previousLesson"
       | "gradingId"
       | "graded"
       | "units"
@@ -410,7 +421,15 @@ function calculate(
   if (a.graded && selected === "intro" && (active || done.length))
     throw new Error("已经开始讲评，不能切回只批改");
   if (choice.probeOnly && (active || done.length)) throw new Error("已经开讲，不能切回只做测底");
-  let drafts = a.source;
+  // 早期保存的安排只有一个 tier。只在预览或继续执行时展开，不改写旧会话。
+  const assessed =
+    (a.mode === "learn" || a.mode === "refresh") && a.source.some((u) => !u.tiers)
+      ? evaluatedUnits(database, a.source, Date.now(), selected)
+      : a.source;
+  const source = assessed.map((u) =>
+    u.tiers ? { ...u, tier: u.tiers[a.startedDepths?.[u.id] ?? selected] } : u,
+  );
+  let drafts = source;
   if (a.graded) {
     const nos = select(
       questionNos,
@@ -483,6 +502,7 @@ function calculate(
     minutes: choice.minutes ?? null,
     paceFactor: a.paceFactor ?? 1,
     progress: {
+      startedDepths,
       spent,
       probeSpent,
       probeCount,
@@ -509,6 +529,7 @@ function calculate(
     ...base,
     ...choice,
     ...estimated,
+    source,
     selected,
     targetMinutes,
     spent,
@@ -523,13 +544,18 @@ function checkVersion(a: Arrangement, change: ArrangementChange) {
     throw new Error("请提供安排版本");
   return a.version === change.version;
 }
-export function previewArrangement(database: Database, id: string, change: ArrangementChange) {
+export function previewArrangement(
+  database: Database,
+  id: string,
+  change: ArrangementChange,
+  at = Date.now(),
+) {
   session(database, id);
   const a = readArrangement(database, id);
   if (!a) throw new Error("还没有学习安排");
   if (!checkVersion(a, change) || a.paused) return a;
   if (change.resume !== undefined) return prepareContinuation(database, id, a, change).next;
-  return calculate(database, id, a, change);
+  return calculate(database, id, refreshLesson(database, a, at), change);
 }
 
 function scopeWidget(a: Arrangement, messageId: string): WidgetView {
@@ -578,7 +604,11 @@ function scopeWidget(a: Arrangement, messageId: string): WidgetView {
       ),
       budget: a.targetMinutes,
       share: 0,
-      compressible: points(a.units.filter((u) => u.tier === "known").map((u) => u.id)),
+      compressible: [...now, ...later].filter((id) =>
+        a.units
+          .filter((u) => u.pointIds.includes(id))
+          .every((u) => tierAt(u, a.startedDepths?.[u.id] ?? a.selected) === "known"),
+      ),
       sessionsLeft: level.sessionsLeft ?? 0,
     },
   };
@@ -714,7 +744,7 @@ function writePlan(
     insert.run(
       key,
       planId,
-      u.goal.slice(0, 24),
+      studyGoal(u, a).slice(0, 24),
       u.levels[a.selected].content,
       JSON.stringify(u.pointIds),
       doing ? "doing" : "todo",
@@ -858,7 +888,7 @@ export function submitArrangement(
     if (change.resume !== undefined) return resumeStudy(database, id, current, change, at);
     if (change.restore === true) return restore(database, id, current, at);
     if (current.paused) throw new Error("请先完成批改");
-    const a = calculate(database, id, current, change);
+    const a = calculate(database, id, refreshLesson(database, current, at), change);
     if (change.questionCount !== undefined) a.fixedQuantity = true;
     const messageId = studentCommand(
       database,
@@ -1036,18 +1066,10 @@ function confirmedSource(
     }
   }
   const ids = input.units.flatMap((u) => u.pointIds);
-  const priors = pointPriors(database, ids, ctx.now(), input.recommended);
+  const lesson =
+    input.mode === "learn" ? matchingLesson(database, subject, ids, ctx.sessionId) : undefined;
   const source = input.units.map((u) => {
     const leaves = u.leaves ?? [...new Set(u.pointIds.map((p) => POINT_BY_ID.get(p)?.leaf ?? ""))];
-    const tiers = u.pointIds.map((p) => priors[p]?.tier ?? "none");
-    const tier =
-      tiers.length && tiers.every((t) => t === "known")
-        ? "known"
-        : tiers.includes("weak")
-          ? "weak"
-          : tiers.includes("none") || !tiers.length
-            ? "none"
-            : "likely";
     const draft: StudyUnitDraft = {
       id: u.id,
       goal: u.goal,
@@ -1059,14 +1081,20 @@ function confirmedSource(
       optional: u.optional,
       additions: u.additions,
       completion: u.completion,
-      tier,
       ...(u.exercise ? { exercise: u.exercise } : {}),
     };
     return draft;
   });
   const miss = input.mode === "explain" && !ids.length && missedPoints(database, ctx.sessionId);
   return {
-    source: validateStudyUnits(source, scope),
+    source: evaluatedUnits(
+      database,
+      validateStudyUnits(source, scope),
+      ctx.now(),
+      input.recommended,
+      lesson,
+    ),
+    ...(lesson ? { previousLesson: lesson.link } : {}),
     materials,
     ...(miss ? { pointLookupMiss: true } : {}),
   };
@@ -1415,7 +1443,7 @@ export function arrangementSummary(a: Arrangement, grading?: WidgetView) {
         ].join("")
       : "";
   const next = unit
-    ? `${a.active ? "进行中" : "下一项"} ${key}${unit.review ? "" : `（${unit.goal}）`}。`
+    ? `${a.active ? "进行中" : "下一项"} ${key}${unit.review ? "" : `（${studyGoal(unit, a)}）`}。`
     : "";
   // 混合范围已跳过 known。全会时仍保留原始证据，教学与估时同按 likely。
   const tier =
@@ -1425,7 +1453,21 @@ export function arrangementSummary(a: Arrangement, grading?: WidgetView) {
   const points = a.pointLookupMiss
     ? "原题已查，未匹配到考纲细点。沿用原题讲解，出题省略 pointIds，不再查考点。"
     : "";
-  return `学习安排已确认，${STUDY_MODES[a.mode]}，${a.selected}，本次约 ${a.targetMinutes ?? displayStudyMinutes(level.nowMinutes)} 分钟，测底 ${level.probe.count} 题。${next}${points}${tier}${action}${review}`;
+  const depth = (unit && a.startedDepths?.[unit.id]) || a.selected;
+  const plan =
+    unit && a.mode === "learn"
+      ? `当前单元按${depth}，${unit.levels[depth].content.slice(0, 360)}`
+      : "";
+  const carry =
+    a.previousLesson && a.mode === "learn"
+      ? `接着${new Date(a.previousLesson.at).toLocaleDateString("zh-CN")}的${a.previousLesson.depth}课。${JSON.stringify(
+          historyBrief(
+            a.active && unit ? [unit] : a.units.filter((u) => level.now.includes(u.id)),
+            depth,
+          ),
+        )}`
+      : "";
+  return `学习安排已确认，${STUDY_MODES[a.mode]}，${a.selected}，本次约 ${a.targetMinutes ?? displayStudyMinutes(level.nowMinutes)} 分钟，测底 ${level.probe.count} 题。${next}${points}${tier}${action}${review}${plan}${carry}`;
 }
 
 export function unfinishedArrangement(database: Database, id: string) {
@@ -1522,7 +1564,8 @@ export function advanceUnit(ctx: ToolContext, key: string, status: string, detai
       a.startedDepths = { ...a.startedDepths, [key]: a.selected };
       saveProgress(database, a);
       startTask(database, id, a);
-      return `已开始 ${key}。`;
+      const unit = a.units.find((u) => u.id === key);
+      return `已开始 ${key}。${a.mode === "learn" && unit ? unit.levels[a.selected].content.slice(0, 360) : ""}`;
     }
     updateTask(database, a, (t) => {
       t.status = t.excluded === "skip" ? "skipped" : status === "done" ? "done" : "weak";
@@ -1609,7 +1652,7 @@ function continuationDraft(database: Database, id: string, a: Arrangement, minut
     const taught = skipped.has(key) ? [] : (t?.taught ?? []);
     return {
       unitId: key,
-      goal: u?.goal,
+      goal: u ? studyGoal(u, next) : undefined,
       answered: answers
         .filter((r) => r.unit === key)
         .map((r) => ({ widgetId: String(r.id), result: String(r.result) })),
@@ -1740,4 +1783,77 @@ function resumeStudy(
     continueTurn: open?.status !== "open",
     arrangement: next,
   };
+}
+
+/** 直接用上节课的四档目标建可编辑草稿。新会话不继承旧题卡、附件、计时或笔记权限。 */
+export function startFollowingLesson(
+  database: Database,
+  from: string,
+  review: boolean,
+  at = Date.now(),
+) {
+  return atomic(database.sqlite, () => {
+    const lesson = lessonForStart(database, from);
+    const { link } = lesson;
+    const mode = review ? "refresh" : link.next ? "learn" : "challenge";
+    const selected = review ? link.depth : (link.next ?? "advanced");
+    const title =
+      link.title.replace(/(?:入门|扎实|深入|综合)(?:[：:].*)?$/, "").trim() || link.title;
+    const text = `${review ? "复习查漏" : link.next ? "接着提高" : "综合训练"} · ${title}`;
+    const id = newId(at),
+      messageId = newId(at);
+    const probe = review ? "quick" : "none";
+    const setup: StudySetupV2 = { version: 2, mode, depth: selected, probe };
+    database.sqlite
+      .prepare(
+        "INSERT INTO sessions(id,title,subject,setup,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+      )
+      .run(id, text, link.subject, JSON.stringify(setup), at, at);
+    database.sqlite
+      .prepare(
+        "INSERT INTO messages(id,session_id,seq,role,parts,created_at) VALUES(?,?,0,'user',?,?)",
+      )
+      .run(
+        messageId,
+        id,
+        JSON.stringify([
+          { type: "text", text },
+          {
+            type: "command",
+            name: arrangementCommand,
+            text: "【学习安排】沿用上次范围，按新安排继续。",
+          },
+        ]),
+        at,
+      );
+    const drafts = lesson.a.units.map(({ levels: _levels, ...u }) => ({
+      ...u,
+      materials: ["原话"],
+    }));
+    const source = evaluatedUnits(database, drafts, at, selected, lesson);
+    const a = calculate(
+      database,
+      id,
+      {
+        id: newId(at),
+        version: 1,
+        confirmed: false,
+        title,
+        reason: review
+          ? "从上次学过的内容里查漏。"
+          : link.next
+            ? "用上学过的方法，接着学新内容。"
+            : "把学过的方法放在一起练。",
+        previousLesson: link,
+        mode,
+        recommended: selected,
+        source,
+        materials: ["原话"],
+        paceFactor: taskPace(database, link.subject, mode),
+      },
+      { depth: selected, probe },
+    );
+    saveCard(database, id, a, messageId, at);
+    return { sessionId: id };
+  });
 }

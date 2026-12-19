@@ -2,6 +2,7 @@ import type {
   Arrangement,
   ArrangementChange,
   arrangementProgress,
+  completedLesson,
   studyContinuation,
   WidgetView,
 } from "@vesper/agent";
@@ -12,6 +13,7 @@ import {
   STUDY_DEPTHS,
   type StudyDepth,
   type StudyMode,
+  type StudyUnitDraft,
 } from "@vesper/core";
 
 export type Continuation = NonNullable<ReturnType<typeof studyContinuation>>;
@@ -19,6 +21,7 @@ export interface ArrangementView {
   arrangement: Arrangement | null;
   progress: ReturnType<typeof arrangementProgress>;
   continuation?: Continuation;
+  completed?: ReturnType<typeof completedLesson>;
 }
 
 export const levelNames: Record<StudyMode, [string, string, string, string]> = {
@@ -73,8 +76,24 @@ export function continuationAction(c: Continuation) {
 // 未开讲时用接口的单元、速度与四档切分。已开讲的实时用时和扩题模板由服务端补齐。
 export function localPreview(a: Arrangement, patch: ArrangementChange): Arrangement | undefined {
   const selected = patch.depth ?? a.selected;
-  const options = { ...a, ...patch, selected };
-  if (a.confirmed) return;
+  const atDepth = <T extends StudyUnitDraft>(u: T) =>
+    u.tiers ? { ...u, tier: u.tiers[selected] } : u;
+  const options = {
+    ...a,
+    ...patch,
+    selected,
+    source: a.source.map(atDepth),
+    units: a.units.map(atDepth),
+  };
+  if (
+    a.confirmed ||
+    (!!a.previousLesson && patch.depth !== undefined) ||
+    (patch.depth !== undefined &&
+      patch.depth !== a.selected &&
+      (a.mode === "learn" || a.mode === "refresh") &&
+      a.units.some((u) => u.tier !== undefined && !u.tiers))
+  )
+    return;
   if (Object.keys(patch).every((k) => k === "version" || k === "depth")) return options;
   const { mode, source, materials, questionCount, questionNos, unitIds } = options;
   if (questionCount && questionCount > source.length) return;

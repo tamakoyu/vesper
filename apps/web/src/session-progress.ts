@@ -1,3 +1,4 @@
+import { studyGoal } from "@vesper/core";
 import type { ArrangementView } from "./arrangement.ts";
 import { PHASE_NAMES, type Phase, type PlanView, type WidgetView } from "./session-model.ts";
 
@@ -71,11 +72,12 @@ function arrangementUnits(card: State, snapshot?: ArrangementView) {
       ? source.active
       : now.values().next().value;
   const weak = weakUnits(card);
+  const unit = a.units.find((u) => u.id === current);
   return {
     done: done.size,
     total: done.size + now.size,
     weak: [...done].filter((id) => weak.has(id)).length,
-    goal: a.units.find((u) => u.id === current)?.goal ?? "",
+    goal: unit ? studyGoal(unit, a) : "",
     later: level.later.length > 0,
   };
 }

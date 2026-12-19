@@ -5,6 +5,8 @@ import fastifyWebsocket from "@fastify/websocket";
 import {
   type ArrangementChange,
   arrangementProgress,
+  completedLesson,
+  finishedLessons,
   IMAGE_TYPES,
   listUnfinishedRoutes,
   MAX_IMAGE_BYTES,
@@ -17,6 +19,7 @@ import {
   saveImage,
   saveTextFile,
   setScopeRoutePin,
+  startFollowingLesson,
   studyContinuation,
   studySummary,
   submitArrangement,
@@ -514,6 +517,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     progress: arrangementProgress(opts.database, req.params.id),
     continuation: studyContinuation(opts.database, req.params.id),
     closing: studySummary(opts.database, req.params.id),
+    completed: completedLesson(opts.database, req.params.id),
   }));
   app.post<ArrangementRequest>("/api/sessions/:id/arrangement/preview", async (req, reply) => {
     try {
@@ -563,6 +567,22 @@ export async function createApp(opts: AppOptions): Promise<App> {
     studyTimer.timer.flush();
     return chat.listSessions();
   });
+  app.get("/api/lessons", async () => finishedLessons(opts.database));
+  app.post<{ Params: { id: string }; Body: { review: boolean } }>(
+    "/api/sessions/:id/follow",
+    async (req, reply) => {
+      try {
+        if (channel.busy(req.params.id)) return reply.code(409).send({ error: "会话正在处理消息" });
+        if (typeof req.body?.review !== "boolean")
+          return reply.code(400).send({ error: "请选下一步" });
+        const result = startFollowingLesson(opts.database, req.params.id, req.body.review);
+        hub.broadcast({ type: "sessions.changed" });
+        return result;
+      } catch (error) {
+        return reply.code(400).send({ error: (error as Error).message });
+      }
+    },
+  );
   app.get("/api/routes", async () => listUnfinishedRoutes(opts.database));
   app.get<{ Querystring: { version?: string } }>("/api/study-setup", async (req) => {
     const saved = await settings.get<{ setup?: unknown } | null>(STUDY_SETUP_KEY);
