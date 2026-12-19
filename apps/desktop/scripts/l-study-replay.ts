@@ -25,7 +25,7 @@ async function run() {
   const model = await openReplayModel(dry);
   model.source.close();
   let failed = false;
-  for (const c of selected) {
+  const one = async (c: (typeof cases)[number]) => {
     try {
       const { stats, failures, transcript } = await replay(
         c,
@@ -50,7 +50,19 @@ async function run() {
       failed = true;
       console.error(c.name, String(error));
     }
-  }
+  };
+  // 用例各有自己的内存库，真模型最多三个一起跑。登录凭据快过期时逐个跑，避免同时刷新互相作废。
+  const credential = dry ? null : await model.secrets.get(`credential.${model.ref.provider}`);
+  const expires = credential?.startsWith("{") ? JSON.parse(credential).expires : undefined;
+  const fresh = typeof expires !== "number" || expires > Date.now() + 15 * 60_000;
+  const queue = [...selected].sort(
+    (a, b) => Number(b.mode === "practice") - Number(a.mode === "practice"),
+  );
+  await Promise.all(
+    Array.from({ length: !dry && fresh ? 3 : 1 }, async () => {
+      for (let c = queue.shift(); c; c = queue.shift()) await one(c);
+    }),
+  );
   return failed ? 1 : 0;
 }
 run().then(finish, (error) => {
