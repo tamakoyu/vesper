@@ -3,8 +3,9 @@
  * 逐点判断与整题作答分别呈现，保留学生实际写过的步骤。
  * 连线在排完版之后量位置再画，和计划图一样，不会线穿字。
  */
-import { routeMinutesText } from "@vesper/core";
+
 import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import { duration } from "../arrangement.ts";
 import { toast } from "../motion.tsx";
 import type { WidgetView } from "../session-model.ts";
 
@@ -98,6 +99,21 @@ export function scopeCount(w: WidgetView) {
   return (w.payload.scope ?? []).reduce((n, g) => n + g.points.length, 0);
 }
 
+export function hasScopeContent(w: WidgetView) {
+  return w.payload.purpose !== "learning" || scopeCount(w) > 0 || !!routeTime(w);
+}
+
+export function routeTime(w: WidgetView) {
+  const d = w.state?.scope?.route?.details;
+  if (!d) return "";
+  return [
+    d.totalMinutes > 0 && `整体约 ${duration(d.totalMinutes)}`,
+    d.thisMinutes > 0 && d.thisMinutes !== d.totalMinutes && `这次约 ${duration(d.thisMinutes)}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 export function ScopeSummary({ w }: { w: WidgetView }) {
   const groups = w.payload.scope ?? [];
   const core = groups.filter((g) => g.role === "core").flatMap((g) => g.points);
@@ -109,16 +125,21 @@ export function ScopeSummary({ w }: { w: WidgetView }) {
   }
   const route = w.state?.scope?.route;
   const details = route?.details;
+  if (details && !scopeCount(w)) {
+    const time = routeTime(w);
+    return time ? <p className="scope-summary">{time}</p> : null;
+  }
   if (details && route)
     return (
       <p className="scope-summary">
-        整体约 {routeMinutesText(details.totalMinutes)} · 这次 {route.now.length} 个点约{" "}
-        {routeMinutesText(details.thisMinutes)} · 占近年真题分 {Math.round(details.share * 100)}%
+        整体约 {duration(details.totalMinutes)} · 这次
+        {route.now.length > 0 && ` ${route.now.length} 个点`}约 {duration(details.thisMinutes)} ·
+        占近年真题分 {Math.round(details.share * 100)}%
         {(route.later.length > 0 || details.assumedTime) && (
           <>
             <br />
             {route.later.length > 0 &&
-              `以后 ${route.later.length} 个点约 ${routeMinutesText(details.laterMinutes)} · 大概再 ${details.sessionsLeft} 次`}
+              `以后 ${route.later.length} 个点约 ${duration(details.laterMinutes)} · 大概再 ${details.sessionsLeft} 次`}
             {route.later.length > 0 && details.assumedTime && " · "}
             {details.assumedTime && "按 1 小时排，可改学习设置"}
           </>

@@ -21,6 +21,7 @@ import { watchPaper } from "./paper-channel.ts";
 import { queryClient } from "./queries.ts";
 import {
   applyEvent,
+  arrangementFlags,
   buildTimeline,
   type FileRef,
   type ImageRef,
@@ -29,6 +30,7 @@ import {
   lastSeq,
   type Phase,
   RESULT_TEXT,
+  recoveredAfterDisconnect,
   type SessionView,
   type SettlePreview,
   startLive,
@@ -39,7 +41,7 @@ import {
 export const useSessionView = (id: string | undefined) =>
   useQuery({
     queryKey: ["session", id],
-    queryFn: () => api<SessionView>(`/api/sessions/${id}`),
+    queryFn: () => api<SessionView>(`/api/sessions/${id}?supportsArrangement=true`),
     enabled: !!id,
     refetchOnMount: "always",
   });
@@ -118,7 +120,19 @@ export function useConversation(
       if (m.type === "hello" && idRef.current) {
         const live = liveRef.current;
         if (live?.done) void finish(live);
-        else void queryClient.invalidateQueries({ queryKey: ["session", idRef.current] });
+        else {
+          const key = ["session", idRef.current];
+          void queryClient.invalidateQueries({ queryKey: key }).then(() => {
+            if (
+              live &&
+              liveRef.current === live &&
+              recoveredAfterDisconnect(live, queryClient.getQueryData<SessionView>(key))
+            ) {
+              liveRef.current = undefined;
+              setLive(undefined);
+            }
+          });
+        }
       }
       if (m.type === "session.started") {
         if (m.sessionId !== idRef.current) return;
@@ -140,7 +154,9 @@ export function useConversation(
             if (!turn || turn.sessionId !== m.sessionId) return;
             const fresh = queryClient
               .getQueryData<SessionView>(key)
-              ?.widgets.filter((w) => w.kind === "scope" && turn.widgets[w.id]);
+              ?.widgets.filter(
+                (w) => ["scope", "grading", "arrangement"].includes(w.kind) && turn.widgets[w.id],
+              );
             if (!fresh?.length) return;
             const widgets = { ...turn.widgets };
             for (const w of fresh) widgets[w.id] = w;
@@ -216,58 +232,65 @@ export function useConversation(
   );
 
   /* ───────── 时间线 ───────── */
-  const history = useMemo(
-    () => (view ? buildTimeline(view, ownLive ? ownLive.baseSeq : Number.POSITIVE_INFINITY) : []),
-    [view, ownLive],
-  );
+  const baseSeq = ownLive?.baseSeq;
+  const liveWidgets = ownLive?.widgets;
+  const history = useMemo(() => (view ? buildTimeline(view, baseSeq) : []), [view, baseSeq]);
   const items: Item[] = useMemo(() => [...history, ...(ownLive?.items ?? [])], [history, ownLive]);
   const widgets = useMemo(() => {
     const map = new Map<string, WidgetView>();
     for (const w of view?.widgets ?? []) map.set(w.id, w);
-    for (const w of Object.values(ownLive?.widgets ?? {})) map.set(w.id, w);
+    for (const w of Object.values(liveWidgets ?? {})) map.set(w.id, w);
     return map;
-  }, [view, ownLive]);
+  }, [view?.widgets, liveWidgets]);
 
   /* ───────── 动作 ───────── */
   /** 这一回合还在进行（不能再发） */
-  function isBusy() {
-    const cur = liveRef.current;
-    return !!cur && !cur.done && !cur.error && (cur.sessionId === id || !cur.sessionId);
-  }
+  const isBusy = useCallback(
+    function isBusy() {
+      const cur = liveRef.current;
+      return !!cur && !cur.done && !cur.error && (cur.sessionId === id || !cur.sessionId);
+    },
+    [id],
+  );
 
   /**
    * 发一句话（可以带已经上传的图片）。新支线（id 为空）时带上 branch，服务端建好后 onCreated 交回支线 id。
    * 返回是否发出去了。
    */
-  function send(
-    text: string,
-    branch?: BranchStart,
-    images: ImageRef[] = [],
-    files: FileRef[] = [],
-    setup?: StudySetup | null,
-    subject?: string,
-  ): boolean {
-    const t = id && setup !== undefined ? studySetupMessage(setup) : text.trim();
-    if ((!t && !images.length && !files.length) || isBusy() || readOnly) return false;
-    const requestId = newRequestId();
-    localRequest.current = requestId;
-    const l = startLive(requestId, id, lastSeq(viewRef.current), t, images, files);
-    liveRef.current = l;
-    setLive(l);
-    optsRef.current.onActivity?.();
-    socket.send({
-      type: "chat.send",
-      requestId,
-      ...(id ? { sessionId: id } : {}),
-      text: t,
-      ...(!id && branch ? { branch } : {}),
-      ...(!id && subject ? { subject } : {}),
-      ...(setup === undefined ? {} : { setup }),
-      ...(images.length ? { images } : {}),
-      ...(files.length ? { files } : {}),
-    });
-    return true;
-  }
+  const send = useCallback(
+    function send(
+      text: string,
+      branch?: BranchStart,
+      images: ImageRef[] = [],
+      files: FileRef[] = [],
+      setup?: StudySetup | null,
+      subject?: string,
+    ): boolean {
+      const t = id && setup !== undefined ? studySetupMessage(setup) : text.trim();
+      if ((!t && !images.length && !files.length) || isBusy() || readOnly) return false;
+      const requestId = newRequestId();
+      localRequest.current = requestId;
+      const l = startLive(requestId, id, lastSeq(viewRef.current), t, images, files);
+      if (!id && !branch) l.opening = setup?.version === 2 ? setup : {};
+      liveRef.current = l;
+      setLive(l);
+      optsRef.current.onActivity?.();
+      socket.send({
+        type: "chat.send",
+        requestId,
+        ...(id ? { sessionId: id } : {}),
+        text: t,
+        ...arrangementFlags(id, !!branch, t, setup),
+        ...(!id && branch ? { branch } : {}),
+        ...(!id && subject ? { subject } : {}),
+        ...(setup === undefined ? {} : { setup }),
+        ...(images.length ? { images } : {}),
+        ...(files.length ? { files } : {}),
+      });
+      return true;
+    },
+    [id, readOnly, isBusy],
+  );
 
   function changeStudySetup(setup: StudySetup | null): boolean {
     return !!id && send("", undefined, [], [], setup);
@@ -277,30 +300,33 @@ export function useConversation(
    * 点了会话页上的按钮（「结算」「整理到笔记」）：和发消息一样走一回合，但不显示学生气泡。
    * 存档会话不能结算，但可以整理到笔记（整理的是对话，不改会话）。
    */
-  function command(name: "settle" | "note", settleWidgetId?: string): boolean {
-    if (!id || isBusy() || (readOnly && name !== "note") || (isLanClient && name === "note"))
-      return false;
-    const requestId = newRequestId();
-    localRequest.current = requestId;
-    const baseSeq = lastSeq(viewRef.current);
-    const l =
-      name === "note"
-        ? startNote(requestId, id, baseSeq, settleWidgetId)
-        : startLive(requestId, id, baseSeq);
-    if (name === "note" && !socket.isConnected()) l.error = "电脑连接已断开，请重试";
-    liveRef.current = l;
-    setLive(l);
-    optsRef.current.onActivity?.();
-    if (l.error) return true;
-    socket.send({
-      type: "session.command",
-      requestId,
-      sessionId: id,
-      command: name,
-      ...(settleWidgetId ? { settleWidgetId } : {}),
-    });
-    return true;
-  }
+  const command = useCallback(
+    function command(name: "settle" | "note", settleWidgetId?: string): boolean {
+      if (!id || isBusy() || (readOnly && name !== "note") || (isLanClient && name === "note"))
+        return false;
+      const requestId = newRequestId();
+      localRequest.current = requestId;
+      const baseSeq = lastSeq(viewRef.current);
+      const l =
+        name === "note"
+          ? startNote(requestId, id, baseSeq, settleWidgetId)
+          : startLive(requestId, id, baseSeq);
+      if (name === "note" && !socket.isConnected()) l.error = "电脑连接已断开，请重试";
+      liveRef.current = l;
+      setLive(l);
+      optsRef.current.onActivity?.();
+      if (l.error) return true;
+      socket.send({
+        type: "session.command",
+        requestId,
+        sessionId: id,
+        command: name,
+        ...(settleWidgetId ? { settleWidgetId } : {}),
+      });
+      return true;
+    },
+    [id, readOnly, isBusy],
+  );
 
   /**
    * 上一回合中途出错后点「重试」：让模型从断开的地方接着回（学生的话、做完的步骤都已经在库里，不重发）。
@@ -357,15 +383,20 @@ export function useConversation(
   }, [id, readOnly]);
 
   const correct = useCallback<WidgetActions["correct"]>(
-    async (w, to, row) => {
+    async (w, to, row, score) => {
       const from =
         row === undefined
           ? w.state?.result
           : w.state?.rows?.[(w.payload.rows ?? []).findIndex((r) => r.no === row)]?.result;
-      const apply = async (r: AnswerResult) => {
+      const before = w.state?.rows?.[(w.payload.rows ?? []).findIndex((r) => r.no === row)]?.score;
+      const apply = async (r: AnswerResult, points?: number | null) => {
         const next = await api<WidgetView>(`/api/widgets/${w.id}/correct`, {
           method: "POST",
-          body: { result: r, ...(row !== undefined ? { row } : {}) },
+          body: {
+            result: r,
+            ...(points !== undefined ? { score: points } : {}),
+            ...(row !== undefined ? { row } : {}),
+          },
         });
         patchWidget(id, next);
         setLive((l) =>
@@ -374,13 +405,17 @@ export function useConversation(
         return next;
       };
       try {
-        await apply(to);
+        await apply(to, score);
         toast(
           `${row !== undefined ? `第 ${row} 题` : ""}已纠正为「${RESULT_TEXT[to].name}」${w.payload.step ? "" : "· 拾星已重算"}`,
           {
             ...(from
               ? {
-                  undo: () => apply(from).catch((e: Error) => toast(`没撤销成功：${e.message}`)),
+                  undo: () =>
+                    apply(
+                      from,
+                      row && w.payload.paper?.arranged ? (before ?? null) : undefined,
+                    ).catch((e: Error) => toast(`没撤销成功：${e.message}`)),
                 }
               : {}),
           },
@@ -392,117 +427,128 @@ export function useConversation(
     [id],
   );
 
-  const act: WidgetActions = {
-    sessionId: id,
-    canAnswer: !readOnly && !busy,
-    canExplainWithFigure: !!view && !readOnly && allowsFigureRequest(view.subject),
-    ...(!readOnly && (view?.subject === "数学" || view?.subject === "408")
-      ? {
-          drawQuestion: (w: WidgetView) =>
-            send(`${DRAW_REQUEST}请画图讲一下这道题（控件 ${w.id}）：${w.payload.stem}`),
-        }
-      : {}),
-    answer,
-    correct,
-    askHelp: () => send("这道题我卡住了，给点提示。"),
-    settlePreview: (w, results) =>
-      api<SettlePreview>(`/api/widgets/${w.id}/settle-preview`, {
-        method: "POST",
-        body: { results },
-      }),
-    noteAction: async (w, a) => {
-      try {
-        const next = await api<WidgetView>(`/api/widgets/${w.id}/note`, {
-          method: "POST",
-          body: a,
-        });
-        patchWidget(id, next);
-        setLive((l) =>
-          l?.widgets[next.id] ? { ...l, widgets: { ...l.widgets, [next.id]: next } } : l,
-        );
-        return next;
-      } catch (e) {
-        return (e as Error).message;
-      }
-    },
-    openNote: (path) => {
-      api<{ url: string; opened: boolean }>("/api/notes/open", { method: "POST", body: { path } })
-        .then((r) => {
-          // 浏览器里打开时服务端开不了外部程序：交给浏览器
-          if (!r.opened) window.open(r.url, "_self");
-        })
-        .catch((e: Error) => toast(`打不开：${e.message}`));
-    },
-    ...(!isLanClient && !view?.parentId
-      ? {
-          hasSettleNote: (widgetId: string) =>
-            [...widgets.values()].some(
-              (w) => w.kind === "note" && w.payload.settleWidgetId === widgetId,
-            ),
-          organize: (w: WidgetView) => {
-            const current = liveRef.current;
-            if (current?.noteSettleId === w.id && !current.error) return;
-            if (id === idRef.current && !command("note", w.id))
-              toast("当前会话正在处理消息，请稍后再整理");
-          },
-        }
-      : {}),
-    settleConfirm: async (w, results) => {
-      try {
-        const next = await api<WidgetView>(`/api/widgets/${w.id}/settle`, {
+  const act = useMemo<WidgetActions>(
+    () => ({
+      sessionId: id,
+      canAnswer: !readOnly && !busy,
+      canExplainWithFigure: !!view && !readOnly && allowsFigureRequest(view.subject),
+      ...(!readOnly && (view?.subject === "数学" || view?.subject === "408")
+        ? {
+            drawQuestion: (w: WidgetView) =>
+              send(`${DRAW_REQUEST}请画图讲一下这道题（控件 ${w.id}）：${w.payload.stem}`),
+          }
+        : {}),
+      answer,
+      correct,
+      askHelp: () => send("这道题我卡住了，给点提示。"),
+      settlePreview: (w, results) =>
+        api<SettlePreview>(`/api/widgets/${w.id}/settle-preview`, {
           method: "POST",
           body: { results },
+        }),
+      noteAction: async (w, a) => {
+        try {
+          const next = await api<WidgetView>(`/api/widgets/${w.id}/note`, {
+            method: "POST",
+            body: a,
+          });
+          patchWidget(id, next);
+          setLive((l) =>
+            l?.widgets[next.id] ? { ...l, widgets: { ...l.widgets, [next.id]: next } } : l,
+          );
+          return next;
+        } catch (e) {
+          return (e as Error).message;
+        }
+      },
+      openNote: (path) => {
+        api<{ url: string; opened: boolean }>("/api/notes/open", { method: "POST", body: { path } })
+          .then((r) => {
+            // 浏览器里打开时服务端开不了外部程序：交给浏览器
+            if (!r.opened) window.open(r.url, "_self");
+          })
+          .catch((e: Error) => toast(`打不开：${e.message}`));
+      },
+      ...(!isLanClient && !view?.parentId
+        ? {
+            hasSettleNote: (widgetId: string) =>
+              [...widgets.values()].some(
+                (w) => w.kind === "note" && w.payload.settleWidgetId === widgetId,
+              ),
+            organize: (w: WidgetView) => {
+              const current = liveRef.current;
+              if (current?.noteSettleId === w.id && !current.error) return;
+              if (id === idRef.current && !command("note", w.id))
+                toast("当前会话正在处理消息，请稍后再整理");
+            },
+          }
+        : {}),
+      settleConfirm: async (w, results) => {
+        try {
+          const next = await api<WidgetView>(`/api/widgets/${w.id}/settle`, {
+            method: "POST",
+            body: { results },
+          });
+          patchWidget(id, next);
+          setLive((l) =>
+            l?.widgets[next.id] ? { ...l, widgets: { ...l.widgets, [next.id]: next } } : l,
+          );
+          // 结算时间、消息列表跟着变（顶栏的「结算 / 再结算」看它）
+          queryClient.invalidateQueries({ queryKey: ["session", id] });
+          return "ok";
+        } catch (e) {
+          toast(`没结算成功：${(e as Error).message}`);
+          return "bad";
+        }
+      },
+    }),
+    [id, readOnly, busy, view, send, answer, correct, widgets, command],
+  );
+
+  const updateScope = useCallback(
+    async (
+      w: WidgetView,
+      path: "retest" | "route",
+      body: { pointId: string; on: boolean } | { pointId: string; to: "now" | "later" | null },
+    ) => {
+      if (!id || readOnly) return false;
+      const key = ["session", id];
+      try {
+        const updated = await api<WidgetView>(`/api/widgets/${encodeURIComponent(w.id)}/${path}`, {
+          method: "POST",
+          body,
         });
-        patchWidget(id, next);
-        setLive((l) =>
-          l?.widgets[next.id] ? { ...l, widgets: { ...l.widgets, [next.id]: next } } : l,
-        );
-        // 结算时间、消息列表跟着变（顶栏的「结算 / 再结算」看它）
-        queryClient.invalidateQueries({ queryKey: ["session", id] });
-        return "ok";
-      } catch (e) {
-        toast(`没结算成功：${(e as Error).message}`);
-        return "bad";
+        patchWidget(id, updated);
+        const turn = liveRef.current;
+        if (turn?.sessionId === id && turn.widgets[w.id]) {
+          const next = applyEvent(
+            turn,
+            { type: "widget", widget: updated, update: true },
+            view?.phase ?? null,
+          );
+          liveRef.current = next;
+          setLive(next);
+        }
+        void queryClient.invalidateQueries({ queryKey: key });
+        return true;
+      } catch (err) {
+        toast(`${path === "retest" ? "设置重测失败" : "调整路线失败"}，${(err as Error).message}`);
+        return false;
       }
     },
-  };
+    [id, readOnly, view?.phase],
+  );
 
-  async function updateScope(
-    w: WidgetView,
-    path: "retest" | "route",
-    body: { pointId: string; on: boolean } | { pointId: string; to: "now" | "later" | null },
-  ) {
-    if (!id || readOnly) return false;
-    const key = ["session", id];
-    try {
-      const updated = await api<WidgetView>(`/api/widgets/${encodeURIComponent(w.id)}/${path}`, {
-        method: "POST",
-        body,
-      });
-      patchWidget(id, updated);
-      const turn = liveRef.current;
-      if (turn?.sessionId === id && turn.widgets[w.id]) {
-        const next = applyEvent(
-          turn,
-          { type: "widget", widget: updated, update: true },
-          view?.phase ?? null,
-        );
-        liveRef.current = next;
-        setLive(next);
-      }
-      void queryClient.invalidateQueries({ queryKey: key });
-      return true;
-    } catch (err) {
-      toast(`${path === "retest" ? "设置重测失败" : "调整路线失败"}，${(err as Error).message}`);
-      return false;
-    }
-  }
+  const retestScope = useCallback(
+    (w: WidgetView, pointId: string, on: boolean) => updateScope(w, "retest", { pointId, on }),
+    [updateScope],
+  );
 
-  const retestScope = (w: WidgetView, pointId: string, on: boolean) =>
-    updateScope(w, "retest", { pointId, on });
-
-  const pinRoute = (w: WidgetView, pointId: string, to: "now" | "later" | null) =>
-    updateScope(w, "route", { pointId, to });
+  const pinRoute = useCallback(
+    (w: WidgetView, pointId: string, to: "now" | "later" | null) =>
+      updateScope(w, "route", { pointId, to }),
+    [updateScope],
+  );
 
   return {
     view,

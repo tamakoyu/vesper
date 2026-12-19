@@ -146,16 +146,15 @@ it("冷启动四档参数和原题讲解的练习边界", () => {
   }
 });
 
-it("全部已会时复习跳过，从零仍有压缩讲解与动手确认，复杂度和个人速度各乘一次", () => {
+it("全部已会时复习做简短确认，从零仍有压缩讲解与动手确认，复杂度和个人速度各乘一次", () => {
   const units = lessons(3).map((u) => ({ ...u, tier: "known" as const, complexity: 1.25 }));
   const refresh = estimateStudy({ ...input("refresh"), units });
   expect(refresh.levels.solid).toMatchObject({
-    minutes: 0,
-    now: [],
+    now: ["u0", "u1", "u2"],
     later: [],
-    wrapMinutes: 0,
     probe: { count: 0 },
   });
+  expect(refresh.levels.solid.minutes).toBeCloseTo(3 * 3.75 + STUDY_COSTS.minWrap);
   const learned = estimateStudy({ ...input("learn"), units, paceFactor: 1.3 });
   expect(learned.levels.solid.now).toHaveLength(3);
   expect(learned.units[0]?.levels.solid).toMatchObject({
@@ -381,4 +380,77 @@ it("仅展示时进到整分，浮点尾差不会凭空多出一分钟", () => {
   const plan = estimateStudy({ ...input("practice", 50, 10), paceFactor: 1 });
   expect(plan.levels.solid.now).toHaveLength(10);
   expect(plan.levels.solid.minutes).toBe(50);
+});
+
+it("只选已掌握内容时四档按 likely 复验，混合范围仍跳过已掌握点", () => {
+  const known = lesson(0, { tier: "known" });
+  const base = input("refresh", null);
+  const all = estimateStudy({ ...base, units: [known] });
+  const likely = estimateStudy({ ...base, units: [{ ...known, tier: "likely" }] });
+  for (const d of STUDY_DEPTHS) {
+    expect(all.levels[d].now).toEqual(["u0"]);
+    expect(all.levels[d]).toEqual(likely.levels[d]);
+    expect(all.units[0]?.levels[d].minutes.practice).toBeGreaterThan(0);
+    expect(all.units[0]?.levels[d].minutes.teaching).toBeGreaterThan(0);
+  }
+  expect(known.tier).toBe("known");
+  const mixed = estimateStudy({
+    ...base,
+    units: [known, lesson(1, { tier: "weak", required: ["u0"] })],
+  });
+  expect(mixed.levels.solid.now).toEqual(["u1"]);
+  expect(mixed.units[0]?.levels.solid.estimatedMinutes).toBe(0);
+  expect(estimateStudy({ ...base, units: [known], minutes: 1 }).levels.solid.later).toEqual(["u0"]);
+});
+
+it("全会且全面摸底按不同细点重测，受时间和已经发出的题数限制", () => {
+  const base = {
+    ...input("refresh", null),
+    units: [lesson(0, { tier: "known" }), lesson(1, { tier: "known" })],
+    probe: "full",
+    probeOnly: true,
+  } as const;
+  for (const probeOnly of [true, false]) {
+    const level = estimateStudy({ ...base, probeOnly }).levels.solid;
+    expect(level.now).toEqual(probeOnly ? [] : ["u0", "u1"]);
+    expect(level.probe.count).toBe(1);
+    expect(level.probe.minutes).toBe(STUDY_COSTS.probe);
+  }
+  expect(
+    estimateStudy({ ...base, progress: { spent: STUDY_COSTS.probe, probeCount: 1 } }).levels.solid
+      .probe.count,
+  ).toBe(0);
+  expect(estimateStudy({ ...base, probe: "quick" }).levels.solid.probe.count).toBe(0);
+  expect(estimateStudy({ ...base, minutes: 1 }).levels.solid.probe.count).toBe(0);
+});
+
+it("讲评单元的目标区分单题、同错因和正确题", () => {
+  expect(
+    paperReviewUnits(
+      paper.slice(0, 4).map((q, i) => ({ ...q, id: ["2", "4", "3", "1"][i] ?? "" })),
+    ).map((u) => u.goal),
+  ).toEqual(["讲第 2、4 题的共同错因", "讲第 3 题的错因", "对照第 1 题的解法"]);
+});
+
+it("全面重测的题数不超过本次排入的不同细点和原有时间、题数上限", () => {
+  const pointIds = Array.from({ length: 42 }, (_, i) => `代数#第${i}点`);
+  const base = {
+    ...input("refresh", null),
+    scope: { ...scope, pointIds },
+    probe: "full" as const,
+    units: pointIds.map((id, i) => lesson(i, { tier: "known", pointIds: [id] })),
+  };
+  expect(estimateStudy({ ...base, probeOnly: true }).levels.solid.probe.count).toBe(40);
+  expect(estimateStudy({ ...base, minutes: 15, probeOnly: true }).levels.solid.probe.count).toBe(2);
+  const limited = estimateStudy({
+    ...base,
+    minutes: 15,
+    progress: { spent: 0, allowedNow: ["u0"] },
+  }).levels.solid;
+  expect(limited.probe).toMatchObject({
+    count: 1,
+    retest: [pointIds[0]],
+    minutes: STUDY_COSTS.probe,
+  });
+  expect(limited.now).toEqual(["u0"]);
 });

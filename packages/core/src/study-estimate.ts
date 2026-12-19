@@ -80,8 +80,8 @@ export function paperReviewUnits(rows: readonly GradedStudyQuestion[]): StudyUni
     const questionIds = group.map((q) => q.id);
     const error = group[0]?.cause?.kind;
     const goal = error
-      ? `找出 ${questionIds.join("、")} 的共同错因`
-      : `核对 ${questionIds[0]} 的解法`;
+      ? `讲第 ${questionIds.join("、")} 题的${questionIds.length > 1 ? "共同" : ""}错因`
+      : `对照第 ${questionIds[0]} 题的解法`;
     return {
       id,
       kind: "correction",
@@ -363,6 +363,7 @@ function splitLevel(
   units: StudyUnit[],
   depth: StudyDepth,
   recommendedWork: number,
+  retestKnown: boolean,
 ) {
   const { mode, minutes: target, progress } = input;
   const spent = progress?.spent ?? 0;
@@ -385,17 +386,31 @@ function splitLevel(
   const ids = new Set(tasks.map((t) => t.id));
   const ready = tasks.filter((t) => !t.required.some((id) => ids.has(id)));
   const minimum = ready.length ? Math.min(...ready.map((t) => t.cost)) : 0;
-  const probe = diagnosis(
-    input,
-    recommendedWork,
-    capacity - minimum,
-    pending.filter((u) => !u.tier || u.tier === "none").length,
-  );
-  const { now, later, used } = pack(
-    tasks,
-    capacity - probe.minutes,
-    progress?.allowedNow ? new Set(progress.allowedNow) : undefined,
-  );
+  const allowed = progress?.allowedNow ? new Set(progress.allowedNow) : undefined;
+  const issued = progress?.probeCount ?? 0;
+  const points = (list: StudyUnit[]) => [...new Set(list.flatMap((u) => u.pointIds))];
+  // 同一个细点可能拆成多个讲练单元。明确重测时每点一道，不重复占预算。
+  const candidates = retestKnown ? points(pending) : undefined;
+  const limit = candidates
+    ? candidates.length - issued
+    : pending.filter((u) => !u.tier || u.tier === "none").length;
+  const schedule = (count: number) => {
+    const probe = diagnosis(input, recommendedWork, capacity - minimum, count);
+    return { probe, ...pack(tasks, capacity - probe.minutes, allowed) };
+  };
+  let plan = schedule(limit);
+  let retest = candidates;
+  // 讲练和测底共用本次路线。若预留测底后有点排到了以后，逐题退回预算再装入完整单元。
+  if (candidates && !input.probeOnly) {
+    while (plan.probe.count) {
+      const included = new Set(plan.now.map((t) => t.id));
+      retest = points(pending.filter((u) => included.has(u.id)));
+      if (retest.length >= plan.probe.count + issued) break;
+      plan = schedule(plan.probe.count - 1);
+    }
+  }
+  const { now, later, used } = plan;
+  const probe = { ...plan.probe, ...(retest && plan.probe.count ? { retest } : {}) };
   const started = spent + (active?.remaining ?? 0) + probe.minutes;
   const nowWork = started + used;
   // 本次和整份安排分别按一次收尾估时。以后只列净工作量，不再叠加收尾或测底。
@@ -449,7 +464,21 @@ export function estimateStudy(input: StudyEstimateInput) {
       questionCount > ordered.length)
   )
     throw new Error("专项题量不合法或正式题不足");
-  const units = ordered.slice(0, questionCount).map((u) => expandUnit(u, mode, paceFactor));
+  // 主动复习且所选范围全会时，按 likely 的短回顾和复验计时。保留原始掌握证据。
+  const confirmKnown = mode === "refresh" && ordered.every((u) => u.tier === "known");
+  const units = ordered.slice(0, questionCount).map((u) => {
+    if (!confirmKnown) return expandUnit(u, mode, paceFactor);
+    const { levels } = expandUnit(
+      {
+        ...u,
+        tier: "likely",
+        additions: { intro: u.goal, ...u.additions },
+      },
+      mode,
+      paceFactor,
+    );
+    return { ...u, levels };
+  });
   const {
     done = [],
     active,
@@ -488,6 +517,8 @@ export function estimateStudy(input: StudyEstimateInput) {
     mode,
     recommended: input.recommended,
     units,
-    levels: studyLevels((depth) => splitLevel(input, units, depth, recommendedWork)),
+    levels: studyLevels((depth) =>
+      splitLevel(input, units, depth, recommendedWork, confirmKnown && input.probe === "full"),
+    ),
   };
 }

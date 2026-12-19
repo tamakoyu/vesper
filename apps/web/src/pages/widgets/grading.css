@@ -1,0 +1,78 @@
+.ctl:has(.grade) .sum {
+  flex-wrap: wrap;
+}
+.grade-wrap .grade {
+  table-layout: fixed;
+}
+.grade-wrap .grade th {
+  white-space: nowrap;
+}
+.grade th:first-child {
+  width: 10%;
+}
+.grade th:nth-child(2) {
+  width: 24%;
+}
+.grade th:nth-child(3) {
+  width: 28%;
+  min-width: 6em;
+}
+.grade th:last-child {
+  width: 80px;
+}
+.grade-wrap .grade td,
+.grade-wrap .grade td:nth-child(2) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.grade-wrap .grade .res-btn {
+  max-width: 100%;
+  white-space: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.grade td > span,
+.grade .res-btn > span:not(.sr) {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  vertical-align: middle;
+}
+.grade .rj {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.grade .score-edit {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  flex: 1 0 100%;
+  font-size: 13px;
+  padding-block: 4px;
+}
+.score-edit label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.score-edit .input {
+  width: 76px;
+  min-height: 32px;
+  border-radius: var(--r-sm);
+}
+.score-edit .input:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 3px;
+}
+[data-device="ipad"] :is(.grade, .ctl:has(.grade) .ctl-f) :is(button, input) {
+  min-height: 44px;
+  min-width: 44px;
+}
+@media (any-pointer: coarse) {
+  :is(.grade, .ctl:has(.grade) .ctl-f) :is(button, input) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}

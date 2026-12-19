@@ -723,9 +723,20 @@ export async function currentScope(ctx: Pick<ToolContext, "database" | "sessionI
   return (await scopeProgress(ctx.database, ctx.sessionId))?.widget;
 }
 
+/** 只有已确认的全会全面摸底安排才会给学习路线写入重测范围。 */
+export function arrangedRetest(widget: WidgetView) {
+  return !!(widget.payload.arrangementVersion && widget.state?.scope?.retest?.length);
+}
+
 export function diagnosisStop(status: Awaited<ReturnType<typeof diagnosisProgress>>) {
   const progress = status?.widget.state?.scope?.progress;
   if (!status || !progress) return;
+  // 上限按发出题数计算，断线接回最后一道时仍要等本题作答、判分。
+  if (
+    arrangedRetest(status.widget) &&
+    status.attempts.some((q) => q.status === "open" || q.pending)
+  )
+    return;
   if (status.overBudget) return "剩余测底时间不够下一题";
   if (!progress.left && !status.warm.length) return "这次要测的点都有结论了";
   const route = status.widget.state?.scope?.route?.details;

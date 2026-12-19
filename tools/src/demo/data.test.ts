@@ -148,3 +148,25 @@ it("--data 保留已有库和附件，清理旧的外部笔记路径", async () 
     },
   });
 });
+
+it("已会复习的合成作答只写演示拷贝，复用时不重复加题", async () => {
+  await withSettings(realDir, (s) => s.all());
+  const opts = { realDir, tempRoot: root, realCopy: true, faux: true, knownReview: true };
+  const count = (dir: string) => {
+    const db = openDatabase(join(dir, "vesper.db"));
+    try {
+      return Number(
+        db.sqlite.prepare("SELECT count(*) AS n FROM answer_events WHERE result='correct'").get()
+          ?.n,
+      );
+    } finally {
+      db.close();
+    }
+  };
+  const { dataDir } = await prepareDemoData(opts);
+  const n = count(dataDir);
+  expect(n).toBeGreaterThan(0);
+  await prepareDemoData({ ...opts, data: dataDir });
+  expect(count(dataDir)).toBe(n);
+  expect(count(realDir)).toBe(0);
+});

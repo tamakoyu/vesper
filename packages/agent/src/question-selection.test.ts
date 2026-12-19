@@ -433,3 +433,87 @@ it("复习查漏跨天保留已测题，不重新测底", async () => {
   expect((await call("next_probe")).isError).toBe(true);
   expect(studySummary(d, "s")?.stats.mastery?.known).toBe(1);
 });
+
+async function mastered(probeOnly: boolean, mixed = false) {
+  const propose = setup("refresh", { minutes: 30, probe: "full" });
+  const ids = points.slice(0, 2);
+  for (const [i, id] of ids.entries()) {
+    if (mixed && i) break;
+    bank(`known${i}`, 3, id);
+    d.sqlite
+      .prepare(
+        "INSERT INTO answer_events(id,question_id,at,result,context,point_ids,difficulty,answer_text) VALUES (?,?,?,'correct','quick',?,3,'1')",
+      )
+      .run(`prior${i}`, `known${i}`, now - 1000, JSON.stringify([id]));
+  }
+  await propose(ids.map((id, i) => unit(i, id)));
+  const draft = readArrangement(d, "s");
+  expect(draft?.source.map((u) => u.tier)).toEqual(["known", mixed ? "none" : "known"]);
+  expect(draft?.levels.solid.probe.count).toBe(mixed ? 1 : 2);
+  const a = submitArrangement(d, "s", { version: 1, probeOnly }, now).arrangement;
+  expect(a.levels.solid.probe.count).toBe(mixed ? 1 : 2);
+  expect(d.sqlite.prepare("SELECT result FROM answer_events WHERE id='prior0'").get()?.result).toBe(
+    "correct",
+  );
+  return ids;
+}
+
+it.each([true, false])("已会范围明确全面重测，按安排出题，恢复不重出，纯测 %s", async (only) => {
+  const remaining = new Set(await mastered(only));
+  for (let i = 0; i < 2; i++) {
+    const result = await call("next_probe");
+    expect(result.output).toHaveProperty("下一个点");
+    const point = (result.output as { 下一个点: { id: string } }).下一个点.id;
+    expect(remaining.delete(point)).toBe(true);
+    expect((await ask(point)).terminal).toBe(true);
+    const pending = last.id;
+    expect((await diagnosisProgress(d, "s"))?.attempts.at(-1)).toMatchObject({
+      id: pending,
+      status: "open",
+    });
+    expect(await call("next_probe")).toMatchObject({
+      isError: true,
+      output: expect.stringContaining("等作答"),
+    });
+    expect((await ask(point)).isError).toBe(true);
+    expect(last.id).toBe(pending);
+    await answer();
+  }
+  expect((await call("next_probe")).output).toHaveProperty("收尾");
+  expect(
+    (await call("set_phase", { phase: only ? "settle" : "teach", reason: "已测完" })).isError,
+  ).toBeFalsy();
+  if (only) expect(studySummary(d, "s")?.stats.mastery?.known).toBe(2);
+  else {
+    expect((await call("plan_update", { nodeId: "u0", status: "doing" })).isError).toBeFalsy();
+    const question = await ask(points[0] ?? "", { stem: "讲解后复验" });
+    expect(question.terminal, JSON.stringify(question.output)).toBe(true);
+  }
+});
+it("混合范围全面摸底只测未掌握的点", async () => {
+  const ids = await mastered(true, true);
+  expect((await call("next_probe")).output).toMatchObject({ 下一个点: { id: ids[1] } });
+  expect((await ask(ids[0] ?? "")).isError).toBe(true);
+  expect((await ask(ids[1] ?? "")).terminal).toBe(true);
+  await answer();
+  expect((await call("next_probe")).output).toHaveProperty("收尾");
+});
+
+it("重测只收单点，本次答错依现有证据记弱，改时长后只测剩下的点", async () => {
+  const ids = await mastered(true);
+  const first = ids[0] ?? "";
+  expect((await ask(first, { pointIds: ids })).isError).toBe(true);
+  expect((await ask(first)).terminal).toBe(true);
+  await answerWidget(d, last.id, { unknown: true }, now + 1);
+  expect((await diagnosisProgress(d, "s"))?.widget.state?.scope?.marks[first]).toBe("weak");
+  const after = submitArrangement(d, "s", { version: 2, minutes: 60 }, now + 2);
+  expect(after.arrangement.levels.solid.probe.count).toBe(1);
+  expect((await call("next_probe")).output).toMatchObject({ 下一个点: { id: ids[1] } });
+  expect((await ask(ids[1] ?? "")).terminal).toBe(true);
+  await answer();
+  expect((await call("set_phase", { phase: "settle", reason: "已测完" })).isError).toBeFalsy();
+  expect(studySummary(d, "s")?.stats.mastery).toEqual({ known: 1, weak: 1 });
+  expect(d.sqlite.prepare("SELECT result FROM answer_events WHERE id='prior0'").get()?.result).toBe(
+    "correct",
+  );
+});

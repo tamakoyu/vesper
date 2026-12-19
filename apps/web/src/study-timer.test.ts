@@ -1,7 +1,7 @@
 import type { TimerState } from "@vesper/agent";
 import { expect, it } from "vitest";
 import { routeTreeOrder } from "./pages/route-tree-order.ts";
-import { clockText, durationText, timerText } from "./study-timer-text.ts";
+import { clockText, durationText, timerText, timerVisible } from "./study-timer-text.ts";
 
 it("计时按秒显示，最后十分钟换成剩余分钟；不限时一直显示已学", () => {
   const timer: TimerState = {
@@ -14,6 +14,9 @@ it("计时按秒显示，最后十分钟换成剩余分钟；不限时一直显�
     awaySeconds: 0,
     due: null,
   };
+  expect(timerVisible({ ...timer, paused: "waiting", running: false })).toBe(false);
+  expect(timerVisible(timer)).toBe(true);
+  expect(timerVisible({ ...timer, paused: "manual", running: false })).toBe(true);
   expect(clockText(-1)).toBe("0:00");
   expect(clockText(2529.5)).toBe("42:09");
   expect(clockText(3725)).toBe("1:02:05");

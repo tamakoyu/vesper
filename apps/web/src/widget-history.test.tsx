@@ -159,3 +159,56 @@ it("学习路线没有测底确认，诊断与旧范围保留原来的确认", (
     );
   }
 });
+
+it("讲完未出题时只显示一个继续选项，不显示自由输入", () => {
+  const html = render({
+    ...question,
+    kind: "confirm",
+    questionId: null,
+    payload: { stem: "接着学", continueStudy: true, options: [{ key: "A", text: "继续" }] },
+  });
+  expect(html).toContain("继续");
+  expect(html).not.toContain("textarea");
+  expect(html.match(/<button/g)).toHaveLength(1);
+});
+
+it("无知识点的路线只列用时，连用时也没有就隐藏整张卡", () => {
+  const route = (minutes: number) =>
+    render({
+      ...question,
+      kind: "scope",
+      questionId: null,
+      status: "answered",
+      payload: { stem: "学习路线", title: "题目讲解", purpose: "learning", scope: [] },
+      state: {
+        scope: {
+          marks: {},
+          route: {
+            kind: "topic",
+            depth: "solid",
+            minutes,
+            now: [],
+            later: [],
+            pins: {},
+            details: {
+              budget: minutes,
+              queue: [],
+              completed: [],
+              done: [],
+              totalMinutes: minutes,
+              thisMinutes: minutes,
+              laterMinutes: 0,
+              teachingMinutes: minutes,
+              share: 0,
+              sessionsLeft: 0,
+            },
+          },
+        },
+      },
+    });
+  expect(route(25)).toContain("25 分钟");
+  expect(route(25)).not.toMatch(/0 个点|0 个知识点|rt-bar/);
+  expect(route(147)).toContain("2 小时 25 分");
+  expect(route(27)).toContain("27 分钟");
+  expect(route(0)).toBe("");
+});

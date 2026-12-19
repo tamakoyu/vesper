@@ -1,5 +1,5 @@
 import type { UnfinishedRoute } from "@vesper/agent";
-import type { StudySetup } from "@vesper/core";
+import { STUDY_MODES, type StudySetup } from "@vesper/core";
 import {
   Children,
   type ComponentProps,
@@ -33,6 +33,7 @@ vi.mock("react", async (importOriginal) => ({
       },
     ];
   },
+  useLayoutEffect: (effect: () => void) => hooks.effects.push(effect),
   useEffect: (effect: () => void) => hooks.effects.push(effect),
 }));
 
@@ -46,7 +47,7 @@ vi.mock("./start-session.ts", () => ({ takeStart: () => takeStart() }));
 
 const previousSetup: StudySetup = { kind: "topic", depth: "deep", minutes: 120 };
 const recent = { data: { setup: previousSetup }, isFetching: false, refetch: vi.fn() };
-const takeStart = vi.fn<() => string | null>();
+const takeStart = vi.fn<() => import("./start-session.ts").Opening | null>();
 const routes: UnfinishedRoute[] = ["变上限积分", "二叉树的遍历", "进程管理", "数据链路层"].map(
   (topic, i) => ({
     topic,
@@ -99,6 +100,7 @@ function entry() {
   let draft = "";
   const send = vi.fn(() => true);
   const onSend = vi.fn();
+  const onContinue = vi.fn();
 
   function render() {
     hooks.cursor = 0;
@@ -110,6 +112,7 @@ function entry() {
         draft = text;
       },
       onSend,
+      onContinue,
       attach: { items: [], uploading: false, add: vi.fn(), remove: vi.fn() },
       scroll: { ref: { current: null }, onScroll: vi.fn() },
       children: null,
@@ -128,7 +131,7 @@ function entry() {
     return button.props;
   }
 
-  return { render, option, send, onSend };
+  return { render, option, send, onSend, onContinue };
 }
 
 beforeEach(() => {
@@ -139,10 +142,12 @@ beforeEach(() => {
   takeStart.mockReset();
 });
 
-it("选择未完成专题，带出类型和程度，可改时间并带科目发送首条消息", async () => {
+it("选择未完成专题，仅显示学习情况，原路线仍带程度和科目", async () => {
   const ui = entry();
   const startHtml = renderToStaticMarkup(ui.render());
-  const fields = ["学习内容", "学什么", "学到什么程度", "这次多久"];
+  const fields = ["学习内容", "学习情况"];
+  expect(startHtml).not.toContain("学到什么程度");
+  expect(startHtml).not.toContain("这次多久");
   const positions = fields.map((field) => startHtml.indexOf(`>${field}<`));
   expect(positions.every((at, index) => at > (positions[index - 1] ?? -1))).toBe(true);
   expect(startHtml).not.toContain(">这次想学什么<");
@@ -157,14 +162,11 @@ it("选择未完成专题，带出类型和程度，可改时间并带科目发�
   const resumed = renderToStaticMarkup(ui.render());
   expect(resumed).toContain(">接着学变上限积分</textarea>");
   expectReturnButton(resumed, true);
-  expect(resumed).toMatch(
-    /<legend[^>]*>这次多久<\/legend><div[^>]*><button[^>]*aria-pressed="true">智能判断/,
-  );
-  ui.option("30 分钟").onClick?.();
+  expect(ui.option("复习查漏")["aria-pressed"]).toBe(true);
   await composer(ui.render()).onSend();
   expect(ui.onSend).toHaveBeenCalledExactlyOnceWith(
     "接着学变上限积分",
-    { kind: "chapter-review", depth: "solid", minutes: 30 },
+    { kind: "chapter-review", depth: "solid" },
     "数学",
   );
 });
@@ -177,49 +179,42 @@ it.each([
     kind: "chapter-review",
     subject: "数学",
   },
-])("再次选择$name，保留编辑的开场白、程度和时长", async ({ name, text, kind, subject }) => {
+])("再次选择$name，保留编辑的开场白和情况", async ({ name, text, subject }) => {
   const ui = entry();
   if (!ui.option(name)["aria-pressed"]) ui.option(name).onClick?.();
   composer(ui.render()).setDraft(text);
-  ui.option("入门").onClick?.();
-  ui.option("30 分钟").onClick?.();
+  ui.option("专项练习").onClick?.();
 
   ui.option(name).onClick?.();
 
   expect(ui.option(name)["aria-pressed"]).toBe(true);
-  expect(ui.option("入门")["aria-pressed"]).toBe(true);
-  expect(ui.option("30 分钟")["aria-pressed"]).toBe(true);
+  expect(ui.option("专项练习")["aria-pressed"]).toBe(true);
   expect(composer(ui.render()).draft).toBe(text);
   await composer(ui.render()).onSend();
-  const setup = { depth: "intro", minutes: 30, ...(kind ? { kind } : {}) };
+  const setup = { version: 2, mode: "practice" };
   expect(ui.onSend).toHaveBeenCalledExactlyOnceWith(text, setup, subject);
 });
 
-it("从续学切回从头开始，恢复最近的程度和不限时长，类型和科目重新判断", async () => {
+it("从续学切回从头开始，不带最近的程度和时长，类型和科目重新判断", async () => {
   recent.data.setup = { ...previousSetup, minutes: null };
   const ui = entry();
   ui.option("变上限积分复习").onClick?.();
-  ui.option("30 分钟").onClick?.();
+  ui.option("从零学习").onClick?.();
   ui.option("从头开始").onClick?.();
   expect(ui.option("从头开始")["aria-pressed"]).toBe(true);
   const freshTree = ui.render();
   const fresh = composer(freshTree);
   expect(fresh.draft).toBe("");
   expectReturnButton(renderToStaticMarkup(freshTree), false);
-  expect(ui.option("深入")["aria-pressed"]).toBe(true);
-  expect(ui.option("不限")["aria-pressed"]).toBe(true);
+  expect(ui.option("智能判断")["aria-pressed"]).toBe(true);
   fresh.setDraft("学习泰勒公式");
   await composer(ui.render()).onSend();
-  expect(ui.onSend).toHaveBeenCalledExactlyOnceWith(
-    "学习泰勒公式",
-    { depth: "deep", minutes: null },
-    undefined,
-  );
+  expect(ui.onSend).toHaveBeenCalledExactlyOnceWith("学习泰勒公式", { version: 2 }, undefined);
 });
 
-it("今日任务的开场白等待最近设置，自动发送一次", () => {
+it("今日任务的开场白不等待最近设置，自动发送一次", () => {
   recent.isFetching = true;
-  takeStart.mockReturnValueOnce("复习定积分");
+  takeStart.mockReturnValueOnce({ text: "复习定积分", mode: "refresh" });
   const ui = entry();
   const flush = () => {
     ui.render();
@@ -227,17 +222,17 @@ it("今日任务的开场白等待最近设置，自动发送一次", () => {
   };
   flush();
   flush();
-  expect(ui.send).not.toHaveBeenCalled();
+  expect(ui.send).toHaveBeenCalledTimes(1);
   recent.isFetching = false;
   flush();
   flush();
   expect(ui.send).toHaveBeenCalledExactlyOnceWith("复习定积分", undefined, [], [], {
-    depth: "deep",
-    minutes: 120,
+    version: 2,
+    mode: "refresh",
   });
 });
 
-it("最近设置尚未读完时手动开始，只带回程度和时长", async () => {
+it("最近设置尚未读完时手动开始，不继承程度和时长", async () => {
   recent.isFetching = true;
   recent.refetch.mockResolvedValueOnce({
     data: { setup: { kind: "chapter-study", depth: "intro", minutes: 60 } },
@@ -247,7 +242,53 @@ it("最近设置尚未读完时手动开始，只带回程度和时长", async (
   await composer(ui.render()).onSend();
   expect(ui.onSend).toHaveBeenCalledExactlyOnceWith(
     "了解拉格朗日中值定理",
-    { depth: "intro", minutes: 60 },
+    { version: 2 },
     undefined,
   );
+});
+
+it.each(Object.entries(STUDY_MODES))("只带所选学习情况 %s", async (mode, label) => {
+  const ui = entry();
+  ui.option(label).onClick?.();
+  composer(ui.render()).setDraft("数学一");
+  await composer(ui.render()).onSend();
+  expect(ui.onSend).toHaveBeenCalledExactlyOnceWith("数学一", { version: 2, mode }, undefined);
+  expect(recent.refetch).not.toHaveBeenCalled();
+});
+it("没有续学内容时隐藏整行", () => {
+  const saved = routes.splice(0);
+  try {
+    expect(renderToStaticMarkup(entry().render())).not.toContain("从头开始");
+  } finally {
+    routes.push(...saved);
+  }
+});
+it("续学走原安排和单元，不发新消息", async () => {
+  const route = routes[0];
+  if (!route) throw new Error();
+  route.continuation = {
+    mode: "learn",
+    sessionId: route.sessionId,
+    arrangementId: "a",
+    unitId: "u",
+    version: 3,
+    depth: "solid",
+    remainingMinutes: 27,
+    units: [],
+    weak: [],
+    completed: [],
+    independent: [],
+    widgetId: "q",
+    pendingGrade: false,
+  };
+  try {
+    const ui = entry();
+    ui.option(route.title).onClick?.();
+    expect(ui.option("从零学习")["aria-pressed"]).toBe(true);
+    await composer(ui.render()).onSend();
+    expect(ui.onContinue).toHaveBeenCalledExactlyOnceWith(route.continuation);
+    expect(ui.onSend).not.toHaveBeenCalled();
+  } finally {
+    delete route.continuation;
+  }
 });

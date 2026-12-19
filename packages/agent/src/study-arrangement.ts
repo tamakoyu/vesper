@@ -570,7 +570,9 @@ function scopeWidget(a: Arrangement, messageId: string): WidgetView {
           }
         : {}),
     },
-    state: { scope: { marks: {}, route } },
+    state: {
+      scope: { marks: {}, route, ...(level.probe.retest ? { retest: level.probe.retest } : {}) },
+    },
   };
 }
 
@@ -633,8 +635,10 @@ function writeRoute(
   const prior = database.sqlite.prepare("SELECT state FROM widgets WHERE id=?").get(route.id);
   if (prior && route.state?.scope) {
     if (route.payload.probeCap) route.payload.probeCap += probesIssued(database, id);
+    const { retest: _priorRetest, ...previous } = JSON.parse(String(prior.state)).scope;
     route.state.scope = {
-      ...JSON.parse(String(prior.state)).scope,
+      ...previous,
+      ...(route.state.scope.retest ? { retest: route.state.scope.retest } : {}),
       route: route.state.scope.route,
     };
   }

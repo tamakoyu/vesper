@@ -107,11 +107,13 @@ export function TimerDueCard({
   disabled,
   onSend,
   onSettle,
+  onContinue,
 }: {
   timer: Timer["state"];
   disabled: boolean;
   onSend: (text: string) => void;
   onSettle: () => void;
+  onContinue?: (() => void) | undefined;
 }) {
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -192,11 +194,13 @@ export function TimerDueCard({
                 className="btn sec sm"
                 type="button"
                 aria-disabled={off || undefined}
-                onClick={() =>
+                onClick={() => {
+                  if (off) return;
+                  if (onContinue) return onContinue();
                   void act({ action: "more" }, () =>
                     onSend("【时间】这次的点提前学完了，接着学后面的"),
-                  )
-                }
+                  );
+                }}
               >
                 接着学后面的
               </button>

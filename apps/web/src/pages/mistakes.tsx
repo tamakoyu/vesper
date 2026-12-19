@@ -1129,7 +1129,7 @@ function MistakeQuestionCard({ item, onClose }: { item: MistakeItem; onClose: ()
   return createPortal(
     <Dialog
       title={item.where ?? "题目卡"}
-      className="lightbox question-card-dialog"
+      className="question-card-dialog"
       onClose={() => {
         onClose();
         if (openDetails.current) openQuestion(item.questionId);
