@@ -1100,6 +1100,14 @@ describe("iPad 局域网配对", () => {
     app.hub.broadcast({ type: "sessions.changed" });
     app.hub.broadcast({ type: "models.changed" });
     app.hub.broadcast({ type: "login.event", event: { type: "need_code", message: "仅本机" } });
+    app.hub.broadcast({
+      type: "session.event",
+      requestId: "fixture",
+      event: {
+        type: "note_progress",
+        progress: { files: [{ path: "数学/合成", status: "running", chars: 1 }], line: "仅本机" },
+      },
+    });
     app.hub.broadcast({ type: "data.changed", what: ["usage", "practice"] });
     app.hub.broadcast({ type: "practice.done", setId: "fixture" });
     await vi.waitFor(() =>

@@ -70,6 +70,64 @@ function parseOutputs(raw: string, loose: boolean) {
   return result;
 }
 
+/** 正在写的一行去掉列表、引用、表格和高亮记号。公式没写完整或没有文字的不显示。 */
+function readable(line: string) {
+  let text = line.trim();
+  if (text.startsWith("|"))
+    text = text
+      .split(/(?<!\\)\|/)
+      .map((cell) => cell.trim())
+      .filter(Boolean)
+      .join(" · ")
+      .replace(/\\\|/g, "|");
+  text = text
+    .replace(/^(?:>\s*)+/, "")
+    .replace(/^\[![^\]]*\][+-]?\s*/, "")
+    .replace(/^(?:#{1,6}|[-*+]|\d+[.)])\s+/, "")
+    .replace(/==/g, "");
+  const closed = (text.match(/(?<!\\)\$/g)?.length ?? 0) % 2 === 0;
+  return closed && /\p{Script=Han}/u.test(text) ? text : "";
+}
+
+/**
+ * 还没收完的输出写到哪了：每篇写出的新内容字数，和最近写完的一行。
+ * 只用来显示进度，修改组里照抄的原文不计字；真正的解析仍由 outputs 在收完后做。
+ */
+export function writtenSoFar(raw: string) {
+  const files: { path: string; chars: number; done: boolean }[] = [];
+  let line = "";
+  let counting = false;
+  const lines = lf(raw).split("\n");
+  const last = lines.pop() ?? "";
+  for (const text of lines) {
+    const head = /^=== (FILE|EDIT):[ \t]*(.+?)[ \t]*===[ \t]*$/.exec(text);
+    if (head) {
+      const previous = files.at(-1);
+      if (previous) previous.done = true;
+      files.push({ path: cleanNotePath(head[2] ?? ""), chars: 0, done: false });
+      counting = head[1] === "FILE";
+      line = "";
+      continue;
+    }
+    const file = files.at(-1);
+    if (!file || file.done) continue;
+    if (text === "=== END ===") file.done = true;
+    else if (text === "<<<<<<< 原文" || text === ">>>>>>>") counting = false;
+    else if (text === "======= 替换") counting = true;
+    else if (counting) {
+      file.chars += text.replace(/\s/g, "").length;
+      line = readable(text) || line;
+    }
+  }
+  const file = files.at(-1);
+  if (file && !file.done) {
+    if (last === "=== END ===") file.done = true;
+    // 末行可能是还没收完的控制行，先不计字
+    else if (counting && !/^[=<>]/.test(last)) file.chars += last.replace(/\s/g, "").length;
+  }
+  return { files, line };
+}
+
 function pairs(body: string) {
   try {
     return parsePairs(body, false);

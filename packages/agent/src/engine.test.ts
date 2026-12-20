@@ -1860,6 +1860,15 @@ describe("学习会话引擎（假模型）", () => {
         ["notes-write", "running"],
         ["notes-write", "done"],
       ]);
+      const progress = ev.flatMap((e) => (e.type === "note_progress" ? [e.progress.files] : []));
+      expect(progress[0]).toEqual([
+        { path: "数学/高数/09-二重积分", status: "running", chars: 0 },
+        { path: "数学/高数/题型/极坐标换元", status: "todo", chars: 0 },
+      ]);
+      expect(progress.at(-1)?.map((f) => [f.status, f.chars > 0])).toEqual([
+        ["done", true],
+        ["done", true],
+      ]);
       expect(ev.at(-1)?.type).toBe("done");
       const w = (ev.find((e) => e.type === "widget") as { widget: WidgetView }).widget;
       expect(w.kind).toBe("note");

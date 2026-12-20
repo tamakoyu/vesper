@@ -309,7 +309,8 @@ export class Hub {
       }
       if (
         msg.type === "session.event" &&
-        ((msg.event.type === "widget" && msg.event.widget.kind === "note") ||
+        (msg.event.type === "note_progress" ||
+          (msg.event.type === "widget" && msg.event.widget.kind === "note") ||
           (msg.event.type === "tool" && isNoteTool(msg.event.name)))
       )
         return;

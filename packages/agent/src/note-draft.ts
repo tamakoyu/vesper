@@ -22,6 +22,7 @@ import {
   systemTokens,
   tokens,
   type View,
+  writtenSoFar,
 } from "./note-edit.ts";
 import { atomicNoteWrite, readNoteFile, vaultNotes, vaultRelative } from "./note-files.ts";
 import {
@@ -32,7 +33,7 @@ import {
   NOTE_SUBJECTS,
   readNote,
 } from "./notes.ts";
-import type { NoteDraft, WidgetView } from "./types.ts";
+import type { NoteDraft, NoteProgress, WidgetView } from "./types.ts";
 
 const SPEC_PATH = "笔记规范/笔记格式规范.md";
 /* ───────── 规范 ───────── */
@@ -327,6 +328,7 @@ async function complete(
   text: string,
   now: number,
   opts: ModelStreamOptions,
+  onText?: (soFar: string) => void,
 ) {
   const ctx: Context = {
     systemPrompt: system,
@@ -335,8 +337,10 @@ async function complete(
   let out = "";
   let err = "";
   for await (const ev of models.stream(ref, ctx, opts)) {
-    if (ev.type === "text") out += ev.delta;
-    else if (ev.type === "error") err = ev.message;
+    if (ev.type === "text") {
+      out += ev.delta;
+      onText?.(out);
+    } else if (ev.type === "error") err = ev.message;
   }
   if (err) throw new Error(err);
   return out;
@@ -524,6 +528,8 @@ export async function draftNotes(input: {
   now: number;
   signal?: AbortSignal;
   step: (id: string, summary: string, status: "running" | "done") => void;
+  /** 写笔记时每篇的进度，最多每 0.2 秒一次 */
+  progress?: (progress: NoteProgress) => void;
 }): Promise<{ notes: NoteDraft[]; missed: { path: string; reason: string }[] }> {
   const { database, models, ref, slot, root, sessionId, now, signal, step } = input;
 
@@ -665,6 +671,51 @@ ${beforeTranscript}会话记录：
 `;
   const ready = new Map<string, NoteDraft>();
   const failures = new Map<string, ReturnType<typeof correction>>();
+  const rows: NoteProgress["files"] = full.map((t) => ({
+    path: withoutExt(t.path),
+    status: "todo",
+    chars: 0,
+  }));
+  /** 边收边报：写完的打勾，正在写的涨字数。重写的几篇从头计。 */
+  function follow(batch: Planned[], retry: boolean) {
+    const own = batch.flatMap((t) => rows.find((r) => r.path === withoutExt(t.path)) ?? []);
+    for (const row of own) Object.assign(row, { status: "todo", chars: 0 });
+    if (own[0]) own[0].status = "running";
+    let sentAt = 0;
+    const send = (line: string) => {
+      sentAt = Date.now();
+      input.progress?.({
+        files: rows.map((r) => ({ ...r })),
+        line,
+        ...(retry ? { retry: true as const } : {}),
+      });
+    };
+    send("");
+    return {
+      text(soFar: string) {
+        if (!input.progress || Date.now() - sentAt < 200) return;
+        const { files, line } = writtenSoFar(soFar);
+        for (const f of files) {
+          const row = own.find((r) => r.path === withoutExt(f.path));
+          if (row) Object.assign(row, { status: f.done ? "done" : "running", chars: f.chars });
+        }
+        // 上一篇刚写完、下一篇还没开头时，也要有一篇是正在写
+        if (!own.some((r) => r.status === "running")) {
+          const next = own.find((r) => r.status === "todo");
+          if (next) next.status = "running";
+        }
+        send(line);
+      },
+      end(raw: string) {
+        for (const f of writtenSoFar(raw).files) {
+          const row = own.find((r) => r.path === withoutExt(f.path));
+          if (row) row.chars = f.chars;
+        }
+        for (const row of own) row.status = "done";
+        send("");
+      },
+    };
+  }
   async function writeFor(batch: Planned[], retry = false, compact = false): Promise<void> {
     const heading = (t: Planned) =>
       `### ${withoutExt(t.path)}（${t.src ? "修改" : "新建"}，${t.kind}）\n要写：${t.reason}\n${retry ? `上次有误，请重写本篇全部修改组。${failures.get(t.path)?.prompt}\n` : ""}`;
@@ -715,7 +766,9 @@ ${beforeTranscript}会话记录：
       }
     }
     const request = `${instructions}${lecture}\n\n要写的笔记：\n${prompts.join("\n\n")}`;
-    const raw = await complete(models, ref, system, request, now, usage);
+    const writing = follow(batch, retry);
+    const raw = await complete(models, ref, system, request, now, usage, writing.text);
+    writing.end(raw);
     const files = outputs(raw);
     if (!files.length && batch.length === 1 && batch[0]?.src && raw.trim() && !/^=== /m.test(raw))
       files.push({ path: batch[0].path, mode: "FILE", body: raw.replace(/\r\n?/g, "\n") });

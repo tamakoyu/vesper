@@ -8,6 +8,7 @@
 import type {
   Arrangement,
   BranchSummary,
+  NoteProgress,
   Phase,
   PlanView,
   SessionEvent,
@@ -334,17 +335,21 @@ export function threadItems(items: Item[]): ThreadItem[] {
 const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v));
 
 /**
- * 会话最后一次有实际内容的时间（工具结果、「确认了结算」这类按钮记录都不算）：
+ * 会话最后一次有实际内容的时间（工具结果、「确认了结算」这类按钮记录、整理笔记的草稿消息都不算）：
  * 比结算覆盖到的时间晚，就提示再结算。
  */
-export const lastContentAt = (view: SessionView | undefined) =>
-  view?.messages
+export const lastContentAt = (view: SessionView | undefined) => {
+  if (!view) return 0;
+  const drafts = new Set(view.widgets.filter((w) => w.kind === "note").map((w) => w.messageId));
+  return view.messages
     .filter(
       (m) =>
         (m.role === "user" || m.role === "assistant") &&
+        !drafts.has(m.id) &&
         !m.parts.every((p) => p.type === "command"),
     )
-    .reduce((a, m) => Math.max(a, m.createdAt), 0) ?? 0;
+    .reduce((a, m) => Math.max(a, m.createdAt), 0);
+};
 
 /** 会话里最后一条消息的序号；没有消息是 -1 */
 export const lastSeq = (view: SessionView | undefined) =>
@@ -489,8 +494,8 @@ export interface Live {
   plan?: PlanView;
   /** 模型在想（还没开始出字） */
   thinking: boolean;
-  /** 当前笔记整理阶段，以及读取、规划、起草、保存四步中已经完成的步数。 */
-  noteProgress?: { label: string; completed: number };
+  /** 整理笔记的进度。stage 是读取、规划、起草、保存中已经完成的步数，value 只增不减。 */
+  noteProgress?: NoteProgress & { stage: number; value: number; startedAt: number };
   noteSettleId?: string;
   error?: string;
   done: boolean;
@@ -526,7 +531,7 @@ export function startNote(
 ): Live {
   return {
     ...startLive(requestId, sessionId, baseSeq),
-    noteProgress: { completed: 0, label: "准备整理笔记" },
+    noteProgress: { stage: 0, value: 0.02, startedAt: Date.now(), files: [], line: "" },
     ...(settleWidgetId ? { noteSettleId: settleWidgetId } : {}),
   };
 }
@@ -570,6 +575,23 @@ export function applyEvent(live: Live, ev: SessionEvent, phase: Phase | null): L
           },
         ],
       };
+    case "note_progress": {
+      const last = live.noteProgress;
+      if (!last) return live;
+      const { files, line, retry } = ev.progress;
+      // 不知道一篇最后多长：写完算一整份，正在写的按字数逼近九成
+      const written = files.reduce(
+        (n, f) => n + (f.status === "done" ? 1 : 0.9 * (1 - Math.exp(-f.chars / 900))),
+        0,
+      );
+      const value = Math.max(last.value, 0.1 + (0.85 * written) / Math.max(1, files.length));
+      const { retry: _retry, ...rest } = last;
+      return {
+        ...live,
+        thinking: false,
+        noteProgress: { ...rest, files, line, value, ...(retry && { retry }) },
+      };
+    }
     case "thinking":
       return live.thinking ? live : { ...live, thinking: true };
     case "tool": {
@@ -577,10 +599,11 @@ export function applyEvent(live: Live, ev: SessionEvent, phase: Phase | null): L
         const stages = ["notes-read", "notes-plan", "notes-write"];
         const index = stages.indexOf(ev.id);
         if (index >= 0) {
-          const completed = index + Number(ev.status === "done");
-          if (completed < (live.noteProgress?.completed ?? 0)) return live;
-          const label = completed === stages.length ? "保存草稿" : ev.summary;
-          return { ...live, noteProgress: { label, completed }, thinking: false };
+          const stage = index + Number(ev.status === "done");
+          const last = live.noteProgress;
+          if (!last || stage < last.stage) return live;
+          const value = Math.max(last.value, [0.02, 0.05, 0.1, 1][stage] ?? 0);
+          return { ...live, noteProgress: { ...last, stage, value }, thinking: false };
         }
       }
       if (QUIET_TOOLS.has(ev.name)) {

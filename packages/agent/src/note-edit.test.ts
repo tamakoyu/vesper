@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { applyOutput, checkDrafts, outputs, selectNote, sourceOf, tokens } from "./note-edit.ts";
+import {
+  applyOutput,
+  checkDrafts,
+  outputs,
+  selectNote,
+  sourceOf,
+  tokens,
+  writtenSoFar,
+} from "./note-edit.ts";
 import type { NoteDraft } from "./types.ts";
 
 const pair = (before: string, after: string) =>
@@ -139,4 +147,47 @@ it("单段长正文保留章首标记原句和匹配句", () => {
 it("误把整篇塞进一个替换组时也不能重复粘贴全文", () => {
   const original = "# 第一章\n原有段落\n尾部";
   expect(() => run(original, pair("尾部", `尾部\n${original}`))).toThrow("全文");
+});
+
+describe("writtenSoFar 流式进度", () => {
+  const edit = [
+    "=== EDIT: 数学/线代/01-行列式 ===",
+    "<<<<<<< 原文",
+    "照抄的原文不计字",
+    "======= 替换",
+    "- 两行互换，行列式**变号**。",
+    ">>>>>>>",
+    "=== END ===",
+  ].join("\n");
+  const file =
+    "=== FILE: 数学/线代/00-总览 ===\n| 01 行列式 | $\\lvert A\\rvert$ 已复习 |\n=== END ===";
+
+  it("只数新内容，写完的打勾，给出最近一整行", () => {
+    expect(writtenSoFar("先想一想\n=== EDIT: 数学/线")).toEqual({ files: [], line: "" });
+    const half = writtenSoFar(edit.slice(0, edit.indexOf(">>>>>>>") + 3));
+    expect(half).toEqual({
+      files: [{ path: "数学/线代/01-行列式.md", chars: 16, done: false }],
+      line: "两行互换，行列式**变号**。",
+    });
+    expect(writtenSoFar(edit).files[0]?.done).toBe(true);
+    expect(writtenSoFar(`${edit}\n${file}`)).toEqual({
+      files: [
+        { path: "数学/线代/01-行列式.md", chars: 16, done: true },
+        { path: "数学/线代/00-总览.md", chars: 26, done: true },
+      ],
+      line: "01 行列式 · $\\lvert A\\rvert$ 已复习",
+    });
+  });
+
+  it("逐字到达时字数只增不减，没写完的公式和分隔行不显示", () => {
+    const raw = `${edit}\n=== FILE: 数学/新 ===\n| --- | --- |\n设 $x\n=== END ===`;
+    let before = 0;
+    for (let i = 1; i <= raw.length; i++) {
+      const { files, line } = writtenSoFar(raw.slice(0, i));
+      const total = files.reduce((n, f) => n + f.chars, 0);
+      expect(total).toBeGreaterThanOrEqual(before);
+      expect(["", "两行互换，行列式**变号**。"]).toContain(line);
+      before = total;
+    }
+  });
 });

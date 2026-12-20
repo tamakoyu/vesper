@@ -31,6 +31,7 @@ import {
   type WidgetView,
 } from "../session-model.ts";
 import { openSettings } from "../settings-dialog.tsx";
+import { NoteProgressCard } from "./note-progress.tsx";
 import { Widget, type WidgetActions } from "./widgets.tsx";
 
 export interface ThreadExtras {
@@ -188,15 +189,7 @@ export function Thread({ conv, extras }: { conv: ThreadConversation; extras: Thr
       {live?.noteProgress &&
         busy &&
         !Object.values(live.widgets).some((w) => w.kind === "note") && (
-          <div className="note-progress">
-            <span role="status">{live.noteProgress.label}</span>
-            <progress
-              max={4}
-              value={live.noteProgress.completed}
-              aria-label="整理笔记"
-              aria-valuetext={live.noteProgress.label}
-            />
-          </div>
+          <NoteProgressCard progress={live.noteProgress} />
         )}
       {waiting && streamed.at(-1)?.k !== "reply" && (
         <div className="m ai">

@@ -347,6 +347,16 @@ export interface PlanView {
   }[];
 }
 
+/** 整理笔记写到哪了：每次推完整状态，漏一次也不影响后面。 */
+export interface NoteProgress {
+  /** 路径不含 .md，chars 是已经写出来的新内容字数 */
+  files: { path: string; status: "todo" | "running" | "done"; chars: number }[];
+  /** 刚写完的那一行，Markdown 的列表、表格记号已去掉 */
+  line: string;
+  /** 有几篇格式不对，正在重写 */
+  retry?: true;
+}
+
 /** 一回合里推给界面的事件 */
 export type SessionEvent =
   | { type: "session"; sessionId: string }
@@ -362,6 +372,7 @@ export type SessionEvent =
       status: "running" | "done" | "error";
       note?: NoteTrace;
     }
+  | { type: "note_progress"; progress: NoteProgress }
   | { type: "widget"; widget: WidgetView; update?: true }
   | { type: "phase"; phase: Phase; reason: string }
   | { type: "plan"; plan: PlanView }

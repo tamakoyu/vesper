@@ -13,34 +13,85 @@
   }
 }
 
-.note-progress {
-  display: grid;
-  gap: 6px;
-  width: min(100%, 20rem);
-  font-size: 13px;
-  color: var(--ink2);
+/* ───────────── 整理到笔记：正在写 ───────────── */
+.np-time,
+.np-n {
+  font-variant-numeric: tabular-nums;
 }
-
-.note-progress progress {
-  appearance: none;
-  width: 100%;
-  height: 5px;
-  border: 0;
-  border-radius: var(--r-sm);
+.np-bar {
+  height: 3px;
+  border-radius: 2px;
   overflow: hidden;
   background: var(--rule2);
 }
-
-.note-progress progress::-webkit-progress-bar {
-  background: var(--rule2);
-}
-
-.note-progress progress::-webkit-progress-value {
+.np-bar i {
+  display: block;
+  height: 100%;
   background: var(--signal);
+  transform-origin: 0 50%;
+  transition: transform 400ms linear;
 }
-
-.note-progress progress::-moz-progress-bar {
-  background: var(--signal);
+.np-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.np-list li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 10px;
+  padding: 5px 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ink3);
+}
+.np-list li[data-status="running"] {
+  color: var(--ink);
+}
+.np-list li[data-status="done"] {
+  color: var(--ink2);
+}
+.np-list svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.np-list li[data-status="running"] svg {
+  color: var(--signal);
+  animation: spin 900ms linear infinite;
+}
+.np-list .track {
+  opacity: 0.22;
+}
+.np-name,
+.np-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.np-n {
+  font-size: 12px;
+  color: var(--ink2);
+}
+/* 高度固定，换句子、遇到高公式时下面几篇不跳 */
+.np-line {
+  grid-column: 2 / -1;
+  height: 20px;
+  font-size: 12px;
+  color: var(--ink3);
+}
+@media (prefers-reduced-motion: reduce) {
+  .np-list li[data-status="running"] svg {
+    animation: none;
+  }
+  .np-bar i {
+    transition: none;
+  }
 }
 
 /* ───────────── 整理到笔记：草稿，确认后才写进笔记库 ───────────── */

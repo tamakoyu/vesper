@@ -1,5 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { noteDir, noteRelativePath, noteResolver, noteTitle, type WikiLink } from "@vesper/core";
+import {
+  isSupportNote,
+  noteDir,
+  noteRelativePath,
+  noteResolver,
+  noteTitle,
+  type WikiLink,
+} from "@vesper/core";
 import type { NoteDocument, NoteMatch, NoteRename, NoteTree } from "@vesper/server";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ApiError, api } from "../api.ts";
@@ -598,10 +605,11 @@ function VaultPage({
   const [creating, setCreating] = useState(false);
   const [anchor, setAnchor] = useState<{ path: string; label: string }>();
   const paths = tree?.paths;
-  const path = selected ?? paths?.[0];
+  const shown = useMemo(() => (paths ?? []).filter((p) => !isSupportNote(p)), [paths]);
+  const path = selected ?? shown[0];
   const id = tree?.id ?? "";
   const resolver = useMemo(() => noteResolver(paths ?? []), [paths]);
-  const files = useMemo(() => fileTree(paths ?? []), [paths]);
+  const files = useMemo(() => fileTree(shown), [shown]);
   const observedDraft = useMemo(() => (path && id ? noteDraft(id, path) : undefined), [id, path]);
   const backlinks = useQuery({
     queryKey: ["notes", id, "backlinks", path],
@@ -615,6 +623,7 @@ function VaultPage({
       api<NoteMatch[]>(`/api/notes/search?${new URLSearchParams({ vault: id, q: term })}`, {
         signal,
       }),
+    select: (found) => found.filter((hit) => !isSupportNote(hit.path)),
   });
   useEffect(() => {
     const timer = setTimeout(() => setTerm(query.trim()), 160);
@@ -693,7 +702,7 @@ function VaultPage({
   async function add(pathname?: string, heading?: string) {
     if (creating || !id) return;
     setCreating(true);
-    const dir = noteDir(path ?? "");
+    const dir = path && !isSupportNote(path) ? noteDir(path) : "";
     try {
       const file = await create(pathname ?? `${dir ? `${dir}/` : ""}未命名.md`, !pathname);
       setQuery("");

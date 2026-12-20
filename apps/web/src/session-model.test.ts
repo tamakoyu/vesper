@@ -388,6 +388,48 @@ describe("buildTimeline", () => {
     expect(lastContentAt(v)).toBe(50);
   });
 
+  it("结算后整理笔记不算新内容，接着再问才算", () => {
+    const draft: SessionView = {
+      ...view,
+      widgets: [...view.widgets, widget({ id: "n1", kind: "note", messageId: "n" })],
+      messages: [
+        ...view.messages,
+        {
+          id: "n",
+          seq: 4,
+          role: "assistant",
+          phase: "settle",
+          createdAt: 100,
+          parts: [{ type: "text", text: "整理好了 1 篇笔记草稿" }],
+        },
+        {
+          id: "nw",
+          seq: 5,
+          role: "user",
+          phase: "settle",
+          createdAt: 110,
+          parts: [{ type: "command", name: "notes-written", text: "【整理到笔记】已经写进笔记库" }],
+        },
+      ],
+    };
+    expect(lastContentAt(draft)).toBe(lastContentAt(view));
+    const asked: SessionView = {
+      ...draft,
+      messages: [
+        ...draft.messages,
+        {
+          id: "u9",
+          seq: 6,
+          role: "user",
+          phase: "settle",
+          createdAt: 120,
+          parts: [{ type: "text", text: "再讲一遍" }],
+        },
+      ],
+    };
+    expect(lastContentAt(asked)).toBe(120);
+  });
+
   it("maxSeq 之后的消息不要", () => {
     expect(kinds(buildTimeline(view, 0))).toEqual(["user"]);
   });

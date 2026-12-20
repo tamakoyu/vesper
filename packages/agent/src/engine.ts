@@ -1034,6 +1034,7 @@ export class SessionEngine {
       ...(opts.signal ? { signal: opts.signal } : {}),
       step: (id, summary, status) =>
         steps.push({ type: "tool", id, name: "notes", summary, status }),
+      progress: (progress) => steps.push({ type: "note_progress", progress }),
     }).then(
       (r) => {
         result = r;
