@@ -357,6 +357,15 @@ export interface NoteProgress {
   retry?: true;
 }
 
+/** 开场回合的临时快照。知识点数与单元数口径不同，不以两者相除估计百分比。 */
+export interface ArrangementProgress {
+  startedAt: number;
+  stage: "scope" | "plan" | "check";
+  points: number;
+  units: number;
+  retry: boolean;
+}
+
 /** 一回合里推给界面的事件 */
 export type SessionEvent =
   | { type: "session"; sessionId: string }
@@ -373,6 +382,7 @@ export type SessionEvent =
       note?: NoteTrace;
     }
   | { type: "note_progress"; progress: NoteProgress }
+  | { type: "arrangement_progress"; progress: ArrangementProgress }
   | { type: "widget"; widget: WidgetView; update?: true }
   | { type: "phase"; phase: Phase; reason: string }
   | { type: "plan"; plan: PlanView }

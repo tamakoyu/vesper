@@ -16,6 +16,7 @@ import {
 } from "@vesper/db";
 import { bankReference } from "./bank-reference.ts";
 import { readTextFile } from "./files.ts";
+import { numberPoints } from "./learn-proposal.ts";
 import { notesAllowed, studentNotePreference } from "./note-access.ts";
 import { openingNotes } from "./note-retrieval.ts";
 import { checkVault } from "./notes.ts";
@@ -305,7 +306,8 @@ export async function studyBrief(
       ? "仅限学生指定的笔记"
       : await notes(database, subject, terms);
   const result = JSON.stringify({ ...base, 笔记 });
-  if (result.length <= 4800) return result;
+  const numbered = arranged && mode === "learn";
+  if (result.length <= 4800) return numbered ? numberPoints(result) : result;
   const compact = JSON.stringify({
     ...base,
     依据摘录: base.依据摘录.slice(0, 2),
@@ -322,7 +324,7 @@ export async function studyBrief(
             重点: n.重点.map(([at, kind]) => [at, kind]),
           })),
   });
-  if (compact.length <= 4800) return compact;
+  if (compact.length <= 4800) return numbered ? numberPoints(compact) : compact;
   const fallback = { ...header, 下一步: "按章用 exam_focus 展开完整细点。" };
   const withLesson = JSON.stringify({ ...fallback, 接着学: previous });
   return withLesson.length <= 4800 ? withLesson : JSON.stringify(fallback);

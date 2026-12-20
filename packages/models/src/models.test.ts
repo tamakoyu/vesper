@@ -1,5 +1,5 @@
 import { zstdDecompressSync } from "node:zlib";
-import { type Context, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { type Context, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { describe, expect, it, vi } from "vitest";
 import type { ModelCatalogCache } from "./catalog.ts";
 import { SecretCredentialStore } from "./credentials.ts";
@@ -52,6 +52,34 @@ describe("SecretCredentialStore", () => {
 });
 
 describe("ModelService", () => {
+  it("只为指定工具报告已生成的项数，不传工具参数", async () => {
+    const svc = new ModelService({
+      secrets: new MemorySecretStore(),
+      withFaux: { tokensPerSecond: 0 },
+    });
+    const ref = { provider: FAUX_PROVIDER, model: "faux-echo" };
+    const args = { units: [{ goal: "第一项" }, { goal: "第二项" }] };
+    const reply = (name: string) =>
+      fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
+    svc.scriptFaux([reply("propose_study"), reply("other"), reply("propose_study")]);
+    const run = async (enabled: boolean) =>
+      (
+        await collect(
+          svc.stream(
+            ref,
+            ctx("测试"),
+            enabled ? { countItems: { tool: "propose_study", field: "units" } } : {},
+          ),
+        )
+      ).filter((e) => e.type === "tool_items");
+    expect(await run(false)).toEqual([]);
+    expect(await run(true)).toEqual([]);
+    const counts = await run(true);
+    expect(counts.at(-1)).toEqual({ type: "tool_items", count: 2, complete: true });
+    expect(counts.slice(0, -1).every((e) => !e.complete && e.count < 2)).toBe(true);
+    expect(JSON.stringify(counts)).not.toContain("goal");
+  });
+
   it("保存的登录读不出来（钥匙串不让读）：照样列出提供商，原因单独报出来", async () => {
     const secrets = new MemorySecretStore();
     secrets.get = async () => {

@@ -68,6 +68,7 @@ import {
   readImageBase64,
   readTextFile,
 } from "./files.ts";
+import { checkLearnProposal, learnTools } from "./learn-proposal.ts";
 import { isNoteTool, notesAllowed } from "./note-access.ts";
 import { draftNotes, writeNotes } from "./note-draft.ts";
 import { noteTokens } from "./note-retrieval.ts";
@@ -107,6 +108,7 @@ import { checkInput } from "./tool-input.ts";
 import { proceed, runBatch, ToolTurn } from "./tool-turn.ts";
 import { buildTools, loadPlan } from "./tools.ts";
 import type {
+  ArrangementProgress,
   NoteDraft,
   Phase,
   PlanView,
@@ -1429,6 +1431,8 @@ export class SessionEngine {
       );
     const needsFigure = () => drawRequested && !figureCount && !drawRetried;
     let brief: string | undefined;
+    let initialParts = turnStart === 0 ? latestInput?.parts : undefined;
+    const opening = () => (initialParts ??= openingParts(this.deps.database, sessionId));
     const openMessages = current.length ? this.waitingMessages(sessionId, true) : new Set<string>();
     const turn = new ToolTurn(current, openMessages);
     // 直接恢复也可能绕过 prepareResume。上次已出卡时，连首次重试请求也省去。
@@ -1529,12 +1533,21 @@ export class SessionEngine {
     let nudged = currentParts.some((p) => p.type === "provider_message" && p.studyNudge);
     let remind = false;
     let lastLesson = false;
+    let progress: ArrangementProgress | undefined;
     for (let step = 0; step < maxSteps; step++) {
       let context: Context;
       let request: PreparedContext["request"];
       let delivery: ReturnType<NoteTurn["forUnit"]> | undefined;
       let windowBudget = 0;
       const { phase, flow, state, load, tools } = permissions();
+      const planning =
+        !isBranch && state && !state.a && tools.some((t) => t.name === "propose_study");
+      if (!planning) progress = undefined;
+      else if (!progress) {
+        progress = { startedAt: Date.now(), stage: "scope", points: 0, units: 0, retry: false };
+        // 用途未定时可能是交卷，等命中学习主题或实际生成安排再显示。
+        if (load.mode) yield { type: "arrangement_progress", progress };
+      }
       try {
         if (
           !isBranch &&
@@ -1548,7 +1561,7 @@ export class SessionEngine {
           brief ??= await studyBrief(
             this.deps.database,
             sessionId,
-            turnStart === 0 ? latestInput.parts : openingParts(this.deps.database, sessionId),
+            opening(),
             this.now(),
             this.deps.filesDir,
             !!state,
@@ -1556,14 +1569,23 @@ export class SessionEngine {
             !!notes?.strict,
           );
         } else brief = "";
+        // 只缩短首请求展示的工具列表。补查仍按当前权限和原有的重复读取规则执行。
+        const offered =
+          state && load.mode === "learn" && !state.a
+            ? learnTools(
+                tools,
+                brief,
+                step === 0 && turnStart === 0 && !current.length ? latestInput?.parts : undefined,
+              )
+            : tools;
         const prepared: PreparedContext = yield* this.modelContext(
           sessionId,
           ref,
           lastLesson
             ? []
             : turn.continueLesson
-              ? tools.filter((t) => !turn.skipRead(t.name))
-              : tools,
+              ? offered.filter((t) => !turn.skipRead(t.name))
+              : offered,
           load,
           usage,
           opts,
@@ -1605,6 +1627,19 @@ export class SessionEngine {
           message: opts.signal?.aborted ? "已停止" : (err as Error).message,
         };
       }
+      if (progress) {
+        const groups = brief ? JSON.parse(brief).按考纲分组 : undefined;
+        const points = Array.isArray(groups) ? groups.flat().length : 0;
+        const retry = progress.retry || progress.stage === "check" || drops > 0 || retryOverflow;
+        const stage = points || progress.stage !== "scope" ? "plan" : "scope";
+        if (
+          (load.mode || stage === "plan") &&
+          (progress.stage !== stage || retry !== progress.retry || progress.units)
+        ) {
+          progress = { ...progress, points, stage, retry, units: 0 };
+          yield { type: "arrangement_progress", progress };
+        }
+      }
       remind = false;
       let final: AssistantMessage | undefined;
       let failed = false;
@@ -1619,6 +1654,7 @@ export class SessionEngine {
         slot: "main",
         purpose: isBranch ? "branch" : "session",
         sessionId,
+        ...(progress ? { countItems: { tool: "propose_study", field: "units" } } : {}),
         ...(opts.signal ? { signal: opts.signal } : {}),
         onMessage: (m) => {
           final = m;
@@ -1627,7 +1663,15 @@ export class SessionEngine {
           afterDraw ||= !name || name === DRAW_FIGURE;
         },
       })) {
-        if (ev.type === "text" || ev.type === "thinking") {
+        if (ev.type === "tool_items") {
+          if (progress) {
+            const stage = ev.complete ? "check" : "plan";
+            if (stage !== progress.stage || progress.units !== ev.count) {
+              progress = { ...progress, stage, units: ev.count };
+              yield { type: "arrangement_progress", progress };
+            }
+          }
+        } else if (ev.type === "text" || ev.type === "thinking") {
           streamed ||= ev.delta.length > 0;
           if (ev.type === "text") {
             if (afterDraw) {
@@ -1839,7 +1883,16 @@ export class SessionEngine {
         const schema = live.tools.find((t) => t.name === c.name);
         if (!schema || c.argumentsError)
           return { isError: true, output: "【参数错误】参数期望合法 JSON 对象，实际无法解析。" };
-        const checked = checkInput(schema, c.arguments);
+        const checked =
+          c.name === "propose_study" && live.load.mode === "learn"
+            ? checkLearnProposal(
+                schema,
+                c.arguments,
+                ctx.studyBrief ?? "",
+                opening(),
+                turnStart === 0,
+              )
+            : checkInput(schema, c.arguments);
         if (checked.error) return checked.error;
         const call = { ...c, arguments: checked.args };
         const saved = turn.before(c, live.phase);

@@ -47,7 +47,11 @@ export type PaperCloseReason = "left" | "recalled" | "submitted";
 export type ServerMessage =
   | { type: "hello"; clientId: string }
   | { type: "chat.session"; requestId: string; sessionId: string }
-  | { type: "chat.event"; requestId: string; event: import("@vesper/models").ChatEvent }
+  | {
+      type: "chat.event";
+      requestId: string;
+      event: Exclude<import("@vesper/models").ChatEvent, { type: "tool_items" }>;
+    }
   /** 会话引擎的其他事件：控件、阶段切换、计划图、工具调用 */
   | { type: "session.event"; requestId: string; event: import("@vesper/agent").SessionEvent }
   | {
@@ -290,8 +294,8 @@ export class Hub {
     if (ws.readyState !== ws.OPEN) return;
     if (
       msg.type === "session.event" &&
-      msg.event.type === "widget" &&
-      msg.event.widget.kind === "arrangement" &&
+      (msg.event.type === "arrangement_progress" ||
+        (msg.event.type === "widget" && msg.event.widget.kind === "arrangement")) &&
       !this.arrangementClients.has(ws)
     )
       return;

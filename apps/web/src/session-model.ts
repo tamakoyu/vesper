@@ -7,6 +7,7 @@
  */
 import type {
   Arrangement,
+  ArrangementProgress,
   BranchSummary,
   NoteProgress,
   Phase,
@@ -496,6 +497,7 @@ export interface Live {
   thinking: boolean;
   /** 整理笔记的进度。stage 是读取、规划、起草、保存中已经完成的步数，value 只增不减。 */
   noteProgress?: NoteProgress & { stage: number; value: number; startedAt: number };
+  arrangementProgress?: ArrangementProgress | undefined;
   noteSettleId?: string;
   error?: string;
   done: boolean;
@@ -575,6 +577,8 @@ export function applyEvent(live: Live, ev: SessionEvent, phase: Phase | null): L
           },
         ],
       };
+    case "arrangement_progress":
+      return live.done || live.error ? live : { ...live, arrangementProgress: ev.progress };
     case "note_progress": {
       const last = live.noteProgress;
       if (!last) return live;
@@ -654,6 +658,7 @@ export function applyEvent(live: Live, ev: SessionEvent, phase: Phase | null): L
       return {
         ...live,
         widgets,
+        arrangementProgress: fresh ? undefined : live.arrangementProgress,
         items: fresh ? [...live.items, widgetItem(ev.widget)] : live.items,
       };
     }
@@ -661,6 +666,7 @@ export function applyEvent(live: Live, ev: SessionEvent, phase: Phase | null): L
       return {
         ...live,
         phase: ev.phase,
+        arrangementProgress: undefined,
         items: [
           ...live.items,
           { k: "phase", key: key("phase"), mid: "", phase: ev.phase, reason: ev.reason },
@@ -669,9 +675,9 @@ export function applyEvent(live: Live, ev: SessionEvent, phase: Phase | null): L
     case "plan":
       return { ...live, plan: ev.plan };
     case "done":
-      return { ...live, done: true, thinking: false };
+      return { ...live, done: true, thinking: false, arrangementProgress: undefined };
     case "error":
-      return { ...live, error: ev.message, thinking: false };
+      return { ...live, error: ev.message, thinking: false, arrangementProgress: undefined };
     default:
       return live;
   }

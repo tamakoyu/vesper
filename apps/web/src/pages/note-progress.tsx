@@ -18,6 +18,14 @@ const marks: Record<Status, React.ReactNode> = {
 };
 const statusNames: Record<Status, string> = { done: "写好了", running: "正在写", todo: "还没写" };
 
+export function ProgressMark({ status, label }: { status: Status; label: string }) {
+  return (
+    <svg viewBox="0 0 16 16" role="img" aria-label={label}>
+      {marks[status]}
+    </svg>
+  );
+}
+
 function progressLabel({ stage, files, retry }: Progress) {
   // iPad 收不到笔记内容，只知道电脑上在整理
   if (isLanClient) return "电脑上正在整理";
@@ -31,7 +39,7 @@ function progressLabel({ stage, files, retry }: Progress) {
 }
 
 /** 开始到现在的时间：每秒走一次，模型没出字的时候也看得出没停 */
-function Elapsed({ since }: { since: number }) {
+export function Elapsed({ since }: { since: number }) {
   const [now, setNow] = useState(since);
   useEffect(() => {
     const tick = () => setNow(Date.now());
@@ -86,9 +94,7 @@ export function NoteProgressCard({ progress }: { progress: Progress }) {
           <ul className="np-list">
             {rows.map((row) => (
               <li key={row.key} data-status={row.status}>
-                <svg viewBox="0 0 16 16" role="img" aria-label={statusNames[row.status]}>
-                  {marks[row.status]}
-                </svg>
+                <ProgressMark status={row.status} label={statusNames[row.status]} />
                 <span className="np-name">{row.text}</span>
                 <span className="np-n">{row.note}</span>
                 {row.status === "running" &&

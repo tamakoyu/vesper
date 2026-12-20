@@ -31,6 +31,7 @@ import {
   type WidgetView,
 } from "../session-model.ts";
 import { openSettings } from "../settings-dialog.tsx";
+import { ArrangementProgressCard } from "./arrangement-progress.tsx";
 import { NoteProgressCard } from "./note-progress.tsx";
 import { Widget, type WidgetActions } from "./widgets.tsx";
 
@@ -127,7 +128,9 @@ type ThreadConversation = Pick<
 >;
 export function Thread({ conv, extras }: { conv: ThreadConversation; extras: ThreadExtras }) {
   const { live, busy, phase } = conv;
-  const waiting = busy && !live?.noteProgress && (live?.items.at(-1)?.k !== "ai" || live.thinking);
+  const arranging = busy && live?.arrangementProgress;
+  const waiting =
+    busy && !arranging && !live?.noteProgress && (live?.items.at(-1)?.k !== "ai" || live.thinking);
   const drewFigure = live?.items.some((item) => item.k === "figure");
   const { act, widgets } = conv;
   const { branchesFrom, openBranch, onViewAnswer } = extras;
@@ -186,6 +189,18 @@ export function Thread({ conv, extras }: { conv: ThreadConversation; extras: Thr
   return (
     <>
       {rows}
+      {arranging && live && (
+        <ArrangementProgressCard
+          progress={arranging}
+          readNotes={live.items.some(
+            (it) =>
+              it.k === "tool" &&
+              /^(?:kaoyan_)?notes_read$/.test(it.name) &&
+              it.status === "done" &&
+              (it.note?.status === "hit" || it.note?.status === "partial"),
+          )}
+        />
+      )}
       {live?.noteProgress &&
         busy &&
         !Object.values(live.widgets).some((w) => w.kind === "note") && (

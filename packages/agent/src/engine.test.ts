@@ -22,7 +22,7 @@ import {
   getCurrentTools,
   type ToolCall,
 } from "@earendil-works/pi-ai";
-import { exactPoints, type PlotSpec } from "@vesper/core";
+import { exactPoints, type PlotSpec, topicScope } from "@vesper/core";
 import {
   type Database,
   migrate,
@@ -3021,6 +3021,220 @@ describe("学习安排", () => {
       ],
       { stopReason: "toolUse" },
     );
+  it("只给主题也跟踪实际安排，旧会话不显示安排进度", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([proposal(), fauxAssistantMessage("先看二阶行列式")]);
+    const events = await drain(engine.send({ text: "行列式", supportsArrangement: true }));
+    const updates = events.flatMap((e) => (e.type === "arrangement_progress" ? [e.progress] : []));
+    expect(updates.at(-1)).toMatchObject({ stage: "check", units: 6, points: 6 });
+    const legacy = await drain(engine.send({ text: "带我学一下行列式" }));
+    expect(legacy.some((e) => e.type === "arrangement_progress")).toBe(false);
+  });
+  it("从零学矩阵一次交齐所有层次，编号还原、分级估时、切档及落盘重开一致", async () => {
+    const { engine, models } = await setup();
+    // 历史原始工时中位比 0.86。复杂度参与原始估时，个人速度只乘一次。
+    d.sqlite.exec(`INSERT INTO sessions(id,title,subject,updated_at) VALUES ('old','往课','数学',0);
+    INSERT INTO messages(id,session_id,seq,role,parts) VALUES ('old-m','old',0,'user','[]')`);
+    const tasks = [70, 80, 86, 110, 120].map((actualSeconds, i) => ({
+      unitId: String(i),
+      status: "done",
+      actualSeconds,
+      baseSeconds: 100,
+      finishedAt: i + 1,
+    }));
+    d.sqlite
+      .prepare(
+        "INSERT INTO widgets(id,session_id,message_id,kind,payload,state,status) VALUES('old-w','old','old-m','arrangement','{}',?,'answered')",
+      )
+      .run(JSON.stringify({ arrangement: { mode: "learn" }, tasks }));
+    const ids = topicScope("数学", "矩阵").points.map((p) => p.id);
+    const units = Array.from({ length: 15 }, (_, i) => ({
+      id: `u${i}`,
+      points: [`p${i + 1}`, ...(i === 14 ? ["p16", "p17"] : [])],
+      required: i ? ["u0"] : [],
+      ...(i === 2 ? { optional: ["u1"] } : {}),
+      goal: `目标${i}`,
+      completion: `能演示${i}`,
+      levels: ["识别", "计算", "变式", "应用"].slice(i < 5 ? 0 : 1),
+      effort: i === 0 ? 1 : i === 2 ? 3 : 2,
+    }));
+    const input = {
+      mode: "learn",
+      title: "矩阵",
+      recommended: "intro",
+      reason: "从基础开始",
+      units,
+    };
+    let calls = 0;
+    models.scriptFaux([
+      (ctx) => {
+        calls++;
+        const tools = getCurrentTools(ctx.messages);
+        expect(tools.map((t) => t.name).sort()).toEqual(["ask_confirm", "propose_study"]);
+        expect(JSON.stringify(tools.find((t) => t.name === "propose_study")?.parameters)).toContain(
+          "effort",
+        );
+        expect(JSON.stringify(ctx.messages)).toContain("p17");
+        return fauxAssistantMessage([fauxToolCall("propose_study", input)], {
+          stopReason: "toolUse",
+        });
+      },
+    ]);
+    const events = await drain(engine.send({ text: "带我学一下矩阵", supportsArrangement: true }));
+    expect(events.at(-1)?.type).toBe("done");
+    expect(calls).toBe(1);
+    const updates = events.flatMap((e) => (e.type === "arrangement_progress" ? [e.progress] : []));
+    expect(updates[0]).toMatchObject({ stage: "scope", units: 0, retry: false });
+    expect(updates.at(-1)).toMatchObject({ stage: "check", points: 17, units: 15 });
+    expect(updates.some((p) => p.stage === "plan" && p.units > 0 && p.units < 15)).toBe(true);
+    expect(updates.every((p, i) => p.units >= (updates[i - 1]?.units ?? 0))).toBe(true);
+    expect(
+      events
+        .slice(events.findIndex((e) => e.type === "widget"))
+        .some((e) => e.type === "arrangement_progress"),
+    ).toBe(false);
+    const id = sid(events);
+    const a = readArrangement(d, id);
+    if (!a) throw new Error("没有安排");
+    expect(a.source.flatMap((u) => u.pointIds)).toEqual(ids);
+    expect(a.source[2]).toMatchObject({
+      required: ["u0"],
+      optional: ["u1"],
+      materials: ["原话"],
+      completion: "能演示2",
+    });
+    expect(a.source[5]?.additions).toEqual({ solid: "计算", deep: "变式", advanced: "应用" });
+    expect(a.levels.intro.now).toHaveLength(5);
+    expect(a.levels.solid.now).toHaveLength(15);
+    expect(a.paceFactor).toBe(0.86);
+    for (const [i, raw] of [7.2, 9, 10.8].entries()) {
+      expect(a.units[i]?.levels.intro.rawMinutes).toBeCloseTo(raw);
+      expect(a.units[i]?.levels.intro.estimatedMinutes).toBeCloseTo(raw * 0.86);
+    }
+    expect(a.levels.intro.minutes).toBeCloseTo(43);
+    const before = previewArrangement(d, id, {
+      version: a.version,
+      depth: "advanced",
+      minutes: 60,
+    });
+    reopenStudy(models);
+    const after = previewArrangement(d, id, { version: a.version, depth: "advanced", minutes: 60 });
+    expect(after.levels).toEqual(before.levels);
+    expect(after.units[2]?.levels.advanced.estimatedMinutes).toBeCloseTo(36 * 0.86);
+    expect(
+      submitArrangement(d, id, { version: a.version, depth: "intro", minutes: 43 }).arrangement
+        .targetMinutes,
+    ).toBe(43);
+    expect(calls).toBe(1);
+  });
+
+  it("精简安排拒绝错编号、无效工作量和缺失档位，重试可补查且不留半张卡", async () => {
+    const { engine, models } = await setup();
+    const call = (p: string, effort: number, levels: string[]) =>
+      fauxAssistantMessage(
+        [
+          fauxToolCall("propose_study", {
+            mode: "learn",
+            title: "矩阵",
+            recommended: "intro",
+            reason: "先学基础",
+            units: [
+              {
+                id: "read",
+                points: [p],
+                required: [],
+                goal: "读阶数",
+                completion: "能写出行列数",
+                levels,
+                effort,
+              },
+            ],
+          }),
+        ],
+        { stopReason: "toolUse" },
+      );
+    const four = ["读阶数", "找元素", "还原", "应用"];
+    models.scriptFaux([
+      call("p1", 9, four),
+      (ctx) => {
+        expect(getCurrentTools(ctx.messages).some((t) => t.name === "find_points")).toBe(true);
+        expect(JSON.stringify(ctx.messages.at(-1))).toContain("effort");
+        return call("p1000", 1, four);
+      },
+      (ctx) => {
+        expect(JSON.stringify(ctx.messages.at(-1))).toContain("超出范围");
+        return call("p1", 1, []);
+      },
+      (ctx) => {
+        expect(JSON.stringify(ctx.messages.at(-1))).toContain("levels");
+        expect(one("SELECT count(*) n FROM widgets").n).toBe(0);
+        return call("p1", 1, four);
+      },
+    ]);
+    const result = await drain(
+      engine.send({ text: "带我学一下矩阵，只学记号", supportsArrangement: true }),
+    );
+    const updates = result.flatMap((e) => (e.type === "arrangement_progress" ? [e.progress] : []));
+    expect(updates.filter((p) => p.stage === "check")).toHaveLength(4);
+    expect(updates.find((p) => p.retry)).toMatchObject({ units: 0 });
+    expect(new Set(updates.map((p) => p.startedAt)).size).toBe(1);
+    expect(widgets(result).filter((w) => w.kind === "arrangement")).toHaveLength(1);
+  });
+
+  it("明确学整章时不接受仅覆盖一个知识点的精简安排", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("propose_study", {
+            mode: "learn",
+            title: "矩阵",
+            recommended: "intro",
+            reason: "从基础开始",
+            units: [
+              {
+                id: "a",
+                points: ["p1"],
+                required: [],
+                goal: "认行列",
+                completion: "读出行列数",
+                levels: ["读阶数", "找元素", "还原", "应用"],
+                effort: 1,
+              },
+            ],
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      (ctx) => {
+        expect(JSON.stringify(ctx.messages.at(-1))).toContain("整章安排遗漏 p2");
+        expect(getCurrentTools(ctx.messages).some((t) => t.name === "find_points")).toBe(true);
+        return fauxAssistantMessage("需要补充其余内容。");
+      },
+    ]);
+    const ev = await drain(engine.send({ text: "带我学一下矩阵", supportsArrangement: true }));
+    expect(ev.at(-1)?.type).toBe("done");
+    expect(readArrangement(d, sid(ev))).toBeNull();
+  });
+
+  it.each(["带我学一下矩阵，按笔记讲", "学函数", "学矩阵和行列式"])(
+    "补查入口保留 %s",
+    async (text) => {
+      const { engine, models } = await setup();
+      models.scriptFaux([
+        (ctx) => {
+          expect(getCurrentTools(ctx.messages).map((t) => t.name)).toEqual(
+            expect.arrayContaining(["notes_read", "find_points", "exam_focus"]),
+          );
+          return fauxAssistantMessage("请确认范围");
+        },
+      ]);
+      expect((await drain(engine.send({ text, supportsArrangement: true }))).at(-1)?.type).toBe(
+        "done",
+      );
+    },
+  );
+
   const grading = (source = "合成题", separate = false) =>
     fauxAssistantMessage(
       [
@@ -3805,6 +4019,7 @@ describe("学习安排", () => {
         },
       ]);
       const ev = await drain(engine.send({ text: "", images: [photo], supportsArrangement: true }));
+      expect(ev.some((e) => e.type === "arrangement_progress")).toBe(false);
       const c = widgets(ev)[0];
       expect(c?.kind).toBe("confirm");
       expect(one("SELECT count(*) n FROM answer_events").n).toBe(0);
@@ -3814,6 +4029,49 @@ describe("学习安排", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+  it("回答范围澄清后仍以开场原话为材料，允许只学选中的一部分", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("ask_confirm", {
+            reason: "material",
+            question: "这次先学什么？",
+            options: ["只看第一项", "整章"],
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage(
+        [
+          fauxToolCall("propose_study", {
+            mode: "learn",
+            title: "矩阵",
+            recommended: "intro",
+            reason: "先学记号",
+            units: [
+              {
+                id: "a",
+                points: ["p1"],
+                required: [],
+                goal: "认行列",
+                completion: "读出行列数",
+                levels: ["读阶数", "找元素", "还原", "应用"],
+                effort: 1,
+              },
+            ],
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+    ]);
+    const events = await drain(engine.send({ text: "带我学一下矩阵", supportsArrangement: true }));
+    const confirm = widgets(events)[0];
+    expect(confirm?.kind).toBe("confirm");
+    const result = await drain(engine.answer(confirm?.id ?? "", { choice: ["A"] }));
+    expect(result.at(-1)?.type).toBe("done");
+    expect(readArrangement(d, sid(events))?.source[0]?.materials).toEqual(["原话"]);
   });
   it("意图冲突只问一次，选从零后仍然不能测底", async () => {
     const { engine, models } = await setup();

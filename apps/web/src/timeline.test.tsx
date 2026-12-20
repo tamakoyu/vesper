@@ -89,6 +89,65 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+it("安排进度按事件更新，重看和重试沿用起始时间，出卡或结束移除", () => {
+  vi.useFakeTimers();
+  const { host, render, close } = mount();
+  try {
+    const conv = conversation([]);
+    const progress = {
+      stage: "plan",
+      units: 8,
+      points: 17,
+      startedAt: Date.now() - 62000,
+      retry: false,
+    } as const;
+    const event = { type: "arrangement_progress", progress } as const;
+    let live = applyEvent(startLive("r", "s", 0), event, null);
+    const show = () => render(<Thread conv={{ ...conv, live }} extras={extras} />);
+    const text = () => host.querySelector(".arrangement-progress")?.textContent;
+    show();
+    flushSync(() => vi.advanceTimersByTime(1000));
+    expect(text()).toContain("17 个知识点");
+    expect(text()).toContain("已生成 8 项");
+    expect(text()).not.toMatch(/%|已读取相关笔记/);
+    expect(host.querySelector(".caret")).toBeNull();
+    expect(host.querySelector('[role="timer"]')?.textContent).toBe("1:03");
+    live = applyEvent(
+      live,
+      {
+        type: "tool",
+        name: "notes_read",
+        id: "x",
+        summary: "读取笔记",
+        status: "done",
+        note: { status: "hit", query, sources: [source] },
+      },
+      null,
+    );
+    live = applyEvent(live, { ...event, progress: { ...progress, units: 0, retry: true } }, null);
+    show();
+    flushSync(() => vi.advanceTimersByTime(1000));
+    expect(text()).toContain("已读取相关笔记");
+    expect(text()).toContain("重新规划教学单元");
+    expect(text()).not.toContain("已生成");
+    expect(text()).toContain("1:04");
+    live = applyEvent(live, { ...event, progress: { ...progress, stage: "check" as const } }, null);
+    show();
+    expect(text()).toContain("正在核对安排和估时");
+    for (const end of [
+      { type: "done", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
+      { type: "error", message: "已停止" },
+      { type: "phase", phase: "review", reason: "批改" },
+    ] as const)
+      expect(applyEvent(live, end, null).arrangementProgress).toBeUndefined();
+    live = applyEvent(live, { type: "widget", widget: card }, null);
+    show();
+    expect(text()).toBeUndefined();
+  } finally {
+    close();
+    vi.useRealTimers();
+  }
+});
 it.each([card, blank, grade])("流式 $kind 归档保留节点、焦点和未提交的内容", (widget) => {
   const { host, render, close } = mount();
   const show = (saved: boolean) =>

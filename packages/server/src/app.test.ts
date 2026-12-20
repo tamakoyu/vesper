@@ -1338,7 +1338,14 @@ it("学习安排仅显式开启，预览不调模型，双端并发提交只开�
         supportsArrangement: true,
       }),
     );
-    const id = (await done).find((m) => m.type === "chat.session")?.sessionId;
+    const messages = await done;
+    const updates = messages.flatMap((m) =>
+      m.type === "session.event" && m.event.type === "arrangement_progress"
+        ? [m.event.progress]
+        : [],
+    );
+    expect(updates.at(-1)).toMatchObject({ stage: "check", units: 1 });
+    const id = messages.find((m) => m.type === "chat.session")?.sessionId;
     expect(id).toBeTruthy();
     const url = `/api/sessions/${id}/arrangement`;
     const timer = async (action?: string, minutes?: number) =>

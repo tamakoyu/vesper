@@ -1108,6 +1108,14 @@ describe("iPad 局域网配对", () => {
         progress: { files: [{ path: "数学/合成", status: "running", chars: 1 }], line: "仅本机" },
       },
     });
+    app.hub.broadcast({
+      type: "session.event",
+      requestId: "fixture",
+      event: {
+        type: "arrangement_progress",
+        progress: { startedAt: 0, stage: "plan", points: 6, units: 2, retry: false },
+      },
+    });
     app.hub.broadcast({ type: "data.changed", what: ["usage", "practice"] });
     app.hub.broadcast({ type: "practice.done", setId: "fixture" });
     await vi.waitFor(() =>

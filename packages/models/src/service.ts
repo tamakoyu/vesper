@@ -147,6 +147,8 @@ export interface ModelStreamOptions {
   onMessage?: (m: AssistantMessage) => void;
   /** 通知调用方工具在正文中的位置，用于按顺序显示带内容的工具结果。 */
   onToolCallStart?: (name: string | undefined) => void;
+  /** 仅统计指定工具的数组项数，不把参数、推理或未完成的正文发给界面。 */
+  countItems?: { tool: string; field: string };
   slot?: SlotId;
   purpose?: ModelPurpose;
   sessionId?: string;
@@ -622,6 +624,7 @@ export class ModelService {
                 ...options,
                 ...(level !== "off" ? { reasoning: level } : {}),
               });
+        let reportedCount = -1;
         for await (const ev of s) {
           if ("partial" in ev) response = ev.partial;
           if (ev.type === "text_delta") yield { type: "text", delta: ev.delta };
@@ -631,6 +634,22 @@ export class ModelService {
             opts.onToolCallStart?.(
               block?.type === "toolCall" ? block.name || undefined : undefined,
             );
+          } else if (
+            opts.countItems &&
+            (ev.type === "toolcall_delta" || ev.type === "toolcall_end")
+          ) {
+            const block =
+              ev.type === "toolcall_end" ? ev.toolCall : ev.partial.content[ev.contentIndex];
+            if (block?.type !== "toolCall" || block.name !== opts.countItems.tool) continue;
+            const items = block.arguments?.[opts.countItems.field];
+            if (!Array.isArray(items)) continue;
+            // 增量解析器会补齐尚未闭合的对象。只确认最后一项之前的项，结束时才取全数。
+            const complete = ev.type === "toolcall_end";
+            const count = complete ? items.length : Math.max(0, items.length - 1);
+            if (complete || count > reportedCount) {
+              reportedCount = count;
+              yield { type: "tool_items", count, complete };
+            }
           } else if (ev.type === "error") {
             response = ev.error;
             stopReason = ev.reason;

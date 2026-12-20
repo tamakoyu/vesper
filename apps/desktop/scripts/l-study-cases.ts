@@ -133,14 +133,23 @@ function script(models: ModelService, { mode, name }: Scenario, arranged: boolea
           },
           (_, i) => ({
             id: `u${i + 1}`,
-            kind: mode === "practice" ? "question" : "lesson",
             goal: `完成第 ${i + 1} 项`,
-            pointIds,
-            materials: ["原话"],
             required: [],
-            optional: [],
             completion: "能说明关键步骤",
-            additions: { intro: "理解步骤", solid: "独立完成", deep: "辨析", advanced: "迁移" },
+            ...(mode === "learn"
+              ? { points: pointIds, levels: ["理解步骤", "独立完成", "辨析", "迁移"], effort: 2 }
+              : {
+                  kind: mode === "practice" ? "question" : "lesson",
+                  pointIds,
+                  materials: ["原话"],
+                  optional: [],
+                  additions: {
+                    intro: "理解步骤",
+                    solid: "独立完成",
+                    deep: "辨析",
+                    advanced: "迁移",
+                  },
+                }),
             ...(mode === "practice" ? { exercise: { type: "choice" } } : {}),
           }),
         ),

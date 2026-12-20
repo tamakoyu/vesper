@@ -107,7 +107,7 @@ type Proposal = {
   mode: StudyMode;
   recommended: StudyDepth;
   reason: string;
-  units: StudyUnitDraft[];
+  units: (StudyUnitDraft & { effort?: number })[];
 };
 const list = { type: "array", items: { type: "string" } };
 const string = { type: "string" };
@@ -1070,7 +1070,13 @@ function confirmedSource(
     input.mode === "learn" ? matchingLesson(database, subject, ids, ctx.sessionId) : undefined;
   const source = input.units.map((u) => {
     const leaves = u.leaves ?? [...new Set(u.pointIds.map((p) => POINT_BY_ID.get(p)?.leaf ?? ""))];
+    // 新学单元只接受有限的相对工作量。无标记的旧数据保持原估时，个人速度在估时器中另乘一次。
+    if (u.effort !== undefined && (input.mode !== "learn" || ![1, 2, 3].includes(u.effort)))
+      throw new Error("effort 只用于从零学习，请填 1、2 或 3");
     const draft: StudyUnitDraft = {
+      ...(u.effort === undefined
+        ? {}
+        : { complexity: u.effort === 1 ? 0.8 : u.effort === 3 ? 1.2 : 1 }),
       id: u.id,
       goal: u.goal,
       kind: u.kind,

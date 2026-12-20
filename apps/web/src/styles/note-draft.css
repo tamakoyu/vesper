@@ -36,6 +36,9 @@
   margin: 12px 0 0;
   padding: 0;
 }
+.np-list:first-child {
+  margin-top: 0;
+}
 .np-list li {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;
