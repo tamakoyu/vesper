@@ -43,6 +43,15 @@ export interface ArrangementActions {
   refresh: (a: Arrangement) => void;
 }
 
+// 纯文字保留原有排版，含公式的目标与讲解正文共用 KaTeX。
+function inline(text?: string) {
+  return text?.includes("$") || text?.includes("\\(") || text?.includes("\\[") ? (
+    <InlineRich text={text} />
+  ) : (
+    text
+  );
+}
+
 function goal(a: Arrangement, id?: string) {
   const unit = a.units.find((u) => u.id === id);
   if (!unit) return;
@@ -124,7 +133,7 @@ function Preview({ a, extend }: { a: Arrangement; extend?: (n: number) => void }
     return (
       <div className="shortage">
         <b>时间不够</b>
-        {next}至少需要 {min} 分钟
+        {inline(next)}至少需要 {min} 分钟
         {extend && (
           <button type="button" className="btn sec sm" onClick={() => extend(min)}>
             改为 {duration(min, true)}
@@ -157,13 +166,15 @@ function Preview({ a, extend }: { a: Arrangement; extend?: (n: number) => void }
   return (
     <>
       <div className="split">
-        <b>{detail}</b>
+        <b>{inline(detail)}</b>
         {(end || later.length > 0) && (
           <span>
             {later.length
               ? a.graded
                 ? `以后讲第 ${reviewNos(later)} 题，还要约 ${duration(level.laterMinutes)}`
-                : `以后还要约 ${duration(level.laterMinutes)}${questions ? "" : `，从${next}开始`}`
+                : inline(
+                    `以后还要约 ${duration(level.laterMinutes)}${questions ? "" : `，从${next}开始`}`,
+                  )
               : "这次学完"}
           </span>
         )}
@@ -285,7 +296,7 @@ function Scope({ a, change }: { a: Arrangement; change: Patch }) {
         {a.source.map((u) =>
           a.done.includes(u.id) || a.active === u.id ? (
             <span className="muted" key={u.id}>
-              ✓ {studyGoal(u, a)}
+              ✓ {inline(studyGoal(u, a))}
             </span>
           ) : (
             <SetupOption
@@ -299,7 +310,7 @@ function Scope({ a, change }: { a: Arrangement; change: Patch }) {
                 })
               }
             >
-              {studyGoal(u, a)}
+              {inline(studyGoal(u, a))}
             </SetupOption>
           ),
         )}
@@ -422,13 +433,13 @@ export function ArrangementCard({
     >
       <div className="ctl-h">
         <b>学习安排 · {STUDY_MODES[a.mode]}</b>
-        <span>{a.title}</span>
+        <span>{inline(a.title)}</span>
       </div>
       <div className="ctl-b" inert={saving}>
         {editing && (
           <div className="progress-note">
             已用 {clockText(actions.elapsed ?? Math.round(g.spent * 60))} · 已完成 {g.done.length}{" "}
-            项{g.active && ` · 正在学${goal(base, g.active)}`}
+            项{g.active && inline(` · 正在学${goal(base, g.active)}`)}
           </div>
         )}
         <LessonGroups a={a} />
@@ -468,7 +479,7 @@ export function ArrangementCard({
                     <strong>{depthName(a.mode, d)}</strong>
                     {a.recommended === d && <small>推荐</small>}
                   </span>
-                  <span className="benefit">{benefit}</span>
+                  <span className="benefit">{inline(benefit)}</span>
                   <span className="estimate">
                     {a.graded && d === "intro" && a.gradingWaitMs != null
                       ? `已用 ${Math.ceil(a.gradingWaitMs / 1000)} 秒`
