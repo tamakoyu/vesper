@@ -5116,6 +5116,36 @@ describe("工具回合完整性", () => {
       ),
     ).toEqual(["done", "error", "done"]);
   });
+  it("一次核对几道刚搜到的候选都放行，合起来算一次选题", async () => {
+    const turn = new ToolTurn([], new Set());
+    const get = (id: string) => ({ name: "bank_get", arguments: { id } }) as unknown as ToolCall;
+    const reply = (ids: string[]) =>
+      turn.beginReply(
+        ids.map((id) => ({ type: "tool_call", id: `c-${id}`, name: "bank_get", input: { id } })),
+      );
+    const ask = (ids: string[]) =>
+      Promise.all(
+        ids.map((id) => turn.query(get(id), true, async () => ({ output: { stem: id } }))),
+      );
+    const search = { name: "bank_search", arguments: { query: "秩" } } as unknown as ToolCall;
+    const list = ["a", "b", "c", "d", "e"].map((id) => `${id} · 习题 · 合成`).join("\n");
+    await turn.query(search, true, async () => ({ output: list }));
+    // 不在候选里的、超出 4 道的仍拦下。
+    const ids = ["a", "b", "不在候选", "c", "d", "e"];
+    reply(ids);
+    expect((await ask(ids)).map((r) => !!r.isError)).toEqual([
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+    ]);
+    expect(turn.selected).toBe(true);
+    // 下一条回复不能接着挑。
+    reply(["e"]);
+    expect((await ask(["e"]))[0]?.isError).toBe(true);
+  });
   it("讲原题时取过的题面，不占同一回合后面练习的选题机会", async () => {
     const turn = new ToolTurn([], new Set());
     const get = { name: "bank_get", arguments: { id: "q" } } as unknown as ToolCall;

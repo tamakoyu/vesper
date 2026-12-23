@@ -347,7 +347,8 @@ export function bindSnapshot(
     const insert = db.prepare(
       "INSERT OR REPLACE INTO settings(key,value,updated_at) VALUES(?,?,?)",
     );
-    for (const key of target ? ["ipad.lan"] : ["ipad.lan", "notes.vaultPath"]) {
+    // 只和这台设备有关的设置留着原来的
+    for (const key of ["ipad.lan", "papers.path", ...(target ? [] : ["notes.vaultPath"])]) {
       const row = source.prepare("SELECT value,updated_at FROM settings WHERE key=?").get(key);
       if (row) insert.run(key, String(row.value), Number(row.updated_at));
     }

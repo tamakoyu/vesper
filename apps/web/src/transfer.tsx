@@ -21,6 +21,7 @@ function windowDrafts() {
 }
 type Notice = {
   error?: string;
+  warning?: string;
   exportedAt: string;
   openModels: boolean;
   drafts?: Record<string, string>;
@@ -34,6 +35,7 @@ export function useTransferNotice(enabled: boolean, openModels: () => void) {
       .then((result) => {
         if (!result) return;
         toast(result.error ?? `已导入 ${new Date(result.exportedAt).toLocaleString()} 的学习内容`);
+        if (result.warning) toast(result.warning);
         if (result.openModels) openModels();
         if (result.drafts) {
           try {

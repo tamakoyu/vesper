@@ -41,6 +41,8 @@ type State = {
   key: string | null;
   exportedAt: string;
   error?: string;
+  warning?: string;
+  keyFailed?: boolean;
 };
 
 function syncDir(path: string) {
@@ -331,23 +333,34 @@ export async function recoverTransfer(
   }
   if (state.phase === "commit") {
     if (state.key) {
-      const pending = await secrets.get(state.key);
-      check(pending, "无法读取暂存密钥");
-      try {
-        await publish(secrets, JSON.parse(pending));
-      } catch {
-        throw new TransferError("暂存密钥写入失败，请重新打开夕星");
+      // 学习内容这时已经换好。写入失败先让用户重开重试一次，仍不行就跳过密钥，不能一直打不开。
+      const skipped = "密钥没有导入，请在设置里重新填写";
+      const pending = await secrets.get(state.key).catch(() => undefined);
+      if (!pending) state.warning = skipped;
+      else {
+        try {
+          await publish(secrets, JSON.parse(pending));
+        } catch {
+          if (!state.keyFailed) {
+            state.keyFailed = true;
+            save(journal, state);
+            throw new TransferError("暂存密钥写入失败，请重新打开夕星");
+          }
+          state.warning = skipped;
+        }
       }
     }
     phase("finish");
   }
   check(state.phase === "finish", "无法识别迁移步骤");
-  if (state.key) await secrets.delete(state.key);
+  if (state.key) await secrets.delete(state.key).catch(() => {});
   const draftFile = join(work, "drafts.json");
   const drafts = existsSync(draftFile) ? JSON.parse(readFileSync(draftFile, "utf8")) : undefined;
   save(
     noticePath(dir),
-    state.error ? { error: state.error } : { exportedAt: state.exportedAt, drafts },
+    state.error
+      ? { error: state.error }
+      : { exportedAt: state.exportedAt, drafts, warning: state.warning },
   );
   rmSync(journal);
   syncDir(work);

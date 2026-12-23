@@ -94,6 +94,7 @@ const same = (e: Entry, c: ToolCall) =>
 const selectable = new Set(["bank_search", "bank_get", "next_question", "next_probe"]);
 const reusable = new Set(["notes_read", "notes_search", "bank_search", "exam_focus"]);
 const reservedReply = "【不允许】本题已选过一次或正在并行选题。若未拿到题面，下一批可重试。";
+const maxCompared = 4;
 const repeatedRead = "已读过，沿用上面的结果";
 const repeatedSearch = "本回合已查过相同参数，沿用上面的结果";
 export const proceed = "直接按现有材料讲解，不再查询。没有笔记依据就不要说笔记有记载。";
@@ -137,6 +138,10 @@ export class ToolTurn {
   private pending: (Entry & { result: Promise<ToolResult> })[] = [];
   private reserved = false;
   private candidates = new Set<string>();
+  /** 这条回复里一起核对的候选题，合起来算一次选题。 */
+  private compared = new Set<string>();
+  /** 这条回复在并排核对，其余选题调用一律不放行。 */
+  private comparing = false;
   private idleReads = 0;
   selected = false;
   exercise?: ExerciseOffer;
@@ -167,9 +172,12 @@ export class ToolTurn {
       }
       if (this.seen.some((e) => same(e, c))) return this.repeat(c.name);
     }
-    const reserve = choosing && selectable.has(c.name);
+    // 搜到候选后并排看几道再挑，和 next_question 一次给几道候选是一回事，不能只放行第一道。
+    const comparing =
+      choosing && c.name === "bank_get" && this.compared.delete(String(c.arguments.id));
+    const reserve = choosing && !comparing && selectable.has(c.name);
     if (reserve) {
-      if (this.reserved) return { isError: true, output: reservedReply };
+      if (this.reserved || this.comparing) return { isError: true, output: reservedReply };
       if (this.selected)
         return {
           isError: true,
@@ -192,7 +200,7 @@ export class ToolTurn {
       if (reusable.has(c.name))
         this.pending.push({ name: c.name, input: c.arguments, output: "", result });
       const done = await result;
-      if (reserve && !done.isError)
+      if ((reserve || comparing) && !done.isError)
         this.choose(
           c.name,
           typeof done.output === "string" ? done.output : JSON.stringify(done.output),
@@ -260,6 +268,17 @@ export class ToolTurn {
     this.previous = this.failures;
     this.failures = [];
     this.explained = parts.some((p) => p.type === "text" && p.text.trim());
+    const ids = this.selected
+      ? []
+      : parts.flatMap((p) =>
+          p.type === "tool_call" && p.name === "bank_get"
+            ? [String((p.input as { id?: unknown } | null)?.id)]
+            : [],
+        );
+    this.compared = new Set(
+      [...new Set(ids)].filter((id) => this.candidates.has(id)).slice(0, maxCompared),
+    );
+    this.comparing = this.compared.size > 0;
   }
 
   before(c: ToolCall, phase?: string | null): ToolResult | undefined {
