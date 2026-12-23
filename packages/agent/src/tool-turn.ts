@@ -1,9 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ToolCall } from "@earendil-works/pi-ai";
+import type { StudyMode } from "@vesper/core";
 import type { MessagePart } from "@vesper/db";
 import { repeatStepNotice } from "./step-repeat.ts";
 import { questionCalls } from "./teaching.ts";
-import type { ToolResult } from "./types.ts";
+import type { ExerciseOffer, ToolResult } from "./types.ts";
 
 // 只把确定没有写入的查询放入并行组。scope_report / next_probe 可能刷新路线。
 const reads = new Set([
@@ -97,12 +98,26 @@ const repeatedRead = "已读过，沿用上面的结果";
 const repeatedSearch = "本回合已查过相同参数，沿用上面的结果";
 export const proceed = "直接按现有材料讲解，不再查询。没有笔记依据就不要说笔记有记载。";
 
+/** 工具展示、执行和断线恢复都要区分核对原题和选练习题。 */
+export function choosingQuestion(name: string, phase: string | null, mode?: StudyMode) {
+  return (
+    selectable.has(name) &&
+    (name.startsWith("next_") ||
+      phase === "practice" ||
+      phase === "diagnose" ||
+      (phase === "teach" && mode !== "explain") ||
+      mode === "challenge" ||
+      mode === "practice")
+  );
+}
+
 function hasQuestion(name: string, output: string) {
   if (!selectable.has(name) || name === "bank_search") return false;
   try {
     const data = JSON.parse(output);
     return !!(
       data?.stem?.trim() ||
+      data?.改编素材?.length ||
       data?.候选题?.some((q: { 题干?: string }) => q.题干?.trim()) ||
       data?.单步诊断?.some((d: { 题面?: unknown }) => d.题面)
     );
@@ -124,7 +139,12 @@ export class ToolTurn {
   private candidates = new Set<string>();
   private idleReads = 0;
   selected = false;
+  exercise?: ExerciseOffer;
   readonly stepGuard = { warned: false };
+
+  get hasCandidates() {
+    return this.candidates.size > 0;
+  }
 
   get continueLesson() {
     return this.idleReads >= 3;
@@ -132,8 +152,9 @@ export class ToolTurn {
   get remindLesson() {
     return this.idleReads >= 2;
   }
-  skipRead(name: string) {
-    return this.continueLesson && reusable.has(name);
+  skipRead(name: string, choosing: boolean) {
+    if (this.continueLesson && reusable.has(name)) return true;
+    return choosing && (this.selected || (this.hasCandidates && name !== "bank_get"));
   }
 
   // 同批先预留。只有返回可用题面才真正占用，恢复时也由 record 根据同一返回值判断。
@@ -153,7 +174,7 @@ export class ToolTurn {
         return {
           isError: true,
           output:
-            "【不允许】本题已选过一次。核对现有题面后直接 open_question，缺合适题就 ask_question 自编。测底收到收尾时停止。",
+            "【不允许】本题已选过一次。核对现有题面后直接 open_question，不适合直接发时优先改编。测底收到收尾时停止。",
         };
       if (
         this.candidates.size &&
@@ -162,7 +183,7 @@ export class ToolTurn {
         return {
           isError: true,
           output:
-            "【不允许】刚才 bank_search 已给出候选。用 bank_get 取其中一道，都不合适就 ask_question 自编。",
+            "【不允许】刚才 bank_search 已给出候选。用 bank_get 取其中一道，不合适时先考虑改编。",
         };
       this.reserved = true;
     }
@@ -199,13 +220,16 @@ export class ToolTurn {
   }
 
   constructor(
-    history: { id: string; role: string; parts: MessagePart[] }[],
+    history: { id: string; role: string; parts: MessagePart[]; phase?: string | null }[],
     openMessages: Set<string>,
+    mode?: StudyMode,
   ) {
     const calls = new Map<string, Extract<MessagePart, { type: "tool_call" }>>();
     let waiting = false;
+    let phase: string | null = null;
     for (const row of history) {
       if (row.role === "assistant") {
+        phase = row.phase ?? null;
         this.beginReply(row.parts);
         calls.clear();
         waiting = openMessages.has(row.id);
@@ -214,7 +238,11 @@ export class ToolTurn {
       for (const p of row.parts) {
         if (p.type !== "tool_result") continue;
         const c = calls.get(p.id);
-        if (c && !p.isError) this.choose(c.name, String(p.output));
+        if (c && !p.isError) {
+          if (c.name === "set_phase")
+            phase = String((c.input as { phase?: string })?.phase ?? row.phase ?? "");
+          if (choosingQuestion(c.name, phase, mode)) this.choose(c.name, String(p.output));
+        }
         if (c)
           this.record(
             c.name,
@@ -255,6 +283,23 @@ export class ToolTurn {
 
   record(name: string, input: unknown, output: string, failed: boolean, terminal = false) {
     if (!failed) {
+      if (
+        name === "next_question" ||
+        (name === "ask_question" && !terminal && output.startsWith("{"))
+      ) {
+        try {
+          const offer = JSON.parse(output);
+          if (offer?.选题单元 && Array.isArray(offer.候选题)) {
+            this.exercise = offer;
+          }
+          if (offer?.未发题) {
+            this.selected = true;
+            return;
+          }
+        } catch {
+          // 旧回执可以是纯文字。
+        }
+      }
       if (reusable.has(name)) {
         const repeat = output === repeatedRead || output === repeatedSearch || output === proceed;
         const miss = output.startsWith("【没有结果】");

@@ -390,7 +390,17 @@ export type SessionEvent =
   | { type: "error"; message: string };
 
 /** 工具执行时能用的东西 */
+/** 只保存当前回合、当前安排单元的选题结果，断线时可从工具回执恢复。 */
+type ExerciseItem = { id: string; 考的点: string[]; 题干: unknown; 类型: string };
+export interface ExerciseOffer {
+  选题单元?: string;
+  主考细点?: string;
+  候选题: ExerciseItem[];
+  改编素材?: ExerciseItem[];
+}
+
 export interface ToolContext {
+  exercise?: ExerciseOffer;
   filesDir?: string;
   studyBrief?: string;
   noteBudget?: number;

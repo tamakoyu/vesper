@@ -152,13 +152,32 @@ export function learningTools(flow: Flow | undefined, tool: ToolDef) {
     diagnosis.has(tool.name) ||
     tool.name === "log_paper" ||
     (tool.name === "open_probe" && !flow.remedial) ||
-    (tool.name === "record_question" && !flow.canAsk) ||
+    ((tool.name === "record_question" || tool.name === "next_question") && !flow.canAsk) ||
     (questions.has(tool.name) &&
       !flow.canAsk &&
       !(flow.phase === "teach" && flow.current.length && !flow.waiting)) ||
     (tool.name === "ask_confirm" && !flow.canConfirm)
   )
     return;
+  // 发题前可以在同条回复补上讲解。预选题则只能使用已有讲解或跨课验证的范围。
+  if (tool.name === "next_question") {
+    const schema = structuredClone(tool.parameters) as {
+      properties: { pointId: { enum: string[] } };
+    };
+    schema.properties.pointId.enum = [...flow.allowedPoints];
+    return { ...tool, parameters: schema };
+  }
+  if (tool.name === "ask_question") {
+    const schema = structuredClone(tool.parameters) as {
+      properties: { pointIds: { items: { enum: string[] }; minItems: number } };
+      required: string[];
+    };
+    schema.properties.pointIds.items.enum =
+      flow.phase === "teach" ? flow.current : [...flow.allowedPoints];
+    schema.properties.pointIds.minItems = 1;
+    schema.required.push("pointIds");
+    return { ...tool, parameters: schema };
+  }
   if (tool.name === "ask_confirm")
     return {
       ...tool,
@@ -223,6 +242,20 @@ function alternative(flow: Flow, arranged: boolean) {
   return "本单元还没有可见讲解。请在题卡前用正文讲清方法和例子，已会的直接示范应用。";
 }
 
+/** 动态参数校验和实际发题共用反馈，避免把越界或漏填报成普通类型错误。 */
+export function learningPointDenial(flow: Flow, name: string, ids: unknown) {
+  if (!Array.isArray(ids) || !ids.length)
+    return name === "ask_question"
+      ? "自编题缺少 pointIds。请填当前单元实际考查的完整细点 id，小步也要填。"
+      : "题目缺少细点。请换有主考细点的题，或用 ask_question 并填写 pointIds。";
+  if (ids.some((id) => !flow.current.includes(id)))
+    return "题目细点不在当前单元内。请只选本单元的 pointIds。";
+}
+
+export function learningSelectionDenial(flow: Flow | undefined, arranged: boolean) {
+  if (flow && !flow.canAsk) return alternative(flow, arranged);
+}
+
 export function studyDenial(ctx: ToolContext, name: string, args: Record<string, unknown>) {
   const arranged = arrangementFlow(ctx.database, ctx.sessionId);
   if (
@@ -279,11 +312,7 @@ export function studyDenial(ctx: ToolContext, name: string, args: Record<string,
       return "跳过的单元不记学过或掌握。可记 skipped 后继续。";
   }
   if (a?.confirmed && !a.paused && a.mode === "explain" && a.selected === "solid") {
-    const card = ctx.database.sqlite
-      .prepare(
-        "SELECT status,state->>'$.pending' pending FROM widgets WHERE payload->>'$.arrangementId'=? AND payload->>'$.priorAttempt' IS NOT 1 AND question_id IS NOT NULL AND status!='expired' LIMIT 1",
-      )
-      .get(a.id);
+    const card = arranged?.checkCard;
     const waiting =
       card?.status === "open"
         ? "检查题已发出，等学生作答，不再出题。"
@@ -397,12 +426,14 @@ export function studyDenial(ctx: ToolContext, name: string, args: Record<string,
     if (!flow.canAsk) return `尚不能让学生答题。${alternative(flow, !!arranged)}`;
     if (name === "open_probe" && !flow.remedial)
       return "还没有错后补强的依据，请按当前单元继续讲练。";
-    if (name === "ask_question" && (!Array.isArray(args.pointIds) || !args.pointIds.length))
-      return "自编题缺少 pointIds。请填当前单元实际考查的完整细点 id，小步也要填。";
-    const ids = targets(ctx, name, args);
-    if (!ids.length) return "题目缺少细点。请换有主考细点的题，或用 ask_question 并填写 pointIds。";
-    if (ids.some((id) => !flow.current.includes(id)))
-      return "题目细点不在当前单元内。请只选本单元的 pointIds。";
+    const ids =
+      name === "ask_question"
+        ? Array.isArray(args.pointIds)
+          ? args.pointIds.map(String)
+          : []
+        : targets(ctx, name, args);
+    const denied = learningPointDenial(flow, name, ids);
+    if (denied) return denied;
     if (ids.some((id) => !flow.allowedPoints.has(id))) return alternative(flow, !!arranged);
   }
 }
@@ -437,7 +468,22 @@ export function arrangementFlow(database: Database, id: string) {
             )
           : 0,
       );
-  return { a, phase: row?.phase, mode: row?.mode, waiting, clarified };
+  const checkCard =
+    a?.confirmed && !a.paused && a.mode === "explain" && a.selected === "solid"
+      ? database.sqlite
+          .prepare(
+            "SELECT status,state->>'$.pending' pending FROM widgets WHERE payload->>'$.arrangementId'=? AND payload->>'$.priorAttempt' IS NOT 1 AND question_id IS NOT NULL AND status!='expired' LIMIT 1",
+          )
+          .get(a.id)
+      : undefined;
+  return {
+    a,
+    phase: row?.phase,
+    mode: row?.mode,
+    waiting,
+    clarified,
+    ...(checkCard ? { checkCard } : {}),
+  };
 }
 type ArrangementFlow = ReturnType<typeof arrangementFlow>;
 
@@ -515,6 +561,7 @@ function permitted(state: ArrangementFlow, name: string, args?: Record<string, u
 export function arrangementTool(state: ArrangementFlow, t: ToolDef) {
   if (!permitted(state, t.name)) return;
   if (!state) return t;
+  if (state.checkCard && (questions.has(t.name) || t.name === "next_question")) return;
   if (t.name === "propose_study" && state.mode) {
     const schema = structuredClone(t.parameters) as {
       properties: { mode: { enum: string[]; description: string } };

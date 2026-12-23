@@ -42,6 +42,10 @@ describe.each(Object.keys(STUDY_MODES) as StudyMode[])("%s 的系统提示词", 
       expect(actual).toContain("### 还没有批改表");
       expect(actual).not.toContain("### 已有批改表");
     }
+    if (phase !== "teach" && phase !== "practice") {
+      for (const key of Object.keys(STUDY_MODES))
+        expect(actual).not.toContain(PROMPTS[`modes/${key}`]);
+    }
     if (phase === "settle") expect(actual).toContain("程序已切到结算");
   });
 });
@@ -59,6 +63,8 @@ it("讲评保留完整讲法和错后处理，手动画图在非讲解阶段也�
   expect(review).not.toContain("### 还没有批改表");
   expect(review).toContain("### 已有批改表");
   expect(review).toContain("## 讲课的方法");
+  expect(review).toContain("## 批改讲评的讲法");
+  expect(buildSystemPrompt(ctx)).not.toContain("## 批改讲评的讲法");
   expect(review).toContain("## 答错之后");
   const manual = buildSystemPrompt({
     ...ctx,
@@ -73,6 +79,7 @@ it("设置逐段覆盖，安排分隔符、难度替换和固定前缀保留", (
     base: "自定基础",
     "rules/setup": "旧设置\n\n<!-- arrangement -->\n\n新设置",
     "rules/method": "自定义讲法",
+    "modes/learn": "只给新课的讲法",
     "phases/teach": "自定讲解",
   };
   const a = buildSystemPrompt(ctx, custom);
@@ -80,6 +87,8 @@ it("设置逐段覆盖，安排分隔符、难度替换和固定前缀保留", (
   expect(a.split("## 这次会话")[0]).toBe(b.split("## 这次会话")[0]);
   expect(a).toContain("自定基础\n\n新设置");
   expect(a).toContain("自定义讲法");
+  expect(a).toContain("只给新课的讲法");
+  expect(buildSystemPrompt(context("refresh", "teach"), custom)).not.toContain("只给新课的讲法");
   expect(a).toContain("自定讲解");
   expect(a).toContain(RUBRIC_SHORT);
   expect(buildSystemPrompt({ ...ctx, arrangement: "" }, custom)).toContain("旧设置");
@@ -98,9 +107,12 @@ describe.each(Object.keys(STUDY_MODES) as StudyMode[])("%s 流程归属", (mode)
     expect(headings).toEqual(phase === "settle" ? [] : [STUDY_MODES[current]]);
     if (phase === "teach" || phase === "practice") {
       expect(prompt.match(/主线每轮讲解都在/g)).toHaveLength(1);
+      expect(prompt).not.toMatch(/先给结论、条件和白话用法|原理放在用法之后|先直接套用/);
+      const methods = Object.keys(STUDY_MODES).filter((key) =>
+        prompt.includes(PROMPTS[`modes/${key}`] ?? "缺少讲法"),
+      );
+      expect(methods).toEqual([mode]);
       for (const text of [
-        "先给结论、条件和白话用法",
-        "原理放在用法之后",
         "一步一行写全",
         "独立做对同类题又主动问捷径",
         "先用一句白话解释",
@@ -140,6 +152,7 @@ it("批改表后沿用细点，支线不带主线推进，整段覆盖不依赖�
   });
   expect(branch).not.toMatch(/plan_update|propose_study|这一轮怎么结束/);
   expect(branch).toContain("一条支线追问");
+  expect(branch).not.toContain("## 批改讲评的讲法");
   const custom = buildSystemPrompt(
     { ...ctx, load },
     { "phases/review": "自定批改", "rules/flow": "自定流程" },
@@ -166,6 +179,12 @@ it("保留教学约定和画图后的两条路径，不要求向学生报细点�
     "判完分",
     "公式既要理解也要记住",
     "新概念和卡住的地方展开",
+    "先还原学生已经会做的那一步",
+    "只把实际用过的那种用法当已知",
+    "写出关键中间式和每个选择的理由",
+    "待求的先说目标，再构造、代回核对",
+    "图里对齐原来的位置、做了什么、对应到哪里",
+    "出题前逐项核对学生需要独立做的判断",
     "这个坑怎么避开",
     "对照选项原文",
     "严格对照标准答案",
@@ -221,6 +240,9 @@ it("小步考一个判断，保留错后补讲次数和基础例外", () => {
   const s = buildSystemPrompt(context("learn", "teach"));
   for (const rule of [
     "已有正式题能检查同一能力就直接出",
+    "能检查本单元已教的判断就用 open_question",
+    "仅供改编的素材不可直接发",
+    "bankSkip 逐题写 id",
     "只考一个判断",
     "解答题，能打字或拍照",
     "只记得上一句能直接答吗",

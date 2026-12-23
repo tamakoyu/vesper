@@ -1462,7 +1462,7 @@ export function arrangementSummary(a: Arrangement, grading?: WidgetView) {
   const depth = (unit && a.startedDepths?.[unit.id]) || a.selected;
   const plan =
     unit && a.mode === "learn"
-      ? `当前单元按${depth}，${unit.levels[depth].content.slice(0, 360)}`
+      ? `当前单元按${depth}，${unit.levels[depth].content.slice(0, 360)}。达标判断（限本档）${unit.completion.slice(0, 120)}。`
       : "";
   const carry =
     a.previousLesson && a.mode === "learn"

@@ -50,8 +50,8 @@
   max-inline-size: calc(100vw - 32px);
 }
 @media (max-width: 1180px) {
-  [data-device="ipad"] .sess .rside {
-    width: min(420px, 100%);
+  [data-device="ipad"] .sess.side-on {
+    --default-side-width: min(420px, 55%);
   }
 }
 @media (max-width: 900px) {
@@ -214,11 +214,11 @@
 }
 
 @media (max-width: 760px) {
-  [data-device="ipad"] .app:not(.nav-off) {
+  [data-device="ipad"] .app:not(.nav-off):not(:has(.sess.side-on, .sess.side-full)) {
     grid-template-columns: min(34vw, 220px) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
   }
-  [data-device="ipad"] .app:not(.nav-off) .nav {
+  [data-device="ipad"] .app:not(.nav-off):not(:has(.sess.side-on, .sess.side-full)) .nav {
     flex-direction: column;
     align-items: stretch;
     overflow: hidden;

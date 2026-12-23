@@ -49,6 +49,7 @@ import {
   type TokenUsage,
 } from "@vesper/models";
 import { and, asc, desc, eq, gt, max } from "drizzle-orm";
+import { branchGapHint } from "./branch-gaps.ts";
 import {
   contextMessages,
   contextPlan,
@@ -98,14 +99,20 @@ import {
   unfinishedArrangement,
 } from "./study-arrangement.ts";
 import { attachmentText, openingSubject, studyBrief } from "./study-brief.ts";
-import { learningSetup, markCheckedPoints, markTeaching } from "./study-flow.ts";
-import { type LoadContext, studyPermissions } from "./study-load.ts";
+import {
+  learningPointDenial,
+  learningSelectionDenial,
+  learningSetup,
+  markCheckedPoints,
+  markTeaching,
+} from "./study-flow.ts";
+import { type LoadContext, studyLoad, studyPermissions } from "./study-load.ts";
 import { closingInstructions, studySummary } from "./study-summary.ts";
 import { recordTaskAnswer, tasksFor, updateTask } from "./study-tasks.ts";
 import type { StudyTimer } from "./study-time.ts";
 import { questionCalls, teachingBeforeCard } from "./teaching.ts";
 import { checkInput } from "./tool-input.ts";
-import { proceed, runBatch, ToolTurn } from "./tool-turn.ts";
+import { choosingQuestion, proceed, runBatch, ToolTurn } from "./tool-turn.ts";
 import { buildTools, loadPlan } from "./tools.ts";
 import type {
   ArrangementProgress,
@@ -1417,7 +1424,12 @@ export class SessionEngine {
       ? plainText(latestInput.parts).startsWith(DRAW_REQUEST)
       : false;
     const current = await this.db
-      .select({ id: messages.id, role: messages.role, parts: messages.parts })
+      .select({
+        id: messages.id,
+        role: messages.role,
+        parts: messages.parts,
+        phase: messages.phase,
+      })
       .from(messages)
       .where(and(eq(messages.sessionId, sessionId), gt(messages.seq, turnStart)))
       .orderBy(asc(messages.seq))
@@ -1434,7 +1446,8 @@ export class SessionEngine {
     let initialParts = turnStart === 0 ? latestInput?.parts : undefined;
     const opening = () => (initialParts ??= openingParts(this.deps.database, sessionId));
     const openMessages = current.length ? this.waitingMessages(sessionId, true) : new Set<string>();
-    const turn = new ToolTurn(current, openMessages);
+    const setup = current.length ? scopeSession(this.deps.database, sessionId).setup : undefined;
+    const turn = new ToolTurn(current, openMessages, setup?.version === 2 ? setup.mode : undefined);
     // 直接恢复也可能绕过 prepareResume。上次已出卡时，连首次重试请求也省去。
     if (current.some((row) => openMessages.has(row.id))) {
       yield { type: "done", usage };
@@ -1460,7 +1473,7 @@ export class SessionEngine {
         manualDraw: drawRequested,
         directLesson,
         firstTurn: turnStart === 0,
-        selected: turn.selected,
+        selected: turn.selected || turn.hasCandidates,
         allowNotes,
       });
     const needsControl = (a: Arrangement, phase: Phase | null) =>
@@ -1583,9 +1596,10 @@ export class SessionEngine {
           ref,
           lastLesson
             ? []
-            : turn.continueLesson
-              ? offered.filter((t) => !turn.skipRead(t.name))
-              : offered,
+            : offered.filter(
+                (t) =>
+                  !turn.skipRead(t.name, !isBranch && choosingQuestion(t.name, phase, load.mode)),
+              ),
           load,
           usage,
           opts,
@@ -1833,6 +1847,7 @@ export class SessionEngine {
         ...(this.deps.filesDir ? { filesDir: this.deps.filesDir } : {}),
         figureCount: () => figureCount,
         stepGuard: turn.stepGuard,
+        ...(turn.exercise ? { exercise: turn.exercise } : {}),
       };
       // 答错后模型常把讲解只写进思考（学生看不到）就直接出「看懂了吗」。正文没讲解时把控件退回去，
       // 让它先写讲解再出；同批的其他工具（记错因等）照常执行。测底只记结论不讲解（H10），不退回。
@@ -1861,15 +1876,18 @@ export class SessionEngine {
         if (!tools.some((t) => t.name === c.name) || !live.tools.some((t) => t.name === c.name)) {
           const options = live.tools.map((t) => t.name).join("、");
           const next = options ? `当前可用：${options}` : "按当前安排简报结果。";
+          const lessonHint =
+            c.name === "next_question" && learningSelectionDenial(live.flow, !!live.state);
           const hint =
-            c.name === "next_question" && live.load.beforeExplanation
+            lessonHint ||
+            (c.name === "next_question" && live.load.beforeExplanation
               ? "先在正文讲清原题，再用 ask_question 出一道同考法检查题。"
               : live.load.pointLookupMiss &&
                   ["find_points", "exam_focus", "mark_taught", "next_question"].includes(c.name)
                 ? "原题已查，没有匹配细点。按原题讲解，需要检查时自编题并省略 pointIds。"
                 : c.name === "find_points" && live.load.knownPoints
                   ? "沿用当前单元已有的细点。"
-                  : "";
+                  : "");
           return {
             isError: true,
             output: `【不允许】${isBranch ? "支线追问" : (live.phase ?? "开场")} 本次不能调用 ${c.name}。${hint}${next}`,
@@ -1893,20 +1911,18 @@ export class SessionEngine {
                 turnStart === 0,
               )
             : checkInput(schema, c.arguments);
-        if (checked.error) return checked.error;
+        if (checked.error) {
+          const reason =
+            live.flow &&
+            c.name === "ask_question" &&
+            learningPointDenial(live.flow, c.name, c.arguments?.pointIds);
+          return reason ? { isError: true, output: reason } : checked.error;
+        }
         const call = { ...c, arguments: checked.args };
         const saved = turn.before(c, live.phase);
         if (saved) return saved;
         // 同一批里 set_phase 可能已改变阶段，按执行时状态判断。
-        const mode = live.load.mode;
-        const choosing =
-          !isBranch &&
-          (live.phase === "practice" ||
-            live.phase === "diagnose" ||
-            (live.phase === "teach" && mode !== "explain") ||
-            mode === "challenge" ||
-            mode === "practice" ||
-            c.name.startsWith("next_"));
+        const choosing = !isBranch && choosingQuestion(c.name, live.phase, live.load.mode);
         if (notes && isNoteTool(c.name)) {
           const noteBudget = Math.max(
             0,
@@ -2106,7 +2122,7 @@ export class SessionEngine {
       .run(id);
   }
 
-  private async systemPrompt(sessionId: string, load: LoadContext) {
+  private async systemPrompt(sessionId: string, load: LoadContext, turnStart: number) {
     const s = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
     const enabled = supportsArrangement(this.deps.database, sessionId);
     const arrangement = enabled ? readArrangement(this.deps.database, sessionId) : null;
@@ -2131,9 +2147,21 @@ export class SessionEngine {
       arrangement?.gradingId && !arrangement.paused
         ? await getWidget(this.deps.database, arrangement.gradingId)
         : undefined;
+    const plan = await loadPlan(this.deps.database, sessionId);
+    const current = plan?.nodes.find((n) => n.status === "doing");
+    const gap =
+      !s?.parentId && studyLoad(load).lesson
+        ? branchGapHint(
+            this.deps.database,
+            sessionId,
+            turnStart,
+            plan && current ? `${plan.id}:${current.id}` : undefined,
+          )
+        : "";
     return buildSystemPrompt(
       {
         load,
+        gap,
         phase: s?.phase ?? null,
         subject: s?.subject ?? null,
         setup: enabled ? (s?.setup ?? null) : setup,
@@ -2155,7 +2183,7 @@ export class SessionEngine {
             }
           : {}),
         learning: learningSetup(s?.setup),
-        plan: await loadPlan(this.deps.database, sessionId),
+        plan,
         today: localDay(new Date(this.now())),
         examDate: (await this.deps.settings.get<string>(SCORE_SETTING_KEYS.examDate)) ?? null,
         openWidgets: open.n,
@@ -2221,7 +2249,7 @@ export class SessionEngine {
     const session = await this.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
     if (!session || session.archivedFrom) throw new Error("会话不可用");
     const systemPrompt =
-      (await this.systemPrompt(sessionId, load)) +
+      (await this.systemPrompt(sessionId, load, turnStart)) +
       (load.allowNotes === false ? "\n本轮不用笔记，不查阅或引用笔记，按其他现有材料继续。" : "") +
       (nudged
         ? "\n上段已展示，不要复述。按流程用 plan_update 推进后接着讲或收尾。还需作答就发正式题或有判断价值的小步，别为补控件凑题。"

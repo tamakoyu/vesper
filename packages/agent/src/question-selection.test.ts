@@ -15,6 +15,7 @@ import {
   studyContinuation,
   submitArrangement,
 } from "./study-arrangement.ts";
+import { studyPermissions } from "./study-load.ts";
 import { studySummary } from "./study-summary.ts";
 import { practiceCounts } from "./study-tasks.ts";
 import { buildTools } from "./tools.ts";
@@ -101,6 +102,196 @@ const ask = (point: string, extra: Record<string, unknown> = {}) =>
     ...extra,
   });
 const answer = () => answerWidget(d, last.id, { text: "1" }, now + 1);
+const definitions = () =>
+  studyPermissions(d, "s", [...tools.values()], {
+    branch: false,
+    manualDraw: false,
+    directLesson: false,
+    firstTurn: false,
+    selected: false,
+  }).tools;
+const offered = () => definitions().map((t) => t.name);
+
+async function intro(point = method) {
+  const propose = setup("learn", { depth: "intro" });
+  await propose([unit(0, point)]);
+  const a = start();
+  d.sqlite
+    .prepare("UPDATE widgets SET state=json_set(state,'$.tasks[0].resumeMessageId','m') WHERE id=?")
+    .run(a.id);
+}
+
+it("矩阵入门复验在同档补选，课中习题优先，保留复验与主考限制", async () => {
+  const point = exactPoints("数学", ["初等矩阵"])[0]?.id ?? "";
+  await intro(point);
+  bank("real", 2, point);
+  d.sqlite.exec("UPDATE questions SET source='真题' WHERE id='real'");
+  bank("book", 2, point);
+  bank("hard", 3, point);
+  bank("outside", 1);
+  const result = await call("next_question", { pointId: point, difficulty: 1, retest: true });
+  expect(result.output).toMatchObject({
+    候选题: [{ id: "book", 难度: 2, 调整: "难度" }, { id: "real" }],
+  });
+  expect((await call("open_question", { id: "book", retest: true })).terminal).toBe(true);
+  expect(last.payload).toMatchObject({ retest: true, difficulty: 2 });
+});
+
+it("首选精确匹配，补选保持同方法，近期、需复核、缺图、其他主考都不能拿来改编", async () => {
+  await intro();
+  bank("preferred", 2, method, "解答");
+  bank("a", 2);
+  bank("b", 1);
+  bank("other", 1, points[0]);
+  expect(
+    (await call("next_question", { pointId: method, difficulty: 2, type: "解答" })).output,
+  ).toMatchObject({ 候选题: [{ id: "preferred" }, { id: "a" }, { id: "b" }] });
+  expect(
+    (await call("next_question", { pointId: method, methodId: points[0] })).output,
+  ).toMatchObject({ 候选题: [] });
+  d.sqlite.exec(`UPDATE questions SET figure_missing=1 WHERE id='preferred';
+    INSERT INTO question_labels(question_id,part,ord,tested,methods,pattern,status,version,at) VALUES ('a','整题',0,'[]','[]','测试','需复核',3,1);
+    INSERT INTO answer_events(id,question_id,at,result,context) VALUES ('e','b',${now - 1},'correct','quick')`);
+  const result = await call("next_question", { pointId: method });
+  expect(result.output).toMatchObject({ 候选题: [] });
+  expect(result.output).not.toHaveProperty("改编素材");
+  expect((await ask(method)).terminal).toBe(true);
+  expect(last.payload.source).toBe("AI 出题");
+});
+
+it("求逆想看过程也先给填空原题，不能跳过核对，改编保存真实书名、题号和改动", async () => {
+  const point = exactPoints("数学", ["用初等变换求逆"])[0]?.id ?? "";
+  await intro(point);
+  bank("blank", 2, point);
+  d.sqlite.exec("UPDATE questions SET book='合成练习册',number='6' WHERE id='blank'");
+  const result = await call("next_question", { pointId: point, difficulty: 2, type: "解答" });
+  expect(result.output).toMatchObject({ 候选题: [{ id: "blank", 类型: "填空", 调整: "题型" }] });
+  const extra = { type: "解答", stem: "合成求逆，写出每步行变换并验算" };
+  for (const args of [
+    extra,
+    { ...extra, adaptedFrom: "无依据的出处" },
+    { ...extra, originalId: "wrong", change: "增加验算" },
+  ]) {
+    expect((await ask(point, args)).terminal).not.toBe(true);
+  }
+  expect(d.sqlite.prepare("SELECT count(*) n FROM questions").get()?.n).toBe(1);
+  expect(
+    d.sqlite.prepare("SELECT count(*) n FROM widgets WHERE question_id IS NOT NULL").get()?.n,
+  ).toBe(0);
+  const change = "原题只填结果，保留行变换求逆，增加记录每步变换和验算";
+  expect((await ask(point, { ...extra, originalId: "blank", change })).terminal).toBe(true);
+  expect(last.payload).toMatchObject({
+    source: expect.stringContaining("合成练习册"),
+    adaptation: { id: "blank", change },
+  });
+  expect(
+    d.sqlite
+      .prepare("SELECT adapted_from->>'$.originalId' AS id FROM questions WHERE source='会话'")
+      .get()?.id,
+  ).toBe("blank");
+  await answer();
+  expect((await call("next_question", { pointId: point, retest: true })).output).toMatchObject({
+    候选题: [],
+  });
+});
+
+it("跳过选题直接自编时自动查库，未逐题说明无法改编前不发题，小步保持独立", async () => {
+  await intro();
+  bank("a", 2);
+  bank("b", 1);
+  expect((await ask(method, { step: true })).terminal).toBe(true);
+  await answer();
+  const result = await ask(method);
+  expect(result.isError).toBeFalsy();
+  expect(result.terminal).toBeFalsy();
+  expect(result.output).toMatchObject({ 未发题: true, 候选题: [{ id: "a" }, { id: "b" }] });
+  const bankSkip = [
+    { id: "a", reason: "依赖未讲的另一种运算，去掉就变成原例" },
+    { id: "b", reason: "整题条件直接给出本次要独立判断的结论" },
+  ];
+  expect((await ask(method, { bankSkip: bankSkip.slice(0, 1) })).terminal).toBeFalsy();
+  expect((await ask(method, { bankSkip })).terminal).toBe(true);
+  expect(last.payload.source).toBe("AI 出题");
+});
+
+it("同一单元先查空再换点，不能沿用空结果跳过原题", async () => {
+  const propose = setup("refresh", { probe: "none" });
+  const other = points[0] ?? "";
+  await propose([
+    {
+      ...unit(0),
+      pointIds: [method, other],
+      leaves: [method.split("#")[0] ?? "", other.split("#")[0] ?? ""],
+    },
+  ]);
+  start();
+  bank("fit", 2);
+  expect((await call("next_question", { pointId: other })).output).toMatchObject({ 候选题: [] });
+  expect((await ask(method)).output).toMatchObject({ 未发题: true, 候选题: [{ id: "fit" }] });
+  expect((await call("open_question", { id: "fit" })).terminal).toBe(true);
+});
+
+it("入门只有相邻难度素材时，不能改复验标记发原题或用原难度改编", async () => {
+  await intro();
+  bank("hard", 3);
+  expect((await call("next_question", { pointId: method, retest: true })).output).toMatchObject({
+    候选题: [],
+    改编素材: [{ id: "hard", 仅供改编: true }],
+  });
+  expect((await call("open_question", { id: "hard" })).isError).toBe(true);
+  const adaptation = { originalId: "hard", change: "保留换元，删去额外的分段判断", retest: true };
+  expect((await ask(method, { ...adaptation, difficulty: 3 })).isError).toBe(true);
+  expect((await ask(method, { ...adaptation, difficulty: 2 })).terminal).toBe(true);
+  expect(last.payload).toMatchObject({ difficulty: 2, retest: true, adaptation: { id: "hard" } });
+});
+
+it("专项保留指定题型与难度，其他题型只供改编，发题时复核原题是否仍可用", async () => {
+  const propose = setup("practice", { minutes: null, questionCount: 1 });
+  await propose([{ ...unit(0), kind: "question", exercise: { type: "essay", difficulty: 2 } }]);
+  start();
+  bank("material", 2);
+  bank("near", 3, method, "解答");
+  bank("far", 5, method, "解答");
+  const result = await call("next_question", { type: "填空", difficulty: 1 });
+  expect(result.output).toMatchObject({
+    候选题: [],
+    改编素材: [{ id: "material" }, { id: "near" }],
+  });
+  expect((await call("open_question", { id: "material" })).isError).toBe(true);
+  expect((await call("open_question", { id: "near" })).isError).toBe(true);
+  d.sqlite.exec("UPDATE questions SET figure_missing=1 WHERE id='material'");
+  expect(
+    (await ask(method, { type: "解答", originalId: "material", change: "保留考法，补充过程" }))
+      .terminal,
+  ).toBeFalsy();
+  expect(
+    (await ask(method, { type: "解答", originalId: "near", change: "保留方法，简化计算" }))
+      .terminal,
+  ).toBe(true);
+});
+
+it("从零学习未讲时指定或省略细点都不会误报缺题，不能用旧权限跨单元选题", async () => {
+  const propose = setup("learn");
+  await propose([unit(0), unit(1, points[0])]);
+  const a = start();
+  bank("learn", 2);
+  expect(offered()).not.toContain("next_question");
+  for (const args of [{ pointId: method }, {}])
+    expect(await call("next_question", args)).toMatchObject({
+      isError: true,
+      output: expect.stringContaining("讲解"),
+    });
+  d.sqlite
+    .prepare("UPDATE widgets SET state=json_set(state,'$.tasks[0].resumeMessageId','m') WHERE id=?")
+    .run(a.id);
+  expect(offered()).toContain("next_question");
+  expect((await call("next_question", {})).output).toMatchObject({ 候选题: [{ id: "learn" }] });
+  await call("plan_update", { nodeId: "u0", status: "done" });
+  await call("plan_update", { nodeId: "u1", status: "doing" });
+  expect(readArrangement(d, "s")?.active).toBe("u1");
+  expect(offered()).not.toContain("next_question");
+  expect((await call("next_question", {})).isError).toBe(true);
+});
 
 it("拔高先按目标难度、题型和单元选，排除近期题、缺图、待复核和范围外，禁止降档开题", async () => {
   const propose = setup("challenge", { depth: "advanced" });
@@ -128,6 +319,31 @@ it("拔高先按目标难度、题型和单元选，排除近期题、缺图、�
   ).toMatchObject({ 候选题: [], 说明: expect.stringContaining("AI 出题") });
 });
 
+it.each([true, false])("专项最后一个单元完成后不再提供选题，含复验 %s", async (retest) => {
+  const propose = setup("practice", { minutes: null, questionCount: 1 });
+  await propose([
+    {
+      ...unit(0),
+      kind: "question",
+      exercise: { type: "blank", ...(retest ? { retest: "blank" as const } : {}) },
+    },
+  ]);
+  const a = start();
+  expect(a.levels.solid.now).toHaveLength(1);
+  await ask(method);
+  await answer();
+  if (retest) {
+    expect(offered()).toContain("next_question");
+    expect((await ask(method, { retest: true })).terminal).toBe(true);
+    await answer();
+  }
+  expect(offered()).not.toContain("next_question");
+  expect(offered()).not.toContain("open_question");
+  expect(offered()).toContain("plan_update");
+  expect((await call("next_question", {})).isError).toBe(true);
+  expect((await call("next_question", { retest: true })).isError).toBe(true);
+});
+
 it("十道换元同法，按控件计正式题、跳过、引导和复验，满额不再出", async () => {
   const propose = setup("practice", { minutes: null }, "出十道定积分换元法的题");
   await propose([{ ...unit(0), kind: "question", exercise: { type: "blank", retest: "blank" } }]);
@@ -141,16 +357,32 @@ it("十道换元同法，按控件计正式题、跳过、引导和复验，满�
       细点: [method],
       题型: "填空",
     });
+    expect(offered()).toContain("next_question");
     expect((await ask(method, { stem: `合成换元题${i + 2}` })).terminal).toBe(true);
+    expect(offered()).not.toContain("next_question");
     if (i === 2) await answerWidget(d, last.id, { skip: true }, now + 1);
     else await answer();
     expect((await ask(method)).isError).toBe(true);
     if (i === 0) {
+      for (const name of ["next_question", "open_question"])
+        expect(definitions().find((t) => t.name === name)?.parameters).toMatchObject({
+          required: expect.arrayContaining(["retest"]),
+          properties: { retest: { enum: [true] } },
+        });
+      expect((await call("next_question", {})).isError).toBe(true);
+      expect((await call("next_question", { retest: true })).isError).toBeFalsy();
       expect((await ask(method, { step: true, stem: "合成换元题8" })).terminal).toBe(true);
       await answerWidget(d, last.id, { stepAction: "explain" }, now + 1);
       expect((await ask(method, { retest: true })).terminal).toBe(true);
       await answer();
       expect((await ask(method, { retest: true })).isError).toBe(true);
+      expect((await call("next_question", { retest: true })).isError).toBe(true);
+    }
+    if (i === 0 || i === 2) {
+      expect(definitions().find((t) => t.name === "next_question")?.description).toContain(
+        "先用 plan_update",
+      );
+      expect((await call("next_question", {})).isError).toBe(true);
     }
     end = String((await call("plan_update", { nodeId, status: "done" })).output);
   }
@@ -242,6 +474,7 @@ it("目标难度明确时，拔高选题和直接出题都遵守单元目标", a
   const propose = setup("challenge", { depth: "deep" });
   await propose([{ ...unit(0), exercise: { type: "blank", difficulty: 5 } }]);
   start();
+  expect(offered()).toContain("next_question");
   bank("specified", 5);
   bank("default", 4);
   expect((await call("next_question", {})).output).toMatchObject({
@@ -249,7 +482,14 @@ it("目标难度明确时，拔高选题和直接出题都遵守单元目标", a
     候选题: [{ id: "specified" }],
   });
   expect((await ask(method, { difficulty: 4 })).isError).toBe(true);
-  expect((await ask(method, { difficulty: 5 })).terminal).toBe(true);
+  expect((await ask(method, { difficulty: 5 })).output).toMatchObject({ 未发题: true });
+  const adaptation = {
+    originalId: "specified",
+    change: "保留五级换元考法，更换条件以免套用刚才的结论",
+  };
+  expect((await ask(method, { ...adaptation, difficulty: 4 })).isError).toBe(true);
+  expect((await ask(method, { ...adaptation, difficulty: 5 })).terminal).toBe(true);
+  expect(last.payload).toMatchObject({ difficulty: 5, adaptation: { id: "specified" } });
 });
 
 it("限时专项只出本次的完整单元，复验占时，不从以后补题", async () => {
@@ -291,6 +531,7 @@ it("讲后练习只选当前单元，复验另换未做过的题面", async () =
   bank("a", 2);
   bank("b", 2);
   bank("outside", 2, points[0]);
+  expect(offered()).toContain("next_question");
   expect((await call("next_question")).output).toMatchObject({
     候选题: [{ id: "a" }, { id: "b" }],
   });

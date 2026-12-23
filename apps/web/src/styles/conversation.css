@@ -30,12 +30,15 @@
 }
 .sess {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 0;
   position: relative;
 }
-.sess.no-side {
-  grid-template-columns: minmax(0, 1fr);
+.sess.side-on {
+  grid-template-columns: minmax(0, 1fr) var(
+      --side-width,
+      var(--default-side-width, min(342px, 50%))
+    );
 }
 .conv {
   display: flex;

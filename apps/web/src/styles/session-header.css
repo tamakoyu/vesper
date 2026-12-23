@@ -58,26 +58,16 @@
   margin: 0 6px;
   background: var(--rule2);
 }
-/* 右栏开着（宽窗口）时不需要「计划图」和它前面的竖线 */
+/* 右栏开着时不需要「计划图」和它前面的竖线 */
 .head-sep.side-toggle {
   display: none;
 }
 .sess.side-off .head-sep.side-toggle {
   display: inline-block;
 }
-@media (max-width: 1180px) {
-  .head-sep.side-toggle {
-    display: inline-block;
-  }
-}
 .side-toggle.hbtn {
   display: none;
 }
 .sess.side-off .side-toggle.hbtn {
   display: inline-flex;
-}
-@media (max-width: 1180px) {
-  .side-toggle.hbtn {
-    display: inline-flex;
-  }
 }
