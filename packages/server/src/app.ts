@@ -615,6 +615,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     async (req, reply) => {
       const view = await engine.getSession(req.params.id, req.query.supportsArrangement === "true");
       if (!view) return reply.code(404).send({ error: "会话不存在" });
+      if (channel.busy(view.id)) delete view.interrupted;
       if (req.query.supportsArrangement !== "true")
         view.widgets = view.widgets.filter((w) => w.kind !== "arrangement");
       return req.ipadDeviceId

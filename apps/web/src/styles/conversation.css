@@ -138,6 +138,15 @@
   margin-left: 2px;
   animation: blink 1s steps(1) infinite;
 }
+.working {
+  font-family: var(--sans);
+  font-size: 13px;
+  color: var(--ink3);
+  font-variant-numeric: tabular-nums;
+}
+.working .caret {
+  margin-right: 8px;
+}
 @keyframes blink {
   50% {
     opacity: 0;

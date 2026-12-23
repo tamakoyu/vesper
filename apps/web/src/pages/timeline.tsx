@@ -5,6 +5,7 @@ import {
   Component,
   type ReactNode,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -23,12 +24,14 @@ import {
   canRetry,
   type FileRef,
   type Item,
+  type Live,
   type NoteRow,
   PHASE_NAMES,
   type Reply,
   type ThreadItem,
   threadItems,
   type WidgetView,
+  workingLabel,
 } from "../session-model.ts";
 import { openSettings } from "../settings-dialog.tsx";
 import { ArrangementProgressCard } from "./arrangement-progress.tsx";
@@ -63,7 +66,7 @@ export function useStickToBottom(conv: Conversation, enabled = true) {
         ? arrangement.gradingId
         : undefined;
   const last = conv.live?.items.at(-1);
-  const growth = `${conv.items.length}:${last?.k === "ai" ? last.text.length : 0}:${conv.live?.error ?? ""}:${conv.live?.thinking}`;
+  const growth = `${conv.items.length}:${last?.k === "ai" ? last.text.length : 0}:${conv.live?.error ?? ""}:${conv.live?.thinking}:${!!conv.live?.working}:${conv.interrupted ?? ""}`;
   // log_paper 的临时 phase 行不会写入消息。归档时它消失，表格上方的高度会变。
   // biome-ignore lint/correctness/useExhaustiveDependencies: 归档和控件到达时，在绘制前重新量一次
   useLayoutEffect(() => {
@@ -124,13 +127,19 @@ type ThreadConversation = Pick<
   | "readOnly"
   | "command"
   | "retry"
+  | "send"
+  | "interrupted"
   | "dismissNoteError"
 >;
 export function Thread({ conv, extras }: { conv: ThreadConversation; extras: ThreadExtras }) {
   const { live, busy, phase } = conv;
   const arranging = busy && live?.arrangementProgress;
   const waiting =
-    busy && !arranging && !live?.noteProgress && (live?.items.at(-1)?.k !== "ai" || live.thinking);
+    busy &&
+    !arranging &&
+    !live?.noteProgress &&
+    (live?.items.at(-1)?.k !== "ai" || live.thinking || !!live.working);
+  const caret = <Working working={live?.working} />;
   const drewFigure = live?.items.some((item) => item.k === "figure");
   const { act, widgets } = conv;
   const { branchesFrom, openBranch, onViewAnswer } = extras;
@@ -143,7 +152,7 @@ export function Thread({ conv, extras }: { conv: ThreadConversation; extras: Thr
     [branchesFrom, openBranch, onViewAnswer],
   );
   const body = useCallback(
-    (it: ThreadItem, streaming = false, waiting = false) => {
+    (it: ThreadItem, streaming = false, waiting: ReactNode = null) => {
       return (
         <ItemGuard key={it.key}>
           {it.k === "reply" ? (
@@ -184,7 +193,7 @@ export function Thread({ conv, extras }: { conv: ThreadConversation; extras: Thr
     );
   streamed.forEach((it, i) => {
     const active = busy && i === streamed.length - 1;
-    rows.push(body(it, active && !waiting, active && waiting));
+    rows.push(body(it, active && !waiting, active && waiting ? caret : null));
   });
   return (
     <>
@@ -214,7 +223,7 @@ export function Thread({ conv, extras }: { conv: ThreadConversation; extras: Thr
               正在安排学习…
             </span>
           ) : (
-            <span className="caret" role="status" aria-label="正在回复" />
+            caret
           )}
         </div>
       )}
@@ -256,7 +265,46 @@ export function Thread({ conv, extras }: { conv: ThreadConversation; extras: Thr
           )}
         </p>
       )}
+      {conv.interrupted && (
+        <div className="resume-line">
+          <span role="status">上次讲到一半断了</span>
+          <button
+            type="button"
+            className="btn sec sm"
+            onClick={() => (conv.interrupted === "resume" ? conv.retry() : conv.send("继续"))}
+          >
+            接着讲
+          </button>
+        </div>
+      )}
     </>
+  );
+}
+
+/** 等这么久还不写秒数，免得一闪而过；超过 SLOW 秒说明比平时久（单步出题、画图平时不超过 25 秒） */
+const COUNT_FROM = 5;
+const SLOW = 30;
+
+/** 在等模型：光标后面写正在做什么、等了多久，看得出是在忙还是断了 */
+function Working({ working }: { working: Live["working"] }) {
+  const since = working?.since;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (since === undefined) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [since]);
+  const s = since === undefined ? 0 : Math.floor((now - since) / 1000);
+  return (
+    <span className="working">
+      <span className="caret" aria-hidden="true" />
+      <span role="status">
+        {workingLabel(working?.tool)}
+        {s >= SLOW && "，比平时久，还在等模型"}
+      </span>
+      {s >= COUNT_FROM && <span aria-hidden="true"> · 已等 {s} 秒</span>}
+    </span>
   );
 }
 
@@ -292,7 +340,8 @@ function ReplyBody({
   openNote: WidgetActions["openNote"];
   reply: Reply;
   streaming: boolean;
-  waiting: boolean;
+  /** 等模型时跟在内容后面的状态行 */
+  waiting: ReactNode;
   extras: ThreadExtras;
 }) {
   const phase = reply.phase;
@@ -329,7 +378,7 @@ function ReplyBody({
           )}
         </div>
       ))}
-      {waiting && <span className="caret" role="status" aria-label="正在回复" />}
+      {waiting}
       {branches.length > 0 && (
         <div className="branch-links">
           {branches.map((b) => (

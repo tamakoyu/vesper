@@ -740,11 +740,14 @@ describe("学习会话引擎（假模型）", () => {
     expect(ev1.map((e) => e.type)).toEqual([
       "session",
       "text",
+      "working",
+      "working",
       "tool",
       "tool",
       "tool",
       "tool",
       "phase",
+      "working",
       "tool",
       "tool",
       "widget",
@@ -2774,6 +2777,73 @@ describe("中途出错后重试（prepareResume + resume）", () => {
     ).toBe(1);
     // 出了题就算回完了，再点重试不做任何事
     expect(await engine.prepareResume(sid)).toBe("这一回合已经回完了，不用重试");
+  });
+
+  it("讲到一半退出应用：重开后认得出断了，从工具结果接着讲，讲完不再提示", async () => {
+    const { engine, models } = await setup(undefined, true);
+    models.scriptFaux([
+      fauxAssistantMessage(
+        [fauxText("先查一下。"), fauxToolCall("bank_search", { query: "二重积分" })],
+        toolUse,
+      ),
+    ]);
+    let sid = "";
+    // 工具结果一落库就退出：模型没有再被请求，也没有报错留下
+    for await (const e of engine.send({ text: "找道二重积分题" })) {
+      if (e.type === "session") sid = e.sessionId;
+      if (e.type === "tool" && e.status === "done") break;
+    }
+    const restart = reopenStudy(models);
+    expect(await roles(restart, sid)).toEqual(["user", "assistant", "tool"]);
+    expect((await restart.getSession(sid))?.interrupted).toBe("resume");
+    // 只看不改：读会话不会动消息
+    expect(await roles(restart, sid)).toEqual(["user", "assistant", "tool"]);
+    expect(await restart.prepareResume(sid)).toBeNull();
+    models.scriptFaux([
+      (context) => {
+        expect(context.messages.at(-1)?.role).toBe("toolResult");
+        return fauxAssistantMessage([fauxToolCall("open_question", { id: "q-polar" })], toolUse);
+      },
+    ]);
+    await drain(restart.resume(sid));
+    expect((await restart.getSession(sid))?.interrupted).toBeUndefined();
+  });
+
+  it("只留话不叫模型的消息不算断：回完后改判、确认结算、写笔记、并入支线", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([fauxAssistantMessage("极限描述的是趋近时的走向。")]);
+    const ev = await drain(engine.send({ text: "极限是什么" }));
+    const sid = (ev[0] as { sessionId: string }).sessionId;
+    const add = (seq: number, role: string, parts: unknown[]) =>
+      d.sqlite
+        .prepare("INSERT INTO messages (id, session_id, seq, role, parts) VALUES (?,?,?,?,?)")
+        .run(`x${seq}`, sid, seq, role, JSON.stringify(parts));
+    const state = async () => (await engine.getSession(sid))?.interrupted;
+    expect(await state()).toBeUndefined();
+    add(10, "user", [{ type: "answer", widgetId: "w", text: "【纠正】以学生为准。" }]);
+    add(11, "user", [{ type: "command", name: "settled", text: "【结算】" }]);
+    add(12, "user", [{ type: "command", name: "notes-written", text: "【整理到笔记】" }]);
+    add(13, "user", [{ type: "quote", branchId: "b", quote: "", text: "结论" }]);
+    expect(await state()).toBeUndefined();
+    // 学生真说了话却没有回复
+    add(14, "user", [{ type: "text", text: "继续" }]);
+    expect(await state()).toBe("resume");
+    // 工具还没做完就断：没有结果可接，要再发一句
+    add(15, "assistant", [{ type: "tool_call", id: "c", name: "draw_figure", input: {} }]);
+    expect(await state()).toBe("resend");
+    d.sqlite.prepare("UPDATE sessions SET archived_from='chats' WHERE id=?").run(sid);
+    expect(await state()).toBeUndefined();
+  });
+
+  it("写工具参数时先说在做什么", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([
+      fauxAssistantMessage([fauxToolCall("open_question", { id: "q-polar" })], toolUse),
+    ]);
+    const ev = await drain(engine.send({ text: "考我" }));
+    const at = ev.findIndex((e) => e.type === "working");
+    expect(ev[at]).toMatchObject({ tool: "open_question", startedAt: expect.any(Number) });
+    expect(at).toBeLessThan(ev.findIndex((e) => e.type === "widget"));
   });
 
   it("刚答错就断了：重试时照样要求先讲解再问「看懂了吗」", async () => {

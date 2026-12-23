@@ -382,6 +382,8 @@ export type SessionEvent =
       note?: NoteTrace;
     }
   | { type: "note_progress"; progress: NoteProgress }
+  /** 模型正在写哪个工具的参数（画图、出题……），startedAt 是这次请求发出的时间 */
+  | { type: "working"; tool: string; startedAt: number }
   | { type: "arrangement_progress"; progress: ArrangementProgress }
   | { type: "widget"; widget: WidgetView; update?: true }
   | { type: "phase"; phase: Phase; reason: string }

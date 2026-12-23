@@ -243,6 +243,13 @@ export function useConversation(
     return map;
   }, [view?.widgets, liveWidgets]);
 
+  // 判分断了的题卡上已经有「重新判分」，不再重复提示
+  const lastWidget = view?.widgets.at(-1);
+  const interrupted =
+    ownLive || readOnly || (lastWidget?.status === "answered" && lastWidget.state?.pending)
+      ? undefined
+      : view?.interrupted;
+
   /* ───────── 动作 ───────── */
   /** 这一回合还在进行（不能再发） */
   const isBusy = useCallback(
@@ -590,6 +597,7 @@ export function useConversation(
     isBusy,
     stop,
     act,
+    interrupted,
   };
 }
 

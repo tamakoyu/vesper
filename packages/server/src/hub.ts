@@ -50,7 +50,7 @@ export type ServerMessage =
   | {
       type: "chat.event";
       requestId: string;
-      event: Exclude<import("@vesper/models").ChatEvent, { type: "tool_items" }>;
+      event: Exclude<import("@vesper/models").ChatEvent, { type: "tool_items" | "tool_start" }>;
     }
   /** 会话引擎的其他事件：控件、阶段切换、计划图、工具调用 */
   | { type: "session.event"; requestId: string; event: import("@vesper/agent").SessionEvent }
@@ -315,7 +315,8 @@ export class Hub {
         msg.type === "session.event" &&
         (msg.event.type === "note_progress" ||
           (msg.event.type === "widget" && msg.event.widget.kind === "note") ||
-          (msg.event.type === "tool" && isNoteTool(msg.event.name)))
+          (msg.event.type === "tool" && isNoteTool(msg.event.name)) ||
+          (msg.event.type === "working" && isNoteTool(msg.event.tool)))
       )
         return;
     }

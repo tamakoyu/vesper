@@ -239,7 +239,16 @@ export interface SessionView {
   marks: SessionMark[];
   widgets: WidgetView[];
   plan: PlanView | null;
+  /** 上一回合没回完就断了（退出应用、断电、出错）：resume 能从断点接着回，resend 要再发一句话 */
+  interrupted?: "resume" | "resend";
 }
+
+/** 只留给下一回合看的话：存进消息，但不马上叫模型 */
+const leavesNote = (p: MessagePart) =>
+  p.type === "time" ||
+  p.type === "quote" ||
+  (p.type === "command" && (p.name === "settled" || p.name === "notes-written")) ||
+  (p.type === "answer" && p.text.startsWith("【纠正】"));
 
 const outputText = (o: ToolResult["output"]) => (typeof o === "string" ? o : JSON.stringify(o));
 
@@ -721,6 +730,57 @@ export class SessionEngine {
     return new Set(rows.map((row) => String(row.message_id)));
   }
 
+  /** 从最新的消息往回看（rows 新的在前）：能不能接着回，要去掉哪几条半截回复。只读。 */
+  private resumePoint(
+    s: Pick<typeof sessions.$inferSelect, "id" | "summaryUpTo">,
+    rows: (typeof messages.$inferSelect)[],
+  ): { why?: string; drop: string[]; dangling?: true } {
+    const withWidget = this.waitingMessages(s.id, false);
+    // 出错时只存了文字、没存原始消息的半截回复（模型看不到它们）
+    const partial = (r: (typeof rows)[number]) =>
+      r.role === "assistant" &&
+      !withWidget.has(r.id) &&
+      (s.summaryUpTo == null || r.seq > s.summaryUpTo) &&
+      r.parts.every((p) => p.type === "text" || p.type === "reasoning");
+    const drop: string[] = [];
+    for (const r of rows) {
+      if (!partial(r)) break;
+      drop.push(r.id);
+    }
+    const done = { why: "这一回合已经回完了，不用重试", drop };
+    const last = rows[drop.length];
+    if (!last) return { why: "还没有可以重试的消息", drop };
+    // 出控件的工具（出题、确认问题……）执行完这一回合就结束了：控件挂在调用它的那条回复上
+    const caller = rows[drop.length + 1];
+    if (last.role === "tool" && caller?.role === "assistant" && withWidget.has(caller.id))
+      return done;
+    const savedPaper =
+      last.role === "assistant" &&
+      !withWidget.has(last.id) &&
+      pendingPaper(this.deps.database, s.id, last.id);
+    if (last.role === "assistant" && !savedPaper) {
+      // 正常结束的回复：出了控件在等作答，或者没再调工具
+      if (withWidget.has(last.id) || !last.parts.some((p) => p.type === "tool_call")) return done;
+      return { why: "上一次回复没存完整，换个说法再发一次", drop, dangling: true };
+    }
+    return { drop };
+  }
+
+  /** 打开会话时看上一回合是不是断在半路。正在跑的回合由调用方排除。 */
+  private interruption(
+    s: typeof sessions.$inferSelect,
+    rows: (typeof messages.$inferSelect)[],
+  ): SessionView["interrupted"] {
+    // 导入的旧会话没有原始消息，分不出半截回复
+    if (s.archivedFrom || s.origin) return;
+    const newest = [...rows].reverse();
+    // 改判、确认结算、写完笔记、并入支线只留话，不叫模型，跳过它们看真正的上一回合
+    const start = newest.findIndex((r) => r.role !== "user" || !r.parts.every(leavesNote));
+    if (start < 0) return;
+    const { why, dangling } = this.resumePoint(s, newest.slice(start));
+    return dangling ? "resend" : why ? undefined : "resume";
+  }
+
   /**
    * 重试前的准备：这一回合中途出错（接口断了、连接断了）时，学生的话和做完的步骤都已经在库里，
    * 只差模型接着回。这里检查能不能接着回，并删掉出错时留下的半截回复（重试会重新写一遍，不然显示两遍）。
@@ -736,34 +796,8 @@ export class SessionEngine {
       .where(eq(messages.sessionId, sessionId))
       .orderBy(desc(messages.seq))
       .all();
-    const withWidget = this.waitingMessages(sessionId, false);
-    // 出错时只存了文字、没存原始消息的半截回复（模型看不到它们）
-    const partial = (r: (typeof rows)[number]) =>
-      r.role === "assistant" &&
-      !withWidget.has(r.id) &&
-      (s.summaryUpTo == null || r.seq > s.summaryUpTo) &&
-      r.parts.every((p) => p.type === "text" || p.type === "reasoning");
-    const drop: string[] = [];
-    for (const r of rows) {
-      if (!partial(r)) break;
-      drop.push(r.id);
-    }
-    const last = rows[drop.length];
-    if (!last) return "还没有可以重试的消息";
-    // 出控件的工具（出题、确认问题……）执行完这一回合就结束了：控件挂在调用它的那条回复上
-    const caller = rows[drop.length + 1];
-    if (last.role === "tool" && caller?.role === "assistant" && withWidget.has(caller.id))
-      return "这一回合已经回完了，不用重试";
-    const savedPaper =
-      last.role === "assistant" &&
-      !withWidget.has(last.id) &&
-      pendingPaper(this.deps.database, sessionId, last.id);
-    if (last.role === "assistant" && !savedPaper) {
-      // 正常结束的回复：出了控件在等作答，或者没再调工具
-      const done = withWidget.has(last.id) || !last.parts.some((p) => p.type === "tool_call");
-      if (done) return "这一回合已经回完了，不用重试";
-      return "上一次回复没存完整，换个说法再发一次";
-    }
+    const { why, drop } = this.resumePoint(s, rows);
+    if (why) return why;
     // openDatabase 开启了外键，删掉半截回复时也会删掉这条回复的标注。
     for (const id of drop)
       this.deps.database.sqlite.prepare("DELETE FROM messages WHERE id = ?").run(id);
@@ -1279,7 +1313,9 @@ export class SessionEngine {
       .where(eq(messages.sessionId, sessionId))
       .orderBy(asc(messages.seq))
       .all();
+    const interrupted = this.interruption(s, rows);
     return {
+      ...(interrupted ? { interrupted } : {}),
       id: s.id,
       title: s.title,
       subject: s.subject,
@@ -1664,6 +1700,7 @@ export class SessionEngine {
       let afterDraw = false;
       let streamedText = 0;
       const deferred: Extract<SessionEvent, { type: "text" }>[] = [];
+      const asked = Date.now();
       for await (const ev of this.deps.models.stream(ref, context, {
         slot: "main",
         purpose: isBranch ? "branch" : "session",
@@ -1676,8 +1713,12 @@ export class SessionEngine {
         onToolCallStart: (name) => {
           afterDraw ||= !name || name === DRAW_FIGURE;
         },
+        toolStarts: true,
       })) {
-        if (ev.type === "tool_items") {
+        if (ev.type === "tool_start") {
+          // 参数要整段写完才有东西显示，先说在做什么。安排卡有自己的进度
+          if (ev.name && !progress) yield { type: "working", tool: ev.name, startedAt: asked };
+        } else if (ev.type === "tool_items") {
           if (progress) {
             const stage = ev.complete ? "check" : "plan";
             if (stage !== progress.stage || progress.units !== ev.count) {

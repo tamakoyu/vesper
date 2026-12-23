@@ -495,6 +495,8 @@ export interface Live {
   plan?: PlanView;
   /** 模型在想（还没开始出字） */
   thinking: boolean;
+  /** 在等模型：正在写哪个工具的参数、从什么时候等起。出字时没有 */
+  working?: { tool?: string; since: number } | undefined;
   /** 整理笔记的进度。stage 是读取、规划、起草、保存中已经完成的步数，value 只增不减。 */
   noteProgress?: NoteProgress & { stage: number; value: number; startedAt: number };
   arrangementProgress?: ArrangementProgress | undefined;
@@ -521,6 +523,7 @@ export function startLive(
     items: [],
     widgets: {},
     thinking: false,
+    working: { since: Date.now() },
     done: false,
   };
 }
@@ -543,6 +546,29 @@ const key = (p: string) => `live:${p}:${++seq}`;
 
 /** 一个流式事件 → 新的 live。`phase` 是这一回合之前的阶段（AI 回复上标「夕星 · 讲解」用）。 */
 export function applyEvent(live: Live, ev: SessionEvent, phase: Phase | null): Live {
+  const next = reduceEvent(live, ev, phase);
+  if (next.done || next.error || ev.type === "text") return { ...next, working: undefined };
+  if (ev.type === "working")
+    return { ...next, working: { tool: ev.tool, since: Math.min(ev.startedAt, Date.now()) } };
+  // 工具开始执行时标签不动，做完了才算进入下一步
+  if (ev.type === "thinking" || (ev.type === "tool" && ev.status === "running")) return next;
+  return { ...next, working: { since: Date.now() } };
+}
+
+/** 等模型时写在光标后面的话 */
+export function workingLabel(tool?: string): string {
+  if (!tool) return "正在想";
+  if (tool === DRAW_FIGURE) return "正在画图";
+  if (tool === "grade_answer") return "正在判分";
+  if (/^(ask_question|open_question|ask_confirm|open_probe|next_probe)$/.test(tool))
+    return "正在出题";
+  if (/^(next_question|bank_search|bank_get)$/.test(tool)) return "正在选题";
+  if (/^notes_/.test(tool)) return "正在查笔记";
+  if (tool === "settle") return "正在结算";
+  return "正在准备下一步";
+}
+
+function reduceEvent(live: Live, ev: SessionEvent, phase: Phase | null): Live {
   const cur = live.phase ?? phase;
   switch (ev.type) {
     case "text": {
