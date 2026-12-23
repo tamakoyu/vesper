@@ -160,6 +160,7 @@ export async function writeArchive(
     end.writeUInt32LE(offset - start, 12);
     end.writeUInt32LE(start, 16);
     await write(end);
+    await out.sync();
   } finally {
     await out.close();
   }

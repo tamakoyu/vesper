@@ -1,13 +1,4 @@
-import { randomUUID } from "node:crypto";
-import {
-  createReadStream,
-  createWriteStream,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-} from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Readable, Transform } from "node:stream";
@@ -17,7 +8,7 @@ import type { FastifyRequest } from "fastify";
 import desktop from "../../../../apps/desktop/package.json" with { type: "json" };
 import type { AppOptions } from "../app.ts";
 import { destination, noticePath, prepare, workspace } from "../transfer/recovery.ts";
-import { counts, pack, type TransferPreview, unpack } from "../transfer/snapshot.ts";
+import { counts, exportFolder, pack, type TransferPreview, unpack } from "../transfer/snapshot.ts";
 import { check, sizeLimit, space, TransferError } from "../transfer/zip.ts";
 import type { Ctx } from "./ctx.ts";
 
@@ -26,9 +17,6 @@ interface Task {
   controller: AbortController;
   text: string;
   running: boolean;
-  filename?: string;
-  cookie?: string;
-  expiry?: ReturnType<typeof setTimeout>;
   manifest?: Awaited<ReturnType<typeof unpack>>;
   target?: string | null;
 }
@@ -43,6 +31,8 @@ export function transferRoutes(ctx: Ctx, opts: AppOptions, busy: () => boolean, 
   const work = workspace(dataDir ?? "");
   const journal = join(work, "state.json");
   let task: Task | undefined;
+  // 任务出错时已经清掉，单独记住停在哪一步，报错和日志都要用。
+  let step = "";
   const other = new Set<FastifyRequest>();
   const conflict = (text = "有其他导入或导出正在进行") => {
     throw new TransferError(text, 409);
@@ -69,7 +59,6 @@ export function transferRoutes(ctx: Ctx, opts: AppOptions, busy: () => boolean, 
   });
   function release(t: Task) {
     if (task !== t || existsSync(journal)) return;
-    clearTimeout(t.expiry);
     task = undefined;
     try {
       rmSync(work, { recursive: true, force: true });
@@ -89,6 +78,7 @@ export function transferRoutes(ctx: Ctx, opts: AppOptions, busy: () => boolean, 
     check(typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id), "迁移任务编号无效");
     if (existsSync(work)) throw new TransferError("临时目录尚未清理，请重新打开夕星");
     mkdirSync(work, { mode: 0o700 });
+    step = "";
     const t: Task = { id, controller: new AbortController(), text: "", running: true };
     task = t;
     return t;
@@ -105,7 +95,9 @@ export function transferRoutes(ctx: Ctx, opts: AppOptions, busy: () => boolean, 
               ? "文件夹不可读写"
               : err.name === "AbortError"
                 ? "已取消"
-                : "迁移失败，请检查迁移文件和文件夹";
+                : `迁移失败${step ? `，停在「${step}」` : ""}（${code ?? err.name}）`;
+      if (!(err instanceof TransferError) && err.name !== "AbortError")
+        console.error(`迁移失败，停在「${step}」`, err);
       reply.code(err instanceof TransferError ? err.status : 400).send({ error: message });
     });
     api.addHook("onRequest", async (req, reply) => {
@@ -118,6 +110,7 @@ export function transferRoutes(ctx: Ctx, opts: AppOptions, busy: () => boolean, 
     });
     api.get("/api/transfer/options", async () => ({
       vault: !!(await settings.get("notes.vaultPath")),
+      folder: paths.downloadsDir ?? join(homedir(), "Downloads"),
     }));
     api.get("/api/transfer/progress", async (req) => ({ text: current(req).text }));
     api.delete("/api/transfer", async (req) => {
@@ -127,61 +120,34 @@ export function transferRoutes(ctx: Ctx, opts: AppOptions, busy: () => boolean, 
       if (!t.running) release(t);
       return { ok: true };
     });
-    api.post<{ Body: Parameters<typeof pack>[2] }>(
+    api.post<{ Body: Parameters<typeof pack>[3] & { folder?: string } }>(
       "/api/transfer/export",
       { bodyLimit: 24 * 1024 * 1024 },
-      async (req, reply) => {
+      async (req) => {
         const t = begin(req);
         try {
+          check(dataDir);
+          const { folder, ...options } = req.body ?? {};
+          const out = { folder: exportFolder(folder, dataDir), name: filename() };
           flush();
-          await pack(
+          const path = await pack(
             ctx,
             work,
-            req.body ?? {},
+            out,
+            options,
             opts.release?.current ?? desktop.version,
             paths,
             t.controller.signal,
             (text) => {
-              t.text = text;
+              t.text = step = text;
             },
           );
-          t.controller.signal.throwIfAborted();
-          t.filename = filename();
-          // 原生下载不能附加自定义请求头，只授予单个文件短时、一次性的下载权限。
-          t.cookie = `vesper-transfer=${randomUUID()}`;
-          reply.header(
-            "set-cookie",
-            `${t.cookie}; HttpOnly; SameSite=Strict; Max-Age=300; Path=/api/transfer/download/${t.id}`,
-          );
-          t.expiry = setTimeout(() => {
-            if (!t.running) release(t);
-          }, 300000);
-          t.expiry.unref();
-          t.running = false;
-          return { filename: t.filename };
-        } catch (e) {
+          return { path };
+        } finally {
           release(t);
-          throw e;
         }
       },
     );
-    api.get<{ Params: { id: string } }>("/api/transfer/download/:id", async (req, reply) => {
-      const t = task;
-      check(t && t.id === req.params.id && t.filename && !t.running, "迁移文件已失效");
-      const path = join(work, "export.vesper");
-      const stream = createReadStream(path, { signal: t.controller.signal });
-      t.running = true;
-      stream.once("end", () => release(t));
-      stream.once("close", () => release(t));
-      return reply
-        .type("application/octet-stream")
-        .header("content-length", statSync(path).size)
-        .header(
-          "content-disposition",
-          `attachment; filename="vesper.vesper"; filename*=UTF-8''${encodeURIComponent(t.filename)}`,
-        )
-        .send(stream);
-    });
     // 只在迁移路由中替换文本上传使用的整块解析器。
     api.removeContentTypeParser("application/octet-stream");
     api.addContentTypeParser("application/octet-stream", (_req, payload, done) =>
@@ -198,7 +164,7 @@ export function transferRoutes(ctx: Ctx, opts: AppOptions, busy: () => boolean, 
           transform(chunk: Buffer, _enc, cb) {
             bytes += chunk.length;
             if (bytes > length) return cb(new TransferError("上传大小不符"));
-            t.text = `正在上传 · ${Math.floor((bytes * 100) / length)}%`;
+            t.text = step = `正在上传 · ${Math.floor((bytes * 100) / length)}%`;
             cb(null, chunk);
           },
         });
@@ -208,7 +174,7 @@ export function transferRoutes(ctx: Ctx, opts: AppOptions, busy: () => boolean, 
         });
         check(bytes === length, "上传文件不完整");
         const m = await unpack(work, t.controller.signal, (text) => {
-          t.text = text;
+          t.text = step = text;
         });
         rmSync(file);
         t.controller.signal.throwIfAborted();
@@ -258,7 +224,7 @@ export function transferRoutes(ctx: Ctx, opts: AppOptions, busy: () => boolean, 
             paths,
             t.controller.signal,
             (text) => {
-              t.text = text;
+              t.text = step = text;
             },
             available,
           );
@@ -292,13 +258,4 @@ export function transferRoutes(ctx: Ctx, opts: AppOptions, busy: () => boolean, 
       };
     });
   });
-  return (req: FastifyRequest) =>
-    !!(
-      task?.cookie &&
-      !task.running &&
-      req.method === "GET" &&
-      req.routeOptions.url === "/api/transfer/download/:id" &&
-      (req.params as { id: string }).id === task.id &&
-      req.headers.cookie?.split(/;\s*/).includes(task.cookie)
-    );
 }

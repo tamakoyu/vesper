@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -12,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { SessionEngine } from "@vesper/agent";
 import { migrate, openDatabase, SettingsRepo } from "@vesper/db";
@@ -141,19 +142,14 @@ async function device(source = false, relaunch?: () => void) {
       ...(method === "POST" ? { payload } : {}),
     });
   async function pack(options: Record<string, unknown> = {}) {
-    const result = await call("export", options);
+    const folder = temp();
+    const result = await call("export", { folder, ...options });
     expect(result.statusCode, result.body).toBe(200);
-    expect(result.json().filename).toMatch(/^夕星迁移-\d{4}-\d\d-\d\d\.vesper$/);
-    const cookie = String(result.headers["set-cookie"]).split(";")[0] ?? "";
-    const download = () =>
-      app.fastify.inject({
-        url: `/api/transfer/download/${id}`,
-        headers: { host: "localhost", cookie },
-      });
-    const response = await download();
-    expect((await download()).statusCode).toBe(401);
-    expect(response.statusCode).toBe(200);
-    return response.rawPayload;
+    const { path } = result.json();
+    expect(path).toMatch(/夕星迁移-\d{4}-\d\d-\d\d\.vesper$/);
+    expect(readdirSync(folder)).toEqual([basename(path)]);
+    expect(existsSync(join(dataDir, ".transfer"))).toBe(false);
+    return readFileSync(path);
   }
   return { app, dataDir, db, database, settings, secrets, vault, call, pack, close, id };
 }
@@ -201,7 +197,7 @@ it("跨设备逐表、逐文件往返，保留未答卡、断点、手写、计�
     target: `${target} 2`,
     secrets: true,
   });
-  expect((await b.call("export")).statusCode).toBe(409);
+  expect((await b.call("export", { folder: temp() })).statusCode).toBe(409);
   expect((await b.call("confirm", { password: "wrong" })).json().error).toBe("密码不对");
   expect(existsSync(join(b.dataDir, ".transfer", "state.json"))).toBe(false);
   expect(await b.secrets.get("credential.test")).toBeUndefined();
@@ -487,6 +483,65 @@ it.each(["command", "send"] as const)("正在整理笔记或回复时拒绝确�
     ws.close();
   }
 });
+it("导出写进选好的文件夹，同名不覆盖，不能存的位置说明原因，失败写明停在哪一步且不留半截文件", async () => {
+  const a = await device(true),
+    folder = temp();
+  const first = (await a.call("export", { folder })).json().path;
+  const before = readFileSync(first);
+  const second = (await a.call("export", { folder })).json().path;
+  expect(basename(second)).toBe(basename(first).replace(".vesper", " 2.vesper"));
+  expect(readFileSync(first).equals(before)).toBe(true);
+  for (const [options, error] of [
+    [{}, "请选择保存位置"],
+    [{ folder: "相对路径" }, "请选择保存位置"],
+    [{ folder: join(folder, "没有") }, "找不到这个文件夹"],
+    [{ folder: join(a.dataDir, "files") }, "夕星自己的数据文件夹"],
+  ] as const) {
+    const result = await a.call("export", options);
+    expect(result.statusCode).toBe(400);
+    expect(result.json().error).toContain(error);
+  }
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const broken = vi.spyOn(Date.prototype, "toISOString").mockImplementation(() => {
+    throw Object.assign(new Error("合成错误"), { code: "EBUSY" });
+  });
+  // 日期在开始打包前也要用一次，只让清单那次失败。
+  broken.mockImplementationOnce(() => "2026-12-23T00:00:00.000Z");
+  const failed = await a.call("export", { folder });
+  broken.mockRestore();
+  expect(failed.json().error).toBe("迁移失败，停在「正在打包 · 数据库」（EBUSY）");
+  expect(log).toHaveBeenCalledOnce();
+  log.mockRestore();
+  expect(readdirSync(folder)).toHaveLength(2);
+  expect(existsSync(join(a.dataDir, ".transfer"))).toBe(false);
+});
+it.skipIf(process.platform === "win32")("笔记读不出时说是哪一篇，不留半截文件", async () => {
+  const a = await device(true),
+    folder = temp(),
+    note = join(a.vault, "行列式.md");
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  chmodSync(note, 0o000);
+  try {
+    const result = await a.call("export", { folder, notes: true });
+    expect(result.statusCode).toBe(400);
+    expect(result.json().error).toContain("读不出笔记库里的「行列式.md」（EACCES）");
+    expect(readdirSync(folder)).toEqual([]);
+    // 不带笔记库时不受影响。
+    expect((await a.call("export", { folder })).statusCode).toBe(200);
+  } finally {
+    chmodSync(note, 0o600);
+    log.mockRestore();
+  }
+});
+it("笔记库里不能放导出文件", async () => {
+  const a = await device(true);
+  // 笔记库挪到数据目录外面，才走得到这条检查。
+  const vault = temp();
+  await a.settings.set("notes.vaultPath", vault);
+  const result = await a.call("export", { folder: vault, notes: true });
+  expect(result.json().error).toContain("保存位置在笔记库里");
+  expect(readdirSync(vault)).toEqual([]);
+});
 it("报告 Windows 文件名和大小限制，拒绝符号链接、截断和密文以外的无效参数", async () => {
   for (const name of ["notes/CON.txt", "files/a?.png", "notes/末尾.", "notes/a:b"])
     expect(() => safePath(name, true)).toThrow(name);
@@ -498,7 +553,7 @@ it("报告 Windows 文件名和大小限制，拒绝符号链接、截断和密�
     ["123", "123"],
     ["12345678", "12345679"],
   ]) {
-    const result = await a.call("export", { password, repeat });
+    const result = await a.call("export", { folder: temp(), password, repeat });
     expect(result.statusCode).toBe(400);
     expect(result.body).not.toContain(password);
   }

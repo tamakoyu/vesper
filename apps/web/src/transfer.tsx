@@ -100,6 +100,7 @@ export function Transfer({
 }) {
   const [exp, setExp] = useState(false);
   const [vault, setVault] = useState<boolean>();
+  const [folder, setFolder] = useState("");
   const [notes, setNotes] = useState(true);
   const [keys, setKeys] = useState(false);
   const [skip, setSkip] = useState(false);
@@ -107,6 +108,7 @@ export function Transfer({
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
+  const [saved, setSaved] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const current = useRef<Operation | undefined>(undefined);
   const busy = !!progress;
@@ -179,17 +181,21 @@ export function Transfer({
     if (busy || preview || done) return;
     if (exp) return reset();
     setError("");
+    setSaved("");
     setExp(true);
     setVault(undefined);
     try {
-      setVault((await api<{ vault: boolean }>(`${base}/options`)).vault);
+      const options = await api<{ vault: boolean; folder: string }>(`${base}/options`);
+      setVault(options.vault);
+      setFolder((chosen) => chosen || options.folder);
     } catch {
-      setError("读取笔记库设置失败");
+      setError("读取导出设置失败");
       setExp(false);
     }
   }
   function pick(file: File) {
     reset();
+    setSaved("");
     const op = start();
     void run(op, "正在上传 · 0%", async () => {
       const result = await request<TransferPreview>(op, "/preview", file);
@@ -212,6 +218,16 @@ export function Transfer({
       setError("无法使用这个文件夹");
     }
   }
+  async function chooseFolder() {
+    try {
+      const path = await window.vesper?.chooseFolder();
+      if (!path) return;
+      setFolder(path);
+      setError("");
+    } catch {
+      setError("无法使用这个文件夹");
+    }
+  }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || done) return;
@@ -223,18 +239,16 @@ export function Transfer({
       if (keys && password !== repeat) return setError("两次密码不一致");
       const op = start();
       void run(op, "正在打包 · 数据库", async () => {
-        const { filename } = await request<{ filename: string }>(op, "/export", {
+        const { path } = await request<{ path: string }>(op, "/export", {
+          folder,
           notes: vault && notes,
           drafts: windowDrafts(),
           ...(keys ? { password, repeat } : {}),
         });
         if (current.current !== op) return;
-        const link = document.createElement("a");
-        link.download = filename;
-        link.href = `${base}/download/${op.id}`;
-        link.click();
         current.current = undefined;
         reset();
+        setSaved(path);
       });
     } else if (preview && current.current) {
       const op = current.current;
@@ -288,11 +302,27 @@ export function Transfer({
         <form onSubmit={submit} aria-busy={busy}>
           {exp && vault === undefined && (
             <p className="test" role="status">
-              正在读取笔记库设置…
+              正在读取导出设置…
             </p>
           )}
           {exp && vault !== undefined && (
             <>
+              <dl className="kv">
+                <dt>保存到</dt>
+                <dd className="t">
+                  {folder}{" "}
+                  {window.vesper && (
+                    <button
+                      type="button"
+                      className="btn sec sm"
+                      disabled={busy}
+                      onClick={chooseFolder}
+                    >
+                      选文件夹…
+                    </button>
+                  )}
+                </dd>
+              </dl>
               {vault && (
                 <label className="opt-row">
                   <input
@@ -391,6 +421,11 @@ export function Transfer({
       {error && (
         <p className="test bad" role="alert">
           {error}
+        </p>
+      )}
+      {saved && (
+        <p className="test" role="status">
+          已导出到 {saved}
         </p>
       )}
       {done && (

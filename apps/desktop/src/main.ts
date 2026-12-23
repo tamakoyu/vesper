@@ -130,10 +130,14 @@ function startServer(): Promise<number> {
       setupPaths: setupHome
         ? {
             documentsDir: join(setupHome, "Documents"),
+            downloadsDir: join(setupHome, "Downloads"),
             obsidianConfig: join(setupHome, "obsidian.json"),
             learnHarnessDir: join(setupHome, "learnharness"),
           }
-        : { documentsDir: app.getPath("documents") },
+        : {
+            documentsDir: app.getPath("documents"),
+            downloadsDir: app.getPath("downloads"),
+          },
       ...(release ? { release } : {}),
       ...(hasWidget ? { widgetDir: join(dataDir, "widget") } : {}),
     });

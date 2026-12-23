@@ -66,11 +66,14 @@ export const test = base.extend<{
   seedNotes: boolean;
   /** 周计划正文：写进临时笔记库的 计划/2030-12/ */
   seedPlan: string;
+  /** 系统的选文件夹窗口点不到，直接返回这个文件夹 */
+  pickFolder: string;
 }>({
   freshStart: [false, { option: true }],
   seedNotes: [false, { option: true }],
   seedPlan: ["", { option: true }],
-  desktopPage: async ({ freshStart, seedNotes, seedPlan }, use, testInfo) => {
+  pickFolder: ["", { option: true }],
+  desktopPage: async ({ freshStart, seedNotes, seedPlan, pickFolder }, use, testInfo) => {
     if (
       !existsSync(join(desktopDir, "dist", "main.mjs")) ||
       !existsSync(join(desktopDir, "web", "index.html"))
@@ -160,6 +163,10 @@ export const test = base.extend<{
       page = await desktop.firstWindow({ timeout: 15_000 });
       const actualDataDir = await desktop.evaluate(({ app }) => app.getPath("userData"));
       expect(await realpath(actualDataDir)).toBe(await realpath(dataDir));
+      if (pickFolder)
+        await desktop.evaluate(({ dialog }, path) => {
+          dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+        }, pickFolder);
       await use(page);
       expect(errors, "主进程和渲染进程的错误").toEqual([]);
       checksPassed = true;

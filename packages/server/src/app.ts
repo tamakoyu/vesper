@@ -187,11 +187,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     if (!ipad.lan.isRequest(req.raw)) {
       if (!ALLOWED_HOSTS.has((host ?? "").replace(/:\d+$/, "")))
         return reply.code(403).send({ error: "host not allowed" });
-      if (
-        isApi &&
-        (req.headers["x-vesper-token"] ?? query.token) !== opts.token &&
-        !allowTransferDownload(req)
-      )
+      if (isApi && (req.headers["x-vesper-token"] ?? query.token) !== opts.token)
         return reply.code(401).send({ error: "unauthorized" });
       return;
     }
@@ -863,7 +859,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
       backedUp.add(tag);
     },
   };
-  const allowTransferDownload = transferRoutes(
+  transferRoutes(
     ctx,
     opts,
     () => channel.busySessions().length > 0,

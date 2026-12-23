@@ -49,7 +49,7 @@ function mount() {
   return { div, get, click };
 }
 it("导出默认带已设置的笔记，不带密钥，勾上才检查两次密码", async () => {
-  vi.mocked(api).mockResolvedValue({ vault: true });
+  vi.mocked(api).mockResolvedValue({ vault: true, folder: "/下载" });
   const { div, get, click } = mount();
   click("button[aria-expanded]");
   await vi.waitFor(() => expect(div.textContent).toContain("API Key"));
@@ -104,30 +104,34 @@ it("直接上传 File，预览后密码错能重试，也能跳过密钥手动�
   await vi.waitFor(() => expect(div.textContent).toContain("请手动重启夕星"));
   expect(JSON.parse(fetch.mock.calls[2]?.[1].body)).toEqual({ skipSecrets: true });
 });
-it("未配置时隐藏笔记，导出只取作答草稿，不把凭据写进下载地址", async () => {
-  vi.mocked(api).mockResolvedValue({ vault: false });
+it("未配置时隐藏笔记，导出只取作答草稿，能换文件夹，完成后写明存到哪", async () => {
+  vi.mocked(api).mockResolvedValue({ vault: false, folder: "/下载" });
   const fetch = vi
     .fn()
-    .mockResolvedValue(Response.json({ filename: "夕星迁移-2026-12-23.vesper" }));
+    .mockResolvedValue(Response.json({ path: "/移动硬盘/夕星迁移-2026-12-23.vesper" }));
   vi.stubGlobal("fetch", fetch);
   const draft = JSON.stringify({ text: "未交" });
   localStorage.setItem("vesper-essay-42", draft);
   localStorage.setItem("vesper-ipad-token", "仅在本机");
   teardown.push(() => localStorage.clear());
-  let url = "";
-  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
-    this: HTMLAnchorElement,
-  ) {
-    url = this.href;
-  });
+  const chooseFolder = vi.fn().mockResolvedValueOnce(null).mockResolvedValue("/移动硬盘");
+  vi.stubGlobal("vesper", { chooseFolder });
   const { div, click } = mount();
   click("button[aria-expanded]");
   await vi.waitFor(() => expect(div.textContent).toContain("API Key"));
   expect(div.textContent).not.toContain("笔记库");
+  // 取消选择时保留原来的位置。
+  click("dd button");
+  await vi.waitFor(() => expect(chooseFolder).toHaveBeenCalledTimes(1));
+  expect(div.textContent).toContain("/下载");
+  click("dd button");
+  await vi.waitFor(() => expect(div.textContent).toContain("/移动硬盘"));
   click("button[type=submit]");
-  await vi.waitFor(() => expect(url).toContain("/api/transfer/download/"));
-  expect(new URL(url).search).toBe("");
+  await vi.waitFor(() =>
+    expect(div.textContent).toContain("已导出到 /移动硬盘/夕星迁移-2026-12-23.vesper"),
+  );
   expect(JSON.parse(fetch.mock.calls[0]?.[1].body)).toEqual({
+    folder: "/移动硬盘",
     notes: false,
     drafts: { "vesper-essay-42": draft },
   });

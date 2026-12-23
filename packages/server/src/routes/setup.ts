@@ -10,6 +10,8 @@ import type { Ctx } from "./ctx.ts";
 
 export interface SetupPaths {
   documentsDir?: string;
+  /** 导出迁移文件默认放这里 */
+  downloadsDir?: string;
   obsidianConfig?: string;
   learnHarnessDir?: string;
   checkVaultPath?: (path: string) => void;

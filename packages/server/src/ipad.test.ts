@@ -1033,7 +1033,7 @@ describe("iPad 局域网配对", () => {
       ["POST", "/api/notes/open"],
       ["GET", "/api/momo"],
       ["GET", "/api/bank/pack"],
-      ["GET", "/api/transfer/download/test"],
+      ["GET", "/api/transfer/options"],
       ["POST", "/api/transfer/export"],
       ["POST", "/api/transfer/preview"],
       ["POST", "/api/transfer/confirm"],
