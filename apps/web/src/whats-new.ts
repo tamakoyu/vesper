@@ -7,6 +7,24 @@ export interface WhatsNewRelease {
 /** 版本按从新到旧排列，应用内更新介绍和 GitHub 发布说明共用。 */
 export const whatsNew: readonly WhatsNewRelease[] = [
   {
+    version: "0.1.16",
+    date: "2026-12-23",
+    items: [
+      {
+        title: "导出时能选文件夹",
+        detail: "「设置 → 数据 → 迁移到新设备」导出前可以选保存到哪，完成后写明文件在哪。",
+      },
+      {
+        title: "带笔记库导出更稳",
+        detail: "笔记被其他软件占用时会自动重试，仍读不出时写明是哪个文件。",
+      },
+      {
+        title: "左栏能点开了",
+        detail: "Mac 上，会话页收起左栏后，展开按钮恢复可点。",
+      },
+    ],
+  },
+  {
     version: "0.1.15",
     date: "2026-12-23",
     items: [
