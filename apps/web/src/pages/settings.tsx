@@ -41,6 +41,7 @@ import {
   saveStudySetup,
   useStudySetup,
 } from "../setup-controls.tsx";
+import { Transfer } from "../transfer.tsx";
 import { UpdateButton, useCurrentVersion, useRelease } from "../update.tsx";
 import { useVaultPicker, VaultPicker } from "../vault-picker.tsx";
 import { whatsNew } from "../whats-new.ts";
@@ -89,6 +90,13 @@ export function DataPanel({ onLeave }: { onLeave?: () => void }) {
   return (
     <section className="sec-block">
       <div className="list data-list">
+        <Transfer
+          renderRow={(actions, details) => (
+            <DataRow title="迁移到新设备" description="导出或导入全部学习内容" actions={actions}>
+              {details}
+            </DataRow>
+          )}
+        />
         <PackImport
           renderRow={(actions, details) => (
             <DataRow

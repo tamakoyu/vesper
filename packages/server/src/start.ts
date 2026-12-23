@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { migrate, openDatabase } from "@vesper/db";
 import type { SecretStore } from "@vesper/models";
 import { type AppOptions, createApp } from "./app.ts";
+import { recoverTransfer } from "./transfer/recovery.ts";
 
 export interface StartOptions extends Omit<AppOptions, "database"> {
   /** 数据目录：库文件和图片都放这里 */
@@ -15,6 +16,7 @@ export interface StartOptions extends Omit<AppOptions, "database"> {
 }
 
 export async function startServer(opts: StartOptions) {
+  await recoverTransfer(opts.dataDir, opts.secrets);
   mkdirSync(join(opts.dataDir, "files"), { recursive: true });
   const database = openDatabase(join(opts.dataDir, "vesper.db"));
   try {

@@ -29,3 +29,4 @@ export type { OnboardingStatus, StudySetup, SubjectCombination } from "./routes/
 export { hasExistingStudyData, ONBOARDING_KEY } from "./routes/setup.ts";
 export type { Price, SessionUsageSummary, UsageDetail, UsageGroup } from "./routes/usage.ts";
 export { type StartOptions, startServer } from "./start.ts";
+export type { TransferPreview } from "./transfer/snapshot.ts";
