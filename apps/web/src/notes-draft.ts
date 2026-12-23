@@ -30,8 +30,10 @@ socket.on((message) => {
   }
 });
 
+export const hasUnsavedNotes = () => [...drafts.values()].some((draft) => draft.dirty);
+
 window.addEventListener("beforeunload", (event) => {
-  if ([...drafts.values()].some((draft) => draft.dirty)) event.preventDefault();
+  if (hasUnsavedNotes()) event.preventDefault();
 });
 
 export class NoteDraft {

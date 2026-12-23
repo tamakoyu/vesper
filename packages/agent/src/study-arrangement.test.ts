@@ -23,7 +23,7 @@ import { studyBrief } from "./study-brief.ts";
 import { studyDenial } from "./study-flow.ts";
 import { completedLesson, finishedLessons } from "./study-history.ts";
 import { tasksFor, updateTask } from "./study-tasks.ts";
-import { loadPlan } from "./tools.ts";
+import { buildTools, loadPlan } from "./tools.ts";
 
 let d: Database;
 afterEach(() => d?.close());
@@ -76,6 +76,23 @@ const preview = (options: Parameters<typeof previewArrangement>[2]) =>
 const submit = (options: Parameters<typeof submitArrangement>[2]) =>
   submitArrangement(d, "s", options, 2000);
 const changes = () => d.sqlite.prepare("SELECT total_changes() AS n").get()?.n;
+it("从零学习只带当前单元的达标判断，切换后不沿用旧目标", async () => {
+  const { ctx, propose } = setup();
+  await propose([
+    { ...unit("a"), completion: "逐项说明符号的来源" },
+    { ...unit("b"), completion: "独立判断按哪一行展开" },
+  ]);
+  const a = submit({ version: 1 }).arrangement;
+  expect(arrangementSummary(a)).toContain("逐项说明符号的来源");
+  expect(arrangementSummary(a)).not.toContain("独立判断按哪一行展开");
+  advanceUnit(ctx, "a", "done");
+  advanceUnit(ctx, "b", "doing");
+  const next = readArrangement(d, "s");
+  if (!next) throw new Error("缺学习安排");
+  expect(arrangementSummary(next)).toContain("独立判断按哪一行展开");
+  expect(arrangementSummary(next)).not.toContain("逐项说明符号的来源");
+});
+
 it("拒绝无效细点、虚构材料和前置环，失败不留半份安排", async () => {
   const { propose } = setup();
   await expect(propose([{ ...unit("a"), pointIds: ["未知"] }])).rejects.toThrow(/超出范围/);
@@ -438,8 +455,14 @@ it("按实际单元分开独立、只讲和增量，正式题订正、撤销和�
   expect(studyDenial({ ...ctx, sessionId: next }, "ask_question", { pointIds: [point] })).toContain(
     "讲解",
   );
+  const select = buildTools().find((t) => t.name === "next_question");
+  if (!select) throw new Error("缺选题工具");
+  expect((await select.run({ ...ctx, sessionId: next }, { pointId: point })).isError).toBe(true);
   advanceUnit({ ...ctx, sessionId: next }, "a", "done");
   advanceUnit({ ...ctx, sessionId: next }, "b", "doing");
+  expect((await select.run({ ...ctx, sessionId: next }, { pointId: point })).output).toMatchObject({
+    细点: [point],
+  });
   expect(
     studyDenial({ ...ctx, sessionId: next }, "ask_question", { pointIds: [point] }),
   ).toBeUndefined();

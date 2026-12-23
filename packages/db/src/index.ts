@@ -8,6 +8,7 @@ export {
   replaceRows,
   rowsOf,
 } from "./label-review.ts";
+export { MIGRATIONS } from "./migrations.gen.ts";
 export * from "./question-knowledge.ts";
 export { AnswersRepo, type RecordAnswerInput } from "./repos/answers.ts";
 export { type LogMistakeInput, MistakesRepo } from "./repos/mistakes.ts";

@@ -11,6 +11,7 @@ import { useSessions } from "./queries.ts";
 import { SessionActions, type SessionMenu } from "./session-actions.tsx";
 import { openSettings, SettingsDialog, useSettingsTab } from "./settings-dialog.tsx";
 import { durationText } from "./study-timer.ts";
+import { useTransferNotice } from "./transfer.tsx";
 import { UpdateButton } from "./update.tsx";
 
 const MENU = [
@@ -106,6 +107,7 @@ function when(ts: number) {
 }
 
 export function Shell() {
+  useTransferNotice(!isLanClient, openSettings);
   const path = useRouterState({ select: (s) => s.location.pathname });
   const settingsOpen = useSettingsTab() !== null;
   // 换页面时收起题目详情

@@ -26,6 +26,7 @@ export interface PromptContext {
   setup?: StudySetup | null;
   learning?: boolean;
   arrangement?: string;
+  gap?: string;
   gradingOnly?: boolean;
   plan: PlanView | null;
   /** 今天（本地日期） */
@@ -81,14 +82,14 @@ export function buildSystemPrompt(
     task === "teach" &&
     !load.phase &&
     (!mode || ctx.setup?.kind === "chapter-review");
+  const name =
+    task === "grade" || task === "summary" || task === "review"
+      ? "paper-review"
+      : (mode ?? (ctx.learning ? "learn" : undefined));
   const sections = [part("base")];
   if (task !== "branch") {
     sections.push(part("rules/setup"));
     const flow = part("rules/flow");
-    const name =
-      task === "grade" || task === "summary" || task === "review"
-        ? "paper-review"
-        : (mode ?? (ctx.learning ? "learn" : undefined));
     if (task !== "settle") {
       const teaching = canTeach || task === "diagnose";
       if (overrides["rules/flow"] !== undefined) sections.push(flow);
@@ -136,6 +137,8 @@ export function buildSystemPrompt(
     "rules/after-wrong": lesson,
   };
   for (const r of RULES) if (r !== "rules/setup" && required[r]) sections.push(part(r));
+  // 模式决定怎样教，阶段决定这一步允许做什么。支线、测底、判卷、收尾均没有主线讲法。
+  if (lesson && task !== "branch" && !directTopic && name) sections.push(part(`modes/${name}`));
   function phaseRules() {
     if (task === "branch") return part("branch");
     if (task === "summary")
@@ -153,6 +156,8 @@ export function buildSystemPrompt(
         .join("\n\n");
     }
     if (task === "opening" || task === "plan") return part("phases/plan");
+    if (directTopic && overrides["phases/teach"] === undefined)
+      return "按这次的设置和原话讲当前问题。学新用法先从熟悉的操作推到新结论，交代记号和中间步骤，再示范。复习先回忆，卡住才补。不替学生选择模式。";
     if (task === "teach" && mode === "explain") return part("phases/explain");
     if (task === "teach" && !directTopic && mode && mode !== "learn") return "";
     return part(`phases/${task}`);
@@ -188,6 +193,7 @@ export function buildSystemPrompt(
     sections.push(`## 这次会话\n\n${info.join("\n")}\n\n${extra.join("\n\n")}`);
     return sections.join("\n\n");
   }
+  if (lesson && ctx.gap) info.push(`- ${ctx.gap}`);
   if (ctx.plan && task !== "grade" && task !== "summary") {
     info.push(`- 计划图「${ctx.plan.title}」：`);
     for (const n of ctx.plan.nodes) {

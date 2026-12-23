@@ -32,14 +32,17 @@ const learnOffer = {
               minItems: 1,
               description: "优先用本次开场资料里的 p1 等编号，无编号用完整细点 id（含 #）",
             },
-            required: { ...list, description: "必需前置单元 id，覆盖各档，不能成环，无则 []" },
+            required: {
+              ...list,
+              description: "必需前置单元 id，覆盖各档，不能成环，无则 []。旧知识的新用法在本单元教",
+            },
             optional: { ...list, description: "可选前置单元 id，无则省略" },
             materials: {
               ...list,
               description: "引用材料才填，如笔记 path、图片1、附件原名。仅学生原话省略",
             },
             goal: { ...text, description: "短目标，约 8 字" },
-            completion: { ...text, description: "可检查的达标条件，约 12 字" },
+            completion: { ...text, description: "学生要独立做出的关键判断，约 12 字" },
             levels: {
               ...list,
               minItems: 1,

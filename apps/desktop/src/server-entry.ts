@@ -16,7 +16,7 @@ const pending = new Map<
   { resolve: (v: string | undefined) => void; reject: (e: Error) => void }
 >();
 
-function secretCall(op: "get" | "set" | "delete", key: string, value?: string) {
+function secretCall(op: "keys" | "get" | "set" | "delete", key: string, value?: string) {
   const id = ++seq;
   return new Promise<string | undefined>((resolve, reject) => {
     pending.set(id, { resolve, reject });
@@ -25,6 +25,7 @@ function secretCall(op: "get" | "set" | "delete", key: string, value?: string) {
 }
 
 const secrets: SecretStore = {
+  keys: async () => JSON.parse((await secretCall("keys", "")) ?? "[]"),
   get: (key) => secretCall("get", key),
   set: async (key, value) => {
     await secretCall("set", key, value);
@@ -56,6 +57,7 @@ port.on("message", async (e: { data: ToServer }) => {
           ? { widget: { dir: msg.widgetDir, reload: () => post({ type: "widget-reload" }) } }
           : {}),
         syncMomoOnStart: true,
+        relaunch: () => post({ type: "transfer-relaunch" }),
         secrets,
         openExternal: (url) => post({ type: "open-external", url }),
       });

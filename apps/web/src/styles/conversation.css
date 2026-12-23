@@ -30,12 +30,15 @@
 }
 .sess {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 0;
   position: relative;
 }
-.sess.no-side {
-  grid-template-columns: minmax(0, 1fr);
+.sess.side-on {
+  grid-template-columns: minmax(0, 1fr) var(
+      --side-width,
+      var(--default-side-width, min(342px, 50%))
+    );
 }
 .conv {
   display: flex;
@@ -134,6 +137,15 @@
   background: var(--ink2);
   margin-left: 2px;
   animation: blink 1s steps(1) infinite;
+}
+.working {
+  font-family: var(--sans);
+  font-size: 13px;
+  color: var(--ink3);
+  font-variant-numeric: tabular-nums;
+}
+.working .caret {
+  margin-right: 8px;
 }
 @keyframes blink {
   50% {

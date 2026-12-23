@@ -149,6 +149,8 @@ export interface ModelStreamOptions {
   onToolCallStart?: (name: string | undefined) => void;
   /** 仅统计指定工具的数组项数，不把参数、推理或未完成的正文发给界面。 */
   countItems?: { tool: string; field: string };
+  /** 开始写某个工具的参数时推一个 tool_start */
+  toolStarts?: boolean;
   slot?: SlotId;
   purpose?: ModelPurpose;
   sessionId?: string;
@@ -631,9 +633,9 @@ export class ModelService {
           else if (ev.type === "thinking_delta") yield { type: "thinking", delta: ev.delta };
           else if (ev.type === "toolcall_start") {
             const block = ev.partial.content[ev.contentIndex];
-            opts.onToolCallStart?.(
-              block?.type === "toolCall" ? block.name || undefined : undefined,
-            );
+            const name = block?.type === "toolCall" ? block.name || undefined : undefined;
+            opts.onToolCallStart?.(name);
+            if (opts.toolStarts) yield { type: "tool_start", name };
           } else if (
             opts.countItems &&
             (ev.type === "toolcall_delta" || ev.type === "toolcall_end")

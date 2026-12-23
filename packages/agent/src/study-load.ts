@@ -4,7 +4,7 @@ import type { Database } from "@vesper/db";
 import { scopeSession } from "./scope.ts";
 import { arrangementFlow, arrangementTool, learningTools, studyFlow } from "./study-flow.ts";
 import { studySummary } from "./study-summary.ts";
-import { tasksFor } from "./study-tasks.ts";
+import { practiceSlot, tasksFor } from "./study-tasks.ts";
 import { questionCalls } from "./teaching.ts";
 import type { Phase, ToolDef } from "./types.ts";
 
@@ -23,6 +23,7 @@ export interface LoadContext {
   pointLookupMiss?: boolean;
   noLeaf?: boolean;
   beforeExplanation?: boolean;
+  practice?: ReturnType<typeof practiceSlot> | undefined;
   selected?: boolean;
   assessment?: boolean;
   allowNotes?: boolean;
@@ -129,7 +130,7 @@ export function studyLoad(c: LoadContext) {
       add(...teaching, ...progress, "next_question");
       if (!arranged) add(...scope, "scope_report", "plan_init");
       if (mode === "explain" && arranged) {
-        if (c.beforeExplanation || c.selected || c.pointLookupMiss) names.delete("next_question");
+        if (c.beforeExplanation || c.pointLookupMiss) names.delete("next_question");
         names.delete("record_question");
       }
       if (mode === "paper-review" || task === "review") names.delete("record_question");
@@ -140,6 +141,18 @@ export function studyLoad(c: LoadContext) {
         } else add("exam_focus");
       }
       break;
+  }
+  // 已取到题面或正在从检索候选中取题，同一学生回合不再提供另一条选题路径。
+  if (c.selected) {
+    names.delete("next_question");
+    names.delete("next_probe");
+  }
+  if (c.practice) {
+    names.delete("open_probe");
+    if (c.practice === "done" || c.practice === "waiting") {
+      names.delete("next_question");
+      names.delete("open_question");
+    }
   }
   if (c.allowNotes === false) for (const name of notes) names.delete(name);
   if (c.noLeaf) names.delete("mark_taught");
@@ -167,9 +180,23 @@ export function requestTools(
       (state && !state.a?.confirmed && t.name === "ask_confirm"
         ? candidate
         : learningTools(flow, candidate));
-    return allowed
-      ? [{ name: t.name, description: allowed.description, parameters: allowed.parameters }]
-      : [];
+    if (!allowed) return [];
+    const pick = t.name === "next_question" || t.name === "open_question";
+    const description =
+      pick && c.practice === "advance"
+        ? `先用 plan_update 结束当前单元并开始下一单元，再${allowed.description}`
+        : allowed.description;
+    let parameters = allowed.parameters;
+    if (pick && c.practice === "retest") {
+      const schema = structuredClone(parameters) as {
+        properties: { retest: { enum: boolean[] } };
+        required?: string[];
+      };
+      schema.properties.retest.enum = [true];
+      schema.required = [...(schema.required ?? []), "retest"];
+      parameters = schema;
+    }
+    return [{ name: t.name, description, parameters }];
   });
 }
 
@@ -215,6 +242,10 @@ export function studyPermissions(
     allowNotes: turn.allowNotes !== false,
     assessment:
       !state || phase !== "settle" || studySummary(database, sessionId)?.kind === "assessment",
+    practice:
+      a?.confirmed && !a.paused && a.mode === "practice" && a.active
+        ? practiceSlot(database, sessionId, a)
+        : undefined,
     beforeExplanation:
       a?.mode === "explain" &&
       a.selected === "solid" &&

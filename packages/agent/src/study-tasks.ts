@@ -121,6 +121,26 @@ export function paceMedian(values: number[]) {
   return Math.round(Math.min(2, Math.max(0.5, median)) * 100) / 100;
 }
 
+/** 专项选题和发题共用同一份进度，补讲的小步不消耗正式题或复验。 */
+export function practiceSlot(database: Database, sessionId: string, a: Arrangement) {
+  if (
+    database.sqlite
+      .prepare(
+        "SELECT 1 FROM widgets WHERE session_id=? AND question_id IS NOT NULL AND (status='open' OR state->>'$.pending'=1) AND (payload->>'$.arrangementId' IS NULL OR payload->>'$.arrangementId'=?)",
+      )
+      .get(sessionId, a.id)
+  )
+    return "waiting";
+  const { current, checked } = practiceCounts(database, a);
+  if (!current) return "formal";
+  const unit = a.units.find((u) => u.id === a.active);
+  if (current.result && unit?.exercise?.retest && !checked) return "retest";
+  // 可以同批结束旧单元、开始下一单元后再选。执行时仍按当时的活动单元校验。
+  return a.levels[a.selected].now.some((id) => id !== a.active && !a.done.includes(id))
+    ? "advance"
+    : "done";
+}
+
 /** 按已发出的控件统计，重复判分、纠正、重排不会增加题数。 */
 export function practiceCounts(database: Database, a: Arrangement) {
   const rows = database.sqlite

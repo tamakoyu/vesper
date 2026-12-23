@@ -76,6 +76,7 @@ import { skyRoutes } from "./routes/sky.ts";
 import { solutionRoutes } from "./routes/solution.ts";
 import { specialtyRoutes } from "./routes/specialty.ts";
 import { todayRoutes } from "./routes/today.ts";
+import { transferRoutes } from "./routes/transfer.ts";
 import { quotaKey, usageRoutes } from "./routes/usage.ts";
 import { weeklyRoutes } from "./routes/weekly.ts";
 import { sessionChannel } from "./session-channel.ts";
@@ -103,6 +104,7 @@ export interface AppOptions {
   /** 数据目录：relabel/ 工作库、勘误清单、整库备份 */
   dataDir?: string;
   logger?: boolean;
+  relaunch?: () => void;
   setupPaths?: SetupPaths;
   /** 已安装的版本。开发模式可以传入版本号，仍不查询 GitHub。 */
   release?: { current: string; repo?: string };
@@ -185,7 +187,11 @@ export async function createApp(opts: AppOptions): Promise<App> {
     if (!ipad.lan.isRequest(req.raw)) {
       if (!ALLOWED_HOSTS.has((host ?? "").replace(/:\d+$/, "")))
         return reply.code(403).send({ error: "host not allowed" });
-      if (isApi && (req.headers["x-vesper-token"] ?? query.token) !== opts.token)
+      if (
+        isApi &&
+        (req.headers["x-vesper-token"] ?? query.token) !== opts.token &&
+        !allowTransferDownload(req)
+      )
         return reply.code(401).send({ error: "unauthorized" });
       return;
     }
@@ -615,6 +621,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     async (req, reply) => {
       const view = await engine.getSession(req.params.id, req.query.supportsArrangement === "true");
       if (!view) return reply.code(404).send({ error: "会话不存在" });
+      if (channel.busy(view.id)) delete view.interrupted;
       if (req.query.supportsArrangement !== "true")
         view.widgets = view.widgets.filter((w) => w.kind !== "arrangement");
       return req.ipadDeviceId
@@ -856,6 +863,12 @@ export async function createApp(opts: AppOptions): Promise<App> {
       backedUp.add(tag);
     },
   };
+  const allowTransferDownload = transferRoutes(
+    ctx,
+    opts,
+    () => channel.busySessions().length > 0,
+    () => studyTimer.timer.flush(),
+  );
   const markCurrentReleaseSeen = releaseRoutes(app, settings, opts.release, !opts.dev);
   setupRoutes(
     ctx,

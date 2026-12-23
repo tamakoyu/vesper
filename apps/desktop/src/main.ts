@@ -80,13 +80,25 @@ function startServer(): Promise<number> {
       } else if (m.type === "widget-reload") {
         // 失败也没关系：小组件自己每 15 分钟会重读一次
         if (hasWidget) execFile(widgetReload, () => undefined);
+      } else if (m.type === "transfer-relaunch") {
+        if (quitting) return;
+        quitting = true;
+        // 先等旧服务释放 SQLite 和文件句柄，再把单实例锁交给新进程。
+        child.once("exit", () => {
+          app.relaunch();
+          app.releaseSingleInstanceLock();
+          app.quit();
+        });
+        child.kill();
       } else if (m.type === "secret") {
         const op =
-          m.op === "get"
-            ? secrets.get(m.key)
-            : m.op === "set"
-              ? secrets.set(m.key, m.value ?? "").then(() => undefined)
-              : secrets.delete(m.key).then(() => undefined);
+          m.op === "keys"
+            ? secrets.keys().then((keys) => JSON.stringify(keys))
+            : m.op === "get"
+              ? secrets.get(m.key)
+              : m.op === "set"
+                ? secrets.set(m.key, m.value ?? "").then(() => undefined)
+                : secrets.delete(m.key).then(() => undefined);
         op.then(
           (value) =>
             send({ type: "secret-result", id: m.id, ...(value !== undefined ? { value } : {}) }),

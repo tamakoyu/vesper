@@ -45,7 +45,7 @@ import { noteHistory, restrictedNote } from "./note-session.ts";
 import { checkVault } from "./notes.ts";
 import { choiceKey, ERROR_TYPES, logPaper, SUBJECTS } from "./paper-review.ts";
 import { nextProbe } from "./probe.ts";
-import { bankDenial, nextQuestion, trainingDenial } from "./question-selection.ts";
+import { bankDenial, beforeCompose, nextQuestion, trainingDenial } from "./question-selection.ts";
 import {
   arrangedRetest,
   buildScopeTools,
@@ -310,6 +310,7 @@ async function issueQuestion(
     topic?: string;
     pointIds?: string[];
     adaptedFrom?: string;
+    bankSkip?: { id: string; reason: string }[];
     drill?: { id: string; stage: "probe" | "transfer" };
     originalId?: string;
     change?: string;
@@ -320,6 +321,10 @@ async function issueQuestion(
     return { output: "请填写难度档 difficulty（1–5）", isError: true };
   const invalid = questionProblem(a);
   if (invalid) return invalid;
+  if (!a.drill) {
+    const pending = beforeCompose(ctx, a);
+    if (pending) return pending;
+  }
   const kind = kindOfType(a.type);
   let provenance: { id: string; source: string; change: string } | undefined;
   if (a.originalId) {
@@ -328,9 +333,15 @@ async function issueQuestion(
     });
     if (!original || original.subject !== a.subject || !str(a.change).trim())
       return { output: "核对原题 id、科目，并写明保留考法与改动条件", isError: true };
+    const book = ctx.database.sqlite
+      .prepare("SELECT book FROM questions WHERE id=?")
+      .get(original.id)?.book;
     provenance = {
       id: original.id,
-      source: [original.paper, original.number].filter(Boolean).join(" 第"),
+      source:
+        [[book, original.paper].filter(Boolean).join(" · "), original.number]
+          .filter(Boolean)
+          .join(" 第") || original.id,
       change: str(a.change).trim(),
     };
   }
@@ -712,7 +723,7 @@ export function buildTools(): ToolDef[] {
           .where(eq(questionDifficulty.questionId, q.id))
           .get();
         const source =
-          `${q.source} · ${q.paper ?? ""}${q.number ? ` 第 ${q.number} 题` : ""}`.trim();
+          `${q.source} · ${[q.book, q.paper].filter(Boolean).join(" · ")}${q.number ? ` 第 ${q.number} 题` : ""}`.trim();
         const widget = await createWidget(
           ctx.database,
           {
@@ -736,7 +747,7 @@ export function buildTools(): ToolDef[] {
     },
     {
       name: "ask_question",
-      description: "发自编题，等学生作答。正式题能检查就直接出，不先加小步。",
+      description: "发小步、改编题或自编题。正式题优先 open_question。返回未发题时先核对候选。",
       parameters: {
         type: "object",
         properties: {
@@ -776,12 +787,22 @@ export function buildTools(): ToolDef[] {
             description: "细知识点 id（只用见过的）",
           },
           originalId: { type: "string", description: "改编自题库题时填原题 id" },
-          change: { type: "string", description: "改动的条件和保留的考法" },
+          change: { type: "string", description: "原题的局限、保留的考法与实际改动" },
+          bankSkip: {
+            type: "array",
+            maxItems: 3,
+            description: "仅在每道候选都不能直接用也无法改编时，逐题说明教学原因。",
+            items: {
+              type: "object",
+              properties: { id: { type: "string" }, reason: { type: "string", minLength: 1 } },
+              required: ["id", "reason"],
+            },
+          },
           adaptedFrom: { type: "string", description: "改编自哪道题，比如「2023 数一 T11」" },
         },
         required: ["type", "subject", "stem", "answer"],
       },
-      summary: (a: { type: string }) => `出了一道${a.type}题`,
+      summary: (a: { type: string }) => `准备${a.type}题`,
       run: issueQuestion,
     },
     {

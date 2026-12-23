@@ -202,6 +202,65 @@ it.each(["主线", "支线"])("%s 追加流式文字不重绘历史回复，学�
   ]);
   close();
 });
+it("讲完一段去画图、出题时写明在做什么和等了多久，出字后收起", () => {
+  vi.useFakeTimers();
+  const { host, render, close } = mount();
+  try {
+    const conv = conversation([]);
+    let live = applyEvent(startLive("r", "s", 0), { type: "text", delta: "先看左图。" }, null);
+    const show = () => render(<Thread conv={{ ...conv, live }} extras={extras} />);
+    const text = () => host.querySelector(".working")?.textContent;
+    show();
+    expect(text()).toBeUndefined();
+    const startedAt = Date.now();
+    live = applyEvent(live, { type: "working", tool: "draw_figure", startedAt }, null);
+    show();
+    expect(text()).toBe("正在画图");
+    flushSync(() => vi.advanceTimersByTime(15000));
+    expect(text()).toBe("正在画图 · 已等 15 秒");
+    flushSync(() => vi.advanceTimersByTime(15000));
+    expect(text()).toBe("正在画图，比平时久，还在等模型 · 已等 30 秒");
+    for (const status of ["running", "done"] as const)
+      live = applyEvent(
+        live,
+        { type: "tool", id: "t", name: "set_phase", summary: "", status },
+        null,
+      );
+    show();
+    flushSync(() => vi.advanceTimersByTime(1000));
+    expect(text()).toBe("正在想");
+    live = applyEvent(live, { type: "text", delta: "再看右图。" }, null);
+    show();
+    expect(text()).toBeUndefined();
+    for (const end of [
+      { type: "done", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
+      { type: "error", message: "已停止" },
+    ] as const)
+      expect(applyEvent(live, end, null).working).toBeUndefined();
+  } finally {
+    close();
+    vi.useRealTimers();
+  }
+});
+it("上次讲到一半断了：能接的从断点接，不能接的再发一句", () => {
+  const { host, render, close } = mount();
+  const conv = conversation([], true);
+  const retry = vi.fn();
+  const send = vi.fn();
+  const show = (interrupted?: "resume" | "resend") =>
+    render(<Thread conv={{ ...conv, retry, send, interrupted }} extras={extras} />);
+  const button = () => host.querySelector<HTMLButtonElement>(".resume-line button");
+  show();
+  expect(button()).toBeNull();
+  show("resume");
+  expect(host.querySelector(".resume-line")?.textContent).toBe("上次讲到一半断了接着讲");
+  flushSync(() => button()?.click());
+  expect(retry).toHaveBeenCalledOnce();
+  show("resend");
+  flushSync(() => button()?.click());
+  expect(send).toHaveBeenCalledWith("继续");
+  close();
+});
 function Messages({ conv }: { conv: Conversation }) {
   const scroll = useStickToBottom(conv);
   return (

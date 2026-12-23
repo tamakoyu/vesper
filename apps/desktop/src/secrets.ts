@@ -35,7 +35,7 @@ export class SafeSecretFile {
 
   private write(data: Record<string, string>) {
     const tmp = `${this.path}.tmp`;
-    writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600, flush: true });
     renameSync(tmp, this.path);
   }
 
@@ -55,6 +55,10 @@ export class SafeSecretFile {
       const storage = process.platform === "win32" ? "Windows 系统加密（DPAPI）" : "系统密钥存储";
       throw new Error(`${storage}暂时无法保存密钥，请重新打开夕星后重试。`, { cause: err });
     }
+  }
+
+  keys() {
+    return this.serial(async () => Object.keys(this.read()));
   }
 
   get(key: string): Promise<string | undefined> {

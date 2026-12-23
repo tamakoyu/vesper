@@ -365,16 +365,12 @@
   font-size: 12px;
 }
 
-/* 窄窗口：计划图收成右侧抽屉 */
+/* 笔记页原有的目录抽屉。学习会话的右栏始终参与网格排版。 */
 .only-narrow {
   display: none;
 }
 @media (max-width: 1180px) {
-  .sess {
-    grid-template-columns: minmax(0, 1fr);
-    overflow: clip;
-  }
-  .rside {
+  .nside {
     position: absolute;
     right: 0;
     top: 0;
@@ -389,12 +385,136 @@
       visibility 0s linear var(--t-exit);
     z-index: 5;
   }
-  .rside.open {
+  .nside.open {
     transform: none;
     visibility: visible;
     transition: transform var(--t-enter) var(--e-enter);
   }
   .only-narrow {
     display: inline-flex;
+  }
+}
+
+/* 拖动只改变本次展开的宽度。全屏沿用同一块内容，保留支线输入和滚动位置。 */
+.sess .rside {
+  position: relative;
+  min-width: 0;
+}
+.sess .rside .tabs {
+  padding-inline: 10px;
+  gap: 0;
+  white-space: nowrap;
+}
+.sess .rside .tabs button[role="tab"] {
+  padding-inline: 7px;
+}
+.sess .rside .tabs .icon-btn {
+  padding: 0;
+}
+.side-divider {
+  position: absolute;
+  z-index: 1;
+  inset: 0 auto 0 -13px;
+  width: 24px;
+  touch-action: none;
+  cursor: col-resize;
+  user-select: none;
+}
+.side-divider::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 11px;
+  width: 2px;
+  transition: background var(--t-fast) var(--ease);
+}
+.side-divider:is(:hover, :focus-visible, .dragging)::after {
+  background: var(--ink2);
+}
+@media (any-pointer: coarse) {
+  .sess .rside .tabs .icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .side-divider {
+    left: -25px;
+    width: 44px;
+  }
+  .side-divider::after {
+    left: 23px;
+  }
+}
+.app:has(.sess.side-full) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.app:has(.side-full) > :is(.nav, .nav-show),
+.side-full > .conv {
+  display: none;
+}
+.sess.side-full .rside {
+  border: 0;
+}
+.side-full .rside .body:not(.branch-body),
+.side-full .branch-scroll,
+.side-full .branch-composer .box {
+  width: 100%;
+  max-width: 780px;
+  margin-inline: auto;
+}
+[data-platform="darwin"] .side-full .rside .tabs {
+  padding-left: 100px;
+  -webkit-app-region: drag;
+}
+[data-platform="darwin"] .side-full .rside .tabs button {
+  -webkit-app-region: no-drag;
+}
+
+/* 主线与右栏按各自栏宽换行，窗口宽度不能代表正文可用空间。 */
+.sess.side-on .conv {
+  container-type: inline-size;
+}
+.sess.side-on .head-acts {
+  margin-right: 0;
+}
+@container (width < 530px) {
+  .conv > .chead .r1,
+  .conv > .chead .head-acts {
+    flex-wrap: wrap;
+  }
+  .conv > .chead .head-acts {
+    margin-inline-start: auto;
+  }
+  .conv > .msgs,
+  .conv > .composer {
+    padding-inline: 14px;
+  }
+}
+@media (max-width: 960px) {
+  .app:not(.nav-off):has(.sess.side-on) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .app:has(.sess.side-on) .nav:not([hidden]) {
+    flex-flow: row nowrap;
+    align-items: center;
+    padding: 8px 12px;
+    gap: 2px;
+    overflow: auto hidden;
+    border-right: 0;
+    border-bottom: 1px solid var(--rule);
+    scrollbar-width: none;
+  }
+  .app:has(.sess.side-on) .nav :is(.brand, .nmenu, .nb) {
+    display: contents;
+  }
+  .app:has(.sess.side-on) .nav :is(.brand > :not(.icon-btn), .new-sess, .nsess, .nb .st) {
+    display: none;
+  }
+  .app:has(.sess.side-on) .nav .ni {
+    width: auto;
+    flex: none;
+  }
+  [data-platform="darwin"] .app:has(.sess.side-on) .nav:not([hidden]) {
+    padding-left: 90px;
   }
 }

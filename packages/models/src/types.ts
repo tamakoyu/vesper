@@ -97,6 +97,7 @@ export type ModelPurpose =
 
 /** 推给前端的流式事件 */
 export type ChatEvent =
+  | { type: "tool_start"; name: string | undefined }
   | { type: "tool_items"; count: number; complete: boolean }
   | { type: "text"; delta: string }
   | { type: "thinking"; delta: string }

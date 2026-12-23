@@ -14,6 +14,8 @@ function render(live: Live) {
     readOnly: false,
     command: vi.fn(),
     retry: vi.fn(),
+    send: vi.fn(),
+    interrupted: undefined,
     dismissNoteError: vi.fn(),
     live,
     phase: "settle",

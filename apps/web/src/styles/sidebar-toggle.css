@@ -75,24 +75,11 @@
     margin-left: 80px;
   }
 }
-/* 右栏收起后，标题栏右边的按钮可以再展开（窄窗口时它一直在，开抽屉） */
+/* 会话收起后只留正文一列。 */
 .side-toggle {
   display: none;
   gap: 6px;
 }
-.sess.side-off {
-  grid-template-columns: minmax(0, 1fr);
-}
-.sess.side-off .side-toggle {
-  display: inline-flex;
-}
-@media (min-width: 1181px) {
-  .sess.side-off .rside {
-    display: none;
-  }
-}
-@media (max-width: 1180px) {
-  .side-toggle {
-    display: inline-flex;
-  }
+.sess.side-off .rside {
+  display: none;
 }

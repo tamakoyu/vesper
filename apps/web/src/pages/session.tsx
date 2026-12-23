@@ -5,7 +5,7 @@
  */
 import { useNavigate } from "@tanstack/react-router";
 import type { StudySetup } from "@vesper/core";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { isLanClient } from "../api.ts";
 import { useConversation } from "../conversation.ts";
 import { NoteIcon, PanelIcon, SayIcon, StarIcon, StopIcon } from "../icons.tsx";
@@ -28,6 +28,7 @@ import { hasScopeContent, ScopeActionsContext, ScopeLegend, ScopeMap } from "./s
 import { ProgressLine } from "./session-progress.tsx";
 import "./session-diagnosis.css";
 import { useArrangement } from "./session-arrangement.tsx";
+import { SideDivider, SideExpandIcon } from "./session-side.tsx";
 import { TimerButton, TimerDueCard } from "./session-timer.tsx";
 import { StudySetupBar } from "./study-setup.tsx";
 import {
@@ -40,7 +41,13 @@ import {
 
 type SideTab = "plan" | "route" | "branch";
 
-const narrow = () => matchMedia("(max-width: 1180px)").matches;
+const narrowQuery = "(max-width: 1180px)";
+const narrow = () => matchMedia(narrowQuery).matches;
+function watchNarrow(change: () => void) {
+  const query = matchMedia(narrowQuery);
+  query.addEventListener("change", change);
+  return () => query.removeEventListener("change", change);
+}
 
 export function SessionPage({ id }: { id?: string | undefined }) {
   const navigate = useNavigate();
@@ -53,8 +60,11 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   const [uploading, setUploading] = useState(false);
   useReloadBlock(!!draft || !!items.length || uploading);
   const [sideOpen, setSideOpen] = useState(false);
-  // 宽窗口时右栏可以收起，记住上次的状态；窄窗口时右栏是抽屉，用 sideOpen
+  const [sideFull, setSideFull] = useState(false);
+  const isNarrow = useSyncExternalStore(watchNarrow, narrow, () => false);
+  // 窄窗口默认收起，展开后也在网格中占一列。只记宽窗口是否收起，不记宽度。
   const [sideOff, setSideOff] = useStoredFlag("vesper-side-off");
+  const sideVisible = sideFull || (isNarrow ? sideOpen : !sideOff);
   const [sideTab, setSideTab] = useState<SideTab>();
   const [branch, setBranch] = useState<BranchTarget>({ kind: "list" });
   const sideBtn = useRef<HTMLButtonElement>(null);
@@ -109,6 +119,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   useEffect(() => {
     void id;
     setSideOpen(false);
+    setSideFull(false);
     setSideTab(undefined);
     setBranch({ kind: "list" });
     setSayOpen(false);
@@ -188,7 +199,25 @@ export function SessionPage({ id }: { id?: string | undefined }) {
       }),
   };
 
-  // 右栏：窄窗口是抽屉，宽窗口可以收起。打开时（抽屉）焦点移进去，关上时回到打开它的按钮
+  // 点到正文空白后焦点可能落在 body，仍能退出全屏。先让弹窗和输入法处理 Escape。
+  useEffect(() => {
+    if (!sideFull) return;
+    const restore = (e: KeyboardEvent) => {
+      if (
+        e.key !== "Escape" ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      setSideFull(false);
+      if (narrow()) setSideOpen(true);
+    };
+    window.addEventListener("keydown", restore);
+    return () => window.removeEventListener("keydown", restore);
+  }, [sideFull]);
+
+  // 展开右栏时让键盘焦点跟随，收起后回到来源。
   const openSide = useCallback(
     (tab?: SideTab) => {
       setSideTab(tab ?? (showDiagnosis ? "route" : undefined));
@@ -207,8 +236,9 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   );
   function closeSide() {
     const inside = document.activeElement?.closest("#rside");
-    if (narrow()) setSideOpen(false);
-    else setSideOff(true);
+    setSideFull(false);
+    setSideOpen(false);
+    if (!narrow()) setSideOff(true);
     if (inside)
       requestAnimationFrame(() => {
         const trigger = sideTrigger.current;
@@ -236,8 +266,12 @@ export function SessionPage({ id }: { id?: string | undefined }) {
     );
     if (!el) return;
     scroll.stick.current = false;
-    el.scrollIntoView({ behavior: prefersReduced() ? "auto" : "smooth", block: "start" });
-    if (sideOpen) closeSide();
+    const reveal = () =>
+      el.scrollIntoView({ behavior: prefersReduced() ? "auto" : "smooth", block: "start" });
+    if (sideFull) {
+      setSideFull(false);
+      requestAnimationFrame(reveal);
+    } else reveal();
   }
 
   const branchesFrom = useMemo(() => {
@@ -336,7 +370,9 @@ export function SessionPage({ id }: { id?: string | undefined }) {
   );
 
   return (
-    <div className={`sess${id ? "" : " no-side"}${sideOff ? " side-off" : ""}`}>
+    <div
+      className={`sess ${!id ? "no-side" : sideFull ? "side-full" : sideVisible ? "side-on" : "side-off"}`}
+    >
       <div className="conv">
         <header className="chead" data-compact={compact || undefined}>
           <div className="r1">
@@ -392,7 +428,7 @@ export function SessionPage({ id }: { id?: string | undefined }) {
                   <button
                     className="hbtn side-toggle"
                     type="button"
-                    aria-expanded={sideOpen}
+                    aria-expanded={sideVisible}
                     aria-controls="rside"
                     ref={sideBtn}
                     title="展开右栏"
@@ -499,14 +535,8 @@ export function SessionPage({ id }: { id?: string | undefined }) {
       </div>
 
       {id && (
-        <aside
-          id="rside"
-          className={`rside${sideOpen ? " open" : ""}`}
-          aria-label="右栏"
-          onKeyDown={(e) => {
-            if (e.key === "Escape" && sideOpen) closeSide();
-          }}
-        >
+        <aside id="rside" className="rside" aria-label="右栏">
+          {sideVisible && <SideDivider key={id} full={sideFull} />}
           <div ref={sideFirst}>
             <Tabs<SideTab>
               label="右栏"
@@ -527,15 +557,30 @@ export function SessionPage({ id }: { id?: string | undefined }) {
                 },
               ]}
               end={
-                <button
-                  className="icon-btn"
-                  type="button"
-                  aria-label="收起右栏"
-                  title="收起右栏"
-                  onClick={closeSide}
-                >
-                  <PanelIcon side="right" />
-                </button>
+                <>
+                  <button
+                    className="icon-btn"
+                    type="button"
+                    title={sideFull ? "还原右栏" : "全屏右栏"}
+                    aria-label={sideFull ? "还原右栏" : "全屏右栏"}
+                    onClick={(e) => {
+                      e.currentTarget.focus({ preventScroll: true });
+                      if (isNarrow) setSideOpen(true);
+                      setSideFull(!sideFull);
+                    }}
+                  >
+                    <SideExpandIcon full={sideFull} />
+                  </button>
+                  <button
+                    className="icon-btn"
+                    type="button"
+                    aria-label="收起右栏"
+                    title="收起右栏"
+                    onClick={closeSide}
+                  >
+                    <PanelIcon side="right" />
+                  </button>
+                </>
               }
             />
           </div>
