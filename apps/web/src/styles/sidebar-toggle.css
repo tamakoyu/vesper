@@ -69,6 +69,18 @@
   [data-platform="darwin"] .app.nav-off .chead {
     padding-left: 120px;
   }
+  /* 拖动区按文档顺序叠加，标题栏排在展开按钮后面，会把按钮又盖成拖动区。
+     最后再挖掉按钮这一块，位置和 .nav-show 一致。 */
+  [data-platform="darwin"] .app.nav-off::after {
+    content: "";
+    position: fixed;
+    top: 10px;
+    left: 80px;
+    width: 28px;
+    height: 28px;
+    pointer-events: none;
+    -webkit-app-region: no-drag;
+  }
 }
 @media (max-width: 760px) {
   [data-platform="darwin"] .nav-show {

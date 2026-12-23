@@ -96,6 +96,54 @@ test("从左栏打开所有页面，并通过本地假模型完成一轮会话",
   });
 });
 
+test("会话页收起左栏后，展开按钮不会被标题栏的拖动区盖住", async ({ desktopPage: page }) => {
+  test.skip(process.platform !== "darwin", "只有 macOS 的标题栏能拖动窗口");
+  const nav = page.getByRole("navigation", { name: "主导航" });
+  await nav.getByRole("button", { name: /^新会话/ }).click();
+  await nav.getByRole("button", { name: /^收起左栏/ }).click();
+  const show = page.getByRole("button", { name: /^展开左栏/ });
+  await expect(show).toBeVisible();
+  // 模拟点击不经过系统的拖动判断。照 Electron 的做法按文档顺序叠加，看按钮中心最后算不算拖动区。
+  const dragged = await show.evaluate((button) => {
+    const box = button.getBoundingClientRect();
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    // 新会话页没有标题栏，补一条和会话页同样位置、同样规则的。
+    const head = document.createElement("header");
+    head.className = "chead";
+    head.style.cssText = "position:fixed;top:0;left:0;right:0;height:100px";
+    document.querySelector("main")?.append(head);
+    let drag = false;
+    let seen = false;
+    const apply = (region: string, inside: boolean) => {
+      if (!inside || region === "none") return;
+      drag = region === "drag";
+      seen ||= drag;
+    };
+    const visit = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      const inside = x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+      apply(getComputedStyle(el).getPropertyValue("-webkit-app-region"), inside && r.width > 0);
+      for (const child of el.children) visit(child);
+      const after = getComputedStyle(el, "::after");
+      if (after.content === "none" || after.position !== "fixed") return;
+      const [left, top, width, height] = [after.left, after.top, after.width, after.height].map(
+        Number.parseFloat,
+      ) as [number, number, number, number];
+      apply(
+        after.getPropertyValue("-webkit-app-region"),
+        x >= left && x <= left + width && y >= top && y <= top + height,
+      );
+    };
+    visit(document.body);
+    head.remove();
+    return { drag, seen };
+  });
+  expect(dragged).toEqual({ drag: false, seen: true });
+  await show.click();
+  await expect(nav).toBeVisible();
+});
+
 test("在设置中切换三套主题", async ({ desktopPage: page }) => {
   await page
     .getByRole("navigation", { name: "主导航" })
