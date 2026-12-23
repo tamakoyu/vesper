@@ -11,6 +11,11 @@ import {
   practiceDraftPatch,
 } from "./practice-draft.ts";
 
+const pendingSaves = new Set<() => Promise<void>>();
+export async function flushPracticeDrafts() {
+  await Promise.all([...pendingSaves].map((save) => save()));
+}
+
 export function usePracticeDraft(set: LivePracticeSet, busy: boolean) {
   const state = useRef({
     remote: set.draft,
@@ -102,6 +107,7 @@ export function usePracticeDraft(set: LivePracticeSet, busy: boolean) {
 
   useEffect(() => {
     mounted.current = true;
+    pendingSaves.add(flush);
     const tick = setInterval(() => {
       if (busyRef.current) return;
       state.current.elapsedSec++;
@@ -114,6 +120,7 @@ export function usePracticeDraft(set: LivePracticeSet, busy: boolean) {
       if (message.type === "hello" && !busyRef.current) void flush().catch(() => {});
     });
     return () => {
+      pendingSaves.delete(flush);
       mounted.current = false;
       clearInterval(tick);
       clearInterval(save);

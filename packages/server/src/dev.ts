@@ -11,6 +11,10 @@ import type { SecretStore } from "@vesper/models";
 import { startServer } from "./start.ts";
 
 class DevFileSecretStore implements SecretStore {
+  readonly plaintext = true;
+  async keys() {
+    return Object.keys(this.read());
+  }
   constructor(private readonly path: string) {}
   private read(): Record<string, string> {
     return existsSync(this.path) ? JSON.parse(readFileSync(this.path, "utf8")) : {};

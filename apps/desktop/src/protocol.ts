@@ -19,7 +19,14 @@ export type ToMain =
   | { type: "fatal"; message: string }
   | { type: "open-external"; url: string }
   | { type: "widget-reload" }
-  | { type: "secret"; id: number; op: "get" | "set" | "delete"; key: string; value?: string };
+  | { type: "transfer-relaunch" }
+  | {
+      type: "secret";
+      id: number;
+      op: "keys" | "get" | "set" | "delete";
+      key: string;
+      value?: string;
+    };
 
 export type ToServer =
   | InitMessage
