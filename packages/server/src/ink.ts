@@ -4,16 +4,18 @@ export interface InkData {
   height: number;
 }
 
-/** 每个点为 [x, y, 压感]，最多 2000 笔、20 万个点。 */
+/** 首点可以附带颜色、粗细、工具和不透明度，最多 2000 笔、20 万个点。 */
 export function validStrokes(strokes: unknown): strokes is InkData["strokes"] {
   if (!Array.isArray(strokes) || strokes.length > 2000) return false;
   let n = 0;
   for (const s of strokes) {
-    if (!Array.isArray(s)) return false;
+    if (!Array.isArray(s) || !s.length) return false;
     n += s.length;
     if (n > 200_000) return false;
-    for (const p of s)
-      if (!Array.isArray(p) || p.length !== 3 || !p.every((v) => Number.isFinite(v))) return false;
+    for (const [i, p] of s.entries()) {
+      if (!Array.isArray(p) || p.length < 3 || p.length > (i === 0 ? 7 : 3)) return false;
+      for (const value of p) if (!Number.isFinite(value)) return false;
+    }
   }
   return true;
 }

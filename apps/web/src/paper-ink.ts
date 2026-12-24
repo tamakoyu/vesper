@@ -1,7 +1,7 @@
 import type { PaperInk } from "@vesper/server";
-import { PEN_WIDTHS, type PenWidth, type Stroke } from "./ink.ts";
+import { PEN_WIDTHS, type Stroke } from "./ink.ts";
 
-// 会话接口要求每点恰好三个数值。首点压感的 2–3、4–5、6–7 分别携带三档粗细，
+// 仅旧会话使用压感打包。首点压感的 2–3、4–5、6–7 分别携带三档粗细，
 // 其余点和旧笔迹仍用 0–1 的压感。红笔继续走现有的 redStrokes。
 const widthBandStart = 2;
 
@@ -9,7 +9,7 @@ export function fromPaperInk({ strokes, redStrokes }: PaperInk): Stroke[] {
   const red = new Set(redStrokes);
   return strokes.map((stroke, index) => {
     const first = stroke[0];
-    if (!first) return stroke;
+    if (first?.length !== 3) return stroke;
     const [x = 0, y = 0, packed = 0.5] = first;
     const band = Math.floor(packed / widthBandStart);
     const pressure = packed - band * widthBandStart;
@@ -18,20 +18,14 @@ export function fromPaperInk({ strokes, redStrokes }: PaperInk): Stroke[] {
     if (width) {
       return [[x, y, Math.round(pressure * 100) / 100, Number(isRed), width], ...stroke.slice(1)];
     }
-    return isRed ? stroke.map(([px = 0, py = 0, p = 0.5]) => [px, py, p, 1]) : stroke;
+    return isRed ? [[...first, 1], ...stroke.slice(1)] : stroke;
   });
 }
 
 export function toPaperInk(strokes: Stroke[]) {
   return {
-    strokes: strokes.map((stroke) => {
-      const points = stroke.map((point) => point.slice(0, 3));
-      const first = points[0];
-      const band = PEN_WIDTHS.indexOf(stroke[0]?.[4] as PenWidth) + 1;
-      if (first && band) first[2] = band * widthBandStart + (first[2] ?? 0.5);
-      return points;
-    }),
-    redStrokes: strokes.flatMap((stroke, index) => (stroke[0]?.[3] === 1 ? [index] : [])),
+    strokes: strokes.map((stroke) => stroke.map((point, i) => (i ? point.slice(0, 3) : point))),
+    redStrokes: [] as number[],
   };
 }
 

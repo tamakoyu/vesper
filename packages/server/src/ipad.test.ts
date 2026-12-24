@@ -251,6 +251,14 @@ const strokes = [
   ],
 ];
 
+const richStrokes = [
+  [
+    [-40, 50, 0.2, 0x123456 + 2, 22, 3, 0.4],
+    [2, 4, 0.8],
+  ],
+  [[1, 1, 0.5, 0, 2, 1]],
+];
+
 describe("练习实时同步", () => {
   it("识别发起窗口，合并两端的题目，放弃、恢复和交卷通知另一端", async () => {
     for (const id of ["q1", "q2", "q3"]) question(id);
@@ -412,7 +420,7 @@ describe("纸上作答", () => {
       options: [],
       choice: [],
       figures: ["bank/figure.png"],
-      ink: { width: 1000, height: 2400, strokes: [], redStrokes: [] },
+      ink: { width: 1400, height: 2400, strokes: [], redStrokes: [] },
     });
     expect((await open("w1")).json().id).toBe(job.id);
     expect((await current()).json()).toEqual(job);
@@ -464,6 +472,21 @@ describe("纸上作答", () => {
     expect((await close(replacement.id, "recalled", LOCAL)).statusCode).toBe(200);
     const next = (await open("w1")).json<PaperJob>();
     expect(next.ink).toEqual(resumed.ink);
+    for (const bad of [
+      [[[1, 2, 0, 1, 2, 3, 4, 5]]],
+      [
+        [
+          [1, 2, 0],
+          [1, 2, 0, 1],
+        ],
+      ],
+      [[[1, 2, 0, null]]],
+      [[]],
+    ]) {
+      expect((await write(next.id, { strokes: bad })).statusCode).toBe(400);
+    }
+    expect((await write(next.id, { strokes: richStrokes, redStrokes: [] })).statusCode).toBe(200);
+    expect((await current()).json().ink).toMatchObject({ strokes: richStrokes, redStrokes: [] });
     await vi.waitFor(() =>
       expect(ipad.messages.filter((m) => m.type === "paper.closed")).toEqual([
         { type: "paper.closed", jobId: job.id, reason: "left" },
@@ -574,8 +597,14 @@ describe("纸上作答", () => {
           payload: { sessionId: "session", widgetId },
         })
       ).json<PaperJob>();
+    const mixed = [...strokes, ...richStrokes];
     const write = (id: string) =>
-      f.inject({ method: "PUT", url: `/api/paper/${id}/ink`, headers, payload: { strokes } });
+      f.inject({
+        method: "PUT",
+        url: `/api/paper/${id}/ink`,
+        headers,
+        payload: { strokes: mixed },
+      });
     const job = await open("w1");
     expect((await write(job.id)).statusCode).toBe(200);
     const upload = await f.inject({
@@ -607,7 +636,7 @@ describe("纸上作答", () => {
         error: expect.stringContaining("主模型"),
       }),
     );
-    expect((await f.inject({ url: "/api/paper", headers })).json().ink.strokes).toEqual(strokes);
+    expect((await f.inject({ url: "/api/paper", headers })).json().ink.strokes).toEqual(mixed);
     expect(
       (
         await f.inject({
@@ -667,8 +696,8 @@ describe("纸上作答", () => {
       .prepare("SELECT strokes, width, height, image_path FROM ink")
       .get();
     expect(persisted).toMatchObject({
-      strokes: JSON.stringify(strokes),
-      width: 1000,
+      strokes: JSON.stringify(mixed),
+      width: 1400,
       height: 2400,
       image_path: image.path,
     });
@@ -682,7 +711,7 @@ describe("纸上作答", () => {
       paperJobId: desktopJob.id,
       paperRevision: 1,
       images: [image],
-      ink: { ...desktopJob.ink, strokes },
+      ink: { ...desktopJob.ink, strokes: mixed },
     });
     await vi.waitFor(() =>
       expect(ipad.messages).toContainEqual({
@@ -700,6 +729,10 @@ describe("纸上作答", () => {
         }),
       ),
     );
+    expect(database.sqlite.prepare("SELECT strokes FROM ink").all()).toEqual([
+      { strokes: JSON.stringify(mixed) },
+      { strokes: JSON.stringify(mixed) },
+    ]);
     expect((await f.inject({ url: "/api/paper", headers })).json()).toBeNull();
   });
 });

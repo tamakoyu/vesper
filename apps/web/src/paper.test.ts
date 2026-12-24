@@ -9,9 +9,9 @@ import {
 } from "./ink.ts";
 import {
   clampPaperView,
+  homePaper,
   initialPaperView,
   PAPER_HEIGHT,
-  PAPER_QUESTION_WIDTH,
   PAPER_WIDTH,
   paperEraserRadius,
   paperScale,
@@ -27,8 +27,11 @@ describe("纸面坐标", () => {
   const view = { x: -340, y: -560, zoom: 2 };
 
   it("将缩放和平移后的屏幕位置还原到纸上", () => {
-    expect(paperScale(view, viewport)).toBe(1.6);
-    expect(toPaper({ x: 300, y: 80 }, view, viewport)).toEqual({ x: 400, y: 400 });
+    expect(paperScale(view, viewport)).toBe(34 / 19);
+    expect(toPaper({ x: 300, y: 80 }, view, viewport)).toEqual({
+      x: 640 / (34 / 19),
+      y: 640 / (34 / 19),
+    });
   });
 
   it("在双指中点移动时保持同一纸面锚点", () => {
@@ -41,42 +44,48 @@ describe("纸面坐标", () => {
     expect(actual.y).toBeCloseTo(expected.y);
   });
 
-  it("将缩放夹在 60%–400%，缩小的纸居中且不能拖过纸边", () => {
-    expect(clampPaperView({ x: 1, y: 2, zoom: 0.1 }, viewport)).toEqual({
-      x: 224,
-      y: 0,
-      zoom: 0.6,
+  it("只夹取缩放到 10%–500%，平移不限，越界缩放仍保持锚点", () => {
+    expect(clampPaperView({ x: 5000, y: 9000, zoom: 0.01 }, viewport)).toEqual({
+      x: 5000,
+      y: 9000,
+      zoom: 0.1,
     });
-    expect(clampPaperView({ x: -1e4, y: -1e4, zoom: 5 }, viewport)).toEqual({
-      x: -3360,
-      y: -7080,
-      zoom: 4,
+    expect(clampPaperView({ x: -1e4, y: -1e4, zoom: 8 }, viewport)).toEqual({
+      x: -1e4,
+      y: -1e4,
+      zoom: 5,
     });
     const center = { x: 400, y: 140 };
     const zoomed = zoomPaper(view, viewport, 8, center);
-    expect(zoomed.zoom).toBe(4);
-    expect(toPaper(center, zoomed, viewport)).toEqual(toPaper(center, view, viewport));
+    expect(zoomed.zoom).toBe(5);
+    expect(toPaper(center, zoomed, viewport).x).toBeCloseTo(toPaper(center, view, viewport).x);
+    expect(toPaper(center, zoomed, viewport).y).toBeCloseTo(toPaper(center, view, viewport).y);
   });
 
-  it("转屏时保持横向中心和纵向顶边的纸面坐标", () => {
-    const portrait = { width: 700, height: 1000 };
+  it("转屏时保持屏幕中心的纸面坐标，初始视图重新对齐题目", () => {
+    const portrait = { width: 744, height: 1133 };
     const rotated = resizePaper(view, viewport, portrait);
     expect(rotated.zoom).toBe(view.zoom);
-    const point = toPaper({ x: portrait.width / 2, y: 0 }, rotated, portrait);
-    const before = toPaper({ x: viewport.width / 2, y: 0 }, view, viewport);
+    const point = toPaper({ x: 372, y: 566.5 }, rotated, portrait);
+    const before = toPaper({ x: 560, y: 300 }, view, viewport);
     expect(point.x).toBeCloseTo(before.x);
     expect(point.y).toBeCloseTo(before.y);
     expect(resizePaper(rotated, portrait, viewport)).toEqual(view);
-    expect(resizePaper(initialPaperView, viewport, portrait)).toEqual(initialPaperView);
+    expect(resizePaper(homePaper(viewport), viewport, portrait)).toEqual(homePaper(portrait));
   });
 
-  it("横屏铺满纸宽，竖屏贴左显示题栏并能向右拖到草稿区", () => {
-    expect(PAPER_WIDTH * paperScale(initialPaperView, viewport)).toBe(viewport.width);
-    const portrait = { width: 700, height: 1000 };
-    expect(PAPER_QUESTION_WIDTH * paperScale(initialPaperView, portrait)).toBe(portrait.width);
-    const panned = clampPaperView({ ...initialPaperView, x: -1000 }, portrait);
-    expect(panned.x).toBeCloseTo(-280);
-    expect(toPaper({ x: portrait.width, y: 0 }, panned, portrait).x).toBeCloseTo(PAPER_WIDTH);
+  it("题面在笔盘外 24px，窄屏按可用宽缩小，100% 固定为 17/19", () => {
+    const v = homePaper(viewport);
+    expect(v.zoom).toBe(1);
+    expect(v.x + (64 * 17) / 19).toBeCloseTo(156);
+    expect(v.y + (88 * 17) / 19).toBeCloseTo(84);
+    const portrait = { width: 744, height: 1133 };
+    expect(paperScale(initialPaperView, portrait)).toBe(17 / 19);
+    expect(paperScale(homePaper(portrait), portrait) * 872).toBeCloseTo(564);
+    expect(homePaper(portrait, { right: true, hidden: false }).x + (64 * 564) / 872).toBeCloseTo(
+      28,
+    );
+    expect(homePaper(viewport, { right: false, hidden: true }).x + (64 * 17) / 19).toBeCloseTo(24);
   });
 
   it("新纸宽沿用旧草稿的坐标和压感", () => {
@@ -105,11 +114,11 @@ describe("纸面坐标", () => {
         [100, 0, 0.5],
       ],
     ];
-    expect(base).toBe(20);
-    expect(zoomed).toBe(10);
+    expect(base).toBeCloseTo((16 * 19) / 17);
+    expect(zoomed).toBeCloseTo((8 * 19) / 17);
     expect(zoomed * paperScale(view, viewport)).toBe(16);
-    expect(erasePaper(ink, center, center, base)[0]?.at(-1)?.[0]).toBeCloseTo(20);
-    expect(erasePaper(ink, center, center, zoomed)[0]?.at(-1)?.[0]).toBeCloseTo(30);
+    expect(erasePaper(ink, center, center, base)[0]?.at(-1)?.[0]).toBeCloseTo(40 - (16 * 19) / 17);
+    expect(erasePaper(ink, center, center, zoomed)[0]?.at(-1)?.[0]).toBeCloseTo(40 - (8 * 19) / 17);
   });
 });
 

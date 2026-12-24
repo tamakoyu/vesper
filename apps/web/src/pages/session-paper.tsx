@@ -10,7 +10,7 @@ import {
 } from "react";
 import { api, lanReload, socket } from "../api.ts";
 import { uploadImage } from "../images.ts";
-import { drawStrokes, inkBounds, type Stroke, strokesToBlob } from "../ink.ts";
+import { drawStrokes, foldInk, inkBounds, type Stroke, strokesToBlob } from "../ink.ts";
 import { toast } from "../motion.tsx";
 import {
   getWidgetPaper,
@@ -21,7 +21,7 @@ import {
   usePaperPresence,
 } from "../paper-channel.ts";
 import { fromPaperInk, toPaperInk } from "../paper-ink.ts";
-import { Paper, SuspendPaper } from "./paper.tsx";
+import { Paper, PaperNotebook, SuspendPaper } from "./paper.tsx";
 import type { WidgetActions } from "./widgets.tsx";
 
 /** 电脑上看 iPad 纸面的实时笔迹（打开、退出都在 iPad 上） */
@@ -54,7 +54,9 @@ function PaperMirror({ strokes, label }: { strokes: Stroke[]; label: string }) {
     const el = canvas.current;
     const g = el?.getContext("2d");
     if (!el || !g) return;
-    const bounds = inkBounds(strokes);
+    // 和判分图一样折叠大片空白，写得远也看得清。
+    const folded = foldInk(strokes);
+    const bounds = inkBounds(folded);
     const paint = () => {
       const width = el.clientWidth;
       const height = el.clientHeight;
@@ -65,7 +67,7 @@ function PaperMirror({ strokes, label }: { strokes: Stroke[]; label: string }) {
       const scale = Math.min(1, width / bounds.width, height / bounds.height) * dpr;
       g.setTransform(scale, 0, 0, scale, -bounds.x * scale, -bounds.y * scale);
       const style = getComputedStyle(el);
-      drawStrokes(g, strokes, style.color, style.getPropertyValue("--pen-red").trim());
+      drawStrokes(g, folded, style.color, style.getPropertyValue("--pen-red").trim());
     };
     paint();
     const resize = new ResizeObserver(paint);
@@ -139,7 +141,7 @@ export function IpadSessionPaper({ children }: { children: ReactNode }) {
   return (
     <>
       <SuspendPaper.Provider value={!!job}>{children}</SuspendPaper.Provider>
-      {job && <IpadPaperJob key={job.id} job={job} />}
+      <PaperNotebook>{job && <IpadPaperJob key={job.id} job={job} />}</PaperNotebook>
     </>
   );
 }
@@ -308,6 +310,7 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
       title="纸上作答"
       question={{
         ...job,
+        id: job.widgetId,
         ...(choosing ? { type: job.kind === "multi" ? "多选" : "单选" } : {}),
       }}
       strokes={strokes}

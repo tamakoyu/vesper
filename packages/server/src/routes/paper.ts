@@ -11,7 +11,8 @@ import type { FastifyInstance } from "fastify";
 import type { Hub, PaperCloseReason, PaperJob, PaperKind, SessionPaper } from "../hub.ts";
 import { validStrokes } from "../ink.ts";
 
-const WIDTH = 1000;
+// 仅标识纸坐标系，笔迹可以超出此范围。
+const WIDTH = 1400;
 const HEIGHT = 2400;
 export function paperRoutes(
   app: FastifyInstance,
@@ -126,7 +127,6 @@ export function paperRoutes(
     const { strokes, redStrokes = [] } = req.body ?? {};
     if (
       !validStrokes(strokes) ||
-      strokes.some((stroke) => !stroke.length) ||
       !Array.isArray(redStrokes) ||
       redStrokes.length > strokes.length ||
       !redStrokes.every((i) => Number.isInteger(i) && i >= 0 && i < strokes.length)

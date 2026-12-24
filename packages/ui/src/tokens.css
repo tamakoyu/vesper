@@ -24,6 +24,13 @@
   --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   /* 红笔和交给模型判分的手写图不随主题 */
   --pen-red: #b91c1c;
+  /* 墨水色，R 段样板 */
+  --ink-black: #141413;
+  --ink-red: #e5484d;
+  --ink-blue: #3a7cf3;
+  --ink-green: #4fae57;
+  --ink-yellow: #f7cf46;
+  --paper-dot: color-mix(in srgb, var(--ink) 24%, transparent);
   color-scheme: light;
 }
 

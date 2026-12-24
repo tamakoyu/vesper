@@ -6,9 +6,9 @@ import { useEffect, useRef, useState } from "react";
 import {
   drawStrokes,
   eraseAt,
-  fitInkScale,
   type InkSize,
   type Stroke,
+  smallInkView,
   strokesToBlob,
 } from "../ink.ts";
 import { toast } from "../motion.tsx";
@@ -35,7 +35,7 @@ export function InkBoard({
   const box = useRef<HTMLDivElement>(null);
   const cv = useRef<HTMLCanvasElement>(null);
   const drawing = useRef<Stroke | null>(null);
-  const scale = useRef(1);
+  const view = useRef({ scale: 1, x: 0, y: 0 });
   const [tool, setTool] = useState<"pen" | "red" | "eraser">("pen");
   const latest = useRef(strokes);
   latest.current = strokes;
@@ -46,40 +46,28 @@ export function InkBoard({
     if (!el || !c) return;
     const paint = () => {
       const r = el.getBoundingClientRect();
-      if (!r.width) return;
+      if (!r.width || !r.height) return;
       const d = devicePixelRatio || 1;
       c.width = r.width * d;
       c.height = r.height * d;
       const g = c.getContext("2d");
       if (!g) return;
-      scale.current = inkSize ? fitInkScale(inkSize, r) : 1;
-      const ratio = d * scale.current;
-      g.setTransform(ratio, 0, 0, ratio, 0, 0);
-      paintInk(g, el, latest.current);
+      view.current = smallInkView(strokes, r, inkSize);
+      const ratio = d * view.current.scale;
+      g.setTransform(ratio, 0, 0, ratio, -view.current.x * ratio, -view.current.y * ratio);
+      paintInk(g, el, strokes);
     };
     paint();
     const ro = new ResizeObserver(paint);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [inkSize]);
-  // 换页、撤销、清空：整张重画
-  useEffect(() => {
-    const el = box.current;
-    const c = cv.current;
-    const g = c?.getContext("2d");
-    if (!el || !c || !g) return;
-    g.save();
-    g.resetTransform();
-    g.clearRect(0, 0, c.width, c.height);
-    g.restore();
-    paintInk(g, el, strokes);
-  }, [strokes]);
+  }, [inkSize, strokes]);
 
   const pt = (e: React.PointerEvent) => {
     const r = (cv.current as HTMLCanvasElement).getBoundingClientRect();
     return [
-      Math.round(((e.clientX - r.left) / scale.current) * 10) / 10,
-      Math.round(((e.clientY - r.top) / scale.current) * 10) / 10,
+      Math.round((view.current.x + (e.clientX - r.left) / view.current.scale) * 10) / 10,
+      Math.round((view.current.y + (e.clientY - r.top) / view.current.scale) * 10) / 10,
       Math.round((e.pressure || 0.5) * 100) / 100,
       ...(tool === "red" ? [1] : []),
     ];
@@ -143,7 +131,7 @@ export function InkBoard({
           e.currentTarget.setPointerCapture(e.pointerId);
           const p = pt(e);
           if (tool === "eraser")
-            onChange(eraseAt(strokes, p[0] as number, p[1] as number, 10 / scale.current));
+            onChange(eraseAt(strokes, p[0] as number, p[1] as number, 10 / view.current.scale));
           else drawing.current = [p];
         }}
         onPointerMove={(e) => {
@@ -154,7 +142,7 @@ export function InkBoard({
               latest.current,
               p[0] as number,
               p[1] as number,
-              10 / scale.current,
+              10 / view.current.scale,
             );
             if (next.length !== latest.current.length) onChange(next);
             return;
@@ -164,8 +152,10 @@ export function InkBoard({
           if (!cur || !g) return;
           const last = cur[cur.length - 1] as number[];
           const next = pt(e);
-          cur.push(next);
-          paintInk(g, e.currentTarget, [[last, next]]);
+          cur.push(next.slice(0, 3));
+          paintInk(g, e.currentTarget, [
+            [[...last.slice(0, 3), ...(cur[0]?.slice(3) ?? [])], next.slice(0, 3)],
+          ]);
         }}
         onPointerUp={() => {
           const cur = drawing.current;

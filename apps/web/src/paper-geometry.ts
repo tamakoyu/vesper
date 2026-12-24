@@ -18,33 +18,37 @@ export interface Viewport {
 }
 
 export const initialPaperView: PaperView = { x: 0, y: 0, zoom: 1 };
-const fitWidth = ({ width, height }: Viewport) =>
-  width / (width < height ? PAPER_QUESTION_WIDTH : PAPER_WIDTH);
+export interface Dock {
+  right: boolean;
+  hidden: boolean;
+}
+const baseScale = 17 / 19;
+export const paperScale = (view: PaperView, _viewport?: Viewport) => baseScale * view.zoom;
+export const paperEraserRadius = (pixels: number, view: PaperView, _viewport?: Viewport) =>
+  pixels / paperScale(view);
 
-export const paperScale = (view: PaperView, viewport: Viewport) => fitWidth(viewport) * view.zoom;
-
-/** 橡皮的屏幕半径固定，擦除计算用纸坐标。 */
-export const paperEraserRadius = (pixels: number, view: PaperView, viewport: Viewport) =>
-  pixels / paperScale(view, viewport);
-
-export function toPaper(point: Point, view: PaperView, viewport: Viewport): Point {
-  const scale = paperScale(view, viewport);
+export function toPaper(point: Point, view: PaperView, _viewport?: Viewport): Point {
+  const scale = paperScale(view);
   return { x: (point.x - view.x) / scale, y: (point.y - view.y) / scale };
 }
 
-export function clampPaperView(view: PaperView, viewport: Viewport): PaperView {
-  const zoom = Math.min(4, Math.max(0.6, view.zoom));
-  const scale = paperScale({ ...view, zoom }, viewport);
-  const xMin = viewport.width - PAPER_WIDTH * scale;
-  const yMin = Math.min(0, viewport.height - PAPER_HEIGHT * scale);
+export function clampPaperView(view: PaperView, _viewport?: Viewport): PaperView {
+  return { ...view, zoom: Math.min(5, Math.max(0.1, view.zoom)) };
+}
+
+export function homePaper(
+  { width }: Viewport,
+  dock: Dock = { right: false, hidden: false },
+): PaperView {
+  const room = dock.hidden ? 24 : 156;
+  const zoom = Math.max(0.1, Math.min(1, (width - room - 24) / (872 * baseScale)));
   return {
     zoom,
-    x: xMin >= 0 ? xMin / 2 : Math.min(0, Math.max(xMin, view.x)),
-    y: Math.min(0, Math.max(yMin, view.y)),
+    x: (dock.right ? 28 : room) - 64 * baseScale * zoom,
+    y: 84 - 88 * baseScale * zoom,
   };
 }
 
-/** 缩放前后，两指中点（或鼠标所在点）下仍是纸上的同一个点。 */
 export function zoomPaper(
   view: PaperView,
   viewport: Viewport,
@@ -53,17 +57,25 @@ export function zoomPaper(
   to = from,
 ): PaperView {
   const anchor = toPaper(from, view, viewport);
-  const next = clampPaperView({ ...view, zoom }, viewport);
-  const scale = paperScale(next, viewport);
-  return clampPaperView(
-    { ...next, x: to.x - anchor.x * scale, y: to.y - anchor.y * scale },
-    viewport,
-  );
+  const next = clampPaperView({ ...view, zoom });
+  const scale = paperScale(next);
+  return { ...next, x: to.x - anchor.x * scale, y: to.y - anchor.y * scale };
 }
 
-export function resizePaper(view: PaperView, before: Viewport, after: Viewport): PaperView {
-  const ratio = fitWidth(after) / fitWidth(before);
-  const x =
-    view.zoom === 1 && view.x === 0 ? 0 : (view.x - before.width / 2) * ratio + after.width / 2;
-  return clampPaperView({ ...view, x, y: view.y * ratio }, after);
+/** 初始视图重新排题，其他视图保留屏幕中心的纸坐标。 */
+export function resizePaper(
+  view: PaperView,
+  before: Viewport,
+  after: Viewport,
+  dock?: Dock,
+  nextDock = dock,
+): PaperView {
+  const home = homePaper(before, dock);
+  if (view.x === home.x && view.y === home.y && view.zoom === home.zoom)
+    return homePaper(after, nextDock);
+  return {
+    ...view,
+    x: view.x + (after.width - before.width) / 2,
+    y: view.y + (after.height - before.height) / 2,
+  };
 }
