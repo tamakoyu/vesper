@@ -7,6 +7,30 @@ export interface WhatsNewRelease {
 /** 版本按从新到旧排列，应用内更新介绍和 GitHub 发布说明共用。 */
 export const whatsNew: readonly WhatsNewRelease[] = [
   {
+    version: "0.1.17",
+    date: "2026-12-24",
+    items: [
+      {
+        title: "iPad 手写板重做",
+        detail: "笔、橡皮、套索、尺子和颜色都在左侧笔盘，拖到右边或收起都行。",
+      },
+      {
+        title: "纸面没有边界",
+        detail:
+          "单指移动，双指缩放。写远了点「看题」回到题目，再点「回到刚才」接着写。以前的笔迹照常显示。",
+      },
+      {
+        title: "多了几样工具",
+        detail:
+          "细线笔、荧光笔和自选颜色，直线、坐标系等六种图形。套索圈住笔迹后，能移动、复制、改色或删除。",
+      },
+      {
+        title: "写得远也看得清",
+        detail: "交给夕星判分和传到电脑上的笔迹，会自动收起中间的大片空白。",
+      },
+    ],
+  },
+  {
     version: "0.1.16",
     date: "2026-12-23",
     items: [
