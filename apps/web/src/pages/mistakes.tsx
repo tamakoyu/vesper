@@ -45,7 +45,7 @@ import { fieldSources } from "../question-selection.ts";
 import { InlineRich, RichText } from "../rich-text.tsx";
 import { scoreText } from "../session-model.ts";
 import { InkBoard } from "./ink-board.tsx";
-import { Paper, paperSize } from "./paper.tsx";
+import { Paper, PaperNotebook, paperSize } from "./paper.tsx";
 import { QuestionCard, ViewAnswerButton } from "./question-card.tsx";
 import { openQuestion, QuestionBody } from "./question-sheet.tsx";
 
@@ -101,7 +101,9 @@ export function MistakesPage() {
                 </button>
               </div>
             ) : data ? (
-              <PaperRedo list={open} />
+              <PaperNotebook>
+                <PaperRedo list={open} />
+              </PaperNotebook>
             ) : (
               <p className="faint" role="status">
                 正在读取错题…

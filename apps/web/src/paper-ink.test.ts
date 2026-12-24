@@ -27,7 +27,7 @@ describe("会话纸面的笔迹", () => {
     expect(inkBounds([[]])).toBeNull();
   });
 
-  it("保留颜色，在传输时剥离每点的第四项", () => {
+  it("旧红笔下次发送时直接带在首点", () => {
     const ink = {
       width: 1000,
       height: 2400,
@@ -36,10 +36,10 @@ describe("会话纸面的笔迹", () => {
     };
     const strokes = fromPaperInk(ink);
     expect(strokes).toEqual([[[100, 750, 0.3]], [[120, 760, 0.8, 1]]]);
-    expect(toPaperInk(strokes)).toEqual({ strokes: ink.strokes, redStrokes: [1] });
+    expect(toPaperInk(strokes)).toEqual({ strokes, redStrokes: [] });
   });
 
-  it("三档粗细能经过会话接口的三字段点格式来回传输", () => {
+  it("旧三档打包精确解码，再以首点属性传输", () => {
     const strokes = [
       [
         [1035, 15, 0, 0, 0.7],
@@ -52,8 +52,7 @@ describe("会话纸面的笔迹", () => {
       ],
       [[80, 85, 0.2]],
     ];
-    const packet = JSON.parse(JSON.stringify(toPaperInk(strokes)));
-    expect(packet).toEqual({
+    const packet = {
       strokes: [
         [
           [1035, 15, 2],
@@ -67,7 +66,8 @@ describe("会话纸面的笔迹", () => {
         [[80, 85, 0.2]],
       ],
       redStrokes: [2],
-    });
+    };
+    expect(toPaperInk(strokes)).toEqual({ strokes, redStrokes: [] });
     expect(fromPaperInk({ width: 1000, height: 2400, ...packet })).toEqual(strokes);
   });
 
@@ -77,4 +77,36 @@ describe("会话纸面的笔迹", () => {
     expect(scaleInk(original, scale)).toEqual([[[400, 600, 0.6, 1, 1.8]]]);
     expect(scaleInk(scaleInk(original, scale), 1 / scale)).toEqual(original);
   });
+});
+
+it("新首点属性直接往返，非首点截断，不误拆有属性的压感", () => {
+  const strokes = [
+    [
+      [-50, 2, 0.5, 0x345678 + 2, 22, 3, 0.4],
+      [0, 2, 0.6],
+    ],
+    [[2, 3, 2, 1, 1.8]],
+  ];
+  const packet = JSON.parse(JSON.stringify(toPaperInk(strokes)));
+  expect(packet).toEqual({ strokes, redStrokes: [] });
+  expect(fromPaperInk({ ...packet, width: 1400, height: 2400 })).toEqual(strokes);
+  expect(
+    toPaperInk([
+      [
+        [2, 3, 0.4, 1],
+        [3, 4, 0.5, 1],
+      ],
+    ]).strokes,
+  ).toEqual([
+    [
+      [2, 3, 0.4, 1],
+      [3, 4, 0.5],
+    ],
+  ]);
+});
+
+it("旧练习尺寸往返时新线宽随坐标一起换算，旧倍率不变", () => {
+  const strokes = [[[2, 3, 0.5, 1, 1.8]], [[2, 3, 0.5, 0, 22, 3, 0.6]]];
+  expect(scaleInk(strokes, 2)).toEqual([[[4, 6, 0.5, 1, 1.8]], [[4, 6, 0.5, 0, 44, 3, 0.6]]]);
+  expect(scaleInk(scaleInk(strokes, 2), 0.5)).toEqual(strokes);
 });

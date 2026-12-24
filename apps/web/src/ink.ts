@@ -1,6 +1,6 @@
 import { PAPER_QUESTION_WIDTH, type Point, paperSize } from "./paper-geometry.ts";
 
-/** 手写笔迹：[x, y, 压感, 可选红笔标记, 可选粗细倍率]。颜色和粗细取首点。 */
+/** 手写笔迹：[x, y, 压感, 颜色, 粗细, 工具, 不透明度]。后四项只取首点。 */
 export type Stroke = number[][];
 export type InkSize = { width: number; height: number };
 export const PEN_WIDTHS = [0.7, 1, 1.8] as const;
@@ -20,12 +20,74 @@ export function fitInkScale(from: InkSize, to: InkSize) {
 export function scaleInk(strokes: Stroke[], factor: number): Stroke[] {
   if (factor === 1) return strokes;
   return strokes.map((stroke) =>
-    stroke.map(([x, y, ...attributes]) => [
-      (x as number) * factor,
-      (y as number) * factor,
-      ...attributes,
-    ]),
+    stroke.map(([x = 0, y = 0, ...attrs], i) => {
+      // 旧粗细是倍率，新粗细才是纸坐标的长度。
+      if (!i && attrs[3] && attrs[2] !== undefined) attrs[2] *= factor;
+      return [x * factor, y * factor, ...attrs];
+    }),
   );
+}
+
+export function inkColor(code: number | undefined, pen: string, red: string) {
+  if (code === 1) return red;
+  if (code !== undefined && Number.isInteger(code) && code >= 2 && code <= 0xffffff + 2)
+    return `#${(code - 2).toString(16).padStart(6, "0")}`;
+  return pen;
+}
+
+type Sample = [number, number, number];
+function drawStroke(g: CanvasRenderingContext2D, s: Stroke, pen: string, red: string) {
+  const first = s[0];
+  if (!first) return;
+  const [x = 0, y = 0, p = 0.5, color, width = 1, tool, opacity = 0.4] = first;
+  g.strokeStyle = inkColor(color, pen, red);
+  const fixed = tool === 2 || tool === 3 || tool === 4;
+  const size = (pressure: number) =>
+    fixed ? width : tool === 1 ? width * (0.45 + pressure * 1.1) : lineWidth(pressure, width);
+  if (tool === 3) g.globalAlpha = opacity;
+  if (s.length === 1) {
+    g.fillStyle = g.strokeStyle;
+    g.beginPath();
+    g.arc(x, y, Math.max(0, size(p) / 2), 0, Math.PI * 2);
+    g.fill();
+  } else if (fixed) {
+    // 荧光笔只描一次，自交处不会叠深。
+    g.lineWidth = width;
+    g.beginPath();
+    g.moveTo(x, y);
+    for (let i = 1; i < s.length; i++) {
+      const [u, v] = s[i] as Sample;
+      const next = s[i + 1] as Sample | undefined;
+      if (tool === 4 || !next) g.lineTo(u, v);
+      else g.quadraticCurveTo(u, v, (u + next[0]) / 2, (v + next[1]) / 2);
+    }
+    g.stroke();
+  } else {
+    let px = x,
+      py = y,
+      pressure = p;
+    for (let i = 1; i < s.length; i++) {
+      const [u, v, q = 0.5] = s[i] as Sample;
+      const next = s[i + 1] as Sample | undefined;
+      g.beginPath();
+      g.moveTo(px, py);
+      if (tool === 1) {
+        pressure += (q - pressure) * 0.4;
+        px = next ? (u + next[0]) / 2 : u;
+        py = next ? (v + next[1]) / 2 : v;
+        g.quadraticCurveTo(u, v, px, py);
+      } else {
+        // 老笔迹逐段用终点压感，既不插值也不平滑。
+        pressure = q;
+        px = u;
+        py = v;
+        g.lineTo(u, v);
+      }
+      g.lineWidth = size(pressure);
+      g.stroke();
+    }
+  }
+  if (tool === 3) g.globalAlpha = 1;
 }
 
 export function drawStrokes(
@@ -36,56 +98,143 @@ export function drawStrokes(
 ) {
   g.lineCap = "round";
   g.lineJoin = "round";
-  for (const s of strokes) {
-    g.strokeStyle = s[0]?.[3] === 1 ? red : pen;
-    const width = s[0]?.[4];
-    const dot = s.length === 1 ? s[0] : undefined;
-    if (dot) {
-      g.fillStyle = g.strokeStyle;
-      g.beginPath();
-      g.arc(dot[0] as number, dot[1] as number, lineWidth(dot[2], width) / 2, 0, Math.PI * 2);
-      g.fill();
+  for (const marks of [true, false])
+    for (const stroke of strokes) {
+      if ((stroke[0]?.[5] === 3) === marks) drawStroke(g, stroke, pen, red);
     }
-    for (let i = 1; i < s.length; i++) {
-      const a = s[i - 1] as number[];
-      const b = s[i] as number[];
-      g.lineWidth = lineWidth(b[2], width);
-      g.beginPath();
-      g.moveTo(a[0] as number, a[1] as number);
-      g.lineTo(b[0] as number, b[1] as number);
-      g.stroke();
-    }
-  }
 }
 
-/** 笔迹范围留边，包含单点和笔尖宽度。 */
+interface Box {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+const boxes = new WeakMap<Stroke, Box>();
+// 只缓存已落笔的不可变笔画，正在书写的上层笔迹不走这里。
+export function strokeBox(stroke: Stroke) {
+  const cached = boxes.get(stroke);
+  if (cached) return cached;
+  let left = Infinity,
+    top = Infinity,
+    right = -Infinity,
+    bottom = -Infinity;
+  for (const [x, y] of stroke as Sample[]) {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y);
+  }
+  const box = { left, top, right, bottom };
+  boxes.set(stroke, box);
+  return box;
+}
+
+type Rect = InkSize & Point;
+export function visibleInk(strokes: Stroke[], { x, y, width, height }: Rect) {
+  return strokes.filter((s) => {
+    const { left, right, top, bottom } = strokeBox(s);
+    const pad = (s[0]?.[4] ?? 1) * (s[0]?.[5] ? 1 : 1.4);
+    return (
+      right + pad >= x && left - pad <= x + width && bottom + pad >= y && top - pad <= y + height
+    );
+  });
+}
+
 export function inkBounds(strokes: readonly Stroke[], pad = 16) {
-  let left = Infinity;
-  let top = Infinity;
-  let right = -Infinity;
-  let bottom = -Infinity;
-  for (const stroke of strokes) {
-    for (const [x, y] of stroke) {
-      left = Math.min(left, x as number);
-      top = Math.min(top, y as number);
-      right = Math.max(right, x as number);
-      bottom = Math.max(bottom, y as number);
-    }
+  let left = Infinity,
+    top = Infinity,
+    right = -Infinity,
+    bottom = -Infinity;
+  for (const s of strokes) {
+    const b = strokeBox(s);
+    // 旧格式裁切保持逐像素一致，宽荧光笔额外计入笔尖。
+    const r = pad && s[0]?.[5] === 3 ? (s[0][4] ?? 0) / 2 : 0;
+    left = Math.min(left, b.left - r);
+    right = Math.max(right, b.right + r);
+    top = Math.min(top, b.top - r);
+    bottom = Math.max(bottom, b.bottom + r);
   }
   if (!Number.isFinite(left)) return null;
   return {
     x: left - pad,
     y: top - pad,
-    width: right - left + pad * 2,
-    height: bottom - top + pad * 2,
+    width: right - left + 2 * pad,
+    height: bottom - top + 2 * pad,
   };
+}
+
+/** 小板沿用原来的比例和原点，只有无边画布的内容超出视口时才调整。 */
+export function smallInkView(strokes: Stroke[], viewport: InkSize, size?: InkSize) {
+  const scale = size ? fitInkScale(size, viewport) : 1;
+  const original = { x: 0, y: 0, scale };
+  if (!strokes.some((s) => s[0]?.[5])) return original;
+  const b = inkBounds(strokes);
+  if (!b) return original;
+  const width = viewport.width / scale,
+    height = viewport.height / scale;
+  if (b.x >= 0 && b.y >= 0 && b.x + b.width <= width && b.y + b.height <= height) return original;
+  const fit = Math.min(scale, fitInkScale(b, viewport));
+  return {
+    scale: fit,
+    x: Math.min(Math.max(0, b.x + b.width - viewport.width / fit), b.x),
+    y: Math.min(Math.max(0, b.y + b.height - viewport.height / fit), b.y),
+  };
+}
+
+export function shift(s: Stroke, dx: number, dy: number): Stroke {
+  return s.map(([x = 0, y = 0, ...rest]) => [x + dx, y + dy, ...rest]);
+}
+
+/** 扫描每轴的投影并集，跨越空白的长笔画不会被拆开。 */
+export function foldInk(strokes: readonly Stroke[]) {
+  const occupied = strokes.filter((s) => s.length);
+  function offsets(start: "left" | "top", end: "right" | "bottom") {
+    const result = new Map<Stroke, number>();
+    let edge = Infinity,
+      removed = 0;
+    for (const s of [...occupied].sort((a, b) => strokeBox(a)[start] - strokeBox(b)[start])) {
+      const b = strokeBox(s);
+      const gap = b[start] - edge;
+      if (gap > 240) removed += gap - 80;
+      edge = edge === Infinity ? b[end] : Math.max(edge, b[end]);
+      result.set(s, -removed);
+    }
+    return result;
+  }
+  const xs = offsets("left", "right"),
+    ys = offsets("top", "bottom");
+  return occupied.map((s) => {
+    const x = xs.get(s) ?? 0,
+      y = ys.get(s) ?? 0;
+    return x || y ? shift(s, x, y) : s;
+  });
+}
+
+export function exportScale({ width, height }: InkSize) {
+  function fits(scale: number) {
+    const w = Math.ceil(width * scale),
+      h = Math.ceil(height * scale);
+    return w <= 4096 && h <= 4096 && w * h <= 12_000_000;
+  }
+  // 浮点比值乘回去再向上取整可能多一行或一列，以实际画布像素数为准。
+  let upper = Math.min(2, 4096 / width, 4096 / height);
+  if (fits(upper)) return upper;
+  let lower = 0;
+  for (let i = 0; i < 32; i++) {
+    const mid = (lower + upper) / 2;
+    if (fits(mid)) lower = mid;
+    else upper = mid;
+  }
+  return lower;
 }
 
 /** 笔迹 → 白底 PNG（裁到写过的范围，留点边）；没写东西返回 null */
 export function strokesToBlob(strokes: readonly Stroke[]): Promise<Blob | null> {
-  const bounds = inkBounds(strokes);
+  const folded = foldInk(strokes);
+  const bounds = inkBounds(folded);
   if (!bounds) return Promise.resolve(null);
-  const scale = 2;
+  const scale = exportScale(bounds);
   const c = document.createElement("canvas");
   c.width = Math.ceil(bounds.width * scale);
   c.height = Math.ceil(bounds.height * scale);
@@ -94,7 +243,7 @@ export function strokesToBlob(strokes: readonly Stroke[]): Promise<Blob | null> 
   g.fillStyle = "#fff";
   g.fillRect(0, 0, c.width, c.height);
   g.setTransform(scale, 0, 0, scale, -bounds.x * scale, -bounds.y * scale);
-  drawStrokes(g, strokes, "#111", "#b91c1c"); // theme-ok: 判分图固定黑笔红笔
+  drawStrokes(g, folded, "#111", "#b91c1c"); // theme-ok: 判分图固定黑笔红笔
   return new Promise((ok, no) =>
     c.toBlob((b) => (b ? ok(b) : no(new Error("手写转换失败"))), "image/png"),
   );
@@ -200,11 +349,26 @@ export function erasePaper(
   radius: number,
   whole = false,
 ): Stroke[] {
-  const clip = eraserClip(from, to, radius);
+  const clips = new Map<number, ReturnType<typeof eraserClip>>();
   let changed = false;
   const next = strokes.flatMap((stroke) => {
     const first = stroke[0];
     if (!first) return [stroke];
+    // 新笔迹按圆头半径外扩切口，否则粗荧光笔会把橡皮留下的空白盖住。
+    const reach = radius + (first[5] ? (first[4] ?? 0) / 2 : 0);
+    const box = strokeBox(stroke);
+    if (
+      box.right < Math.min(from.x, to.x) - reach ||
+      box.left > Math.max(from.x, to.x) + reach ||
+      box.bottom < Math.min(from.y, to.y) - reach ||
+      box.top > Math.max(from.y, to.y) + reach
+    )
+      return [stroke];
+    let clip = clips.get(reach);
+    if (!clip) {
+      clip = eraserClip(from, to, reach);
+      clips.set(reach, clip);
+    }
     if (whole || stroke.length === 1) {
       if (!stroke.some((b, i) => clip(stroke[i - 1] ?? b, b))) return [stroke];
       changed = true;

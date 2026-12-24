@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
+import { drawStrokes, inkBounds, smallInkView, strokesToBlob } from "../../ink.ts";
 import type { InkData } from "./types.ts";
 
-export type Pt = { x: number; y: number; p: number };
+export type Pt = number[];
 
 /**
  * 手写板：只认笔和鼠标（iPad 上手掌碰到是 touch，直接忽略），读压感；笔迹存成点，
@@ -21,6 +22,7 @@ export function InkPad({
 }) {
   const box = useRef<HTMLDivElement>(null);
   const cv = useRef<HTMLCanvasElement>(null);
+  const view = useRef({ x: 0, y: 0, scale: 1 });
   const drawing = useRef<Pt[] | null>(null);
 
   // 尺寸变了、笔迹变了都整张重画
@@ -31,14 +33,22 @@ export function InkPad({
     const paint = () => {
       const r = el.getBoundingClientRect();
       const d = devicePixelRatio || 1;
-      if (!r.width) return;
+      if (!r.width || !r.height) return;
       c.width = r.width * d;
       c.height = r.height * d;
       const g = c.getContext("2d");
       if (!g) return;
-      g.setTransform(d, 0, 0, d, 0, 0);
-      g.strokeStyle = getComputedStyle(el).color;
-      drawStrokes(g, [...strokes, ...(drawing.current ? [drawing.current] : [])]);
+      view.current = smallInkView(strokes, r);
+      const { scale, x, y } = view.current;
+      const ratio = d * scale;
+      g.setTransform(ratio, 0, 0, ratio, -x * ratio, -y * ratio);
+      const style = getComputedStyle(el);
+      drawStrokes(
+        g,
+        [...strokes, ...(drawing.current ? [drawing.current] : [])],
+        style.color,
+        style.getPropertyValue("--pen-red").trim(),
+      );
     };
     paint();
     const ro = new ResizeObserver(paint);
@@ -48,7 +58,8 @@ export function InkPad({
 
   const pt = (e: React.PointerEvent): Pt => {
     const r = (cv.current as HTMLCanvasElement).getBoundingClientRect();
-    return { x: e.clientX - r.left, y: e.clientY - r.top, p: e.pressure || 0.5 };
+    const { x, y, scale } = view.current;
+    return [x + (e.clientX - r.left) / scale, y + (e.clientY - r.top) / scale, e.pressure || 0.5];
   };
   return (
     <div
@@ -66,8 +77,8 @@ export function InkPad({
         const last = cur[cur.length - 1] as Pt;
         const next = pt(e);
         cur.push(next);
-        c.strokeStyle = getComputedStyle(e.currentTarget).color;
-        drawStrokes(c, [[last, next]]);
+        const style = getComputedStyle(e.currentTarget);
+        drawStrokes(c, [[last, next]], style.color, style.getPropertyValue("--pen-red").trim());
       }}
       onPointerUp={() => {
         const cur = drawing.current;
@@ -81,55 +92,26 @@ export function InkPad({
   );
 }
 
-function drawStrokes(g: CanvasRenderingContext2D, strokes: Pt[][]) {
-  g.lineCap = "round";
-  g.lineJoin = "round";
-  for (const s of strokes)
-    for (let i = 1; i < s.length; i++) {
-      const a = s[i - 1] as Pt;
-      const b = s[i] as Pt;
-      g.lineWidth = 1.2 + b.p * 1.6;
-      g.beginPath();
-      g.moveTo(a.x, a.y);
-      g.lineTo(b.x, b.y);
-      g.stroke();
-    }
-}
-
-/** 笔迹 → 白底黑字的 PNG（裁到写过的范围，留点边） */
-/** 笔迹存成相对左上角的整数坐标和压感，宽高是笔迹的外框。 */
+/** 小板保留原先的整数相对坐标，首点属性跟随笔画。 */
 export function inkData(strokes: Pt[][]): InkData {
-  const pts = strokes.flat();
-  const x0 = Math.min(...pts.map((p) => p.x));
-  const y0 = Math.min(...pts.map((p) => p.y));
+  const bounds = inkBounds(strokes, 0);
+  if (!bounds) return { strokes: [], width: 0, height: 0 };
   return {
-    strokes: strokes.map((s) =>
-      s.map((p) => [Math.round(p.x - x0), Math.round(p.y - y0), Math.round(p.p * 100) / 100]),
+    strokes: strokes.map((stroke) =>
+      stroke.map(([x = 0, y = 0, p = 0.5, ...attrs], i) => [
+        Math.round(x - bounds.x),
+        Math.round(y - bounds.y),
+        Math.round(p * 100) / 100,
+        ...(i ? [] : attrs),
+      ]),
     ),
-    width: Math.ceil(Math.max(...pts.map((p) => p.x)) - x0),
-    height: Math.ceil(Math.max(...pts.map((p) => p.y)) - y0),
+    width: Math.ceil(bounds.width),
+    height: Math.ceil(bounds.height),
   };
 }
 
-export function inkToBlob(strokes: Pt[][]): Promise<Blob> {
-  const pts = strokes.flat();
-  const pad = 16;
-  const x0 = Math.min(...pts.map((p) => p.x)) - pad;
-  const y0 = Math.min(...pts.map((p) => p.y)) - pad;
-  const w = Math.max(...pts.map((p) => p.x)) - x0 + pad;
-  const h = Math.max(...pts.map((p) => p.y)) - y0 + pad;
-  const scale = 2;
-  const c = document.createElement("canvas");
-  c.width = Math.ceil(w * scale);
-  c.height = Math.ceil(h * scale);
-  const g = c.getContext("2d") as CanvasRenderingContext2D;
-  // theme-ok: 交给模型看的手写图永远白底黑字
-  g.fillStyle = "#fff";
-  g.fillRect(0, 0, c.width, c.height);
-  g.setTransform(scale, 0, 0, scale, -x0 * scale, -y0 * scale);
-  g.strokeStyle = "#111"; // theme-ok: 判分图固定黑笔
-  drawStrokes(g, strokes);
-  return new Promise((ok, no) =>
-    c.toBlob((b) => (b ? ok(b) : no(new Error("手写转换失败"))), "image/png"),
-  );
+export async function inkToBlob(strokes: Pt[][]): Promise<Blob> {
+  const blob = await strokesToBlob(strokes);
+  if (!blob) throw new Error("手写转换失败");
+  return blob;
 }

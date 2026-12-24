@@ -4,17 +4,19 @@ import {
   useContext,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { useQuestion } from "../data.ts";
 import { fileUrl } from "../images.ts";
-import { PEN_WIDTHS, type PenWidth, type Stroke } from "../ink.ts";
+import { type Stroke, shift } from "../ink.ts";
 import { Toasts } from "../motion.tsx";
-import { PAPER_HEIGHT } from "../paper-geometry.ts";
 import { type PaperHistory, recordPaperInk, stepPaperInk } from "../paper-ink.ts";
+import { recolor, type Settings, type Shape, settingsKey } from "../paper-tools.ts";
 import { InlineRich, RichText } from "../rich-text.tsx";
-import { type PaperBrush, PaperCanvas, type PaperTool } from "./paper-canvas.tsx";
+import { type PaperCamera, PaperCanvas } from "./paper-canvas.tsx";
+import { Glyph, loadTools, Palette, type Popup } from "./paper-palette.tsx";
 
 const EMPTY_INK: Stroke[] = [];
 
@@ -41,64 +43,41 @@ interface PaperNavigation {
   select: (index: number) => void;
 }
 
-type PaperPen = Exclude<PaperTool, "eraser">;
-interface ToolSelection {
-  tool: PaperTool;
-  pen: PaperPen;
+interface PaperPage extends PaperCamera {
+  ink?: Stroke[];
+  history?: PaperHistory;
+}
+const PaperPages = createContext<Map<string, PaperPage> | null>(null);
+export function PaperNotebook({ children }: { children: ReactNode }) {
+  const [pages] = useState(() => new Map<string, PaperPage>());
+  return <PaperPages.Provider value={pages}>{children}</PaperPages.Provider>;
 }
 
-export function togglePaperEraser({ tool, pen }: ToolSelection): ToolSelection {
-  return { tool: tool === "eraser" ? pen : "eraser", pen };
-}
-
-const toolLabels = { pen: "黑笔", red: "红笔", eraser: "橡皮" } as const;
-const brushTools = ["pen", "red", "eraser"] as const;
-const penLabels = ["细", "中", "粗"];
-const eraserSizes = [
-  { label: "小", radius: 8 },
-  { label: "中", radius: 14 },
-  { label: "大", radius: 24 },
-] as const;
-
-function readPenWidth(pen: PaperPen): PenWidth {
-  try {
-    const saved = Number(localStorage.getItem(`vesper-paper-width-${pen}`));
-    return PEN_WIDTHS.find((width) => width === saved) ?? 1;
-  } catch {
-    return 1;
-  }
+function sameInk(a: Stroke[], b: Stroke[]) {
+  return (
+    a === b ||
+    (a.length === b.length &&
+      a.every((s, i) => {
+        const other = b[i];
+        return (
+          s === other ||
+          (other?.length === s.length &&
+            s.every((p, j) => {
+              const q = other[j];
+              return (
+                q?.length === p.length &&
+                p.every((v, k) => v === q[k] || (k < 2 && Math.abs(v - (q[k] as number)) < 1e-8))
+              );
+            }))
+        );
+      }))
+  );
 }
 
 export function togglePaperChoice(value: string, key: string, multiple: boolean) {
   const selected = value.includes(key);
   if (!multiple) return selected ? "" : key;
   return [...(selected ? value.replace(key, "") : value + key)].sort().join("");
-}
-
-const glyphs = {
-  exit: "M6 6l12 12M18 6 6 18",
-  pen: "M4 20l1.2-5.2L16 4l4 4L9.2 18.8 4 20ZM13.8 6.2l4 4",
-  eraser:
-    "M4 13 13 4a2 2 0 0 1 2.8 0l4.2 4.2a2 2 0 0 1 0 2.8l-9 9H9l-5-5a1.4 1.4 0 0 1 0-2ZM8 9l8 8M11 20h9",
-  undo: "M9 6l-4 4 4 4M5 10h9a5 5 0 0 1 0 10h-2",
-  redo: "M15 6l4 4-4 4M19 10h-9a5 5 0 0 0 0 10h2",
-  prev: "M14 6l-6 6 6 6",
-  next: "M10 6l6 6-6 6",
-};
-
-function Glyph({ name }: { name: keyof typeof glyphs }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path
-        d={glyphs[name]}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
 }
 
 function PaperFrame({
@@ -140,7 +119,7 @@ function PaperFrame({
         // Safari 取消触摸事件时也可能取消按钮的原生 click。按钮由 CSS 和 pointerdown 防护。
         if (
           event.target instanceof Element &&
-          event.target.closest("button, a[href], .quiz-confidence")
+          event.target.closest("button, input, a[href], .quiz-confidence")
         )
           return;
         for (const touch of Array.from(event.changedTouches) as (Touch & {
@@ -155,6 +134,9 @@ function PaperFrame({
       { ...capture, passive: false },
     );
     dialog.showModal();
+    dialog
+      .querySelector<HTMLButtonElement>('button[aria-label="退出"]')
+      ?.focus({ preventScroll: true });
     return () => {
       listeners.abort();
       dialog.close();
@@ -256,32 +238,44 @@ export function Paper({
   error?: string | undefined;
   session?: boolean;
 }) {
-  const [{ tool }, setTools] = useState<ToolSelection>({ tool: "pen", pen: "pen" });
   const { data: currentQuestion } = useQuestion(session ? (question.questionId ?? null) : null);
-  const [options, setOptions] = useState<PaperTool | null>(null);
-  const [penWidths, setPenWidths] = useState(() => ({
-    pen: readPenWidth("pen"),
-    red: readPenWidth("red"),
-  }));
-  const [eraserRadius, setEraserRadius] = useState<number>(eraserSizes[1].radius);
-  const [whole, setWhole] = useState(false);
-  const optionsId = useId();
-  const optionsRef = useRef<HTMLFieldSetElement>(null);
-  const toolRef = useRef<HTMLFieldSetElement>(null);
-  const brush: PaperBrush =
-    tool === "eraser"
-      ? { tool, radius: eraserRadius, whole }
-      : {
-          tool,
-          width: penWidths[tool],
-        };
+  const [settings, setSettings] = useState(loadTools);
+  const [shape, setShape] = useState<Shape | null>(null);
+  const [ruler, setRuler] = useState(false);
+  const [options, setOptions] = useState<Popup | null>(null);
+  const [picked, setPicked] = useState<{ ink: Stroke[]; items: Stroke[] } | null>(null);
   const [grid, setGrid] = useState(false);
   const gridId = useId();
   const gridToggle = useRef<HTMLButtonElement>(null);
   const gridRef = useRef<HTMLFieldSetElement>(null);
-  const histories = useRef(new Map<string, PaperHistory>());
-  const history = histories.current.get(question.id);
-  const currentInk = strokes ?? EMPTY_INK;
+  const [local] = useState(() => new Map<string, PaperPage>());
+  const pages = useContext(PaperPages) ?? local;
+  const page = useMemo(() => {
+    const saved = pages.get(question.id) ?? {};
+    pages.set(question.id, saved);
+    return saved;
+  }, [pages, question.id]);
+  // 练习同步或旧草稿换算后可能换了一批数组，同一份笔迹沿用原对象和包围盒。
+  const currentInk = useMemo(() => {
+    const next = strokes ?? EMPTY_INK;
+    if (page.ink && sameInk(page.ink, next)) return page.ink;
+    return next;
+  }, [strokes, page]);
+  const history = page.ink === currentInk ? page.history : undefined;
+  const selection = picked?.ink === currentInk ? picked.items : EMPTY_INK;
+  useLayoutEffect(() => {
+    if (page.ink !== currentInk) {
+      page.ink = currentInk;
+      delete page.history;
+      setPicked(null);
+    }
+  }, [currentInk, page]);
+  useLayoutEffect(() => {
+    try {
+      localStorage.setItem(settingsKey, JSON.stringify(settings));
+    } catch {}
+  }, [settings]);
+
   const previous =
     navigation?.answered.findLastIndex(
       (_, i) => i < navigation.current && !navigation.blocked?.[i],
@@ -290,29 +284,50 @@ export function Paper({
     navigation?.answered.findIndex((_, i) => i > navigation.current && !navigation.blocked?.[i]) ??
     -1;
 
-  function commit(next: Stroke[], before: Stroke[]) {
-    histories.current.set(question.id, recordPaperInk(histories.current.get(question.id), before));
-    onInk(next);
+  function commit(next: Stroke[], items: Stroke[] = EMPTY_INK) {
+    if (busy) return;
+    if (next !== currentInk) {
+      page.history = recordPaperInk(history, currentInk);
+      page.ink = next;
+      onInk(next);
+    }
+    setPicked(items.length ? { ink: next, items } : null);
   }
-
   function travel(direction: "undo" | "redo") {
+    if (busy) return;
     const next = stepPaperInk(history, currentInk, direction);
     if (!next) return;
-    histories.current.set(question.id, next.history);
+    page.history = next.history;
+    page.ink = next.strokes;
+    setPicked(null);
+    setOptions(null);
     onInk(next.strokes);
   }
-
+  const undo = history?.past.length || currentInk.length ? () => travel("undo") : undefined;
   function closeOptions() {
     setOptions(null);
-    toolRef.current?.querySelector<HTMLButtonElement>(`[data-brush="${options}"]`)?.focus();
+    options?.anchor.focus({ preventScroll: true });
   }
-
-  function pickWidth(pen: PaperPen, width: PenWidth) {
-    setPenWidths((current) => ({ ...current, [pen]: width }));
-    try {
-      localStorage.setItem(`vesper-paper-width-${pen}`, String(width));
-    } catch {}
-    closeOptions();
+  function update(patch: Partial<Settings>) {
+    setSettings({ ...settings, ...patch });
+    if (patch.tool) setPicked(null);
+  }
+  function color(value: number) {
+    if (selection.length) {
+      const selected = new Set(selection);
+      const items: Stroke[] = [];
+      const next = currentInk.map((s) => {
+        if (!selected.has(s)) return s;
+        const changed = recolor(s, value);
+        items.push(changed);
+        return changed;
+      });
+      commit(next, items);
+    }
+    update({
+      color: { ...settings.color, [settings.lastPen]: value },
+      ...(!selection.length ? { tool: settings.lastPen } : {}),
+    });
   }
 
   function closeGrid() {
@@ -324,27 +339,13 @@ export function Paper({
     if (busy || !navigation || index < 0 || navigation.blocked?.[index]) return;
     if (grid) closeGrid();
     setOptions(null);
+    setPicked(null);
     navigation.select(index);
   }
 
   useLayoutEffect(() => {
     if (grid) gridRef.current?.querySelector<HTMLButtonElement>('[aria-current="step"]')?.focus();
   }, [grid]);
-
-  useLayoutEffect(() => {
-    if (!options) return;
-    const panel = optionsRef.current;
-    const dialog = panel?.closest("dialog");
-    const trigger = toolRef.current?.querySelector(`[data-brush="${options}"]`);
-    panel?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
-    function closeOutside(e: PointerEvent) {
-      if (!(e.target instanceof Node) || panel?.contains(e.target) || trigger?.contains(e.target))
-        return;
-      setOptions(null);
-    }
-    dialog?.addEventListener("pointerdown", closeOutside, true);
-    return () => dialog?.removeEventListener("pointerdown", closeOutside, true);
-  }, [options]);
 
   return (
     <PaperFrame
@@ -358,7 +359,24 @@ export function Paper({
       <PaperCanvas
         key={question.id}
         strokes={currentInk}
-        brush={brush}
+        settings={settings}
+        camera={page}
+        selection={selection}
+        shape={shape}
+        rulerOn={ruler}
+        onShape={() => {
+          setShape(null);
+          update({ tool: settings.lastPen });
+        }}
+        onCopy={() => {
+          const items = selection.map((s) => shift(s, 24, 24));
+          commit([...currentInk, ...items], items);
+        }}
+        onDelete={() => {
+          const gone = new Set(selection);
+          commit(currentInk.filter((s) => !gone.has(s)));
+        }}
+        onTravel={travel}
         onChange={commit}
         onInteract={() => {
           if (grid) closeGrid();
@@ -366,7 +384,7 @@ export function Paper({
         busy={busy}
         session={session}
       >
-        <PaperPrint>
+        <section className="paper-print" aria-label="题目">
           {(navigation || question.type || question.source) && (
             <div className="paper-question-head">
               {navigation && <b className="n">{navigation.current + 1}</b>}
@@ -418,25 +436,74 @@ export function Paper({
               ))}
             </div>
           )}
-        </PaperPrint>
+        </section>
       </PaperCanvas>
-      <div className="paper-top-left">
-        <ExitButton onExit={onExit} disabled={busy} />
-        {navigation && (
+      <div className="paper-top">
+        <div className="paper-top-left">
+          <ExitButton onExit={onExit} disabled={busy} />
+          {navigation && (
+            <div className="paper-cap paper-float paper-nav">
+              <button
+                type="button"
+                aria-label="上一题"
+                disabled={busy || previous < 0}
+                onClick={() => go(previous)}
+              >
+                <Glyph name="prev" />
+              </button>
+              <button
+                className="n"
+                type="button"
+                ref={gridToggle}
+                aria-expanded={grid}
+                aria-controls={grid ? gridId : undefined}
+                disabled={busy}
+                onClick={() => setGrid(!grid)}
+              >
+                {navigation.current + 1} / {navigation.answered.length}
+              </button>
+              <button
+                type="button"
+                aria-label="下一题"
+                disabled={busy || next < 0}
+                onClick={() => go(next)}
+              >
+                <Glyph name="next" />
+              </button>
+            </div>
+          )}
+        </div>
+        <Palette
+          s={settings}
+          update={update}
+          shape={shape}
+          pickShape={(k) => {
+            setShape(k);
+            setPicked(null);
+          }}
+          ruler={ruler}
+          toggleRuler={() => setRuler(!ruler)}
+          color={color}
+          undo={undo}
+          redo={history?.future.length ? () => travel("redo") : undefined}
+          popup={options}
+          open={setOptions}
+          close={closeOptions}
+          busy={busy}
+        />
+        <div className="paper-top-right">
           <button
-            className="paper-chip n"
+            className="paper-chip"
             type="button"
-            ref={gridToggle}
-            aria-expanded={grid}
-            aria-controls={grid ? gridId : undefined}
-            disabled={busy}
-            onClick={() => setGrid((open) => !open)}
+            aria-label="撤销"
+            disabled={busy || !undo}
+            onClick={undo}
           >
-            {navigation.current + 1} / {navigation.answered.length}
+            <Glyph name="undo" />
           </button>
-        )}
+          <div className="paper-cap paper-actions paper-float">{actions}</div>
+        </div>
       </div>
-      <div className="paper-top-right">{actions}</div>
       {grid && navigation && (
         <fieldset className="paper-grid" aria-label="题号" id={gridId} ref={gridRef}>
           {navigation.answered.map((done, i) => (
@@ -466,10 +533,10 @@ export function Paper({
       >
         {confidence}
         {choice && (
-          <fieldset className="paper-letters" aria-label="选择答案">
+          <fieldset className="paper-letters paper-cap paper-float" aria-label="选择答案">
             {question.options?.map(({ key }) => (
               <button
-                className="paper-tool n"
+                className="n"
                 key={key}
                 type="button"
                 aria-pressed={choice.value.includes(key)}
@@ -483,149 +550,7 @@ export function Paper({
             ))}
           </fieldset>
         )}
-        <fieldset className="paper-tools" aria-label="手写工具" ref={toolRef}>
-          {brushTools.map((key) => (
-            <button
-              key={key}
-              className={key === "red" ? "paper-tool red" : "paper-tool"}
-              type="button"
-              title={toolLabels[key]}
-              aria-label={toolLabels[key]}
-              aria-pressed={tool === key}
-              aria-expanded={options === key}
-              aria-controls={options === key ? optionsId : undefined}
-              data-brush={key}
-              disabled={busy}
-              onClick={() => {
-                setOptions(tool === key && options !== key ? key : null);
-                if (tool !== key)
-                  setTools(key === "eraser" ? togglePaperEraser : { tool: key, pen: key });
-              }}
-            >
-              <Glyph name={key === "eraser" ? "eraser" : "pen"} />
-            </button>
-          ))}
-          <span className="paper-separator" aria-hidden="true" />
-          <button
-            className="paper-tool"
-            type="button"
-            title="撤销"
-            aria-label="撤销"
-            disabled={busy || (!history?.past.length && !currentInk.length)}
-            onClick={() => travel("undo")}
-          >
-            <Glyph name="undo" />
-          </button>
-          <button
-            className="paper-tool"
-            type="button"
-            title="重做"
-            aria-label="重做"
-            disabled={busy || !history?.future.length}
-            onClick={() => travel("redo")}
-          >
-            <Glyph name="redo" />
-          </button>
-          {navigation && (
-            <>
-              <span className="paper-separator" aria-hidden="true" />
-              <button
-                className="paper-tool"
-                type="button"
-                title="上一题"
-                aria-label="上一题"
-                disabled={busy || previous < 0}
-                onClick={() => go(previous)}
-              >
-                <Glyph name="prev" />
-              </button>
-              <button
-                className="paper-tool"
-                type="button"
-                title="下一题"
-                aria-label="下一题"
-                disabled={busy || next < 0}
-                onClick={() => go(next)}
-              >
-                <Glyph name="next" />
-              </button>
-            </>
-          )}
-          {options && (
-            <fieldset
-              className="paper-tool-options"
-              aria-label={options === "eraser" ? "橡皮大小" : `${toolLabels[options]}粗细`}
-              id={optionsId}
-              ref={optionsRef}
-              disabled={busy}
-            >
-              {options === "eraser" ? (
-                <>
-                  {eraserSizes.map(({ label, radius }) => (
-                    <button
-                      key={radius}
-                      className="paper-tool"
-                      type="button"
-                      aria-pressed={!whole && eraserRadius === radius}
-                      onClick={() => {
-                        setEraserRadius(radius);
-                        setWhole(false);
-                        closeOptions();
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                  <button
-                    className="paper-tool"
-                    type="button"
-                    aria-pressed={whole}
-                    onClick={() => {
-                      setWhole(true);
-                      closeOptions();
-                    }}
-                  >
-                    整笔擦
-                  </button>
-                </>
-              ) : (
-                PEN_WIDTHS.map((width, index) => (
-                  <button
-                    key={width}
-                    className="paper-tool"
-                    type="button"
-                    aria-pressed={penWidths[options] === width}
-                    onClick={() => pickWidth(options, width)}
-                  >
-                    {penLabels[index]}
-                  </button>
-                ))
-              )}
-            </fieldset>
-          )}
-        </fieldset>
       </div>
     </PaperFrame>
-  );
-}
-
-function PaperPrint({ children }: { children: ReactNode }) {
-  const print = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const el = print.current;
-    if (!el) return;
-    const fit = () => {
-      const maxHeight = PAPER_HEIGHT - el.offsetTop - 96;
-      const scale = Math.min(1, maxHeight / el.offsetHeight);
-      el.style.scale = scale === 1 ? "" : String(scale);
-    };
-    const observer = new ResizeObserver(fit);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  return (
-    <section className="paper-print" aria-label="题目" ref={print}>
-      {children}
-    </section>
   );
 }
