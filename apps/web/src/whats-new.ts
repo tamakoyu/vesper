@@ -7,6 +7,34 @@ export interface WhatsNewRelease {
 /** 版本按从新到旧排列，应用内更新介绍和 GitHub 发布说明共用。 */
 export const whatsNew: readonly WhatsNewRelease[] = [
   {
+    version: "0.1.18",
+    date: "2026-12-24",
+    items: [
+      {
+        title: "新建的笔记库整理更稳",
+        detail:
+          "篇名带「*」「?」这类字符，或模型的回答格式不对，不再让整次整理失败。一篇没写成，其他写好的照样留下。",
+      },
+      {
+        title: "断线自动重来",
+        detail: "整理笔记途中连接断开会自动重试。仍没写成时，会写明原因和怎么办。",
+      },
+      {
+        title: "内置笔记库全程能用",
+        detail:
+          "没选过笔记库位置时，笔记写进内置笔记库。讲课会查里面的笔记，换设备时也能一起带走。",
+      },
+      {
+        title: "U 盘上的笔记库",
+        detail: "笔记库放在 exFAT 格式的 U 盘或移动硬盘上，也能新建、改名和删除笔记。",
+      },
+      {
+        title: "点开就是那篇笔记",
+        detail: "笔记库不是 Obsidian 仓库时，会话里的笔记直接在夕星的笔记页打开。",
+      },
+    ],
+  },
+  {
     version: "0.1.17",
     date: "2026-12-24",
     items: [
