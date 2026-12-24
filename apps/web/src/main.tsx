@@ -175,6 +175,8 @@ const routes = [
   createRoute({
     getParentRoute: () => root,
     path: "/notes",
+    validateSearch: (s: Record<string, unknown>): { path?: string } =>
+      typeof s.path === "string" ? { path: s.path } : {},
     component: lazyRouteComponent(() => import("./pages/notes.tsx"), "NotesPage"),
     beforeLoad: desktopOnly,
   }),

@@ -72,9 +72,11 @@ import {
 import { checkLearnProposal, learnTools } from "./learn-proposal.ts";
 import { isNoteTool, notesAllowed } from "./note-access.ts";
 import { draftNotes, writeNotes } from "./note-draft.ts";
+import { noteErrorText } from "./note-files.ts";
 import { noteTokens } from "./note-retrieval.ts";
-import { NoteTurn, sessionVault } from "./note-session.ts";
-import { checkVault, cleanNotePath, hashText, NOTE_SUBJECTS, notePath } from "./notes.ts";
+import { NoteTurn } from "./note-session.ts";
+import { readableVault, writableVault } from "./note-vault.ts";
+import { cleanNotePath, hashText, NOTE_SUBJECTS, notePath } from "./notes.ts";
 import {
   finishPaper,
   markReviewed,
@@ -1047,9 +1049,9 @@ export class SessionEngine {
     }
     let root: string;
     try {
-      root = checkVault(await this.deps.settings.get<string>("notes.vaultPath"));
+      root = writableVault(this.deps.database);
     } catch (err) {
-      return yield { type: "error", message: (err as Error).message };
+      return yield { type: "error", message: noteErrorText(err) };
     }
     const slots = await this.deps.settings.get<SlotConfig>("models.slots", {});
     const ref = slots.notes ?? slots.main;
@@ -1075,6 +1077,7 @@ export class SessionEngine {
       widgetsOf: (id) => listWidgets(this.deps.database, id),
       now: this.now(),
       ...(opts.signal ? { signal: opts.signal } : {}),
+      ...(this.deps.retryDelayMs !== undefined ? { retryDelayMs: this.deps.retryDelayMs } : {}),
       step: (id, summary, status) =>
         steps.push({ type: "tool", id, name: "notes", summary, status }),
       progress: (progress) => steps.push({ type: "note_progress", progress }),
@@ -1099,7 +1102,8 @@ export class SessionEngine {
       missed?: { path: string; reason: string }[];
       error?: Error;
     };
-    if (error || !notes) return yield { type: "error", message: error?.message ?? "没整理出来" };
+    if (error || !notes)
+      return yield { type: "error", message: error ? noteErrorText(error) : "没整理出来" };
     const pending = missed.length
       ? `还有 ${missed.length} 篇待处理：${missed.map((m) => `${m.path.replace(/\.md$/, "")}（${m.reason}）`).join("、")}。`
       : "";
@@ -1139,7 +1143,7 @@ export class SessionEngine {
     const notes = w.payload.notes ?? [];
     const st = w.state?.note ?? {};
     if (st.writtenAt) throw new Error("这份草稿已经写进笔记库了");
-    const root = checkVault(await this.deps.settings.get<string>("notes.vaultPath"));
+    const root = writableVault(this.deps.database);
     let payload = w.payload;
     let state: WidgetState = w.state ?? {};
     if (a.action === "move") {
@@ -1501,7 +1505,7 @@ export class SessionEngine {
       sessionId,
       this.deps.models.notesRestricted,
     );
-    const root = allowNotes ? sessionVault(this.deps.database) : undefined;
+    const root = allowNotes ? readableVault(this.deps.database) : undefined;
     const notes = root ? new NoteTurn(this.deps.database, sessionId, root, turnStart) : undefined;
     const permissions = () =>
       studyPermissions(this.deps.database, sessionId, this.tools, {

@@ -24,7 +24,7 @@ export const cleanNotePath = (p: string) =>
     .replace(/\.md$/i, "")}.md`;
 
 export function checkVault(root: string | undefined): string {
-  if (!root) throw new Error("还没设置笔记库位置。去「设置 → 笔记库」选你的 Obsidian 仓库。");
+  if (!root) throw new Error("还没设置笔记库位置。去「设置 → 笔记库」选一个，或新建笔记库。");
   const path = expandHomePath(root);
   if (!existsSync(path) || !statSync(path).isDirectory())
     throw new Error(`笔记库文件夹不存在：${root}`);

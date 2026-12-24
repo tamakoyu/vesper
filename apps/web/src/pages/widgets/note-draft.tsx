@@ -70,7 +70,7 @@ export function NoteDraftView({ w, act }: { w: WidgetView; act: WidgetActions })
               <span className="sp" />
               {r?.ok ? (
                 <button className="btn txt sm" type="button" onClick={() => act.openNote(path)}>
-                  在 Obsidian 里打开
+                  {act.notesInApp ? "打开笔记" : "在 Obsidian 里打开"}
                 </button>
               ) : (
                 n?.action === "create" &&

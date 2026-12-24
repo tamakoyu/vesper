@@ -158,6 +158,7 @@ export function Thread({ conv, extras }: { conv: ThreadConversation; extras: Thr
           {it.k === "reply" ? (
             <ReplyBody
               openNote={act.openNote}
+              notesInApp={act.notesInApp}
               reply={it}
               streaming={streaming}
               waiting={waiting}
@@ -332,12 +333,14 @@ class ItemGuard extends Component<{ children: ReactNode }, { error: Error | null
 
 function ReplyBody({
   openNote,
+  notesInApp,
   reply,
   streaming,
   waiting,
   extras,
 }: {
   openNote: WidgetActions["openNote"];
+  notesInApp: boolean | undefined;
   reply: Reply;
   streaming: boolean;
   /** 等模型时跟在内容后面的状态行 */
@@ -372,7 +375,7 @@ function ReplyBody({
               <Figure figure={part.figure} caption={part.caption} />
             </ItemGuard>
           ) : part.k === "notes" ? (
-            <NoteLine it={part} openNote={openNote} />
+            <NoteLine it={part} openNote={openNote} notesInApp={notesInApp} />
           ) : (
             <ToolLine it={part} />
           )}
@@ -450,7 +453,7 @@ function ItemBody({
         </section>
       );
     case "notes":
-      return <NoteLine it={it} openNote={act.openNote} />;
+      return <NoteLine it={it} openNote={act.openNote} notesInApp={act.notesInApp} />;
     case "tool":
       return <ToolLine it={it} />;
     case "widget":
@@ -496,7 +499,15 @@ export function Quote({ text, max }: { text: string; max: number }) {
   );
 }
 
-function NoteLine({ it, openNote }: { it: NoteRow; openNote: WidgetActions["openNote"] }) {
+function NoteLine({
+  it,
+  openNote,
+  notesInApp,
+}: {
+  it: NoteRow;
+  openNote: WidgetActions["openNote"];
+  notesInApp: boolean | undefined;
+}) {
   // 锚点留在收起后仍可定位的位置，重复调用本身不占一行。
   const anchors = it.mids.map((mid) => <span className="note-anchor" data-mid={mid} key={mid} />);
   if (!it.summary) return <>{anchors}</>;
@@ -521,8 +532,8 @@ function NoteLine({ it, openNote }: { it: NoteRow; openNote: WidgetActions["open
             {sources.map(({ path, section }) => (
               <a
                 key={`${path}#${section}`}
-                href={`obsidian://open?file=${encodeURIComponent(path)}`}
-                title="在 Obsidian 里打开"
+                href={`${notesInApp ? "/notes?path=" : "obsidian://open?file="}${encodeURIComponent(path)}`}
+                title={notesInApp ? "打开笔记" : "在 Obsidian 里打开"}
                 onClick={(e) => {
                   e.preventDefault();
                   openNote(path);

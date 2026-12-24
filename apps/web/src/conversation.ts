@@ -6,6 +6,7 @@
  * 回合结束再读一次，换成库里的版本。纠正判分调 POST /api/widgets/:id/correct。
  */
 import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import {
   type AnswerResult,
   allowsFigureRequest,
@@ -13,6 +14,7 @@ import {
   type StudySetup,
   studySetupMessage,
 } from "@vesper/core";
+import type { VaultInfo } from "@vesper/server";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, isLanClient, socket, watchSession } from "./api.ts";
 import { type Outcome, toast } from "./motion.tsx";
@@ -73,6 +75,13 @@ export function useConversation(
   } = {},
 ) {
   const { data: view, isLoading, error: loadError } = useSessionView(id);
+  const navigate = useNavigate();
+  const { data: vault } = useQuery({
+    queryKey: ["notes-settings"],
+    queryFn: () => api<VaultInfo>("/api/notes/settings"),
+    enabled: !isLanClient,
+  });
+  const notesInApp = !!vault && !vault.opensInObsidian;
   const [live, setLive] = useState<Live | undefined>();
   const liveRef = useRef(live);
   liveRef.current = live;
@@ -481,7 +490,9 @@ export function useConversation(
           return (e as Error).message;
         }
       },
+      notesInApp,
       openNote: (path) => {
+        if (notesInApp) return void navigate({ to: "/notes", search: { path } });
         api<{ url: string; opened: boolean }>("/api/notes/open", { method: "POST", body: { path } })
           .then((r) => {
             // 浏览器里打开时服务端开不了外部程序：交给浏览器
@@ -522,7 +533,20 @@ export function useConversation(
         }
       },
     }),
-    [id, readOnly, busy, view, send, retry, answer, correct, widgets, command],
+    [
+      id,
+      readOnly,
+      busy,
+      view,
+      send,
+      retry,
+      answer,
+      correct,
+      widgets,
+      command,
+      notesInApp,
+      navigate,
+    ],
   );
 
   const updateScope = useCallback(

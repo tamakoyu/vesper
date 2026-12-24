@@ -41,3 +41,13 @@ test("在临时笔记库新建、按段编辑、全文搜索并打开反向链�
   await main.getByRole("button", { name: "这条例子", exact: true }).click();
   await expect(main.getByRole("heading", { name: "合成结论", exact: true })).toBeVisible();
 });
+
+test("从会话点开笔记时直接到那一篇", async ({ desktopPage: page }) => {
+  const url = new URL(page.url());
+  url.pathname = "/notes";
+  url.search = `?path=${encodeURIComponent("合成索引.md")}`;
+  await page.goto(url.href);
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "合成索引", exact: true }),
+  ).toBeVisible();
+});

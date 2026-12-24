@@ -13,6 +13,7 @@ import {
   MAX_TEXT_BYTES,
   previewArrangement,
   readArrangement,
+  registerBuiltinVault,
   resolveFile,
   retestScopePoint,
   SessionEngine,
@@ -169,6 +170,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
   });
   const chat = new ChatService(opts.database);
   const studyTimer = await createStudyTimer(opts.database, settings, hub);
+  if (opts.dataDir) registerBuiltinVault(opts.database, join(opts.dataDir, "notes"));
   const engine = new SessionEngine({
     database: opts.database,
     models,

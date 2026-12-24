@@ -49,8 +49,10 @@ export interface WidgetActions {
     w: WidgetView,
     a: { action: "move" | "discard" | "restore" | "write"; from?: string; to?: string },
   ) => Promise<WidgetView | string>;
-  /** 在 Obsidian 里打开一篇笔记 */
+  /** 打开一篇笔记：笔记库是 Obsidian 仓库时用 Obsidian，否则去笔记页 */
   openNote: (path: string) => void;
+  /** 笔记库不是 Obsidian 仓库，在笔记页里打开 */
+  notesInApp?: boolean;
   /** 「整理到笔记」（结算表下面也有这个按钮） */
   organize?: (w: WidgetView) => void;
   hasSettleNote?: (widgetId: string) => boolean;

@@ -295,6 +295,16 @@ describe("C4 笔记库", () => {
     expect(readFileSync(outside, encoding)).toBe("外部原文");
   });
 
+  it("只有在 Obsidian 仓库里的笔记库才用 Obsidian 打开，选了子文件夹也算", async () => {
+    await start();
+    const info = async () =>
+      (await app.inject({ url: `${api}/settings`, headers })).json<{ opensInObsidian: boolean }>()
+        .opensInObsidian;
+    expect(await info()).toBe(false);
+    mkdirSync(join(root, "..", ".obsidian"));
+    expect(await info()).toBe(true);
+  });
+
   it("换库后不返回旧索引，也拒绝旧笔记库的写入", async () => {
     put(path, "旧文件夹");
     await start();

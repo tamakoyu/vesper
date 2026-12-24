@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useSearch } from "@tanstack/react-router";
 import {
   isSupportNote,
   noteDir,
@@ -567,6 +568,7 @@ function NoteEditor({
 }
 
 export function NotesPage() {
+  const { path: target } = useSearch({ from: "/notes" });
   const tree = useQuery({
     queryKey: ["notes", "tree"],
     queryFn: () => api<NoteTree | null>("/api/notes/tree"),
@@ -581,6 +583,7 @@ export function NotesPage() {
       isPending={tree.isPending}
       error={tree.error}
       retry={() => void tree.refetch()}
+      target={target}
     />
   );
 }
@@ -590,11 +593,14 @@ function VaultPage({
   isPending,
   error,
   retry,
+  target,
 }: {
   tree: NoteTree | null | undefined;
   isPending: boolean;
   error: Error | null;
   retry: () => void;
+  /** 从会话里点过来要看的那篇 */
+  target: string | undefined;
 }) {
   const [selected, select] = useState<string>();
   const [renameOnOpen, setRenameOnOpen] = useState<string>();
@@ -606,7 +612,7 @@ function VaultPage({
   const [anchor, setAnchor] = useState<{ path: string; label: string }>();
   const paths = tree?.paths;
   const shown = useMemo(() => (paths ?? []).filter((p) => !isSupportNote(p)), [paths]);
-  const path = selected ?? shown[0];
+  const path = selected ?? (target && paths?.includes(target) ? target : shown[0]);
   const id = tree?.id ?? "";
   const resolver = useMemo(() => noteResolver(paths ?? []), [paths]);
   const files = useMemo(() => fileTree(shown), [shown]);

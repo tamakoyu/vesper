@@ -1,24 +1,13 @@
 import { noteTrace, POINT_BY_ID } from "@vesper/core";
 import type { Database } from "@vesper/db";
 import { matchesNote, noteTokens, retrieveNotes } from "./note-retrieval.ts";
-import { checkVault, cleanNotePath, hashText } from "./notes.ts";
+import { cleanNotePath, hashText } from "./notes.ts";
 import type { Arrangement } from "./study-arrangement.ts";
 
 type Reference = { path: string; version: string; start?: number; end?: number };
 type RecordRef = Omit<Reference, "path"> & { key: string };
 type Receipt = { unit: string; cost: number; refs: RecordRef[] };
 const key = (root: string, path: string) => hashText(`${root}\0${path}`);
-
-export function sessionVault(db: Database) {
-  try {
-    const value = db.sqlite
-      .prepare("SELECT value FROM settings WHERE key='notes.vaultPath'")
-      .get()?.value;
-    return checkVault(JSON.parse(String(value)));
-  } catch {
-    return;
-  }
-}
 
 /** 自动资料只登记库与路径的摘要、版本和位置。随成功回复生效，重试删除回复时一同失效。 */
 export function noteHistory(db: Database, id: string, root: string, turnStart = Infinity) {

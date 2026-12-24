@@ -1856,7 +1856,7 @@ describe("学习会话引擎（假模型）", () => {
         payload: { stem: "结算表" },
       });
       expect(await drain(engine.command({ sessionId: sid, name: "note" }))).toEqual([
-        { type: "error", message: "还没设置笔记库位置。去「设置 → 笔记库」选你的 Obsidian 仓库。" },
+        { type: "error", message: "还没设置笔记库位置。去「设置 → 笔记库」选一个，或新建笔记库。" },
       ]);
 
       mkdirSync(join(vault, "笔记规范"), { recursive: true });

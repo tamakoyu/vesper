@@ -3,7 +3,7 @@ import { lstat, open, readdir, rename } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
-import { checkVault, hashText } from "@vesper/agent";
+import { builtinVault, checkVault, hashText } from "@vesper/agent";
 import { expandHomePath } from "@vesper/core/platform-paths";
 import { MIGRATIONS, migrate } from "@vesper/db";
 import type { Ctx } from "../routes/ctx.ts";
@@ -195,10 +195,10 @@ export async function pack(
     } catch {
       if (options.notes) throw new TransferError("无法读取笔记库");
     }
-  }
+  } else vault = builtinVault(ctx.database);
   if (options.notes) {
     check(
-      vault && !(await lstat(expandHomePath(configured))).isSymbolicLink(),
+      vault && !(await lstat(expandHomePath(configured || vault))).isSymbolicLink(),
       "笔记库必须是普通文件夹",
     );
     check(!within(vault, realpathSync(work)), "笔记库不能包含夕星数据目录");

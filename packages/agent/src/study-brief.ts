@@ -7,19 +7,13 @@ import {
   studyTopics,
   topicScope,
 } from "@vesper/core";
-import {
-  type Database,
-  type MessagePart,
-  questionCounts,
-  readQuestionKnowledge,
-  SettingsRepo,
-} from "@vesper/db";
+import { type Database, type MessagePart, questionCounts, readQuestionKnowledge } from "@vesper/db";
 import { bankReference } from "./bank-reference.ts";
 import { readTextFile } from "./files.ts";
 import { numberPoints } from "./learn-proposal.ts";
 import { notesAllowed, studentNotePreference } from "./note-access.ts";
 import { openingNotes } from "./note-retrieval.ts";
-import { checkVault } from "./notes.ts";
+import { readableVault } from "./note-vault.ts";
 import { requiredPoints, routeHistory } from "./route-data.ts";
 import { answerEvidence, DAY_MS, isWrong, pointPriors } from "./scope-evidence.ts";
 import { openingOptions } from "./study-arrangement.ts";
@@ -119,7 +113,8 @@ function distribution(
 
 async function notes(database: Database, subject: string, terms: string[]) {
   try {
-    const root = checkVault(await new SettingsRepo(database.db).get<string>("notes.vaultPath"));
+    const root = readableVault(database);
+    if (!root) throw new Error("没有能读的笔记库");
     const hits = openingNotes(root, subject, terms);
     return hits.length ? hits : "未命中，按考纲或附件继续";
   } catch {

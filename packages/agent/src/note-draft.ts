@@ -8,7 +8,12 @@ import { dirname, join } from "node:path";
 import type { Context } from "@earendil-works/pi-ai";
 import { figureTranscript, localDay, SYLLABUS_LEAVES } from "@vesper/core";
 import { answerEvents, type Database, messages, sessionMarks, sessions } from "@vesper/db";
-import type { ModelRef, ModelService, ModelStreamOptions } from "@vesper/models";
+import {
+  isConnectionDrop,
+  type ModelRef,
+  type ModelService,
+  type ModelStreamOptions,
+} from "@vesper/models";
 import { asc, eq } from "drizzle-orm";
 import {
   applyOutput,
@@ -17,6 +22,7 @@ import {
   type Output,
   outputs,
   relevance,
+  rescueNew,
   selectNote,
   sourceOf,
   systemTokens,
@@ -24,7 +30,14 @@ import {
   type View,
   writtenSoFar,
 } from "./note-edit.ts";
-import { atomicNoteWrite, readNoteFile, vaultNotes, vaultRelative } from "./note-files.ts";
+import {
+  atomicNoteWrite,
+  noteErrorText,
+  readNoteFile,
+  vaultNotes,
+  vaultRelative,
+} from "./note-files.ts";
+import { legalSubjectPath, parsePlan, targetPath } from "./note-target.ts";
 import {
   checkVault,
   cleanNotePath,
@@ -62,7 +75,12 @@ const SESSION_RULES = `整理会话时的额外要求：
 
 /** 读规范，以及规范里「## 示例」一节链接到的笔记（每篇截 8000 字，只学格式） */
 export function loadSpec(root: string) {
-  const spec = readNote(root, SPEC_PATH);
+  let spec: string | null = null;
+  try {
+    spec = readNote(root, SPEC_PATH);
+  } catch {
+    // 规范读不了（比如是符号链接）就用简版，不耽误整理
+  }
   if (!spec) return { spec: FALLBACK_SPEC, examples: [] as { path: string; text: string }[] };
   const sec = (spec.split(/^## 示例\s*$/m)[1] ?? "").split(/^## /m)[0] ?? "";
   const links = [...sec.matchAll(/\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]/g)]
@@ -320,38 +338,76 @@ const MARK_PLAN_RULE =
 
 /* ───────── 草稿 ───────── */
 
-/** 调一次模型，拿回整段文字（不带工具） */
+const MAX_DROP_RETRIES = 2;
+/** 自定义接口的目录里没有输出上限，默认的 8192 连思考带正文不够写一篇新笔记 */
+const CUSTOM_OUTPUT = 32768;
+/** 平均每篇新笔记分不到这么多输出时，一篇一篇写 */
+const OUTPUT_PER_NOTE = 10000;
+const CUT_OFF =
+  "模型的输出上限不够，没写完就停了。换输出上限更大的模型，或把整理笔记模型的思考程度调低";
+
+const pause = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((done) => {
+    if (!ms || signal?.aborted) return done();
+    const timer = setTimeout(finish, ms);
+    function finish() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", finish);
+      done();
+    }
+    signal?.addEventListener("abort", finish);
+  });
+
+/** 输出被思考占满时，重来那次少想一点。本来就想得少的不动。 */
+const quicker = (ref: ModelRef): ModelRef =>
+  ref.thinking === "off" || ref.thinking === "minimal" ? ref : { ...ref, thinking: "low" };
+
+/**
+ * 调一次模型，拿回整段文字（不带工具）。草稿写完才给学生看，连接断了可以从头重来。
+ * 接口不认放宽后的输出上限时，退回目录里的值。
+ */
 async function complete(
   models: ModelService,
   ref: ModelRef,
   system: string,
   text: string,
   now: number,
-  opts: ModelStreamOptions,
+  opts: ModelStreamOptions & { maxTokens: number; safeTokens: number; retryDelayMs: number },
   onText?: (soFar: string) => void,
 ) {
   const ctx: Context = {
     systemPrompt: system,
     messages: [{ role: "user", content: text, timestamp: now }],
   };
-  let out = "";
-  let err = "";
-  for await (const ev of models.stream(ref, ctx, opts)) {
-    if (ev.type === "text") {
-      out += ev.delta;
-      onText?.(out);
-    } else if (ev.type === "error") err = ev.message;
+  const { safeTokens, retryDelayMs, ...stream } = opts;
+  for (let drops = 0; ; ) {
+    let out = "";
+    let err = "";
+    let cut = false;
+    const onMessage: ModelStreamOptions["onMessage"] = (m) => {
+      cut = m.stopReason === "length";
+    };
+    for await (const ev of models.stream(ref, ctx, { ...stream, onMessage })) {
+      if (ev.type === "text") {
+        out += ev.delta;
+        onText?.(out);
+      } else if (ev.type === "error") err = ev.message;
+    }
+    if (!err) return { text: out, cut };
+    if (stream.signal?.aborted) throw new Error(err);
+    if (isConnectionDrop(err) && drops < MAX_DROP_RETRIES) {
+      drops++;
+      await pause(retryDelayMs, stream.signal);
+    } else if (
+      stream.maxTokens > safeTokens &&
+      /max_(?:completion_|output_|new_)?tokens/i.test(err)
+    ) {
+      stream.maxTokens = safeTokens;
+      // 后面几次也别再试
+      opts.maxTokens = safeTokens;
+    } else throw new Error(err);
   }
-  if (err) throw new Error(err);
-  return out;
 }
-
-const parseJson = (raw: string) => {
-  const t = raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
-  const i = t.indexOf("{");
-  const j = t.lastIndexOf("}");
-  return JSON.parse(i >= 0 && j > i ? t.slice(i, j + 1) : t) as Record<string, unknown>;
-};
 
 /**
  * 新建的「NN-章名」笔记（章节笔记或公式速查）：课程总览（00-…总览）的章节表里有同名的章，就用那里的编号。
@@ -527,6 +583,8 @@ export async function draftNotes(input: {
   widgetsOf: (sessionId: string) => Promise<WidgetView[]>;
   now: number;
   signal?: AbortSignal;
+  /** 连接断开后隔多久重来（毫秒），默认 800 */
+  retryDelayMs?: number;
   step: (id: string, summary: string, status: "running" | "done") => void;
   /** 写笔记时每篇的进度，最多每 0.2 秒一次 */
   progress?: (progress: NoteProgress) => void;
@@ -550,14 +608,20 @@ export async function draftNotes(input: {
   const existing = allPaths.filter((p) => NOTE_SUBJECTS.includes(p.split("/")[0] ?? ""));
   const model = models.getModel(ref);
   if (!model) throw Error("找不到整理笔记的模型");
-  const maxTokens = Math.min(model.maxTokens, Math.ceil(model.contextWindow / 4));
+  const quarter = Math.ceil(model.contextWindow / 4);
+  const safeTokens = Math.min(model.maxTokens, quarter);
+  const maxTokens = ref.provider.startsWith("custom-")
+    ? Math.max(safeTokens, Math.min(CUSTOM_OUTPUT, quarter))
+    : safeTokens;
   const usage = {
-    purpose: "notes",
+    purpose: "notes" as const,
     slot,
     sessionId,
     maxTokens,
+    safeTokens,
+    retryDelayMs: input.retryDelayMs ?? 800,
     ...(signal ? { signal } : {}),
-  } as const;
+  } satisfies Parameters<typeof complete>[5];
   const budget = model.contextWindow - maxTokens - 256;
   const selected = candidates(
     existing,
@@ -597,21 +661,43 @@ ${beforeTranscript}会话记录（节选）：
     parts,
     Math.min(budget - systemTokens(planSystem) - tokens(planText), fixed + Math.floor(budget / 5)),
   );
-  const plan = parseJson(await complete(models, ref, planSystem, planText + excerpt, now, usage));
   const targets: Target[] = [];
+  const missed: { path: string; reason: string }[] = [];
   function add(t: Target) {
     if (!targets.some((x) => x.path === t.path)) targets.push(t);
   }
-  for (const t of Array.isArray(plan.targets) ? plan.targets : []) {
-    const path = cleanNotePath(String(t?.path ?? ""));
-    if (!NOTE_SUBJECTS.includes(path.split("/")[0] ?? "") || path.split("/").length < 2) continue;
-    add({
-      path: fixChapterNumber(root, path, existing),
-      kind: String(t.kind ?? ""),
-      reason: String(t.reason ?? ""),
-    });
+  let problem = "";
+  let cut = false;
+  for (let attempt = 0; attempt < 2 && !targets.length; attempt++) {
+    const again = problem ? `\n\n上次的回答不能用：${problem}。请重新回答，只输出 JSON。` : "";
+    const reply = await complete(
+      models,
+      cut ? quicker(ref) : ref,
+      planSystem,
+      planText + excerpt + again,
+      now,
+      usage,
+    );
+    cut = reply.cut;
+    missed.length = 0;
+    const planned = parsePlan(reply.text);
+    for (const t of planned) {
+      const path = targetPath(t.path, existing, s?.subject ?? "");
+      try {
+        if (!path) throw Error("看不出该放在哪个科目下");
+        add({ ...t, path: fixChapterNumber(root, path, existing) });
+      } catch (err) {
+        missed.push({ path: t.path, reason: noteErrorText(err) });
+      }
+    }
+    problem = cut
+      ? "没写完就到输出上限了"
+      : planned.length
+        ? `路径要以 ${NOTE_SUBJECTS.map((x) => `${x}/`).join("、")} 开头`
+        : "没有找到 targets";
   }
-  if (!targets.length) throw Error("模型没有规划出要写的笔记，再试一次");
+  if (!targets.length)
+    throw Error(cut ? CUT_OFF : "模型没有规划出要写的笔记，再试一次，或换个模型");
   if ((transcript.match(/\$[^$\n]{3,}\$/g) ?? []).length >= 6) {
     for (const t of [...targets]) {
       const m = /^(.+)\/((?!00-)\d{2}-[^/]+\.md)$/.exec(t.path);
@@ -624,12 +710,16 @@ ${beforeTranscript}会话记录（节选）：
       });
     }
   }
-  const missed = targets
-    .slice(MAX_TARGETS)
-    .map((t) => ({ path: t.path, reason: `本次最多整理 ${MAX_TARGETS} 篇，含公式速查` }));
-  const full = targets.slice(0, MAX_TARGETS).map((t) => {
-    const original = readNote(root, t.path);
-    return { ...t, src: original == null ? null : sourceOf(original) };
+  for (const t of targets.slice(MAX_TARGETS))
+    missed.push({ path: t.path, reason: `本次最多整理 ${MAX_TARGETS} 篇，含公式速查` });
+  const full = targets.slice(0, MAX_TARGETS).flatMap((t): Planned[] => {
+    try {
+      const original = readNote(root, t.path);
+      return [{ ...t, src: original == null ? null : sourceOf(original) }];
+    } catch (err) {
+      missed.push({ path: t.path, reason: noteErrorText(err) });
+      return [];
+    }
   });
   step("notes-plan", `规划好了 · ${full.length} 篇`, "done");
   step("notes-write", `写笔记 · ${full.length} 篇`, "running");
@@ -671,6 +761,7 @@ ${beforeTranscript}会话记录：
 `;
   const ready = new Map<string, NoteDraft>();
   const failures = new Map<string, ReturnType<typeof correction>>();
+  const cutOff = new Set<string>();
   const rows: NoteProgress["files"] = full.map((t) => ({
     path: withoutExt(t.path),
     status: "todo",
@@ -718,11 +809,17 @@ ${beforeTranscript}会话记录：
   }
   async function writeFor(batch: Planned[], retry = false, compact = false): Promise<void> {
     const heading = (t: Planned) =>
-      `### ${withoutExt(t.path)}（${t.src ? "修改" : "新建"}，${t.kind}）\n要写：${t.reason}\n${retry ? `上次有误，请重写本篇全部修改组。${failures.get(t.path)?.prompt}\n` : ""}`;
+      `### ${withoutExt(t.path)}（${t.src ? "修改" : "新建"}，${t.kind}）\n要写：${t.reason}\n${retry ? `${t.src ? "上次有误，请重写本篇全部修改组。" : "上次没有写成，请重新给出全文，写得精简些，FILE 和 END 两行都要有。"}${failures.get(t.path)?.prompt}\n` : ""}`;
+    // 分开写的几篇也要知道彼此，才能互相链接
+    const siblings =
+      batch.length < full.length
+        ? `本次一起整理的笔记（可以互相双链，这次只写后面列出要写的）：\n${full.map((t) => withoutExt(t.path)).join("\n")}\n\n`
+        : "";
     const available =
       budget -
       systemTokens(system) -
       tokens(instructions) -
+      tokens(siblings) -
       batch.reduce((n, t) => n + tokens(heading(t)) + 32, 0);
     const updates = batch.filter((t) => t.src);
     const sizes = updates.map((t) => tokens(t.src?.text ?? "")).sort((a, b) => a - b);
@@ -765,21 +862,47 @@ ${beforeTranscript}会话记录：
         return;
       }
     }
-    const request = `${instructions}${lecture}\n\n要写的笔记：\n${prompts.join("\n\n")}`;
+    const request = `${instructions}${lecture}\n\n${siblings}要写的笔记：\n${prompts.join("\n\n")}`;
     const writing = follow(batch, retry);
-    const raw = await complete(models, ref, system, request, now, usage, writing.text);
+    const { text: raw, cut } = await complete(
+      models,
+      retry && batch.some((t) => cutOff.has(t.path)) ? quicker(ref) : ref,
+      system,
+      request,
+      now,
+      usage,
+      writing.text,
+    );
     writing.end(raw);
-    const files = outputs(raw);
-    if (!files.length && batch.length === 1 && batch[0]?.src && raw.trim() && !/^=== /m.test(raw))
-      files.push({ path: batch[0].path, mode: "FILE", body: raw.replace(/\r\n?/g, "\n") });
+    const files = outputs(raw).map((f) =>
+      full.some((t) => t.path === f.path) ? f : { ...f, path: legalSubjectPath(f.path) },
+    );
+    const only = batch.length === 1 ? batch[0] : undefined;
+    let rescued = "";
+    if (!files.length && only && !cut && raw.trim()) {
+      if (!only.src) {
+        // 正文是完整的，只是漏了格式行
+        const found = rescueNew(raw);
+        if (found) {
+          files.push({ ...found, path: found.path ? legalSubjectPath(found.path) : only.path });
+          rescued = found.warn;
+        }
+      } else if (!/^=== /m.test(raw))
+        files.push({ path: only.path, mode: "FILE", body: raw.replace(/\r\n?/g, "\n") });
+    }
     const matched = matchPaths(full, batch, files);
     const pending: Planned[] = [];
     for (const t of batch) {
       const { src, path, kind, reason } = t;
       try {
         const f = matched.get(path);
-        if (!f?.body.trim()) throw Error(`${reason ? `${reason}，` : ""}未收到路径唯一匹配的内容`);
-        if (!src && f.mode !== "FILE") throw Error("新建笔记请按 FILE 格式给出全文");
+        if (!f?.body.trim()) {
+          if (cut) cutOff.add(path);
+          throw Error(cut ? CUT_OFF : `${reason ? `${reason}，` : ""}未收到路径唯一匹配的内容`);
+        }
+        // 新笔记写成 EDIT 但给的是全文，照样能用
+        if (!src && f.mode !== "FILE" && /^<<<<<<< /m.test(f.body))
+          throw Error("新建笔记请按 FILE 格式给出全文");
         const content = src ? "" : newFile(f.body);
         const result = src
           ? applyOutput(
@@ -791,7 +914,7 @@ ${beforeTranscript}会话记录：
             )
           : {
               content,
-              warn: "",
+              warn: rescued,
               changes: [
                 {
                   section: sourceOf(content).lines.find((l) => l.heading)?.section ?? "篇首",
@@ -818,10 +941,29 @@ ${beforeTranscript}会话记录：
     }
     if (pending.length) {
       step("notes-write", `重新核对 ${pending.length} 篇`, "running");
-      await writeFor(pending, true);
+      // 修改的一起补；新建的要写全文，一篇一篇来，不会再挤掉彼此
+      const updates = pending.filter((t) => t.src);
+      if (updates.length) await keepDone(updates, true);
+      for (const t of pending) if (!t.src) await keepDone([t], true);
     }
   }
-  await writeFor(full);
+  /** 后面的出错时留下已经写好的几篇，没写成的列出来 */
+  async function keepDone(batch: Planned[], retry = false) {
+    try {
+      await writeFor(batch, retry);
+    } catch (err) {
+      if (signal?.aborted || !ready.size) throw err;
+      for (const { path } of batch)
+        if (!ready.has(path) && !missed.some((m) => m.path === path))
+          missed.push({ path, reason: (err as Error).message });
+    }
+  }
+  const created = full.filter((t) => !t.src);
+  if (created.length > 1 && maxTokens / created.length < OUTPUT_PER_NOTE) {
+    const updates = full.filter((t) => t.src);
+    if (updates.length) await keepDone(updates);
+    for (const t of created) await keepDone([t]);
+  } else if (full.length) await writeFor(full);
   const notes = full.flatMap((t) => ready.get(t.path) ?? []);
   checkDrafts(notes, allPaths, (path) => full.find((t) => t.path === path)?.src?.raw);
   step(
@@ -871,7 +1013,7 @@ export function writeNotes(
       atomicNoteWrite(canonical, path, n.content, file);
       return { path: n.path, ok: true };
     } catch (err) {
-      return { path: n.path, ok: false, error: (err as Error).message };
+      return { path: n.path, ok: false, error: noteErrorText(err) };
     }
   });
 }

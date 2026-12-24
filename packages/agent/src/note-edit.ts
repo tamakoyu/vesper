@@ -70,6 +70,43 @@ function parseOutputs(raw: string, loose: boolean) {
   return result;
 }
 
+/**
+ * 只写一篇新笔记、回复已经写完，却没按格式来时，把正文救回来：漏了 END、代码块没闭合、直接给了正文。
+ * 直接给正文的要以标题或属性开头，免得把拒答和闲聊当成笔记。调用方要先确认不是被截断的。
+ */
+export function rescueNew(raw: string): (Output & { warn: string }) | null {
+  let lines = lf(raw).trim().split("\n");
+  if (
+    /^(`{3,}|~{3,})(?:markdown|md)?\s*$/i.test(lines[0] ?? "") &&
+    lines.at(-1) === lines[0]?.match(/^[`~]+/)?.[0]
+  )
+    lines = lines.slice(1, -1);
+  const heads = lines.flatMap((line, i) => {
+    const m = /^=== (?:FILE|EDIT):[ \t]*(.+?)[ \t]*===[ \t]*$/.exec(line);
+    return m ? [{ i, path: cleanNotePath(m[1] ?? "") }] : [];
+  });
+  if (heads.length > 1) return null;
+  const head = heads[0];
+  if (head) lines = lines.slice(head.i + 1);
+  const end = lines.findLastIndex((line) => /^=== *END *===\s*$/.test(line));
+  if (end >= 0) lines = lines.slice(0, end);
+  const body = lines.join("\n").trim();
+  if (!body || /^<<<<<<< /m.test(body)) return null;
+  if (!head && !/^\uFEFF?(?:---\n|#{1,6}[ \t])/.test(body)) return null;
+  let fence = "";
+  for (const line of lines) fence = fenceAfter(line, fence);
+  return {
+    path: head?.path ?? "",
+    mode: "FILE",
+    body: fence ? `${body}\n${fence}` : body,
+    warn: fence
+      ? "有个代码块没写结尾，已经补上，请核对"
+      : end < 0
+        ? "模型漏写了结束标记，请核对结尾是否完整"
+        : "",
+  };
+}
+
 /** 正在写的一行去掉列表、引用、表格和高亮记号。公式没写完整或没有文字的不显示。 */
 function readable(line: string) {
   let text = line.trim();

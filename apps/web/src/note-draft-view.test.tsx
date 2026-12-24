@@ -38,7 +38,7 @@ ${row}
   ],
 };
 let root: ReturnType<typeof createRoot>;
-function mount(n: Draft, state: WidgetView["state"] = null) {
+function mount(n: Draft, state: WidgetView["state"] = null, notesInApp?: boolean) {
   const w: WidgetView = {
     id: "w",
     kind: "note",
@@ -52,7 +52,7 @@ function mount(n: Draft, state: WidgetView["state"] = null) {
   const host = document.createElement("div");
   root = createRoot(host);
   const openNote = vi.fn();
-  const act = { openNote } as unknown as WidgetActions;
+  const act = { openNote, notesInApp } as unknown as WidgetActions;
   flushSync(() => root.render(<NoteDraftView w={w} act={act} />));
   function click(label: string) {
     const b = [...host.querySelectorAll("button")].find((el) => el.textContent === label);
@@ -121,6 +121,16 @@ it("写入后改动仍在，可打开笔记", () => {
   expect(host.textContent).toContain("✓ 已写入");
   expect(host.textContent).not.toContain("放弃");
   click("在 Obsidian 里打开");
+  expect(openNote).toHaveBeenCalledWith(draft.path);
+});
+it("笔记库不是 Obsidian 仓库时不提 Obsidian", () => {
+  const { host, click, openNote } = mount(
+    draft,
+    { note: { writtenAt: 1, written: [{ path: draft.path, ok: true }] } },
+    true,
+  );
+  expect(host.textContent).not.toContain("Obsidian");
+  click("打开笔记");
   expect(openNote).toHaveBeenCalledWith(draft.path);
 });
 it("部分成功显示已写入路径、错误和剩余改动，保留重试入口", () => {

@@ -34,6 +34,23 @@ export class NoteFileError extends Error {
 
 export const missingFile = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 
+const FILE_ERRORS: Record<string, string> = {
+  EACCES: "没有权限读写笔记库里的这个位置",
+  EPERM: "没有权限读写笔记库里的这个位置",
+  EROFS: "笔记库所在的磁盘是只读的",
+  ENOSPC: "磁盘空间不够",
+  EBUSY: "文件正被别的程序占用，关掉后再试",
+  ENAMETOOLONG: "笔记的名字太长，改短再试",
+  ENOENT: "笔记库里的文件夹或文件不见了，重新打开笔记库再试",
+  EIO: "磁盘读写出错，检查笔记库所在的磁盘",
+};
+/** 系统的文件错误换成看得懂的话，错误码留在括号里方便排查 */
+export function noteErrorText(error: unknown) {
+  const { code, message } = error as NodeJS.ErrnoException;
+  const text = code && FILE_ERRORS[code];
+  return text ? `${text}（${code}）` : message;
+}
+
 export function vaultRelative(relative: string, markdown = true) {
   if (typeof relative !== "string") throw new NoteFileError(400, "缺少笔记路径");
   const path = relative.replace(/\\/g, "/");
@@ -181,6 +198,31 @@ export function sameNoteVersion(a: NoteVersion | null, b: NoteVersion | null) {
   return a?.mtime === b?.mtime && a?.hash === b?.hash;
 }
 
+/**
+ * exFAT、部分网盘不支持硬链接。先独占建一个空文件占住名字，再改名换掉它，
+ * 同样不会覆盖已有的笔记，修改时间也不变。
+ */
+function renameWithoutLink(source: string, target: string) {
+  try {
+    closeSync(openSync(target, "wx"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST")
+      throw new NoteFileError(409, "已经有同名的笔记");
+    throw error;
+  }
+  const placeholder = () => {
+    const st = lstatSync(target, { throwIfNoEntry: false });
+    return !!st?.isFile() && st.size === 0;
+  };
+  try {
+    if (!placeholder()) throw new NoteFileError(409, "已经有同名的笔记");
+    renameSync(source, target);
+  } catch (error) {
+    if (placeholder()) unlinkSync(target);
+    throw error;
+  }
+}
+
 /** 临时文件与目标同目录。提交时重新检查；新建用独占链接发布，避免覆盖同步软件刚创建的文件。 */
 export function stageNoteWrite(root: string, path: string, text: string, current: NoteFile | null) {
   const target = vaultFile(root, path);
@@ -226,7 +268,7 @@ export function stageNoteWrite(root: string, path: string, text: string, current
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code === "EEXIST")
             throw new NoteFileError(409, "已经有同名的笔记");
-          throw error;
+          renameWithoutLink(temporary, target);
         }
       }
       return saved;
@@ -299,7 +341,8 @@ export function moveNoteFile(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST")
       throw new NoteFileError(409, "已经有同名的笔记");
-    throw error;
+    renameWithoutLink(source, target);
+    return;
   }
   try {
     const fromStat = lstatSync(vaultFile(root, from, true));

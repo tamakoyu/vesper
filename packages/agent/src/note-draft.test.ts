@@ -284,6 +284,8 @@ async function scenario(input: {
   count?: number;
   existing?: string[];
   window?: number;
+  /** 模型的输出上限。够大时几篇新笔记一次写完 */
+  output?: number;
   check?: (root: string, notes: NoteDraft[]) => void;
 }) {
   const root = mkdtempSync(join(tmpdir(), "vesper-edits-"));
@@ -317,8 +319,12 @@ async function scenario(input: {
     });
     const ref = { provider: "faux", model: "faux-echo" };
     const model = models.getModel(ref);
-    if (input.window && model)
-      vi.spyOn(models, "getModel").mockReturnValue({ ...model, contextWindow: input.window });
+    if ((input.window || input.output) && model)
+      vi.spyOn(models, "getModel").mockReturnValue({
+        ...model,
+        contextWindow: input.window ?? 272000,
+        maxTokens: input.output ?? model.maxTokens,
+      });
     const stream = vi.spyOn(models, "stream");
     const responses = [
       JSON.stringify({
@@ -444,6 +450,7 @@ it("总览不配速查，超额列出，短文件名只用一次", async () => {
   ];
   const result = await scenario({
     paths,
+    output: 128000,
     lesson: "例题 $a+b$ 与定义。".repeat(26),
     replies: [
       paths

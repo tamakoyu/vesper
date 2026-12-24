@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, extname, isAbsolute, join, parse, posix, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, parse, posix, resolve } from "node:path";
 import {
   atomicNoteWrite,
   checkNoteDestination,
@@ -18,6 +18,7 @@ import {
   stageNoteWrite,
   vaultFile,
   vaultRelative,
+  writableVault,
 } from "@vesper/agent";
 import {
   noteDir,
@@ -61,6 +62,8 @@ export interface VaultInfo {
   notes: number;
   hasSpec: boolean;
   obsidian: boolean;
+  /** 在 Obsidian 仓库里（包括选了仓库的子文件夹），能用 Obsidian 打开 */
+  opensInObsidian: boolean;
 }
 
 export interface NoteDocument {
@@ -200,6 +203,11 @@ function isObsidianVault(root: string) {
   }
 }
 
+function insideObsidian(root: string): boolean {
+  const parent = dirname(root);
+  return isObsidianVault(root) || (parent !== root && insideObsidian(parent));
+}
+
 export function notesRoutes(
   ctx: Ctx,
   openExternal?: (url: string) => void,
@@ -294,7 +302,14 @@ export function notesRoutes(
       defaultVaultName,
       detectedVaults,
     };
-    const unavailable = { ...info, ok: false, notes: 0, hasSpec: false, obsidian: false };
+    const unavailable = {
+      ...info,
+      ok: false,
+      notes: 0,
+      hasSpec: false,
+      obsidian: false,
+      opensInObsidian: false,
+    };
     if (!vaultPath) return unavailable;
     try {
       const root = checkVault(vaultPath);
@@ -304,6 +319,7 @@ export function notesRoutes(
         notes: listNotes(root).length,
         hasSpec: !!readNoteFile(root, SPEC_PATH),
         obsidian: isObsidianVault(root),
+        opensInObsidian: insideObsidian(root),
       };
     } catch (error) {
       return { ...unavailable, error: (error as Error).message };
@@ -374,14 +390,14 @@ export function notesRoutes(
   });
   app.get("/api/notes/list", async (_req, reply) => {
     try {
-      return listNotes(checkVault(await settings.get<string>("notes.vaultPath")));
+      return listNotes(writableVault(database));
     } catch (error) {
       return reply.code(400).send({ error: (error as Error).message });
     }
   });
   app.post<{ Body: { path?: string } }>("/api/notes/open", async (req, reply) => {
     try {
-      const root = checkVault(await settings.get<string>("notes.vaultPath"));
+      const root = writableVault(database);
       const raw = String(req.body?.path ?? "");
       const path = raw ? vaultRelative(/\.md$/i.test(raw) ? raw : `${raw}.md`) : "";
       const query = path

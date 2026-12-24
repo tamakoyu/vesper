@@ -33,7 +33,6 @@ import {
   readQuestionKnowledge,
   runSync,
   ScoreRepo,
-  SettingsRepo,
   sessionPhases,
   sessions,
 } from "@vesper/db";
@@ -42,7 +41,7 @@ import { bankReference, matchReference } from "./bank-reference.ts";
 import { isNoteTool, notesAllowed } from "./note-access.ts";
 import { type NoteRequest, retrieveNotes } from "./note-retrieval.ts";
 import { noteHistory, restrictedNote } from "./note-session.ts";
-import { checkVault } from "./notes.ts";
+import { readableVault } from "./note-vault.ts";
 import { choiceKey, ERROR_TYPES, logPaper, SUBJECTS } from "./paper-review.ts";
 import { nextProbe } from "./probe.ts";
 import { bankDenial, beforeCompose, nextQuestion, trainingDenial } from "./question-selection.ts";
@@ -116,13 +115,9 @@ async function sessionSubject(ctx: ToolContext) {
   return s?.subject ?? null;
 }
 
-/** 学生的笔记库位置（设置 notes.vaultPath），没设或不存在返回 null */
+/** 学生的笔记库位置，没有能读的返回 null */
 async function vaultOf(ctx: ToolContext) {
-  try {
-    return checkVault(await new SettingsRepo(ctx.database.db).get<string>("notes.vaultPath"));
-  } catch {
-    return null;
-  }
+  return readableVault(ctx.database) ?? null;
 }
 
 async function readMaterials(ctx: ToolContext, a: NoteRequest, search: boolean) {

@@ -605,3 +605,37 @@ it("确认后才通知桌面重启，所选空目录在重启前被占用则回�
   const backup = readdirSync(b.dataDir).find((n) => n.startsWith("before-transfer-"));
   expect(backup && existsSync(join(b.dataDir, backup, "vesper.db"))).toBe(true);
 });
+
+it("没选位置时导出内置笔记库，导入后成为新设备的笔记库，读过的记录仍对得上", async () => {
+  const a = await device();
+  expect((await a.call("options", {}, "GET")).json().vault).toBe(false);
+  const vault = join(a.dataDir, "notes");
+  mkdirSync(join(vault, "数学"), { recursive: true });
+  mkdirSync(join(vault, ".trash"));
+  writeFileSync(join(vault, "数学", "行列式.md"), "内置笔记");
+  writeFileSync(join(vault, ".trash", "旧.md"), "不带");
+  a.db.exec(`INSERT INTO sessions(id,title,updated_at) VALUES('s','课',1);
+ INSERT INTO messages(id,session_id,seq,role,parts) VALUES('m','s',1,'tool','[{"type":"tool_result","name":"notes_read","noteVault":"${hashText(vault)}","output":"x"}]')`);
+  expect((await a.call("options", {}, "GET")).json().vault).toBe(true);
+  const folder = temp();
+  const done = await a.call("export", { folder, notes: true });
+  expect(done.statusCode, done.body).toBe(200);
+
+  const b = await device();
+  const preview = await b.call("preview", readFileSync(done.json().path));
+  expect(preview.statusCode, preview.body).toBe(200);
+  expect(preview.json().counts.notes).toBe(1);
+  const confirm = await b.call("confirm", { skipSecrets: true });
+  expect(confirm.statusCode, confirm.body).toBe(200);
+  await b.close();
+  await recoverTransfer(b.dataDir, b.secrets);
+  const target = join(b.dataDir, "夕星笔记");
+  expect(readFileSync(join(target, "数学", "行列式.md"), "utf8")).toBe("内置笔记");
+  expect(existsSync(join(target, ".trash"))).toBe(false);
+  const restored = openDatabase(join(b.dataDir, "vesper.db"));
+  cleanup.push(() => restored.close());
+  expect(await new SettingsRepo(restored.db).get("notes.vaultPath")).toBe(target);
+  expect(String(restored.sqlite.prepare("SELECT parts FROM messages").get()?.parts)).toContain(
+    hashText(target),
+  );
+});

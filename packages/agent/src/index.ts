@@ -23,6 +23,7 @@ export {
 export { isNoteTool } from "./note-access.ts";
 export { loadSpec } from "./note-draft.ts";
 export * from "./note-files.ts";
+export { builtinVault, registerBuiltinVault, writableVault } from "./note-vault.ts";
 export { checkVault, hashText, listNotes, notePath } from "./notes.ts";
 export { buildSystemPrompt, RULES } from "./prompt.ts";
 export { PROMPTS } from "./prompts.gen.ts";

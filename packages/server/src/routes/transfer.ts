@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { builtinVault } from "@vesper/agent";
 import type { SlotConfig } from "@vesper/models";
 import type { FastifyRequest } from "fastify";
 import desktop from "../../../../apps/desktop/package.json" with { type: "json" };
@@ -109,7 +110,7 @@ export function transferRoutes(ctx: Ctx, opts: AppOptions, busy: () => boolean, 
       }
     });
     api.get("/api/transfer/options", async () => ({
-      vault: !!(await settings.get("notes.vaultPath")),
+      vault: !!((await settings.get("notes.vaultPath")) || builtinVault(ctx.database)),
       folder: paths.downloadsDir ?? join(homedir(), "Downloads"),
     }));
     api.get("/api/transfer/progress", async (req) => ({ text: current(req).text }));

@@ -24,7 +24,8 @@ import {
 } from "@vesper/core";
 import { type Database, type MessagePart, STUDY_SETUP_KEY } from "@vesper/db";
 import { notesAllowed } from "./note-access.ts";
-import { noteHistory, sessionVault } from "./note-session.ts";
+import { noteHistory } from "./note-session.ts";
+import { readableVault } from "./note-vault.ts";
 import { atomic } from "./study/study-days.ts";
 import {
   evaluatedUnits,
@@ -993,7 +994,7 @@ function confirmedSource(
   };
   if (ctx.allowNotes ?? notesAllowed(database, ctx.sessionId)) {
     if (Array.isArray(brief.笔记)) materials.push(...brief.笔记.map((n) => n.path));
-    const root = sessionVault(database);
+    const root = readableVault(database);
     if (root) {
       const history = noteHistory(database, ctx.sessionId, root);
       materials.push(...history.paths);
