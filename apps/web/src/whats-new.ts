@@ -7,6 +7,28 @@ export interface WhatsNewRelease {
 /** 版本按从新到旧排列，应用内更新介绍和 GitHub 发布说明共用。 */
 export const whatsNew: readonly WhatsNewRelease[] = [
   {
+    version: "0.1.19",
+    date: "2026-12-27",
+    items: [
+      {
+        title: "iPad 手写不再写着写着就断",
+        detail: "偶尔漏掉一次抬笔，下一笔照常写，按钮也照常能点，不用重新连接笔。",
+      },
+      {
+        title: "点「纠错」不再卡住",
+        detail: "等结果时可以接着写，点别处就能收起提示。改好的题面马上显示，错题重做里也一样。",
+      },
+      {
+        title: "写得多也流畅",
+        detail: "一页写了上千笔，抬笔、移动和缩放也不再一顿一顿。一道题最多能写 10000 笔。",
+      },
+      {
+        title: "网络不好时能退出来",
+        detail: "保存、退出或提交迟迟没有回应时，会停下来说明原因，可以再试一次。",
+      },
+    ],
+  },
+  {
     version: "0.1.18",
     date: "2026-12-24",
     items: [
