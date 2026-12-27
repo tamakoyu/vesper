@@ -7,12 +7,11 @@ import { toPaperInk } from "./paper-ink.ts";
 
 type InkMessage = Extract<ServerMessage, { type: "paper.ink" }>;
 type WidgetPaper = { job: PaperJob; active: boolean; local?: boolean };
-type PaperStrokes = Pick<PaperJob["ink"], "strokes" | "redStrokes">;
 
 let current: WidgetPaper | undefined;
 let connected = false;
 let lastInk: InkMessage | undefined;
-let localInk: { id: string; ink: PaperStrokes; choice: string[] } | undefined;
+let localInk: { id: string; strokes: Stroke[]; choice: string[] } | undefined;
 let readActiveStroke: (() => Stroke[] | undefined) | undefined;
 let lifecycle = 0;
 const retained = new Map<string, WidgetPaper>();
@@ -49,7 +48,7 @@ function retainCurrent(local = false) {
   const job = current.job;
   const edited = local && localInk?.id === job.id ? localInk : undefined;
   const strokes = local ? readActiveStroke?.() : undefined;
-  const ink = strokes ? toPaperInk(strokes) : edited?.ink;
+  const ink = strokes ? toPaperInk(strokes) : edited ? toPaperInk(edited.strokes) : undefined;
   const draft = ink
     ? { ...job, choice: edited?.choice ?? job.choice, ink: { ...job.ink, ...ink } }
     : job;
@@ -72,8 +71,8 @@ function restoreCurrent(job: PaperJob | null) {
   notify();
 }
 
-export function rememberPaperInk(id: string, ink: PaperStrokes, choice: string[]) {
-  localInk = { id, ink, choice };
+export function rememberPaperInk(id: string, strokes: Stroke[], choice: string[]) {
+  localInk = { id, strokes, choice };
 }
 
 export function watchActiveStroke(read: () => Stroke[] | undefined) {
@@ -94,12 +93,13 @@ export function clearPaperDraft(widgetId: string) {
   if (retained.delete(widgetId)) notify();
 }
 
-export async function refreshPaper(sessionId?: string) {
+export async function refreshPaper(sessionId?: string, timeoutMs?: number) {
   for (;;) {
     const version = lifecycle;
     if (sessionId) {
       const { job, drafts } = await api<SessionPaper>(
         `/api/paper?sessionId=${encodeURIComponent(sessionId)}`,
+        timeoutMs ? { timeoutMs, action: "读取纸面" } : {},
       );
       if (version !== lifecycle) continue;
       for (const [widgetId, saved] of retained) {

@@ -122,7 +122,7 @@ export const fixTypo = (id: string, body: QuestionEdit & { dismiss?: boolean }) 
 export const undoTypo = (id: string, fixId?: string) =>
   api(
     `/api/questions/${encodeURIComponent(id)}/typo${fixId ? `?fixId=${encodeURIComponent(fixId)}` : ""}`,
-    { method: "DELETE" },
+    { method: "DELETE", timeoutMs: 15000, action: "撤销" },
   );
 
 export const packUrl = (subjects: string[], labels: boolean, adapted: boolean) =>
@@ -176,7 +176,11 @@ export type LivePracticeSet = Omit<PracticeSetView, "draft"> & {
   grading: boolean;
 };
 export const getPracticeSet = (id: string, signal?: AbortSignal) =>
-  api<LivePracticeSet>(`/api/practice/${id}`, signal ? { signal } : {});
+  api<LivePracticeSet>(`/api/practice/${id}`, {
+    timeoutMs: 15000,
+    action: "读取练习",
+    ...(signal ? { signal } : {}),
+  });
 export const usePracticeSet = (id: string | undefined) =>
   useQuery({
     queryKey: ["practice", "set", id],
@@ -217,12 +221,16 @@ export const saveDraft = (id: string, draft: Partial<Draft>) =>
   api<{ revision: number }>(`/api/practice/${id}/draft`, {
     method: "PUT",
     body: { draft },
+    timeoutMs: 15000,
+    action: "保存草稿",
     identifyClient: true,
   });
 export const submitPractice = (id: string, draft: Partial<Draft>, expectedRevision: number) =>
   api(`/api/practice/${id}/submit`, {
     method: "POST",
     body: { draft, expectedRevision },
+    timeoutMs: 15000,
+    action: "交卷",
     identifyClient: true,
   });
 export const correctPractice = (id: string, questionId: string, result: string) =>
@@ -482,8 +490,13 @@ export const CONTEXT_TEXT: Record<string, string> = {
 export async function aiFixQuestion(id: string, body: import("@vesper/agent").TypoSelection) {
   const result = await api<
     { changed: false } | { changed: true; fixed: string; reason: string; fixId: string }
-  >(`/api/questions/${encodeURIComponent(id)}/ai-fix`, { method: "POST", body });
-  if (result.changed) await refreshQuestion(id);
+  >(`/api/questions/${encodeURIComponent(id)}/ai-fix`, {
+    method: "POST",
+    body,
+    timeoutMs: 130000,
+    action: "纠错",
+  });
+  if (result.changed) applyFixedField(id, body, result.fixed);
   return result;
 }
 
@@ -493,4 +506,40 @@ export async function refreshQuestion(id: string) {
     queryClient.invalidateQueries({ queryKey: ["practice"] }),
     queryClient.invalidateQueries({ queryKey: ["mistakes"] }),
   ]);
+}
+
+// 同一修改还会广播 data.changed，整套练习仅由广播重取。先就地更新
+// 命中的字段，既不等待网络，也不让迟到的响应覆盖另一端更新的正文。
+export function applyFixedField(
+  id: string,
+  { field, baseline }: import("@vesper/agent").TypoSelection,
+  fixed: string,
+) {
+  function patch<
+    T extends {
+      stem: string;
+      options: { key: string; text: string }[] | null;
+      answer?: string | null;
+      analysis?: string | null;
+    },
+  >(q: T): T {
+    if (field === "stem" || field === "answer" || field === "analysis") {
+      return q[field] === baseline ? { ...q, [field]: fixed } : q;
+    }
+    if (!q.options) return q;
+    const options = q.options.map((o) =>
+      `options.${o.key}` === field && o.text === baseline ? { ...o, text: fixed } : o,
+    );
+    return { ...q, options };
+  }
+  queryClient.setQueryData<QuestionDetail>(["question", id], (q) => q && patch(q));
+  queryClient.setQueriesData<LivePracticeSet>({ queryKey: ["practice", "set"] }, (set) => {
+    if (!set || set.mode === "weekly" || !set.questions.some((q) => q.id === id)) return;
+    return { ...set, questions: set.questions.map((q) => (q.id === id ? patch(q) : q)) };
+  });
+  for (const key of ["open", "archived"]) {
+    queryClient.setQueryData<MistakeItem[]>(["mistakes", key], (items) =>
+      items?.map((m) => (m.questionId === id && !m.redoVariant ? patch(m) : m)),
+    );
+  }
 }

@@ -156,9 +156,28 @@ export function bankRoutes(ctx: Ctx) {
       const { id } = req.params;
       const q = readSolutionQuestion(sqlite, id);
       if (!q) return reply.code(404).send({ error: "找不到这道题" });
+      const controller = new AbortController();
+      const signal = AbortSignal.any([controller.signal, shutdown.signal]);
+      const disconnect = () => controller.abort();
+      reply.raw.once("close", disconnect);
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, 120_000);
       try {
         checkTypoSelection(q, req.body);
-        const result = await generateTypoFix(ctx, sqlite, q, req.body, shutdown.signal);
+        if (reply.raw.destroyed) disconnect();
+        signal.throwIfAborted();
+        // 即使供应商迟迟不结束流，客户端也能按时收到超时错误。
+        const cancelled = new Promise<never>((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+        const result = await Promise.race([
+          generateTypoFix(ctx, sqlite, q, req.body, signal),
+          cancelled,
+        ]);
+        signal.throwIfAborted();
         if (!result.changed) {
           const current = readSolutionQuestion(sqlite, id);
           if (!current) throw new TypoConflict();
@@ -170,6 +189,7 @@ export function bankRoutes(ctx: Ctx) {
           const current = readSolutionQuestion(sqlite, id);
           if (!current) throw new TypoConflict();
           checkTypoSelection(current, req.body);
+          signal.throwIfAborted();
           all[id] = fixTypo(
             sqlite,
             dataDir,
@@ -182,9 +202,13 @@ export function bankRoutes(ctx: Ctx) {
         ctx.changed("bank", "practice", "mistakes");
         return { ...result, fixId };
       } catch (err) {
+        if (timedOut) return reply.code(504).send({ error: "纠错超时，请重试" });
         return reply
           .code(err instanceof TypoConflict ? 409 : 400)
           .send({ error: (err as Error).message });
+      } finally {
+        clearTimeout(timer);
+        reply.raw.off("close", disconnect);
       }
     },
   );

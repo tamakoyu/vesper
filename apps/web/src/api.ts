@@ -106,22 +106,60 @@ export async function readApiResponse<T>(res: Response, action = "请求"): Prom
   return data as T;
 }
 
+/** 计时覆盖响应正文。即使底层中止后仍未结束，保存队列也会释放。 */
+export async function withRequestTimeout<T>(
+  ms: number,
+  action: string,
+  run: (signal: AbortSignal) => Promise<T>,
+  parent?: AbortSignal,
+): Promise<T> {
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  if (parent?.aborted) cancel();
+  else parent?.addEventListener("abort", cancel, { once: true });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new ApiError(`${action}超时，请重试`));
+      cancel();
+    }, ms);
+  });
+  try {
+    return await Promise.race([run(controller.signal), timeout]);
+  } finally {
+    clearTimeout(timer);
+    parent?.removeEventListener("abort", cancel);
+  }
+}
+
 export async function api<T>(
   path: string,
-  init: { method?: string; body?: unknown; identifyClient?: boolean; signal?: AbortSignal } = {},
+  init: {
+    method?: string;
+    body?: unknown;
+    identifyClient?: boolean;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+    action?: string;
+  } = {},
 ): Promise<T> {
   const clientId = init.identifyClient ? socket.clientId : null;
-  const res = await fetch(path, {
-    method: init.method ?? "GET",
-    headers: {
-      ...authHeaders(),
-      ...(clientId ? { "x-vesper-client": clientId } : {}),
-      ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
-    },
-    ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
-    ...(init.signal ? { signal: init.signal } : {}),
-  });
-  return readApiResponse<T>(res);
+  const send = async (signal?: AbortSignal) => {
+    const res = await fetch(path, {
+      method: init.method ?? "GET",
+      headers: {
+        ...authHeaders(),
+        ...(clientId ? { "x-vesper-client": clientId } : {}),
+        ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
+      },
+      ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+      ...(signal ? { signal } : {}),
+    });
+    return readApiResponse<T>(res);
+  };
+  return init.timeoutMs
+    ? withRequestTimeout(init.timeoutMs, init.action ?? "请求", send, init.signal)
+    : send(init.signal);
 }
 
 export async function pairDevice(code: string) {

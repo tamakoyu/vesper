@@ -620,7 +620,7 @@ async function answersWithInk(qs: ExamQuestion[], { answers, ink }: Draft) {
     if (isChoice(x) || !strokes?.length) continue;
     const blob = await strokesToBlob(strokes);
     if (!blob) continue;
-    const ref = await uploadImage(blob);
+    const ref = await uploadImage(blob, 60000);
     next[x.id] = { ...answers[x.id], images: [...(answers[x.id]?.images ?? []), ref] };
   }
   return next;
@@ -700,7 +700,7 @@ function PaperExam({
   const confirmTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [confirm, setConfirm] = useState(false);
   const [problem, setProblem] = useState("");
-  const { draft, flush, setAnswer, setInk } = usePracticeDraft(set, !!busy);
+  const { draft, flush, setAnswer, setInk, saveError } = usePracticeDraft(set, !!busy);
   const inkScale = fitInkScale(draft.inkSize ?? paperSize, paperSize);
   const currentInk = draft.ink[q.id];
   const paperInk = useMemo(
@@ -812,7 +812,7 @@ function PaperExam({
         )
       }
       busy={!!busy}
-      error={problem || error}
+      error={problem || error || saveError}
       onExit={() => void exit()}
       actions={
         <>

@@ -377,6 +377,9 @@ describe("练习实时同步", () => {
       grading: false,
       result: { answers: { q1: { choice: "A" }, q2: { choice: "A" }, q3: { choice: "A" } } },
     });
+    expect((await change("submit", fromMac, { expectedRevision: now.revision })).statusCode).toBe(
+      400,
+    );
   });
 });
 
@@ -428,7 +431,8 @@ describe("纸上作答", () => {
     expect((await write(job.id, { strokes }, LOCAL)).statusCode).toBe(403);
     expect((await write(job.id, { strokes: [[[1, 2]]] })).statusCode).toBe(400);
     expect(
-      (await write(job.id, { strokes: Array.from({ length: 2001 }, () => strokes[0]) })).statusCode,
+      (await write(job.id, { strokes: Array.from({ length: 10001 }, () => strokes[0]) }))
+        .statusCode,
     ).toBe(400);
     expect((await write(job.id, { strokes, redStrokes: [1] })).statusCode).toBe(400);
     const saved = (await write(job.id, { strokes, redStrokes: [0] })).json();
@@ -559,6 +563,8 @@ describe("纸上作答", () => {
         reason: "submitted",
       }),
     );
+    // 提交成功但回执丢失，原任务重试不能再接受一次作答。
+    expect((await submit(again.id, { revision: 0 })).statusCode).toBe(404);
     const unknown = await vi.waitFor(async () => {
       const response = await open("w6");
       expect(response.statusCode).toBe(200);

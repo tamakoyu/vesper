@@ -317,7 +317,11 @@ export function Palette({
           }}
           onPointerDown={(e) => {
             grab.current = e.clientX;
-            e.currentTarget.setPointerCapture(e.pointerId);
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              endDrag();
+            }
           }}
           onPointerMove={(e) => {
             if (grab.current !== null && palette.current)

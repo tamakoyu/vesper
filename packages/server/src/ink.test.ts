@@ -24,7 +24,7 @@ it("首点允许 3–7 个有限数，后续严格三字段，限制笔数和总
     ]),
   ).toBe(false);
   const point = [1, 2, 0.5];
-  expect(validStrokes(Array(2001).fill([point]))).toBe(false);
+  expect(validStrokes(Array(10001).fill([point]))).toBe(false);
   expect(validStrokes([Array(200001).fill(point)])).toBe(false);
-  expect(validStrokes(Array(2000).fill(Array(100).fill(point)))).toBe(true);
+  expect(validStrokes(Array(10000).fill(Array(20).fill(point)))).toBe(true);
 });

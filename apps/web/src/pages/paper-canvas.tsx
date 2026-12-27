@@ -1,6 +1,7 @@
 import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { flushSync } from "react-dom";
 import { lanReload } from "../api.ts";
-import { drawStrokes, type Stroke, visibleInk } from "../ink.ts";
+import { drawStrokes, type Stroke, strokeVisible, visibleInk } from "../ink.ts";
 import { watchActiveStroke } from "../paper-channel.ts";
 import {
   type Dock,
@@ -39,6 +40,7 @@ interface Props {
   onCopy: () => void;
   onDelete: () => void;
   onTravel: (direction: "undo" | "redo") => void;
+  suspended: boolean;
   busy: boolean;
   session: boolean;
 }
@@ -53,10 +55,11 @@ function touchPair(touches: Map<number, Point>) {
   };
 }
 type Trail = Point & { t: number };
+const PREVIEW_SEGMENTS = 12_000;
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function PaperCanvas(props: Props) {
-  const { session, camera, settings, rulerOn, selection, strokes, busy } = props;
+  const { session, camera, settings, rulerOn, selection, strokes, busy, suspended } = props;
   const surface = useRef<HTMLDivElement>(null);
   const leaf = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -112,6 +115,14 @@ export function PaperCanvas(props: Props) {
       anim = 0;
     const touches = new Map<number, Point>();
     let drawing: Drawing | null = null;
+    let lastSample = 0;
+    let lostTimer: ReturnType<typeof setTimeout> | undefined;
+    let ending = false;
+    // 仅为未收到真实 up/cancel 的接触保留续写资格。
+    const resumable = new Set<number>();
+    let pendingText: number | null = null;
+    const targets = new Map<number, Element>();
+    let selecting: number | null = null;
     const releaseReload = session ? watchActiveStroke(() => drawing?.snapshot()) : undefined;
     let pinch:
       | (NonNullable<ReturnType<typeof touchPair>> & { view: PaperView; angle0: number })
@@ -122,16 +133,82 @@ export function PaperCanvas(props: Props) {
     let paintedInk: Stroke[] | undefined;
     let paintedView: PaperView | undefined;
 
+    let shownView: PaperView | undefined;
+    let segments = 0;
+    let refine: ReturnType<typeof setTimeout> | undefined;
+    // 底图四边各留一段可平移区域，超出时当帧补齐。临时层仍按视口大小绘制。
+    const margin = 96;
     function clear(g: CanvasRenderingContext2D, layer: HTMLCanvasElement) {
-      const dx = layer.width / viewport.width,
-        dy = layer.height / viewport.height,
+      const pad = layer === cv ? margin : 0;
+      const dx = layer.width / (viewport.width + 2 * pad),
+        dy = layer.height / (viewport.height + 2 * pad),
         scale = paperScale(view);
       g.resetTransform();
       g.clearRect(0, 0, layer.width, layer.height);
-      g.setTransform(dx * scale, 0, 0, dy * scale, dx * view.x, dy * view.y);
+      g.setTransform(dx * scale, 0, 0, dy * scale, dx * (view.x + pad), dy * (view.y + pad));
     }
 
-    function paint() {
+    function paintBase(
+      g: CanvasRenderingContext2D,
+      layer: HTMLCanvasElement,
+      ink: Stroke[],
+      exact: boolean,
+    ) {
+      if (paintedView === view && paintedInk === ink) {
+        if (layer.style.transform) layer.style.transform = "";
+        return;
+      }
+      clearTimeout(refine);
+      refine = undefined;
+      if (!exact && !drawing && paintedView && paintedInk === ink && segments >= PREVIEW_SEGMENTS) {
+        const ratio = view.zoom / paintedView.zoom;
+        const x = view.x + margin - (paintedView.x + margin) * ratio;
+        const y = view.y + margin - (paintedView.y + margin) * ratio;
+        const covers = (offset: number, size: number) =>
+          offset <= margin && offset + (size + 2 * margin) * ratio >= size + margin;
+        if (covers(x, viewport.width) && covers(y, viewport.height)) {
+          layer.style.transform = `translate(${x}px,${y}px) scale(${ratio})`;
+          refine = setTimeout(() => paint(true), 85);
+          return;
+        }
+      }
+      layer.style.transform = "";
+      const last = ink.at(-1);
+      const append =
+        paintedView === view &&
+        paintedInk &&
+        last &&
+        last[0]?.[5] !== 3 &&
+        ink.length === paintedInk.length + 1 &&
+        paintedInk.every((s, i) => s === ink[i]);
+      if (!append) {
+        clear(g, layer);
+        segments = 0;
+      }
+      const scale = paperScale(view);
+      const visible = visibleInk(append && last ? [last] : ink, {
+        x: -(view.x + margin) / scale,
+        y: -(view.y + margin) / scale,
+        width: (viewport.width + 2 * margin) / scale,
+        height: (viewport.height + 2 * margin) / scale,
+      });
+      drawStrokes(g, visible, pen, red);
+      // 只计算与视口相交的笔画，四边预绘的笔迹不算进阈值。
+      const screen = {
+        x: -view.x / scale,
+        y: -view.y / scale,
+        width: viewport.width / scale,
+        height: viewport.height / scale,
+      };
+      for (const s of visible) {
+        if (segments >= PREVIEW_SEGMENTS) break;
+        if (strokeVisible(s, screen)) segments += Math.max(1, s.length - 1);
+      }
+      paintedInk = ink;
+      paintedView = view;
+    }
+
+    function paint(exact = false) {
       if (
         !el ||
         !page ||
@@ -149,7 +226,8 @@ export function PaperCanvas(props: Props) {
       const ink = drawing?.ink ?? latest.current.strokes;
       const scale = paperScale(view),
         px = 1 / scale;
-      if (paintedView !== view) {
+      if (shownView !== view) {
+        shownView = view;
         page.style.transform = `translate(${view.x}px,${view.y}px) scale(${scale})`;
         let step = 24 * view.zoom;
         while (step < 14) step *= 2;
@@ -157,18 +235,7 @@ export function PaperCanvas(props: Props) {
         el.style.backgroundPosition = `${view.x - step / 2}px ${view.y - step / 2}px`;
         percent.textContent = `${Math.round(view.zoom * 100)}%`;
       }
-      if (paintedView !== view || paintedInk !== ink) {
-        clear(ctx, cv);
-        const visible = visibleInk(ink, {
-          x: -view.x * px,
-          y: -view.y * px,
-          width: viewport.width * px,
-          height: viewport.height * px,
-        });
-        drawStrokes(ctx, visible, pen, red);
-        paintedInk = ink;
-        paintedView = view;
-      }
+      paintBase(ctx, cv, ink, exact);
       const x = view.x + 64 * scale,
         y = view.y + 88 * scale;
       const lost =
@@ -176,7 +243,7 @@ export function PaperCanvas(props: Props) {
         y > viewport.height - 60 ||
         x + 872 * scale < 160 ||
         x > viewport.width - 60;
-      homeButton.hidden = !lost && !back;
+      if (homeButton.hidden !== (!lost && !back)) homeButton.hidden = !lost && !back;
       const label = back && !lost ? "回到刚才" : "看题";
       if (homeButton.textContent !== label) homeButton.textContent = label;
       clear(liveCtx, live);
@@ -199,7 +266,8 @@ export function PaperCanvas(props: Props) {
         liveCtx.setLineDash([]);
       }
       const selected = drawing?.selection ?? latest.current.selection;
-      sel.hidden = !!drawing || !selected.length;
+      if (sel.hidden !== (!!drawing || !selected.length))
+        sel.hidden = !!drawing || !selected.length;
       if (selected.length) {
         const b = selectionBox(selected);
         liveCtx.setLineDash([5 * px, 4 * px]);
@@ -238,12 +306,16 @@ export function PaperCanvas(props: Props) {
       viewport = next;
       view = saved ? resizePaper(saved.view, saved.viewport, next, saved.dock, dock) : home();
       if (back && saved) back = resizePaper(back, saved.viewport, next, saved.dock, dock);
-      touches.clear();
-      pinch = null;
-      gesture = null;
+      resetTouches();
       const dpr = devicePixelRatio || 1;
-      cv.width = live.width = Math.round(next.width * dpr);
-      cv.height = live.height = Math.round(next.height * dpr);
+      live.width = Math.round(next.width * dpr);
+      live.height = Math.round(next.height * dpr);
+      cv.style.transformOrigin = "0 0";
+      cv.style.left = cv.style.top = `-${margin}px`;
+      cv.style.width = `${next.width + 2 * margin}px`;
+      cv.style.height = `${next.height + 2 * margin}px`;
+      cv.width = Math.round((next.width + 2 * margin) * dpr);
+      cv.height = Math.round((next.height + 2 * margin) * dpr);
       if (ruler) {
         ruler.x = Math.min(next.width, ruler.x);
         ruler.y = Math.min(next.height, ruler.y);
@@ -319,16 +391,129 @@ export function PaperCanvas(props: Props) {
       } catch {}
     }
 
-    function down(e: PointerEvent) {
-      if (drawing && e.pointerType === "touch") e.preventDefault();
-      if (latest.current.busy || !viewport.width || drawing) return;
+    function resetTouches() {
+      touches.clear();
+      targets.clear();
+      pendingText = null;
+      selecting = null;
+      trail = [];
+      onRule = false;
+      pinch = null;
+      gesture = null;
+    }
+
+    function forgetTouch(id: number) {
+      targets.delete(id);
+      if (pendingText === id) pendingText = null;
+      if (selecting === id) selecting = null;
+      if (!touches.delete(id)) return;
+      pinch = null;
+      trail = [];
+      if (!touches.size) onRule = false;
+    }
+
+    function pruneTouches() {
+      for (const [id, target] of targets) if (!el?.contains(target)) forgetTouch(id);
+    }
+
+    function checkSelection() {
+      if (touches.size !== 1 || onRule) return;
+      const id = touches.keys().next().value;
+      if (id === undefined) return;
+      const field = targets.get(id)?.closest("[data-typo-field]");
+      const sel = getSelection();
+      if (field && sel && !sel.isCollapsed && field.contains(sel.anchorNode)) {
+        touches.delete(id);
+        pendingText = null;
+        selecting = id;
+        trail = [];
+      }
+    }
+
+    // 入口同时用于真实结束和丢事件恢复。事件内同步交回，下一笔立即读到
+    // 最新墨迹、工具和撤销记录。挂起时已在 React 提交阶段，不嵌套 flushSync。
+    function endDrawing(e?: PointerEvent, discard = false, inLayout = false) {
+      const active = drawing;
+      if (!active || ending) return;
+      ending = true;
+      try {
+        if (discard || latest.current.busy) return;
+        if (e?.type === "pointerup")
+          active.sampleEnd(local(e), e.pointerType === "mouse" ? 0.5 : e.pressure, view, ruler);
+        const next = active.finish();
+        if (active.live.length) back = null;
+        const commit = () => {
+          latest.current.onChange(next, active.selection);
+          if (active.shape) latest.current.onShape();
+        };
+        if (inLayout) commit();
+        else flushSync(commit);
+      } catch (error) {
+        console.error("纸面收笔失败", error);
+      } finally {
+        clearTimeout(lostTimer);
+        lostTimer = undefined;
+        if (!e && !discard) resumable.add(active.id);
+        drawing = null;
+        ending = false;
+        overlay?.removeAttribute("data-pen-active");
+        if (releaseReload) lanReload.changed();
+        schedulePaint();
+      }
+    }
+
+    function waitForContact() {
+      clearTimeout(lostTimer);
+      lostTimer = setTimeout(() => endDrawing(), 250);
+    }
+
+    function suspend(inLayout = false) {
+      endDrawing(undefined, false, inLayout);
+      resetTouches();
+      resumable.clear();
       cancelAnimationFrame(anim);
-      const onText = e.target instanceof Element && !!e.target.closest("[data-typo-field]");
+    }
+
+    function startStroke(e: PointerEvent, p: Point) {
+      cancelAnimationFrame(anim);
+      resetTouches();
+      resumable.delete(e.pointerId);
+      try {
+        if (paintedView !== view) paint(true);
+        latest.current.onInteract();
+        const active = new Drawing(e.pointerId, p, view, ruler, latest.current);
+        active.sample(p, e.pointerType === "mouse" ? 0.5 : e.pressure, view, ruler);
+        lastSample = performance.now();
+        drawing = active;
+        overlay?.setAttribute("data-pen-active", "");
+        capture(e.pointerId);
+        schedulePaint();
+      } catch (error) {
+        if (drawing) endDrawing(undefined, true);
+        console.error("纸面落笔失败", error);
+      }
+    }
+
+    function down(e: PointerEvent) {
+      if (latest.current.busy || latest.current.suspended || !viewport.width) return;
+      const primary = (e.pointerType === "pen" || e.pointerType === "mouse") && e.button === 0;
+      if (!primary && e.pointerType !== "touch") return;
+      if (drawing) {
+        if (!primary) return;
+        endDrawing();
+      }
+      cancelAnimationFrame(anim);
       const p = local(e);
       if (e.pointerType === "touch" || (e.pointerType === "mouse" && rulerSide(ruler, p, -14))) {
+        pruneTouches();
+        forgetTouch(e.pointerId);
+        if (selecting !== null) forgetTouch(selecting);
         if (touches.size >= 2) return;
         latest.current.onInteract();
         gesture = null;
+        const target = e.target as Element;
+        const onText = target.closest("[data-typo-field]");
+        targets.set(e.pointerId, target);
         touches.set(e.pointerId, p);
         if (touches.size === 1) {
           onRule = !!rulerSide(ruler, p, 0);
@@ -336,41 +521,67 @@ export function PaperCanvas(props: Props) {
         }
         const pair = touchPair(touches);
         if (pair) pinch = { ...pair, view, angle0: ruler?.a ?? 0 };
-        if (!onText || pair || onRule) capture(e.pointerId);
+        pendingText = onText && !pair && !onRule ? e.pointerId : null;
+        if (pendingText === null) capture(e.pointerId);
         return;
       }
-      if (e.button !== 0 || (e.pointerType !== "pen" && e.pointerType !== "mouse")) return;
       e.preventDefault();
-      latest.current.onInteract();
-      // 清空后只有新的 pointerdown 能加入触摸表，写字时落下的手掌抬笔后也不会开始平移。
-      touches.clear();
-      pinch = null;
-      gesture = null;
-      capture(e.pointerId);
-      overlay?.setAttribute("data-pen-active", "");
-      drawing = new Drawing(e.pointerId, p, view, ruler, latest.current);
-      drawing.sample(p, e.pointerType === "mouse" ? 0.5 : e.pressure, view, ruler);
-      schedulePaint();
+      startStroke(e, p);
     }
+
     function move(e: PointerEvent) {
+      if (latest.current.suspended || latest.current.busy) return;
+      if (
+        !drawing &&
+        resumable.has(e.pointerId) &&
+        e.buttons & 1 &&
+        (e.pointerType === "pen" || e.pointerType === "mouse")
+      ) {
+        startStroke(e, local(e));
+        return;
+      }
       if (drawing?.id === e.pointerId) {
-        const samples = e.getCoalescedEvents?.();
-        for (const ev of samples?.length ? samples : [e])
-          drawing.sample(local(ev), e.pointerType === "mouse" ? 0.5 : ev.pressure, view, ruler);
-        schedulePaint();
+        if (!e.buttons) return endDrawing();
+        try {
+          const r = el?.getBoundingClientRect();
+          const samples = e.getCoalescedEvents?.();
+          for (const ev of samples?.length ? samples : [e])
+            drawing.sample(
+              { x: ev.clientX - (r?.left ?? 0), y: ev.clientY - (r?.top ?? 0) },
+              e.pointerType === "mouse" ? 0.5 : ev.pressure,
+              view,
+              ruler,
+            );
+          lastSample = performance.now();
+          // 捕获虽丢，后续采样已证实仍在接触。此后停笔思考不应截断这一笔。
+          clearTimeout(lostTimer);
+          lostTimer = undefined;
+          schedulePaint();
+        } catch (error) {
+          endDrawing();
+          console.error("纸面采样失败", error);
+        }
+        return;
+      }
+      const target = targets.get(e.pointerId);
+      if (drawing || !target) return;
+      if (!el?.contains(target)) return forgetTouch(e.pointerId);
+      checkSelection();
+      if (selecting === e.pointerId) {
+        if (getSelection()?.isCollapsed !== false) {
+          selecting = null;
+          touches.set(e.pointerId, local(e));
+        }
         return;
       }
       const before = touches.get(e.pointerId);
-      if (drawing || !before) return;
-      if (
-        touches.size === 1 &&
-        !onRule &&
-        getSelection()?.isCollapsed === false &&
-        e.target instanceof Element &&
-        e.target.closest("[data-typo-field]")
-      )
-        return;
+      if (!before) return;
       const point = local(e);
+      if (pendingText === e.pointerId) {
+        // 长按选字前的轻微抖动不挪动题面。
+        if (Math.hypot(point.x - before.x, point.y - before.y) < 6) return;
+        pendingText = null;
+      }
       touches.set(e.pointerId, point);
       const pair = touchPair(touches);
       const dx = point.x - before.x,
@@ -397,18 +608,12 @@ export function PaperCanvas(props: Props) {
         if (trail.length > 6) trail.shift();
       }
     }
-    function endDrawing() {
-      drawing = null;
-      overlay?.removeAttribute("data-pen-active");
-      if (releaseReload) lanReload.changed();
-      schedulePaint();
-    }
     function finish(e: PointerEvent) {
-      if (touches.delete(e.pointerId)) {
-        if (pinch) {
-          pinch = null;
-          trail = [];
-        } else if (!onRule && e.type === "pointerup" && trail.length > 2) {
+      resumable.delete(e.pointerId);
+      if (drawing?.id === e.pointerId) return endDrawing(e);
+      if (targets.has(e.pointerId)) {
+        const inertia = !pinch && !onRule && e.type === "pointerup" && trail.length > 2;
+        if (inertia) {
           const a = trail[0],
             b = trail.at(-1);
           if (
@@ -420,19 +625,8 @@ export function PaperCanvas(props: Props) {
           )
             glide((b.x - a.x) / (b.t - a.t), (b.y - a.y) / (b.t - a.t));
         }
-        return;
+        forgetTouch(e.pointerId);
       }
-      if (drawing?.id !== e.pointerId) return;
-      const active = drawing;
-      if ((active.erase || active.shape || active.moving) && e.type === "pointerup")
-        active.sample(local(e), e.pressure, view, ruler);
-      if (active.original === latest.current.strokes && !latest.current.busy) {
-        const next = active.finish();
-        if (active.live.length) back = null;
-        latest.current.onChange(next, active.selection);
-        if (active.shape) latest.current.onShape();
-      }
-      endDrawing();
     }
     function wheel(e: WheelEvent) {
       e.preventDefault();
@@ -440,14 +634,13 @@ export function PaperCanvas(props: Props) {
       cancelAnimationFrame(anim);
       latest.current.onInteract();
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? viewport.height : 1;
-      if (ruler && rulerSide(ruler, local(e), 0)) {
+      const pos = local(e);
+      if (ruler && rulerSide(ruler, pos, 0)) {
         ruler.a = turn(ruler.a + e.deltaY * unit * 0.003);
         return placeRuler();
       }
       if (e.ctrlKey)
-        updateView(
-          zoomPaper(view, viewport, view.zoom * Math.exp(-e.deltaY * unit * 0.01), local(e)),
-        );
+        updateView(zoomPaper(view, viewport, view.zoom * Math.exp(-e.deltaY * unit * 0.01), pos));
       else updateView({ ...view, x: view.x - e.deltaX * unit, y: view.y - e.deltaY * unit });
     }
     // Safari 的触控板捏合也可能发 GestureEvent。屏幕上的双指交给 Pointer Events。
@@ -477,10 +670,47 @@ export function PaperCanvas(props: Props) {
     const listeners = new AbortController();
     const options = { signal: listeners.signal };
     el.addEventListener("pointerdown", down, options);
-    el.addEventListener("pointermove", move, options);
-    el.addEventListener("pointerup", finish, options);
-    el.addEventListener("pointercancel", finish, options);
-    el.addEventListener("lostpointercapture", finish, options);
+    const globalOptions = { ...options, capture: true };
+    // 活动笔期间按钮不参与命中，手掌也可能落到笔盘容器而非 surface。
+    overlay.addEventListener(
+      "pointerdown",
+      (e) => {
+        if (e.pointerType !== "touch" || !drawing) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (performance.now() - lastSample >= 1500) endDrawing();
+      },
+      globalOptions,
+    );
+    // 同一编号被按钮、拖柄等复用后，不再属于上一次书写。
+    document.addEventListener(
+      "pointerdown",
+      (e) => {
+        resumable.delete(e.pointerId);
+      },
+      globalOptions,
+    );
+    document.addEventListener("pointermove", move, globalOptions);
+    document.addEventListener("pointerup", finish, globalOptions);
+    document.addEventListener("pointercancel", finish, globalOptions);
+    document.addEventListener(
+      "lostpointercapture",
+      (e) => {
+        if (e.target !== el && e.target !== document) return;
+        if (drawing?.id === e.pointerId) waitForContact();
+        else forgetTouch(e.pointerId);
+      },
+      globalOptions,
+    );
+    document.addEventListener("selectionchange", checkSelection, options);
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        if (document.hidden) suspend();
+      },
+      options,
+    );
+    window.addEventListener("pagehide", () => suspend(), options);
     el.addEventListener("wheel", wheel, { ...options, passive: false });
     el.addEventListener("gesturestart", gestureStart, { ...options, passive: false });
     el.addEventListener("gesturechange", gestureChange, { ...options, passive: false });
@@ -492,6 +722,8 @@ export function PaperCanvas(props: Props) {
       schedulePaint();
     });
     printObserver.observe(print);
+    const fields = new MutationObserver(pruneTouches);
+    fields.observe(print, { subtree: true, childList: true });
     const themeObserver = new MutationObserver(readColors);
     themeObserver.observe(document.documentElement, {
       attributeFilter: ["data-theme", "data-mode"],
@@ -525,7 +757,9 @@ export function PaperCanvas(props: Props) {
     resize();
     refresh.current = () => {
       const current = latest.current;
-      if (drawing && (drawing.original !== current.strokes || current.busy)) endDrawing();
+      if (!ending && drawing && (current.busy || !drawing.rebase(current.strokes)))
+        endDrawing(undefined, true, true);
+      if (current.suspended) suspend(true);
       if (dock.right !== current.settings.right || dock.hidden !== current.settings.hidden) {
         cancelAnimationFrame(anim);
         view = resizePaper(view, viewport, viewport, dock, current.settings);
@@ -540,8 +774,11 @@ export function PaperCanvas(props: Props) {
     return () => {
       if (viewport.width) camera.saved = { view, viewport, dock };
       listeners.abort();
+      clearTimeout(refine);
+      clearTimeout(lostTimer);
       sizeObserver.disconnect();
       printObserver.disconnect();
+      fields.disconnect();
       themeObserver.disconnect();
       overlay.removeAttribute("data-pen-active");
       cancelAnimationFrame(frame);
@@ -556,8 +793,9 @@ export function PaperCanvas(props: Props) {
     void selection;
     void strokes;
     void busy;
+    void suspended;
     refresh.current();
-  }, [settings, rulerOn, selection, strokes, busy]);
+  }, [settings, rulerOn, selection, strokes, busy, suspended]);
 
   return (
     <>

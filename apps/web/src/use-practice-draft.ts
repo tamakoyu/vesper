@@ -17,6 +17,7 @@ export async function flushPracticeDrafts() {
 }
 
 export function usePracticeDraft(set: LivePracticeSet, busy: boolean) {
+  const [saveError, setSaveError] = useState("");
   const state = useRef({
     remote: set.draft,
     elapsedSec: set.draft?.elapsedSec ?? 0,
@@ -34,7 +35,8 @@ export function usePracticeDraft(set: LivePracticeSet, busy: boolean) {
   );
   const latest = useRef(draft);
   const mounted = useRef(true);
-  const queue = useRef<Promise<void>>(Promise.resolve());
+  const saving = useRef<Promise<void> | null>(null);
+  const again = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const busyRef = useRef(busy);
   busyRef.current = busy;
@@ -56,9 +58,14 @@ export function usePracticeDraft(set: LivePracticeSet, busy: boolean) {
 
   const flush = useCallback(() => {
     clearTimeout(timer.current);
-    const save = queue.current
-      .catch(() => {})
-      .then(async () => {
+    // 在途写入只排一次后续合并保存。超时让所有等待者立即解锁，编辑仍留待重试。
+    if (saving.current) {
+      again.current = true;
+      return saving.current;
+    }
+    async function save() {
+      do {
+        again.current = false;
         const local = state.current;
         const sent = { ...local.edits };
         const patch = practiceDraftPatch(
@@ -68,16 +75,23 @@ export function usePracticeDraft(set: LivePracticeSet, busy: boolean) {
           local.inkSize,
         );
         if (!Object.keys(patch).length) return;
-        const { revision } = await saveDraft(set.id, patch);
+        const { revision } = await saveDraft(set.id, patch).catch((error: Error) => {
+          if (mounted.current) setSaveError(`草稿没存上：${error.message}`);
+          throw error;
+        });
+        if (mounted.current) setSaveError("");
         local.edits = {
           answers: acknowledgeEdits(local.edits.answers, sent.answers, revision),
           ink: acknowledgeEdits(local.edits.ink, sent.ink, revision),
         };
         local.savedElapsedSec = Math.max(local.savedElapsedSec, patch.elapsedSec ?? 0);
         render();
-      });
-    queue.current = save;
-    return save;
+      } while (again.current);
+    }
+    saving.current = save().finally(() => {
+      saving.current = null;
+    });
+    return saving.current;
   }, [set.id, render]);
 
   function scheduleSave() {
@@ -129,5 +143,5 @@ export function usePracticeDraft(set: LivePracticeSet, busy: boolean) {
     };
   }, [flush, render]);
 
-  return { draft, flush, setAnswer, setInk };
+  return { draft, flush, setAnswer, setInk, saveError };
 }
