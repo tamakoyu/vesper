@@ -7,6 +7,21 @@ export interface WhatsNewRelease {
 /** 版本按从新到旧排列，应用内更新介绍和 GitHub 发布说明共用。 */
 export const whatsNew: readonly WhatsNewRelease[] = [
   {
+    version: "0.1.20",
+    date: "2026-12-27",
+    items: [
+      {
+        title: "计划页连着改不再误报",
+        detail:
+          "很快地连改几处，每处都会存上，不再弹「周计划文件改过了」。在 Obsidian 等别处改过时照样提醒，不会覆盖。",
+      },
+      {
+        title: "写复盘时光标不会被抢走",
+        detail: "任务刚存好时，如果你已经在写别处，可以接着写。",
+      },
+    ],
+  },
+  {
     version: "0.1.19",
     date: "2026-12-27",
     items: [
