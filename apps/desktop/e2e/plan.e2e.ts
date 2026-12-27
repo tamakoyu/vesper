@@ -128,6 +128,38 @@ test("计划页：键盘定位、逐日勾选、取消和下拉改期，复盘�
   await expect(tick).toBeChecked();
 });
 
+test("计划页：页面还没刷新时连着改几处，都存上且不报冲突", async ({ desktopPage: page }) => {
+  const { main, row, task, box } = await openPlan(page);
+  // 拖慢重新读取，后几处修改拿到的一定是旧版本号。
+  await page.evaluate(() => {
+    const original = window.fetch;
+    window.fetch = async (input, init) => {
+      if (/^\/api\/(plan|today)(\?|$)/.test(String(input)))
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+      return original(input, init);
+    };
+  });
+  const answers: number[] = [];
+  page.on("response", (response) => {
+    if (response.url().endsWith("/api/plan/edit")) answers.push(response.status());
+  });
+  await row("2030-12-16").getByRole("checkbox", { name: "完成 合成行列式" }).click();
+  await row("2030-12-16").getByRole("checkbox", { name: "完成 合成线性表" }).click();
+  await task("2030-12-17", "合成矩阵").click();
+  await box.fill("合成矩阵的秩");
+  await box.press("Enter");
+  const reflection = main.getByRole("textbox", { name: "完成了什么" });
+  await reflection.fill("连着写的复盘");
+  await reflection.press("Tab");
+  await expect.poll(() => answers).toEqual([200, 200, 200, 200]);
+  await expect(task("2030-12-17", "合成矩阵的秩")).toBeVisible();
+  await expect(box).toHaveCount(0);
+  await expect(row("2030-12-16").getByRole("checkbox", { name: "完成 合成行列式" })).toBeChecked();
+  await expect(row("2030-12-16").getByRole("checkbox", { name: "完成 合成线性表" })).toBeChecked();
+  await expect(reflection).toHaveValue("连着写的复盘");
+  expect(answers).toHaveLength(4);
+});
+
 test("计划页：外部改期冲突后重新读，原稿保留且不在失焦时重写", async ({ desktopPage: page }) => {
   const { main, task, box } = await openPlan(page);
   await task("2030-12-17", "合成矩阵").click();

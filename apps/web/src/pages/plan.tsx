@@ -6,6 +6,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "../api.ts";
 import { toggleDaily } from "../data.ts";
 import { prefersReduced, toast } from "../motion.tsx";
+import { planWrites } from "../plan-writes.ts";
 import { queryClient } from "../queries.ts";
 
 type View = "week" | "month";
@@ -130,10 +131,19 @@ export function PlanPage({ weekFooter }: { weekFooter?: ReactNode }) {
     }
   }
   const edit: Edit = async (w, e, version = w.version) => {
+    const { path } = w;
     const result = await write(() =>
-      api<{ week: WeekPlan; undo: string }>("/api/plan/edit", {
-        method: "POST",
-        body: { path: w.path, edits: [e], version },
+      planWrites.run(async () => {
+        const own = planWrites.rebase(path, version, e);
+        const saved = await api<{ week: WeekPlan; undo: string }>("/api/plan/edit", {
+          method: "POST",
+          body: { path, edits: [own.edit], version: own.version },
+          // 后面的写入在排队，不能一直等。
+          timeoutMs: 15000,
+          action: "保存计划",
+        });
+        planWrites.record(path, own.version, saved.week);
+        return saved;
       }),
     );
     if (!result) return;
@@ -150,7 +160,19 @@ export function PlanPage({ weekFooter }: { weekFooter?: ReactNode }) {
               : "已修改";
     toast(label, {
       undoKey: undo,
-      undo: () => void write(() => api("/api/plan/undo", { method: "POST", body: { undo } })),
+      undo: () =>
+        void write(() =>
+          planWrites.run(async () => {
+            const from = planWrites.latest(path, week.version)?.version ?? week.version;
+            const restored = await api<{ week?: WeekPlan }>("/api/plan/undo", {
+              method: "POST",
+              body: { undo },
+              timeoutMs: 15000,
+              action: "撤销",
+            });
+            if (restored.week) planWrites.record(path, from, restored.week);
+          }),
+        ),
     });
     return week;
   };
@@ -407,13 +429,15 @@ function TaskEditor({ w, days, edit, draft, setDraft, close }: EditorProps) {
     saving.current = true;
     // 冲突后只有主动回车才能用拉回的新版本重试，行号和原文仍须同时匹配。
     const next = await edit(w, op, draft.failed && enter ? w.version : version);
-    saving.current = false;
     if (!next) {
+      saving.current = false;
       setDraft({ ...draft, failed: true });
       input.current?.focus();
       return;
     }
+    // 存好后编辑框要等下一次渲染才撤下，这期间失焦不能再存一次。
     if (!task && enter) {
+      saving.current = false;
       setDraft({ text: "", date: draft.date, subject, version: next.version });
       input.current?.focus();
     } else close(enter);
@@ -545,7 +569,11 @@ function DayTasks({ w, days, date, tasks, checked, edit, toggle, drag }: DayProp
               setDraft={(next) => setDraft(id, next)}
               close={(focus) => {
                 setDraft(id, null);
-                if (focus) requestAnimationFrame(() => add.current?.focus());
+                if (!focus) return;
+                requestAnimationFrame(() => {
+                  // 编辑框撤下后焦点落空才接管。已经在写别处的不抢。
+                  if (document.activeElement === document.body) add.current?.focus();
+                });
               }}
             />
           );
@@ -753,6 +781,7 @@ function Reflection({
     original: string;
     failed?: boolean;
   } | null>(null);
+  const saving = useRef<typeof draft>(null);
   const label = { done: "完成了什么", stuck: "卡在哪里", next: "下周怎么调" }[field];
   return (
     <label>
@@ -773,11 +802,13 @@ function Reflection({
           if (e.key === "Escape") setDraft(null);
         }}
         onBlur={async () => {
-          if (!draft) return;
+          if (!draft || saving.current === draft) return;
+          saving.current = draft;
           const version = draft.failed && value === draft.original ? w.version : draft.version;
           const ok =
             draft.text === value ||
             (await edit(w, { op: "reflect", field, text: draft.text }, version));
+          if (saving.current === draft) saving.current = null;
           setDraft((d) => (d !== draft ? d : ok ? null : { ...draft, failed: true }));
         }}
       />
