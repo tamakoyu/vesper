@@ -367,9 +367,10 @@ export function Palette({
                   type="button"
                   key={radius}
                   aria-pressed={!s.whole && s.eraser === radius}
+                  aria-label={`${["小", "中", "大"][i]}号橡皮`}
                   onClick={() => change({ eraser: radius, whole: false })}
                 >
-                  {["小", "中", "大"][i]}
+                  <span className="rubber" style={{ width: radius * 2, height: radius * 2 }} />
                 </button>
               ))}
               <button type="button" aria-pressed={s.whole} onClick={() => change({ whole: true })}>

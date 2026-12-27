@@ -7,6 +7,30 @@ export interface WhatsNewRelease {
 /** 版本按从新到旧排列，应用内更新介绍和 GitHub 发布说明共用。 */
 export const whatsNew: readonly WhatsNewRelease[] = [
   {
+    version: "0.1.21",
+    date: "2026-12-27",
+    items: [
+      {
+        title: "iPad 快写时减少丢笔",
+        detail:
+          "写字时拦住系统的「随手写」，不用去改 iPad 设置。刚打开手写板就写、中途断触后接着写，也不会缺一段。",
+      },
+      {
+        title: "橡皮大小看圆圈就知道",
+        detail: "小、中、大换成三个圆圈，圈多大就擦多大。",
+      },
+      {
+        title: "学习中途不再停在「同一工具连续失败」",
+        detail: "前面有题忘了判分时，夕星会先补判，再出新题或进入下一单元。",
+      },
+      {
+        title: "可以导出诊断记录",
+        detail:
+          "遇到问题时，在电脑「设置 → 数据」导出最近 7 天的手写和报错记录发给开发者，不含题目和笔迹。",
+      },
+    ],
+  },
+  {
     version: "0.1.20",
     date: "2026-12-27",
     items: [

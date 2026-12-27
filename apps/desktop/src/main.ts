@@ -7,6 +7,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { errorLogger } from "@vesper/server/diagnostic-log";
 import {
   app,
   BrowserWindow,
@@ -34,6 +35,15 @@ const configuredDataDir = process.env.VESPER_DATA_DIR;
 const dataDir = configuredDataDir
   ? resolve(configuredDataDir)
   : join(app.getPath("appData"), "Vesper");
+const logError = errorLogger(dataDir, app.getVersion(), "main");
+process.on("uncaughtExceptionMonitor", (error) => logError(error, "process"));
+app.on("render-process-gone", (_event, _contents, details) => {
+  if (details.reason !== "clean-exit") {
+    const error = new Error(`${details.reason} (${details.exitCode})`);
+    error.name = "RendererError";
+    logError(error, "renderer");
+  }
+});
 mkdirSync(dataDir, { recursive: true });
 app.setPath("userData", dataDir);
 
@@ -205,6 +215,9 @@ ipcMain.handle("update:install", async (event, req: UpdateRequest) => {
       if (!sender.isDestroyed()) sender.send("update:progress", p);
     },
     quit: () => setTimeout(() => app.quit(), 300),
+  }).catch((error: unknown) => {
+    logError(error, "update:install");
+    throw error;
   });
 });
 

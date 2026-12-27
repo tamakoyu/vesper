@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
@@ -34,6 +34,7 @@ beforeEach(async () => {
     database,
     secrets: new MemorySecretStore(),
     filesDir: join(root, "files"),
+    dataDir: root,
     webRoot,
     token: LOCAL["x-vesper-token"],
     dev: true,
@@ -1688,4 +1689,149 @@ it("计时项目整组校验、并发写入保护、只允许当前项目开表"
     (await f.inject({ method: "PUT", headers: LOCAL, url: "/api/effort/targets", payload: {} }))
       .statusCode,
   ).toBe(404);
+});
+
+it("本机和配对设备能传纸面记录，限制大小、字段和事件，写满后只留上一份", async () => {
+  const headers = { ...LAN, "x-vesper-token": await pair() };
+  const body = {
+    header: {
+      entry: "index-abc.js",
+      kind: "paper",
+      version: "0.1.17",
+      ua: "iPad",
+      standalone: true,
+      secure: false,
+      coalesced: false,
+      width: 1024,
+      height: 768,
+      dpr: 2,
+      tool: "fine",
+    },
+    counts: { stylus: 1, down: 1, accepted: 1, ended: 1, resumed: 0 },
+    events: [
+      [10, "touchstart", 1, 0],
+      [11, "pointerdown", 3, 0, 1],
+      [12, "accept", 3],
+      [30, "end-lost", 3, 5],
+    ],
+  };
+  const post = (payload: object, auth: Record<string, string> = headers) =>
+    app.fastify.inject({ method: "POST", url: "/api/paper/trace", headers: auth, payload });
+  expect((await post(body, { ...LAN, "x-vesper-lan": "1" })).statusCode).toBe(401);
+
+  expect((await post({ ...body, x: 1 })).statusCode).toBe(400);
+  expect((await post({ ...body, events: [[0, "pointermove", 3, 100, 200]] })).statusCode).toBe(400);
+  expect((await post({ ...body, events: Array(401).fill([0, "missing"]) })).statusCode).toBe(400);
+  expect(
+    (await post({ ...body, header: { ...body.header, ua: "a".repeat(65536) } })).statusCode,
+  ).toBe(413);
+  const dir = join(root, "logs"),
+    file = join(dir, "paper-trace.jsonl");
+  expect((await post(body)).statusCode).toBe(200);
+  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
+    ...body,
+    at: expect.any(Number),
+    version: expect.any(String),
+    source: "ipad",
+  });
+  expect((await post({ ...body, header: { ...body.header, kind: "pad" } }, LOCAL)).statusCode).toBe(
+    200,
+  );
+  const download = await app.fastify.inject({ url: "/api/diagnostics/export", headers: LOCAL });
+  expect(download.json().paper).toMatchObject([
+    { source: "ipad", header: { version: "0.1.17" } },
+    { source: "web", header: { kind: "pad" } },
+  ]);
+  const full = "x".repeat(1024 * 1024);
+  writeFileSync(file, full);
+  writeFileSync(`${file}.1`, "旧");
+  await Promise.all([post(body), post(body)]);
+  expect(readFileSync(`${file}.1`, "utf8")).toBe(full);
+  expect(readFileSync(file, "utf8").trim().split("\n")).toHaveLength(2);
+  expect(
+    readdirSync(dir)
+      .filter((name) => name.startsWith("paper-trace"))
+      .sort(),
+  ).toEqual(["paper-trace.jsonl", "paper-trace.jsonl.1"]);
+  rmSync(dir, { recursive: true });
+  writeFileSync(dir, "无法建目录");
+  expect((await post(body)).statusCode).toBe(200);
+});
+
+it("诊断导出仅限本机，空记录也有环境信息，局域网上报不带设备名称、查询串和真实编号", async () => {
+  const url = "/api/diagnostics/export";
+  const download = () => app.fastify.inject({ url, headers: LOCAL });
+  const empty = await download();
+  expect(empty.statusCode).toBe(200);
+  expect(decodeURIComponent(empty.headers["content-disposition"] as string)).toMatch(
+    /夕星诊断-\d{8}-\d{4}\.json/,
+  );
+  expect(empty.json()).toMatchObject({
+    paper: [],
+    app: [],
+    skipped: 0,
+    pairedIpads: 0,
+    platform: process.platform,
+    node: process.versions.node,
+    migration: expect.any(String),
+  });
+  const headers = { ...LAN, "x-vesper-token": await pair() };
+  expect((await app.fastify.inject({ url, headers })).statusCode).toBe(403);
+  expect((await app.fastify.inject({ url, headers: { host: LOCAL.host } })).statusCode).toBe(401);
+  const payload = {
+    version: "0.1.10",
+    route: "/session/privateId?token=secret",
+    name: "TypeError",
+    message: "broken Bearer private",
+    stack: ["init@https://192.168.1.1/assets/main.js:42:5"],
+  };
+  for (const h of [headers, LOCAL]) {
+    expect(
+      (
+        await app.fastify.inject({
+          url: "/api/diagnostics/error",
+          method: "POST",
+          headers: h,
+          payload,
+        })
+      ).statusCode,
+    ).toBe(200);
+  }
+  const out = await download();
+  expect(out.json()).toMatchObject({
+    pairedIpads: 1,
+    app: [
+      {
+        source: "ipad",
+        clientVersion: "0.1.10",
+        route: "/session/{-$id}",
+        name: "TypeError",
+        stack: ["main.js:42:5"],
+      },
+      { source: "web", clientVersion: "0.1.10" },
+    ],
+  });
+  expect(out.body).not.toMatch(/private|secret|Bearer|192\.168|x-vesper|Mozilla/);
+});
+
+it("接口异常和主动返回的 5xx 只记模板，模型错误不记请求或回复", async () => {
+  const f = app.fastify;
+  f.get("/api/failure/:id", async () => {
+    throw new TypeError("fault at /Users/alice/project/test.js");
+  });
+  f.get("/api/manual/:id", async (_req, reply) => reply.code(503).send({ error: "私有内容" }));
+  f.get("/api/models/failure/:id", async () => {
+    throw new Error("私有内容");
+  });
+  for (const name of ["failure", "manual", "models/failure"]) {
+    const r = await f.inject({ url: `/api/${name}/privateId?query=secret`, headers: LOCAL });
+    expect(r.statusCode).toBeGreaterThanOrEqual(500);
+  }
+  const out = await f.inject({ url: "/api/diagnostics/export", headers: LOCAL });
+  expect(out.json().app).toMatchObject([
+    { source: "server", name: "TypeError", route: "/api/failure/:id", status: 500 },
+    { status: 503, message: "HTTP 503", route: "/api/manual/:id" },
+    { name: "ModelError", message: "HTTP 500", stack: [], status: 500 },
+  ]);
+  expect(out.body).not.toMatch(/privateId|secret|私有内容|alice|project/);
 });

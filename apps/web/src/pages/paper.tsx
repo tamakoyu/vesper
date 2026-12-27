@@ -2,6 +2,7 @@ import {
   createContext,
   type ReactNode,
   useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -14,6 +15,8 @@ import { type Stroke, shift } from "../ink.ts";
 import { Toasts } from "../motion.tsx";
 import { type PaperHistory, recordPaperInk, stepPaperInk } from "../paper-ink.ts";
 import { recolor, type Settings, type Shape, settingsKey } from "../paper-tools.ts";
+import { type PaperTrace, startPaperTrace } from "../paper-trace.ts";
+import { guardPen } from "../pen-guard.ts";
 import { InlineRich, RichText } from "../rich-text.tsx";
 import { type PaperCamera, PaperCanvas } from "./paper-canvas.tsx";
 import { Glyph, loadTools, Palette, type Popup } from "./paper-palette.tsx";
@@ -106,38 +109,13 @@ function PaperFrame({
     dialog.addEventListener("selectstart", allowField, capture);
     dialog.addEventListener("contextmenu", allowField, capture);
     dialog.addEventListener("dragstart", preventDefault, capture);
-    dialog.addEventListener(
-      "pointerdown",
-      (event) => {
-        if (event.pointerType === "pen") event.preventDefault();
-      },
-      capture,
-    );
-    dialog.addEventListener(
-      "touchstart",
-      (event) => {
-        // Safari 取消触摸事件时也可能取消按钮的原生 click。按钮由 CSS 和 pointerdown 防护。
-        if (
-          event.target instanceof Element &&
-          event.target.closest("button, input, a[href], .quiz-confidence")
-        )
-          return;
-        for (const touch of Array.from(event.changedTouches) as (Touch & {
-          touchType?: string;
-        })[]) {
-          if (touch.touchType === "stylus") {
-            event.preventDefault();
-            break;
-          }
-        }
-      },
-      { ...capture, passive: false },
-    );
+    const unguard = guardPen(dialog);
     dialog.showModal();
     dialog
       .querySelector<HTMLButtonElement>('button[aria-label="退出"]')
       ?.focus({ preventScroll: true });
     return () => {
+      unguard();
       listeners.abort();
       dialog.close();
     };
@@ -241,6 +219,19 @@ export function Paper({
   const suspended = useContext(SuspendPaper);
   const { data: currentQuestion } = useQuestion(session ? (question.questionId ?? null) : null);
   const [settings, setSettings] = useState(loadTools);
+  const trace = useRef<PaperTrace | null>(null);
+  useEffect(() => {
+    if (suspended) return;
+    const active = startPaperTrace();
+    trace.current = active;
+    return () => {
+      trace.current = null;
+      active.stop();
+    };
+  }, [suspended]);
+  useEffect(() => {
+    if (!suspended && trace.current) trace.current.tool = settings.tool;
+  }, [suspended, settings.tool]);
   const [shape, setShape] = useState<Shape | null>(null);
   const [ruler, setRuler] = useState(false);
   const [options, setOptions] = useState<Popup | null>(null);
@@ -362,6 +353,7 @@ export function Paper({
         strokes={currentInk}
         settings={settings}
         camera={page}
+        trace={trace}
         suspended={suspended}
         selection={selection}
         shape={shape}

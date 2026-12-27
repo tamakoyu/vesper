@@ -86,7 +86,7 @@ export async function runBatch(
 }
 
 type Entry = { name: string; input: unknown; output: string };
-type Failure = Entry & { count: number };
+type Failure = Entry & { count: number; stale?: boolean };
 const duplicate = "【参数错误】相同参数已被拒绝";
 const same = (e: Entry, c: ToolCall) =>
   e.name === c.name && isDeepStrictEqual(e.input, c.arguments);
@@ -292,7 +292,7 @@ export class ToolTurn {
         ["next_question", "plan_update", "mark_taught"].includes(c.name))
     )
       return;
-    if (this.previous.some((e) => same(e, c))) {
+    if (this.previous.some((e) => !e.stale && same(e, c))) {
       return {
         isError: true,
         output: `${duplicate}。请按上次反馈修正，或改用当前允许的其他操作。`,
@@ -302,6 +302,9 @@ export class ToolTurn {
 
   record(name: string, input: unknown, output: string, failed: boolean, terminal = false) {
     if (!failed) {
+      // 判分、推进单元或切阶段后条件变了，之前被拒的调用可以原样重试，连续失败次数照算。
+      if (["grade_answer", "plan_update", "set_phase"].includes(name))
+        for (const e of [...this.previous, ...this.failures]) e.stale = true;
       if (
         name === "next_question" ||
         (name === "ask_question" && !terminal && output.startsWith("{"))
@@ -351,6 +354,11 @@ export class ToolTurn {
       output: last?.output ?? output,
       count: (last?.count ?? 0) + 1,
     });
+  }
+
+  /** 这条回复里该工具连续失败到第几次，主动退回的不算。 */
+  failureCount(name: string) {
+    return Math.max(0, ...this.failures.filter((e) => e.name === name).map((e) => e.count));
   }
 
   get stalled() {

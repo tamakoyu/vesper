@@ -24,6 +24,7 @@ import { applyAppearance } from "@vesper/ui";
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { checkDevice, isLanClient, isPairingPage } from "./api.ts";
+import { reportError, watchErrors } from "./diagnostics.ts";
 import { BankPage } from "./pages/bank.tsx";
 import { MistakesPage } from "./pages/mistakes.tsx";
 import { PairPage, RePairPage } from "./pages/pair.tsx";
@@ -41,6 +42,7 @@ import { isSettingsTab, openSettings, useSettingsTab } from "./settings-dialog.t
 import { Shell } from "./shell.tsx";
 import { StartupWhatsNew } from "./whats-new-dialog.tsx";
 
+watchErrors();
 // 先用上次的配色，避免启动时闪一下默认色
 applyAppearance(cachedAppearance());
 // macOS 桌面窗口用了隐藏标题栏，左上角要给红绿灯留位置（见 app.css）
@@ -96,6 +98,7 @@ function desktopOnly() {
 
 /** 页面出错时的兜底：说清楚出了什么错，给一个重新加载（默认的是英文 Something went wrong!） */
 function PageError({ error }: ErrorComponentProps) {
+  useEffect(() => reportError(error), [error]);
   return (
     <div className="stub" role="alert">
       <h2>这一页出错了</h2>

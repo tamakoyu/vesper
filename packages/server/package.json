@@ -7,6 +7,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./diagnostic-text": "./src/diagnostic-text.ts",
+    "./diagnostic-log": "./src/diagnostic-log.ts",
     "./release-version": "./src/release-version.ts"
   },
   "scripts": {

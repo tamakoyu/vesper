@@ -725,6 +725,18 @@
     background: var(--c);
     display: block;
   }
+  /* 圈和擦的时候跟着笔尖的圈一样大 */
+  & .rubber {
+    box-sizing: border-box;
+    border: 1.5px solid var(--ink2);
+    border-radius: 50%;
+    display: block;
+  }
+  & .paper-pop button:has(.rubber) {
+    height: 60px;
+    min-width: 48px;
+    padding: 0 4px;
+  }
   & .paper-shapes {
     display: grid;
     grid-template-columns: repeat(3, 76px);

@@ -78,6 +78,7 @@ import {
   proposeStudy,
   readArrangement,
   supportsArrangement,
+  unfinishedQuestion,
 } from "./study-arrangement.ts";
 import { studyDenial, studyFlow } from "./study-flow.ts";
 import { latestAssessment, studySummary } from "./study-summary.ts";
@@ -2193,6 +2194,10 @@ export function buildTools(): ToolDef[] {
           return failure("不允许", "本轮不用笔记，按现有材料继续。");
         const denied = studyDenial(ctx, tool.name, args);
         if (denied) return { output: denied, isError: true };
+        if (questionTools.has(tool.name) || tool.name === "next_question") {
+          const ungraded = unfinishedQuestion(ctx.database, ctx.sessionId, true);
+          if (ungraded) return failure("不允许", ungraded);
+        }
         if (!questionTools.has(tool.name) && tool.name !== "grade_answer")
           return tool.run(ctx, args);
         const session = scopeSession(ctx.database, ctx.sessionId);

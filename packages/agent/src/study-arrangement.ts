@@ -1520,6 +1520,23 @@ export function reflowArrangement(
   });
 }
 
+/** 当前安排里没答完或漏判的题，优先取漏判的。插卷前的题不算。 */
+export function unfinishedQuestion(database: Database, sessionId: string, pendingOnly = false) {
+  const a = readArrangement(database, sessionId);
+  const row = database.sqlite
+    .prepare(`SELECT id,status,payload->>'$.stem' stem,state->>'$.text' text FROM widgets
+      WHERE session_id=? AND question_id IS NOT NULL
+      AND (state->>'$.pending'=1 OR (?=0 AND status='open'))
+      AND (payload->>'$.arrangementId' IS NULL OR payload->>'$.arrangementId'=?)
+      ORDER BY status='open',created_at LIMIT 1`)
+    .get(sessionId, Number(pendingOnly), a && !a.paused ? a.id : null);
+  if (!row) return;
+  if (row.status === "open") return `当前题还没作答，先等学生作答。题卡是控件 ${row.id}。`;
+  // 早期对话可能已被整理掉，附上题面和作答才能补判。
+  const clip = (v: unknown, n: number) => String(v ?? "").slice(0, n);
+  return `有题已作答但漏判。先用 grade_answer 判控件 ${row.id}，再继续。题面「${clip(row.stem, 300)}」，学生答「${clip(row.text, 300) || "手写，见作答图片"}」。`;
+}
+
 /** 模型用短 id 推进同一份安排。无章节计划时直接维护安排进度。 */
 export function advanceUnit(ctx: ToolContext, key: string, status: string, detail?: string) {
   const { database, sessionId: id } = ctx;
@@ -1531,17 +1548,19 @@ export function advanceUnit(ctx: ToolContext, key: string, status: string, detai
     const progress = progression(database, id, current);
     if (!["doing", "done", "weak"].includes(status)) throw new Error("只能开始或结束当前单元");
     if (progress.done.includes(key)) return "这个单元已结束，不重复记录。";
-    if (progress.active && progress.active !== key) throw new Error("请先完成当前单元。");
+    if (progress.active && progress.active !== key)
+      throw new Error(
+        `单元编号不对，当前单元是 ${progress.active}。请用这个 nodeId 结束它，再开始下一个。`,
+      );
     if (status === "doing" && progress.active === key) return "当前单元已在进行。";
-    if (status !== "doing" && progress.active !== key) throw new Error("请先开始该单元。");
-    if (
-      db
-        .prepare(
-          "SELECT 1 FROM widgets WHERE session_id=? AND question_id IS NOT NULL AND (status='open' OR state->>'$.pending'=1) AND (payload->>'$.arrangementId' IS NULL OR payload->>'$.arrangementId'=?)",
-        )
-        .get(id, current.id)
-    )
-      throw new Error("先完成当前题的作答和批改。");
+    if (status !== "doing" && progress.active !== key) {
+      const next = current.levels[current.selected].now[0];
+      throw new Error(
+        `该单元还没开始，现在没有进行中的单元。${next ? `请用 plan_update 把 ${next} 标为 doing。` : "本次单元已学完，请收尾。"}`,
+      );
+    }
+    const unfinished = unfinishedQuestion(database, id);
+    if (unfinished) throw new Error(unfinished);
     const start = status === "doing";
     const a = start ? reflowArrangement(database, id, current, at) : current;
     const level = a.levels[a.selected];

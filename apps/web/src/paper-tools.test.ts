@@ -13,6 +13,8 @@ import { inkData } from "./pages/widgets/ink-pad.tsx";
 import { recordPaperInk, stepPaperInk } from "./paper-ink.ts";
 import { lasso, recolor, rulerSide, shapeStrokes, snap, turn } from "./paper-tools.ts";
 
+vi.mock("./api.ts", () => ({ authHeaders: () => ({}) }));
+
 const mark = [
   [0, 0, 0.5, 0x123456 + 2, 22, 3, 0.4],
   [50, 0, 0.5],

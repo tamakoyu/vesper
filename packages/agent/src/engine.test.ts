@@ -4576,6 +4576,46 @@ describe("学习安排", () => {
       }
     }
   });
+  it("漏判就出新题或结束单元会被拦下，按反馈补判后接着学，不再停在重复失败", async () => {
+    const { engine, models } = await setup();
+    models.scriptFaux([proposal("learn", 2), blankReply(true, false)]);
+    const opening = await drain(
+      engine.send({
+        text: "从零学行列式，两小时，直接开始",
+        subject: "数学",
+        supportsArrangement: true,
+      }),
+    );
+    const id = sid(opening);
+    const q = widgets(opening).find((w) => w.kind === "blank");
+    if (!q) throw new Error(JSON.stringify(opening));
+    const end = () => replyTools(fauxToolCall("plan_update", { nodeId: "n0", status: "done" }));
+    const told: FauxResponseFactory = (ctx) => {
+      const reply = JSON.stringify(ctx.messages.at(-1));
+      expect(reply).toContain(q.id);
+      expect(reply).toContain("应该是三");
+      return end();
+    };
+    models.scriptFaux([
+      blankReply(true, false),
+      told,
+      (ctx) => {
+        told(ctx, undefined as never, undefined as never, undefined as never);
+        return replyTools(
+          fauxToolCall("grade_answer", { widgetId: q.id, result: "correct", feedback: "对" }),
+          ...end().content,
+          fauxToolCall("plan_update", { nodeId: "n1", status: "doing" }),
+        );
+      },
+      blankReply(true, false),
+    ]);
+    const result = await drain(engine.answer(q.id, { text: "应该是三" }));
+    expect(result.filter((e) => e.type === "error")).toEqual([]);
+    expect(readArrangement(d, id)?.active).toBe("n1");
+    expect(widgets(result).filter((w) => w.kind === "blank" && w.status === "open")).toHaveLength(
+      1,
+    );
+  });
   it("不用笔记的指令随学习安排进入下一单元，模型不能重新打开笔记", async () => {
     const { engine, models } = await setup();
     models.scriptFaux([proposal("learn", 2), blankReply(true, false)]);

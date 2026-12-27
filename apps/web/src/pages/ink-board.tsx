@@ -12,6 +12,7 @@ import {
   strokesToBlob,
 } from "../ink.ts";
 import { toast } from "../motion.tsx";
+import { useInkTrace } from "../paper-trace.ts";
 
 function paintInk(g: CanvasRenderingContext2D, el: HTMLElement, strokes: Stroke[]) {
   const style = getComputedStyle(el);
@@ -40,6 +41,7 @@ export function InkBoard({
   const latest = useRef(strokes);
   latest.current = strokes;
 
+  const begin = useInkTrace(box, "board", tool, drawing);
   useEffect(() => {
     const el = box.current;
     const c = cv.current;
@@ -127,8 +129,7 @@ export function InkBoard({
         className="canvas"
         ref={box}
         onPointerDown={(e) => {
-          if (e.pointerType === "touch") return;
-          e.currentTarget.setPointerCapture(e.pointerId);
+          if (!begin(e)) return;
           const p = pt(e);
           if (tool === "eraser")
             onChange(eraseAt(strokes, p[0] as number, p[1] as number, 10 / view.current.scale));
