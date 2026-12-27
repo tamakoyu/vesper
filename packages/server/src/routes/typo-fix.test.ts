@@ -194,3 +194,41 @@ it("选区跨段也不能同时改写两段", async () => {
   expect(question()?.stem).toBe(stem);
   expect(state()).toBeUndefined();
 });
+
+it("纠错满两分钟中止，迟到的更正不写入", async () => {
+  const before = question();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    let signal: AbortSignal | undefined;
+    vi.spyOn(app.models, "stream").mockImplementation(async function* (_ref, _ctx, opts) {
+      signal = opts?.signal;
+      vi.advanceTimersByTime(120_001);
+      yield { type: "text", delta: JSON.stringify(output) };
+    });
+    const r = await post();
+    expect(signal?.aborted).toBe(true);
+    expect(r.statusCode).toBe(504);
+    expect(r.json().error).toContain("超时");
+    expect(question()).toEqual(before);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("客户端断开时中止纠错，模型晚返回也不写库", async () => {
+  let close: () => void = () => {};
+  app.fastify.addHook("onRequest", async (_req, reply) => {
+    close = () => reply.raw.emit("close");
+  });
+  let signal: AbortSignal | undefined;
+  vi.spyOn(app.models, "stream").mockImplementation(async function* (_ref, _ctx, opts) {
+    signal = opts?.signal;
+    close();
+    yield { type: "text", delta: JSON.stringify(output) };
+  });
+  await expect(post()).rejects.toThrow("response destroyed");
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(signal?.aborted).toBe(true);
+  expect(question()?.stem).toBe(stem);
+  expect(state()).toBeUndefined();
+});

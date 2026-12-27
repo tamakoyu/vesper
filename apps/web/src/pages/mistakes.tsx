@@ -6,9 +6,18 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
 import type { MistakeItem } from "@vesper/agent";
-import { type ComponentProps, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
-import { inkInput, loadDraft, usePasteImages, useSaveDraft } from "../answer-input.ts";
+import { inkInput, loadDraft, usePasteImages } from "../answer-input.ts";
 import { isLanClient } from "../api.ts";
 import {
   addMistake,
@@ -45,7 +54,7 @@ import { fieldSources } from "../question-selection.ts";
 import { InlineRich, RichText } from "../rich-text.tsx";
 import { scoreText } from "../session-model.ts";
 import { InkBoard } from "./ink-board.tsx";
-import { Paper, PaperNotebook, paperSize } from "./paper.tsx";
+import { Paper, PaperNotebook, paperSize, SuspendPaper } from "./paper.tsx";
 import { QuestionCard, ViewAnswerButton } from "./question-card.tsx";
 import { openQuestion, QuestionBody } from "./question-sheet.tsx";
 
@@ -123,7 +132,10 @@ export function MistakesPage() {
 /* ═════════════ 今日重做 ═════════════ */
 
 function PaperRedo({ list }: { list: MistakeItem[] }) {
-  const [queue] = useState(() => list.filter((m) => m.due <= Date.now()));
+  // 队列和顺序进来时定下，题面取最新的。评完归档的题会离开 list，仍要留在队列里计数。
+  const [due] = useState(() => list.filter((m) => m.due <= Date.now()));
+  const items = new Map(list.map((m) => [m.id, m]));
+  const queue = due.map((m) => items.get(m.id) ?? m);
   const [id, setId] = useState<string | null>(null);
   const [rated, setRated] = useState(() => new Set<string>());
   const done = rated.size;
@@ -307,6 +319,40 @@ interface RedoDraft {
   pick?: string;
 }
 
+// 连续落笔只保留最新的不可变草稿，离开卡片时同步写完。
+function useRedoDraft(key: string, value: RedoDraft | null) {
+  const suspended = useContext(SuspendPaper);
+  const pending = useRef<RedoDraft | null | undefined>(undefined);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const flush = useCallback(() => {
+    clearTimeout(timer.current);
+    if (pending.current === undefined) return;
+    try {
+      if (pending.current) localStorage.setItem(key, JSON.stringify(pending.current));
+      else localStorage.removeItem(key);
+      pending.current = undefined;
+    } catch {}
+  }, [key]);
+  useLayoutEffect(() => {
+    const hide = () => {
+      if (document.hidden) flush();
+    };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", hide);
+      flush();
+    };
+  }, [flush]);
+  useLayoutEffect(() => {
+    pending.current = value;
+    clearTimeout(timer.current);
+    if (!value || suspended || document.hidden) flush();
+    else timer.current = setTimeout(flush, 350);
+  }, [value, flush, suspended]);
+  return flush;
+}
 const redoKey = (m: MistakeItem) => `vesper-redo-${m.id}`;
 
 export function RedoChoiceKeys({
@@ -403,16 +449,19 @@ function RedoCard({
   const boardBox = useRef<HTMLDivElement>(null);
   const answerBox = useRef<HTMLDivElement>(null);
   const [pasting, setPasting] = useState(false);
-  useSaveDraft(
-    draftKey,
-    !res && !peek && paper
-      ? pick || text.trim() || photos.length || ink.length
-        ? { pick, text, photos, ink }
-        : null
-      : !choice && !res && !peek && (text.trim() || photos.length)
-        ? { text, photos }
-        : null,
+  const onPaper = !!paper;
+  const draft = useMemo(
+    () =>
+      !res && !peek && onPaper
+        ? pick || text.trim() || photos.length || ink.length
+          ? { pick, text, photos, ink }
+          : null
+        : !choice && !res && !peek && (text.trim() || photos.length)
+          ? { text, photos }
+          : null,
+    [choice, onPaper, res, peek, pick, text, photos, ink],
   );
+  const flushDraft = useRedoDraft(draftKey, draft);
   usePasteImages(
     !paper && !choice && !res && !peek,
     async (files) => {
@@ -567,8 +616,19 @@ function RedoCard({
           setInk(strokes);
           setPaperError("");
         }}
-        onExit={paper.onExit}
-        navigation={{ ...paper.navigation, answered }}
+        onExit={() => {
+          flushDraft();
+          paper.onExit();
+        }}
+        navigation={{
+          ...paper.navigation,
+          answered,
+          select: (index) => {
+            // 下一张卡片渲染时就会读取整队的作答状态，不能等旧卡片卸载。
+            flushDraft();
+            paper.navigation.select(index);
+          },
+        }}
         choice={
           choice
             ? {

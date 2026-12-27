@@ -4,7 +4,8 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Stroke } from "./ink.ts";
-import { Paper, PaperNotebook } from "./pages/paper.tsx";
+import { Paper, PaperNotebook, SuspendPaper } from "./pages/paper.tsx";
+import { Drawing } from "./pages/paper-drawing.ts";
 import { readSettings, settingsKey } from "./paper-tools.ts";
 
 vi.mock("./api.ts", () => ({ lanReload: { changed: vi.fn() } }));
@@ -71,6 +72,7 @@ function pointer(type: string, x: number, y: number, id = 1, kind = "pen") {
         pointerId: id,
         pointerType: kind,
         button: 0,
+        buttons: type === "up" ? 0 : 1,
         clientX: x,
         clientY: y,
         pressure: 0.7,
@@ -138,6 +140,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   root.unmount();
+  vi.useRealTimers();
   document.body.replaceChildren();
   frames.clear();
   vi.unstubAllGlobals();
@@ -345,4 +348,245 @@ it("落笔打断飞行，连续点两次仍是两笔", () => {
   paint();
   expect(pages[0]?.map((s) => s[0]?.[5])).toEqual([1, 1]);
   expect(transform()).toBe(far);
+});
+
+const active = () => get("dialog").hasAttribute("data-pen-active");
+function send(
+  type: string,
+  id = 1,
+  x = 300,
+  target: EventTarget = get(".paper-surface"),
+  buttons = 1,
+  pointerType = "pen",
+) {
+  target.dispatchEvent(
+    new PointerEvent(type, {
+      bubbles: true,
+      pointerId: id,
+      pointerType,
+      buttons,
+      button: 0,
+      clientX: x,
+      clientY: 300,
+      pressure: buttons ? 0.6 : 0,
+    }),
+  );
+}
+it("捕获失败仍收 document 上的移动和抬笔，短划末点沿用压力", () => {
+  run(() => root.render(<Fixture />));
+  get(".paper-surface").setPointerCapture = () => {
+    throw new DOMException("已失效");
+  };
+  run(() => {
+    send("pointerdown");
+    send("pointermove", 1, 350, document);
+    send("pointerup", 1, 380, document, 0);
+  });
+  expect(active()).toBe(false);
+  expect(pages[0]?.[0]?.map((p) => p[2])).toEqual([0.6, 0.6, 0.6]);
+});
+it("同号、换号漏抬笔，同步落笔逐笔保留，悬停不连线", () => {
+  run(() => root.render(<Fixture />));
+  run(() => {
+    for (const id of [1, 1, 2, 3]) send("pointerdown", id);
+    send("pointermove", 3, 500, document, 0);
+  });
+  expect(active()).toBe(false);
+  expect(pages[0]?.map((s) => s.length)).toEqual([1, 1, 1, 1]);
+  click("撤销");
+  click("撤销");
+  expect(pages[0]).toHaveLength(2);
+});
+it("后代丢捕获不截笔，纸面丢捕获等待后续接触，误收尾后可续写", () => {
+  vi.useFakeTimers();
+  run(() => root.render(<Fixture />));
+  run(() => {
+    send("pointerdown");
+    send("lostpointercapture", 1, 300, get("[data-typo-field]"));
+    vi.advanceTimersByTime(300);
+  });
+  expect(active()).toBe(true);
+  run(() => {
+    send("lostpointercapture");
+    vi.advanceTimersByTime(200);
+    send("pointermove", 1, 360, document);
+    vi.advanceTimersByTime(500);
+  });
+  expect(active()).toBe(true);
+  run(() => {
+    send("lostpointercapture");
+    vi.advanceTimersByTime(260);
+  });
+  expect(active()).toBe(false);
+  run(() => {
+    send("pointermove", 1, 400, document);
+    send("pointerup", 1, 420, document, 0);
+    send("pointermove", 1, 480, document);
+  });
+  expect(pages[0]?.map((s) => s.length)).toEqual([2, 2]);
+  expect(active()).toBe(false);
+});
+it("失焦不打断，旧笔超时后点笔盘空白解锁，挂起和隐藏收笔", () => {
+  vi.useFakeTimers();
+  const render = (hide = false) =>
+    run(() =>
+      root.render(
+        <SuspendPaper.Provider value={hide}>
+          <Fixture />
+        </SuspendPaper.Provider>,
+      ),
+    );
+  render();
+  run(() => {
+    send("pointerdown");
+    window.dispatchEvent(new Event("blur"));
+    vi.advanceTimersByTime(1600);
+  });
+  expect(active()).toBe(true);
+  run(() => send("pointerdown", 2, 30, get("aside"), 1, "touch"));
+  expect(active()).toBe(false);
+  run(() => send("pointerdown", 3));
+  render(true);
+  expect(active()).toBe(false);
+  render();
+  run(() => {
+    send("pointerdown", 4);
+    window.dispatchEvent(new Event("pagehide"));
+  });
+  expect(pages[0]).toHaveLength(3);
+});
+it("同题外部更新保留活动笔，收尾失败清锁", () => {
+  run(() => root.render(<Fixture />));
+  pointer("down", 300, 300);
+  run(() => external([[[11, 12, 0.4]]]));
+  expect(active()).toBe(true);
+  pointer("up", 320, 300);
+  expect(pages[0]).toHaveLength(2);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(Drawing.prototype, "finish").mockImplementationOnce(() => {
+    throw Error("模拟收笔失败");
+  });
+  dot(200, 200);
+  expect(log).toHaveBeenCalled();
+  expect(active()).toBe(false);
+  dot(220, 220);
+  expect(pages[0]).toHaveLength(3);
+});
+it("题面子节点更换和 document 抬指都清理触点，单指不变缩放", () => {
+  run(() => root.render(<Fixture />));
+  const child = get("[data-typo-field]").appendChild(document.createElement("span"));
+  run(() => send("pointerdown", 2, 300, child, 1, "touch"));
+  child.remove();
+  for (const id of [3, 4]) {
+    pointer("down", 400, 300, id, "touch");
+    pointer("move", 500, 300, id, "touch");
+    expect(button("恢复 100%").textContent).toBe("100%");
+    run(() => send("pointerup", id, 500, document, 0, "touch"));
+  }
+});
+it("底图增量落笔，重稿连续平移复用底图，落笔前精绘", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const stroke = vi.fn(),
+    clearRect = vi.fn();
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValueOnce(
+    new Proxy(
+      { stroke, clearRect },
+      { get: (o, k) => Reflect.get(o, k) ?? (() => {}) },
+    ) as unknown as CanvasRenderingContext2D,
+  );
+  pages[0] = Array.from({ length: 500 }, () =>
+    Array.from({ length: 80 }, (_, i) => [300 + i, 300, 0.5]),
+  );
+  run(() => root.render(<Fixture />));
+  const n = stroke.mock.calls.length;
+  pointer("down", 300, 300);
+  pointer("up", 350, 300);
+  expect(stroke.mock.calls.length - n).toBe(1);
+  const clears = clearRect.mock.calls.length;
+  pointer("down", 200, 250, 2, "touch");
+  for (let i = 1; i <= 8; i++) pointer("move", 200 + i, 250, 2, "touch");
+  expect(clearRect.mock.calls.length).toBe(clears);
+  expect(get("canvas").style.transform).toContain("translate");
+  vi.advanceTimersByTime(100);
+  expect(get("canvas").style.transform).toBe("");
+  expect(clearRect.mock.calls.length).toBe(clears + 1);
+  pointer("move", 230, 250, 2, "touch");
+  expect(get("canvas").style.transform).toContain("translate");
+  pointer("down", 400, 300);
+  expect(get("canvas").style.transform).toBe("");
+  expect(clearRect.mock.calls.length).toBe(clears + 2);
+});
+it("题面选区退出平移，收起后第一帧只重置原点", () => {
+  run(() => root.render(<Fixture />));
+  const field = get("[data-typo-field]");
+  const before = transform();
+  run(() => send("pointerdown", 5, 300, field, 1, "touch"));
+  pointer("move", 303, 300, 5, "touch");
+  expect(transform()).toBe(before);
+  const range = document.createRange();
+  range.selectNodeContents(field);
+  getSelection()?.removeAllRanges();
+  getSelection()?.addRange(range);
+  document.dispatchEvent(new Event("selectionchange"));
+  pointer("move", 450, 300, 5, "touch");
+  getSelection()?.removeAllRanges();
+  pointer("move", 550, 300, 5, "touch");
+  expect(transform()).toBe(before);
+  pointer("move", 560, 300, 5, "touch");
+  expect(transform()).not.toBe(before);
+});
+it("合并采样只读一次布局，采样异常和页面隐藏都解锁", () => {
+  run(() => root.render(<Fixture />));
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  pointer("down", 300, 300);
+  const rect = vi.spyOn(get(".paper-surface"), "getBoundingClientRect");
+  const move = new PointerEvent("pointermove", { pointerId: 1, pointerType: "pen", buttons: 1 });
+  Object.defineProperty(move, "getCoalescedEvents", {
+    value: () => [320, 350, 370].map((clientX) => ({ clientX, clientY: 300, pressure: 0.7 })),
+  });
+  run(() => document.dispatchEvent(move));
+  expect(rect).toHaveBeenCalledTimes(1);
+  vi.spyOn(Drawing.prototype, "sample").mockImplementationOnce(() => {
+    throw Error("模拟采样失败");
+  });
+  pointer("move", 390, 300);
+  expect(log).toHaveBeenCalled();
+  expect(active()).toBe(false);
+  expect(pages[0]?.[0]).toHaveLength(4);
+  pointer("down", 410, 300);
+  vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  run(() => document.dispatchEvent(new Event("visibilitychange")));
+  expect(active()).toBe(false);
+  expect(pages[0]).toHaveLength(2);
+});
+
+it("荧光笔加入后重画到底层，轻稿平移仍逐帧精绘", () => {
+  const order: string[] = [];
+  const clearRect = vi.fn();
+  const context = {
+    clearRect,
+    globalAlpha: 1,
+    stroke() {
+      order.push(context.globalAlpha === 1 ? "笔" : "荧光");
+    },
+  };
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValueOnce(
+    new Proxy(context, {
+      get: (o, k) => Reflect.get(o, k) ?? (() => {}),
+    }) as unknown as CanvasRenderingContext2D,
+  );
+  run(() => root.render(<Fixture />));
+  pointer("down", 300, 300);
+  pointer("up", 330, 300);
+  order.length = 0;
+  click("荧光笔");
+  pointer("down", 300, 300);
+  pointer("up", 330, 300);
+  expect(order).toEqual(["荧光", "笔"]);
+  clearRect.mockClear();
+  pointer("down", 200, 200, 2, "touch");
+  pointer("move", 205, 200, 2, "touch");
+  pointer("move", 210, 200, 2, "touch");
+  expect(clearRect).toHaveBeenCalledTimes(2);
+  expect(get("canvas").style.transform).toBe("");
 });

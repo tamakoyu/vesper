@@ -238,6 +238,7 @@ export function Paper({
   error?: string | undefined;
   session?: boolean;
 }) {
+  const suspended = useContext(SuspendPaper);
   const { data: currentQuestion } = useQuestion(session ? (question.questionId ?? null) : null);
   const [settings, setSettings] = useState(loadTools);
   const [shape, setShape] = useState<Shape | null>(null);
@@ -361,6 +362,7 @@ export function Paper({
         strokes={currentInk}
         settings={settings}
         camera={page}
+        suspended={suspended}
         selection={selection}
         shape={shape}
         rulerOn={ruler}

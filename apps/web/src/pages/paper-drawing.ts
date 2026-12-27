@@ -113,6 +113,19 @@ export class Drawing {
     }
   }
 
+  // 新笔和形状可以叠在新底稿上，橡皮和套索的预览只对原底稿有效。
+  rebase(strokes: Stroke[]) {
+    if (!this.live.length) return strokes === this.original;
+    this.ink = strokes;
+    return true;
+  }
+
+  sampleEnd(p: Point, pressure: number, view: PaperView, ruler: Ruler | null) {
+    if (this.loop) return;
+    const last = this.live[0]?.at(-1)?.[2] ?? 0.5;
+    this.sample(p, pressure || last, view, ruler);
+  }
+
   snapshot() {
     return this.live.length ? [...this.ink, ...this.live] : this.ink;
   }

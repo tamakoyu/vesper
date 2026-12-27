@@ -4,9 +4,9 @@ export interface InkData {
   height: number;
 }
 
-/** 首点可以附带颜色、粗细、工具和不透明度，最多 2000 笔、20 万个点。 */
+/** 首点可以附带颜色、粗细、工具和不透明度，最多 10000 笔、20 万个点。 */
 export function validStrokes(strokes: unknown): strokes is InkData["strokes"] {
-  if (!Array.isArray(strokes) || strokes.length > 2000) return false;
+  if (!Array.isArray(strokes) || strokes.length > 10000) return false;
   let n = 0;
   for (const s of strokes) {
     if (!Array.isArray(s) || !s.length) return false;

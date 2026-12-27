@@ -49,7 +49,7 @@ it("重连后纸面任务丢失时，本地最新笔迹留在题卡，交掉才�
   const unsaved = { strokes: [[[10, 20, 0.5]]], redStrokes: [] };
   mock.api.mockResolvedValueOnce(job).mockResolvedValueOnce(null);
   await refreshPaper();
-  rememberPaperInk(job.id, unsaved, []);
+  rememberPaperInk(job.id, unsaved.strokes, []);
   await refreshPaper();
 
   expect(getWidgetPaper("w")).toMatchObject({ active: false, job: { ink: unsaved } });

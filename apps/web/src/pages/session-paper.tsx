@@ -99,7 +99,7 @@ export async function submitPaper(
       const { job, active } = snapshot;
       const blob = await strokesToBlob(fromPaperInk(job.ink));
       if (!blob && !optional) return "bad";
-      const image = blob && (await uploadImage(blob));
+      const image = blob && (await uploadImage(blob, 60000));
       if (!isViewing()) return null;
       if (getWidgetPaper(widgetId) !== snapshot) continue;
       if (!socket.isConnected()) throw new Error("连接已断开，请重试");
@@ -113,7 +113,7 @@ export async function submitPaper(
         { paper: true },
       );
       if (result !== "bad" || !active) return result;
-      await refreshPaper(sessionId);
+      await refreshPaper(sessionId, 15000);
       if (getWidgetPaper(widgetId) === snapshot) return result;
     }
     if (!isViewing()) return null;
@@ -168,6 +168,7 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
   const inFlight = useRef<Promise<void> | null>(null);
   const alive = useRef(true);
   const submitTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const verifyJob = useRef(false);
   const operation = useRef<"exit" | "submit" | null>(null);
   const [busy, setBusy] = useState(false);
   const [unsure, setUnsure] = useState(false);
@@ -197,6 +198,8 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
         lastSend.current = performance.now();
         const result = await api<{ revision: number }>(`${path}/ink`, {
           method: "PUT",
+          timeoutMs: 15000,
+          action: "保存笔迹",
           body: { ...toPaperInk(snapshot.strokes), choice: snapshot.choice },
         });
         saved.current = snapshot;
@@ -230,7 +233,7 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
   useEffect(() => {
     alive.current = true;
     if (latest.current !== saved.current) {
-      rememberPaperInk(job.id, toPaperInk(latest.current.strokes), latest.current.choice);
+      rememberPaperInk(job.id, latest.current.strokes, latest.current.choice);
       void persist().catch((err: Error) => {
         if (alive.current && !operation.current) setError(err.message);
       });
@@ -265,20 +268,36 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
     setBusy(true);
     setError("");
     try {
+      // 提交或退出可能已成功而回执丢失。重试前核实任务，绝不向下一题重发。
+      if (verifyJob.current) {
+        await refreshPaper(job.sessionId, 15000);
+        const current = getWidgetPaper(job.widgetId);
+        if (!alive.current || !current?.active || current.job.id !== job.id) return;
+        verifyJob.current = false;
+      }
       await persist();
       if (!alive.current) return;
       if (action === "exit") {
-        await api(path, { method: "DELETE", body: { reason: "left" } });
-        await refreshPaper(job.sessionId);
+        verifyJob.current = true;
+        await api(path, {
+          method: "DELETE",
+          body: { reason: "left" },
+          timeoutMs: 15000,
+          action: "退出",
+        });
+        await refreshPaper(job.sessionId, 15000);
         return;
       }
       const blob = await strokesToBlob(latest.current.strokes);
       const unknown = action === "unknown";
       // 选择题可以不打草稿，只选答案；不会的题也一样
       if (!blob && !choosing && !unknown) throw new Error("还没写答案");
-      const image = blob && (await uploadImage(blob));
+      const image = blob && (await uploadImage(blob, 60000));
       if (!alive.current) return;
+      verifyJob.current = true;
       await api(`${path}/submit`, {
+        timeoutMs: 15000,
+        action: "提交",
         method: "POST",
         body: {
           ...(image ? { image } : {}),
@@ -296,7 +315,7 @@ function IpadPaperJob({ job }: { job: PaperJob }) {
   function change(next: Partial<typeof draft>) {
     setUnsure(false);
     latest.current = { ...latest.current, ...next };
-    rememberPaperInk(job.id, toPaperInk(latest.current.strokes), latest.current.choice);
+    rememberPaperInk(job.id, latest.current.strokes, latest.current.choice);
     setDraft(latest.current);
     setError("");
     void persist().catch((error: Error) => {

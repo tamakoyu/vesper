@@ -2,7 +2,14 @@
  * 图片：上传前在浏览器里缩到长边 2400 像素以内、转成 JPEG（手机照片动辄几 MB，模型也用不到那么大），
  * 再原样字节 POST /api/files，拿回存放路径。显示用 fileUrl。
  */
-import { authHeaders, isLanClient, lanReload, readApiResponse, resourceToken } from "./api.ts";
+import {
+  authHeaders,
+  isLanClient,
+  lanReload,
+  readApiResponse,
+  resourceToken,
+  withRequestTimeout,
+} from "./api.ts";
 
 export interface ImageRef {
   path: string;
@@ -42,16 +49,21 @@ export async function prepareImage(file: Blob): Promise<Blob> {
   );
 }
 
-export async function uploadImage(file: Blob): Promise<ImageRef> {
+export async function uploadImage(file: Blob, timeoutMs?: number): Promise<ImageRef> {
   const release = isLanClient ? lanReload.blockWhile(() => true) : undefined;
   try {
-    const blob = await prepareImage(file);
-    const res = await fetch("/api/files", {
-      method: "POST",
-      headers: { ...authHeaders(), "content-type": blob.type || "image/jpeg" },
-      body: blob,
-    });
-    return await readApiResponse<ImageRef>(res, "上传");
+    const upload = async (signal?: AbortSignal) => {
+      const blob = await prepareImage(file);
+      signal?.throwIfAborted();
+      const res = await fetch("/api/files", {
+        method: "POST",
+        headers: { ...authHeaders(), "content-type": blob.type || "image/jpeg" },
+        body: blob,
+        ...(signal ? { signal } : {}),
+      });
+      return readApiResponse<ImageRef>(res, "上传");
+    };
+    return await (timeoutMs ? withRequestTimeout(timeoutMs, "上传", upload) : upload());
   } finally {
     release?.();
   }

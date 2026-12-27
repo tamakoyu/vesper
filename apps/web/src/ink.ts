@@ -131,14 +131,16 @@ export function strokeBox(stroke: Stroke) {
 }
 
 type Rect = InkSize & Point;
-export function visibleInk(strokes: Stroke[], { x, y, width, height }: Rect) {
-  return strokes.filter((s) => {
-    const { left, right, top, bottom } = strokeBox(s);
-    const pad = (s[0]?.[4] ?? 1) * (s[0]?.[5] ? 1 : 1.4);
-    return (
-      right + pad >= x && left - pad <= x + width && bottom + pad >= y && top - pad <= y + height
-    );
-  });
+export function strokeVisible(s: Stroke, { x, y, width, height }: Rect) {
+  const { left, right, top, bottom } = strokeBox(s);
+  const pad = (s[0]?.[4] ?? 1) * (s[0]?.[5] ? 1 : 1.4);
+  return (
+    right + pad >= x && left - pad <= x + width && bottom + pad >= y && top - pad <= y + height
+  );
+}
+
+export function visibleInk(strokes: Stroke[], rect: Rect) {
+  return strokes.filter((s) => strokeVisible(s, rect));
 }
 
 export function inkBounds(strokes: readonly Stroke[], pad = 16) {
