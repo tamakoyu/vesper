@@ -148,6 +148,15 @@ export function sessionTitle(text: string): string {
   return `${cut.trimEnd()}…`;
 }
 
+export interface ToolFailure {
+  tool: string;
+  phase: string;
+  status: string;
+  output: string;
+  /** 连续失败到第几次，到 3 次这一轮会停下 */
+  count: number;
+}
+
 export interface EngineDeps {
   database: Database;
   models: ModelService & { readonly notesRestricted?: boolean };
@@ -159,6 +168,8 @@ export interface EngineDeps {
   retryDelayMs?: number;
   /** 数据目录下的 files/：学生发来的图片存在这里（没有就不能发图片） */
   filesDir?: string;
+  /** 工具调用失败时通知外面留诊断记录。output 可能带题面，由接收方脱敏。 */
+  onToolFailure?: (failure: ToolFailure) => void;
   /** 计时器（H8）：学生发消息、作答时开始走，并在那条消息末尾附一行给模型看 */
   timer?: StudyTimer;
 }
@@ -1997,14 +2008,19 @@ export class SessionEngine {
           }
           return result;
         },
-        (c, result) =>
-          turn.record(
-            c.name,
-            c.arguments,
-            outputText(result.output),
-            !!result.isError,
-            result.terminal,
-          ),
+        (c, result) => {
+          const output = outputText(result.output);
+          turn.record(c.name, c.arguments, output, !!result.isError, result.terminal);
+          const count = result.isError ? turn.failureCount(c.name) : 0;
+          if (count)
+            this.deps.onToolFailure?.({
+              tool: c.name,
+              phase: phase ?? "",
+              status: String(c.arguments?.status ?? ""),
+              output,
+              count,
+            });
+        },
       );
       if (holdForFigure.size) drawRetried = true;
       const withDrawings = drawings.size

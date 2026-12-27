@@ -122,3 +122,49 @@ export function errorFields(
     ...(http ? { status: http } : {}),
   };
 }
+
+// 这些工具的拒绝理由由程序写成，题面、作答和编号只出现在引号、冒号之后或英文里。
+const flowTools = new Set([
+  "plan_update",
+  "set_phase",
+  "settle",
+  "grade_answer",
+  "ask_question",
+  "open_question",
+  "open_probe",
+  "next_question",
+  "ask_confirm",
+  "mark_taught",
+]);
+const flowWords = new Set([
+  ...flowTools,
+  ..."pointIds nodeId widgetId type difficulty retest route step doing done weak".split(" "),
+  ..."diagnose plan teach practice review settle".split(" "),
+]);
+
+/** 工具失败原因只留程序写的固定文字，其他工具只留【类别】。 */
+export function toolFailureFields(f: {
+  tool: string;
+  phase: string;
+  status: string;
+  output: string;
+  count: number;
+}) {
+  const kind = /^【(?:不允许|参数错误|没有结果|先讲解)】/.exec(f.output)?.[0] ?? "";
+  const reason = flowTools.has(f.tool)
+    ? f.output
+        .slice(kind.length)
+        .replace(/(?:[\n:：「『《“"'‘`（($\\{[]|实际)[\s\S]*/u, "…")
+        .replace(/[\w#./-]+/g, (word) =>
+          flowWords.has(word) || /^\d{1,3}$/.test(word) ? word : "…",
+        )
+        .slice(0, 120)
+    : "…";
+  return {
+    tool: /^[a-z_]{1,40}$/.test(f.tool) ? f.tool : "…",
+    phase: flowWords.has(f.phase) ? f.phase : "",
+    status: /^(?:todo|doing|done|weak)$/.test(f.status) ? f.status : "",
+    reason: kind + reason,
+    count: f.count,
+  };
+}

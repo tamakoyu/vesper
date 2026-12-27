@@ -52,6 +52,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import desktop from "../../../apps/desktop/package.json" with { type: "json" };
 import { ChatService } from "./chat.ts";
 import { desktopWidget } from "./desktop-widget.ts";
+import { toolFailureLogger } from "./diagnostic-log.ts";
 import { type DataTopic, Hub, type LoginEvent } from "./hub.ts";
 import {
   allowedIpadRoute,
@@ -170,6 +171,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
         }
       : {}),
   });
+  const version = opts.release?.current ?? desktop.version;
   const chat = new ChatService(opts.database);
   const studyTimer = await createStudyTimer(opts.database, settings, hub);
   if (opts.dataDir) registerBuiltinVault(opts.database, join(opts.dataDir, "notes"));
@@ -178,6 +180,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     models,
     settings,
     timer: studyTimer.timer,
+    onToolFailure: toolFailureLogger(opts.dataDir, version),
     ...(opts.filesDir ? { filesDir: opts.filesDir } : {}),
   });
 
@@ -246,7 +249,6 @@ export async function createApp(opts: AppOptions): Promise<App> {
   app.addHook("preClose", () => ipad.close());
   await app.register(fastifyWebsocket);
 
-  const version = opts.release?.current ?? desktop.version;
   diagnosticRoutes(app, opts.database.sqlite, opts.dataDir, version);
   ipadRoutes(app, ipad, opts.database.sqlite, hub);
 

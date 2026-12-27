@@ -190,6 +190,7 @@ it("求逆想看过程也先给填空原题，不能跳过核对，改编保存�
       .get()?.id,
   ).toBe("blank");
   await answer();
+  await gradeWidget(d, last.id, { result: "correct", feedback: "过程正确" }, now + 1);
   expect((await call("next_question", { pointId: point, retest: true })).output).toMatchObject({
     候选题: [],
   });
@@ -201,6 +202,7 @@ it("跳过选题直接自编时自动查库，未逐题说明无法改编前不�
   bank("b", 1);
   expect((await ask(method, { step: true })).terminal).toBe(true);
   await answer();
+  await gradeWidget(d, last.id, { result: "correct", feedback: "对" }, now + 1);
   const result = await ask(method);
   expect(result.isError).toBeFalsy();
   expect(result.terminal).toBeFalsy();
@@ -759,31 +761,46 @@ it("重测只收单点，本次答错依现有证据记弱，改时长后只测�
   );
 });
 
-it.each([
-  "wrong",
-  "hinted",
-  "careless",
-  "partial",
-  "unknown",
-  "explain",
-  "draw",
-  "pending",
-] as const)("上一题 %s 不越过它按更早的正确题拦小步", async (result) => {
-  await review("none", 60);
-  expect((await ask(method, { stem: "求 5 减 4 的差" })).terminal).toBe(true);
-  await answer();
-  expect((await ask(method, { step: true, stem: "求 6 加 3 的和" })).terminal).toBe(true);
-  if (result === "unknown") await answerWidget(d, last.id, { unknown: true }, now + 2);
-  else if (result === "explain" || result === "draw")
-    await answerWidget(d, last.id, { stepAction: result }, now + 2);
-  else {
-    await answerWidget(d, last.id, { text: "8" }, now + 2);
-    if (result !== "pending")
+it.each(["wrong", "hinted", "careless", "partial", "unknown", "explain", "draw"] as const)(
+  "上一题 %s 不越过它按更早的正确题拦小步",
+  async (result) => {
+    await review("none", 60);
+    expect((await ask(method, { stem: "求 5 减 4 的差" })).terminal).toBe(true);
+    await answer();
+    expect((await ask(method, { step: true, stem: "求 6 加 3 的和" })).terminal).toBe(true);
+    if (result === "unknown") await answerWidget(d, last.id, { unknown: true }, now + 2);
+    else if (result === "explain" || result === "draw")
+      await answerWidget(d, last.id, { stepAction: result }, now + 2);
+    else {
+      await answerWidget(d, last.id, { text: "8" }, now + 2);
       await gradeWidget(d, last.id, { result, feedback: "核对计算" }, now + 3);
+    }
+    expect(await ask(method, { step: true, stem: "求 7 减 6 的差" })).toMatchObject({
+      terminal: true,
+    });
+  },
+);
+
+it("漏判时不出新题，也不结束单元，反馈点名控件并附题面和作答", async () => {
+  await intro();
+  expect((await ask(method, { step: true, stem: "求 6 加 3 的和" })).terminal).toBe(true);
+  await answerWidget(d, last.id, { text: "九" }, now + 1);
+  const { id } = last;
+  for (const run of [
+    () => ask(method, { stem: "求 7 减 6 的差" }),
+    () => call("next_question", { pointId: method }),
+  ]) {
+    const denied = await run();
+    expect(denied.isError).toBe(true);
+    for (const part of ["grade_answer", id, "求 6 加 3 的和", "九"])
+      expect(denied.output).toContain(part);
   }
-  expect(await ask(method, { step: true, stem: "求 7 减 6 的差" })).toMatchObject({
-    terminal: true,
-  });
+  await expect(call("plan_update", { nodeId: "u0", status: "done" })).rejects.toThrow(id);
+  await expect(call("plan_update", { nodeId: "u1", status: "done" })).rejects.toThrow(
+    "当前单元是 u0",
+  );
+  await gradeWidget(d, id, { result: "correct", feedback: "对" }, now + 2);
+  expect((await call("plan_update", { nodeId: "u0", status: "done" })).isError).toBeFalsy();
 });
 
 it("只比较近期正确题，正式题和复验照常，拦下不写题卡也不写题目", async () => {

@@ -1,8 +1,8 @@
 import { appendFileSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { errorFields } from "./diagnostic-text.ts";
+import { errorFields, toolFailureFields } from "./diagnostic-text.ts";
 
-export type LogName = "app" | "paper-trace";
+export type LogName = "app" | "paper-trace" | "tools";
 
 // 未捕获异常之后进程可能立刻退出，不能等异步队列。
 export function appendLog(dataDir: string | undefined, log: LogName, record: object) {
@@ -35,6 +35,14 @@ export function errorLogger(
         model,
       );
       appendLog(dataDir, "app", { source, version, route, ...fields });
+    } catch {}
+  };
+}
+
+export function toolFailureLogger(dataDir: string | undefined, version: string) {
+  return (failure: Parameters<typeof toolFailureFields>[0]) => {
+    try {
+      appendLog(dataDir, "tools", { version, ...toolFailureFields(failure) });
     } catch {}
   };
 }

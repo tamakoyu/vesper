@@ -390,7 +390,7 @@ export function studyDenial(ctx: ToolContext, name: string, args: Record<string,
         )
         .get(ctx.sessionId, String(args.nodeId))
     )
-      return "已有进行中的单元，请先完成该单元再开下一项。";
+      return `已有进行中的单元，请先完成该单元再开下一项。当前单元是 ${arranged.a?.active}。`;
   }
   if (
     !questions.has(name) &&

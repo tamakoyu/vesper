@@ -2,8 +2,8 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { errorLogger } from "./diagnostic-log.ts";
-import { diagnosticText, errorFields, pageTemplate } from "./diagnostic-text.ts";
+import { errorLogger, toolFailureLogger } from "./diagnostic-log.ts";
+import { diagnosticText, errorFields, pageTemplate, toolFailureFields } from "./diagnostic-text.ts";
 import { recentLogs } from "./routes/diagnostics.ts";
 
 it("诊断不写路径、个人信息、凭据和引用内容", () => {
@@ -94,6 +94,37 @@ it("只导出最近七天，读两个文件的轮换副本，跳过并统计坏�
     expect(result.app).toMatchObject([
       { at: now - week, source: "main", message: "old" },
       { message: "latest" },
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("工具失败记原因和次数，不带题面、作答、控件和单元编号", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vesper-diag-"));
+  try {
+    const base = { tool: "plan_update", phase: "teach", status: "done", count: 3 };
+    const reason = (output: string, tool = base.tool) =>
+      toolFailureFields({ ...base, tool, output }).reason;
+    expect(
+      reason(
+        "【不允许】有题已作答但漏判。先用 grade_answer 判控件 01a2-b3，再继续。题面「秘密题面」，学生答「秘密作答」。",
+        "ask_question",
+      ),
+    ).toBe("【不允许】有题已作答但漏判。先用 grade_answer 判控件 …，再继续。题面…");
+    expect(reason("单元编号不对，当前单元是 secret-unit。")).toBe("单元编号不对，当前单元是 …。");
+    expect(reason("【参数错误】参数.status 期望文字，实际为秘密")).not.toContain("秘密");
+    expect(reason("【参数错误】找不到秘密笔记", "notes_read")).toBe("【参数错误】…");
+    toolFailureLogger(dir, "1.0.0")({ ...base, output: "该单元还没开始，请先开始 secret。" });
+    const { tools, skipped } = await recentLogs(dir, Date.now() + 1);
+    expect(skipped).toBe(0);
+    expect(tools).toEqual([
+      {
+        at: expect.any(Number),
+        version: "1.0.0",
+        ...base,
+        reason: "该单元还没开始，请先开始 …。",
+      },
     ]);
   } finally {
     rmSync(dir, { recursive: true, force: true });

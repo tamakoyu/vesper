@@ -325,7 +325,15 @@ it.each([chosen, null])("行列式开场，设置 %j，服务端拒绝测底和�
     "blank",
   ]);
   models.scriptFaux([
-    batch(phase("practice"), fauxToolCall("ask_question", { ...task, step: false, difficulty: 2 })),
+    batch(
+      fauxToolCall("grade_answer", {
+        widgetId: widgetOf(after).id,
+        result: "correct",
+        feedback: "对",
+      }),
+      phase("practice"),
+      fauxToolCall("ask_question", { ...task, step: false, difficulty: 2 }),
+    ),
   ]);
   const check = widgetOf(await drain(engine.answer(widgetOf(after).id, { text: "1" })));
   expect(check.payload.step).toBeUndefined();

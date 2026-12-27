@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { appendLog, errorLogger, type LogName } from "../diagnostic-log.ts";
-import { errorFields, pageTemplate, validVersion } from "../diagnostic-text.ts";
+import { errorFields, pageTemplate, toolFailureFields, validVersion } from "../diagnostic-text.ts";
 import { safeTrace, validTrace } from "../paper-trace.ts";
 
 interface Report {
@@ -44,6 +44,22 @@ function readRecord(log: LogName, row: unknown) {
       ...safeTrace(data),
     };
   }
+  if (log === "tools") {
+    const { tool, phase, status, reason, count } = data;
+    if (
+      typeof tool !== "string" ||
+      typeof phase !== "string" ||
+      typeof status !== "string" ||
+      typeof reason !== "string" ||
+      !Number.isSafeInteger(count)
+    )
+      return;
+    return {
+      at,
+      version: validVersion(version) ? version : "unknown",
+      ...toolFailureFields({ tool, phase, status, output: reason, count: Number(count) }),
+    };
+  }
   const record = { version, ...data };
   if (
     !report(record) ||
@@ -65,10 +81,12 @@ function readRecord(log: LogName, row: unknown) {
 }
 export async function recentLogs(dir: string | undefined, now: number) {
   const paper: object[] = [],
-    app: object[] = [];
+    app: object[] = [],
+    tools: object[] = [];
+  const logs = { "paper-trace": paper, app, tools };
   let skipped = 0;
   if (dir)
-    for (const log of ["paper-trace", "app"] as const) {
+    for (const log of ["paper-trace", "app", "tools"] as const) {
       for (const suffix of [".1", ""]) {
         const text = await readFile(join(dir, "logs", `${log}.jsonl${suffix}`), "utf8").catch(
           (err: NodeJS.ErrnoException) => {
@@ -81,15 +99,14 @@ export async function recentLogs(dir: string | undefined, now: number) {
           try {
             const record = readRecord(log, JSON.parse(line));
             if (!record) skipped++;
-            else if (record.at >= now - 7 * 86400000 && record.at <= now)
-              (log === "app" ? app : paper).push(record);
+            else if (record.at >= now - 7 * 86400000 && record.at <= now) logs[log].push(record);
           } catch {
             skipped++;
           }
         }
       }
     }
-  return { paper, app, skipped };
+  return { paper, app, tools, skipped };
 }
 
 export function diagnosticRoutes(
