@@ -6,7 +6,7 @@ import type { ModelPurpose, ProviderInfo, SlotId } from "@vesper/models";
 import { THINKING_LEVELS, type ThinkingLevel } from "@vesper/models/types";
 import type { ReleaseNotice } from "@vesper/server";
 import { type ReactNode, useEffect, useState } from "react";
-import { api } from "../api.ts";
+import { api, isLanClient, token } from "../api.ts";
 import { ReturnIcon } from "../icons.tsx";
 import {
   ApiKeyForm,
@@ -126,6 +126,21 @@ export function DataPanel({ onLeave }: { onLeave?: () => void }) {
           )}
         />
         <VersionRow />
+        {!isLanClient && (
+          <DataRow
+            title="诊断记录"
+            description="最近 7 天的手写和报错记录，不含题目和笔迹"
+            actions={
+              <a
+                className="btn sec sm"
+                href={`/api/diagnostics/export?token=${encodeURIComponent(token)}`}
+                download
+              >
+                导出
+              </a>
+            }
+          />
+        )}
         <DataRow
           title="首次启动向导"
           description="重新配置初始选项"

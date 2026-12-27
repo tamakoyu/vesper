@@ -160,6 +160,9 @@ it("跨设备逐表、逐文件往返，保留未答卡、断点、手写、计�
     "vesper-essay-w": JSON.stringify({ text: "没答完", photos: [] }),
     "vesper-redo-e": JSON.stringify({ pick: "A", ink: [] }),
   };
+  mkdirSync(join(a.dataDir, "logs"), { recursive: true });
+  for (const file of ["app.jsonl", "paper-trace.jsonl.1"])
+    writeFileSync(join(a.dataDir, "logs", file), "diagnostic-private");
   const zip = await a.pack({ notes: true, password, repeat: password, drafts });
   const entries = readZip(zip);
   const manifest = JSON.parse(entry(entries, "manifest.json").toString());
@@ -181,6 +184,7 @@ it("跨设备逐表、逐文件往返，保留未答卡、断点、手写、计�
       key,
       oauth,
       "secret-momo-plain",
+      "diagnostic-private",
       "from-device",
       "pair-private",
       "secret-path",

@@ -8,8 +8,10 @@ import {
   type WidgetPayload,
 } from "@vesper/agent";
 import type { FastifyInstance } from "fastify";
+import { appendLog } from "../diagnostic-log.ts";
 import type { Hub, PaperCloseReason, PaperJob, PaperKind, SessionPaper } from "../hub.ts";
 import { validStrokes } from "../ink.ts";
+import { safeTrace, validTrace } from "../paper-trace.ts";
 
 // 仅标识纸坐标系，笔迹可以超出此范围。
 const WIDTH = 1400;
@@ -23,7 +25,19 @@ export function paperRoutes(
   answerBusy: (job: PaperJob) => boolean,
   submitAnswer: (job: PaperJob, answer: WidgetAnswer) => Promise<string>,
   onInk: (sessionId: string) => void,
+  dataDir: string | undefined,
+  version: string,
 ) {
+  app.post("/api/paper/trace", { bodyLimit: 64 * 1024 }, async (req, reply) => {
+    if (!validTrace(req.body)) return reply.code(400).send({ error: "纸面记录格式不对" });
+    appendLog(dataDir, "paper-trace", {
+      version,
+      source: req.ipadDeviceId ? "ipad" : "web",
+      ...safeTrace(req.body),
+    });
+    return { ok: true };
+  });
+
   const drafts = new Map<string, PaperJob>();
   let current: PaperJob | null = null;
   let submitting = false;

@@ -90,6 +90,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status?: number,
+    readonly model = false,
   ) {
     super(message);
   }
@@ -102,6 +103,7 @@ export async function readApiResponse<T>(res: Response, action = "请求"): Prom
     throw new ApiError(
       (data as { error?: string }).error ?? `${action}失败（${res.status}）`,
       res.status,
+      /\/api\/models(?:[/?]|$)/.test(res.url),
     );
   return data as T;
 }

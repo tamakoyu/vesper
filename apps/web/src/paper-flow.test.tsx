@@ -175,7 +175,9 @@ it("提交未收到 202 也有时限，恢复退出", async () => {
   request.mockResolvedValueOnce(json({ job: null, drafts: [] }));
   click(".paper-actions button:last-child");
   await vi.waitFor(() => expect(get(".paper-surface")).toBeNull());
-  expect(request.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+  expect(
+    request.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => url),
+  ).toEqual(["/api/paper/post/submit", "/api/paper/trace"]);
 });
 function write() {
   const surface = get(".paper-surface");

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { drawStrokes, inkBounds, smallInkView, strokesToBlob } from "../../ink.ts";
+import { useInkTrace } from "../../paper-trace.ts";
 import type { InkData } from "./types.ts";
 
 export type Pt = number[];
@@ -24,6 +25,8 @@ export function InkPad({
   const cv = useRef<HTMLCanvasElement>(null);
   const view = useRef({ x: 0, y: 0, scale: 1 });
   const drawing = useRef<Pt[] | null>(null);
+
+  const begin = useInkTrace(box, "pad", "pen", drawing);
 
   // 尺寸变了、笔迹变了都整张重画
   useEffect(() => {
@@ -66,8 +69,7 @@ export function InkPad({
       className={`ink${disabled ? " off" : ""}`}
       ref={box}
       onPointerDown={(e) => {
-        if (disabled || e.pointerType === "touch") return;
-        e.currentTarget.setPointerCapture(e.pointerId);
+        if (!begin(e, disabled)) return;
         drawing.current = [pt(e)];
       }}
       onPointerMove={(e) => {

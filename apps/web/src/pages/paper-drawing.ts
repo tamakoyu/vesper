@@ -35,6 +35,7 @@ export class Drawing {
   selection: Stroke[] = [];
   erase: Point | null = null;
   loop: Point[] | null = null;
+  private readonly continued: boolean;
   moving = false;
   far = 0;
 
@@ -49,7 +50,10 @@ export class Drawing {
       shape,
       selection,
     }: { strokes: Stroke[]; settings: Settings; shape: Shape | null; selection: Stroke[] },
+    seed?: number[],
   ) {
+    this.continued = !!seed;
+    if (seed) this.live = [[seed]];
     this.id = id;
     this.original = this.ink = strokes;
     this.settings = settings;
@@ -127,6 +131,8 @@ export class Drawing {
   }
 
   snapshot() {
+    // 续段只有起点时，原笔已画过这个点。
+    if (this.continued && this.live[0]?.length === 1) return this.ink;
     return this.live.length ? [...this.ink, ...this.live] : this.ink;
   }
 

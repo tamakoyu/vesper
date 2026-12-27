@@ -13,6 +13,7 @@ import {
 } from "react";
 import { isLanClient } from "../api.ts";
 import type { Conversation } from "../conversation.ts";
+import { reportError } from "../diagnostics.ts";
 import { Figure } from "../figure.tsx";
 import { FileIcon, PlusIcon, ReturnIcon, StopIcon } from "../icons.tsx";
 import { ATTACH_ACCEPT, attachmentsFrom } from "../images.ts";
@@ -318,6 +319,7 @@ class ItemGuard extends Component<{ children: ReactNode }, { error: Error | null
     return { error };
   }
   componentDidCatch(error: Error) {
+    reportError(error);
     console.error("会话里有一条显示不了：", error);
   }
   render() {
