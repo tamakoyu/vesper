@@ -107,7 +107,6 @@ export function localPreview(a: Arrangement, patch: ArrangementChange): Arrangem
   const estimate = estimateStudy({
     ...options,
     units,
-    minutes: options.minutes ?? null,
     scope: {
       pointIds: source.flatMap((u) => u.pointIds),
       leaves: source.flatMap((u) => u.leaves),

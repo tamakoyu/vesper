@@ -15,7 +15,7 @@ import { notesAllowed, studentNotePreference } from "./note-access.ts";
 import { openingNotes } from "./note-retrieval.ts";
 import { readableVault } from "./note-vault.ts";
 import { requiredPoints, routeHistory } from "./route-data.ts";
-import { answerEvidence, DAY_MS, isWrong, pointPriors } from "./scope-evidence.ts";
+import { answerEvidence, DAY_MS, lostPoints, pointPriors } from "./scope-evidence.ts";
 import { openingOptions } from "./study-arrangement.ts";
 import { evaluatedUnits, historyBrief, matchingLesson } from "./study-history.ts";
 import type { ScopeGroup, WidgetState } from "./types.ts";
@@ -267,7 +267,7 @@ export async function studyBrief(
       (e) =>
         e.at <= now &&
         now - e.at <= 30 * DAY_MS &&
-        (isWrong(e) || e.result === "partial" || e.result === "careless") &&
+        lostPoints(e) &&
         e.ids.some((id) => selected.has(id)),
     )
     .slice(-3);

@@ -251,7 +251,8 @@ export interface StudyEstimateInput
   extends Pick<StudySetupV2, "probe" | "probeOnly" | "questionCount"> {
   mode: StudyMode;
   recommended: StudyDepth;
-  minutes: StudyMinutes;
+  /** 缺省按各档估时，null 表示不限。 */
+  minutes?: StudyMinutes;
   scope: StudyUnitScope;
   /** 专项每个单元一题，批改讲评传 paperReviewUnits 的结果。 */
   units: readonly StudyUnitDraft[];
@@ -263,6 +264,8 @@ export interface StudyEstimateInput
     spent: number;
     /** 明确限定练习量时，自动重排不得从以后补入。 */
     allowedNow?: readonly string[];
+    /** 自动重排按已确认目标装单元，快速查漏仍按原选择算。 */
+    targetMinutes?: number;
     wrapSpent?: number;
     probeSpent?: number;
     probeCount?: number;
@@ -373,18 +376,18 @@ function fullCap(minutes: StudyMinutes) {
 
 function diagnosis(
   input: StudyEstimateInput,
-  recommendedWork: number,
+  quickBase: number,
   available: number,
   unknown: number,
 ) {
-  const { mode, probe = "quick", minutes, progress, paceFactor = 1 } = input;
+  const { mode, probe = "quick", minutes = null, progress, paceFactor = 1 } = input;
   const none = { count: 0, minutes: 0, countLimit: 0, timeLimit: 0 };
   if (mode !== "refresh" || probe === "none" || progress?.active || progress?.done?.length)
     return none;
   const quick = probe === "quick";
   const countLimit = quick ? STUDY_COSTS.quickCount : fullCap(minutes);
   const timeLimit = quick
-    ? ((minutes ?? recommendedWork) * STUDY_SHARES.refresh.probe) / 100
+    ? (quickBase * STUDY_SHARES.refresh.probe) / 100
     : minutes === null
       ? null
       : minutes / 3;
@@ -413,7 +416,8 @@ function splitLevel(
   recommendedWork: number,
   retestKnown: boolean,
 ) {
-  const { mode, minutes: target, progress } = input;
+  const { mode, progress } = input;
+  const target = progress?.targetMinutes ?? input.minutes ?? null;
   const spent = progress?.spent ?? 0;
   const wrapSpent = progress?.wrapSpent ?? 0;
   const active = progress?.active;
@@ -442,8 +446,16 @@ function splitLevel(
   const limit = candidates
     ? candidates.length - issued
     : pending.filter((u) => (tierAt(u, depth) ?? "none") === "none").length;
+  const quickBase =
+    input.minutes === undefined
+      ? finish(
+          mode,
+          pending.reduce((n, u) => n + u.levels[depth].estimatedMinutes, 0),
+          0,
+        )
+      : (input.minutes ?? recommendedWork);
   const schedule = (count: number) => {
-    const probe = diagnosis(input, recommendedWork, capacity - minimum, count);
+    const probe = diagnosis(input, quickBase, capacity - minimum, count);
     return { probe, ...pack(tasks, capacity - probe.minutes, allowed) };
   };
   let plan = schedule(limit);
@@ -498,7 +510,7 @@ function splitLevel(
 /** 同一份草稿一次展开四档。时间均为分钟，展示或回填整数分钟时才向上取整。 */
 export function estimateStudy(input: StudyEstimateInput) {
   const { mode, scope, minutes, progress, questionCount, paceFactor = 1 } = input;
-  if (minutes !== null && (!Number.isSafeInteger(minutes) || minutes <= 0))
+  if (minutes != null && (!Number.isSafeInteger(minutes) || minutes <= 0))
     throw new Error("本次时长必须是正整数或不限");
   if (!Number.isFinite(paceFactor) || paceFactor <= 0) throw new Error("个人速度系数不合法");
   if (input.probeOnly && (mode !== "refresh" || input.probe === "none"))

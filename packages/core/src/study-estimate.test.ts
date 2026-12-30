@@ -207,6 +207,20 @@ it("自定时间、已用时间、进行中剩余时间和部分收尾均只扣�
   );
 });
 
+it("未指定时长的快速查漏逐档按讲练加收尾算，不把测底本身算进基数", () => {
+  const { minutes: _minutes, ...args } = input("refresh", null, 6);
+  const units = args.units.map((u, i) => (i ? u : { ...u, tier: "likely" as const }));
+  const options = { ...args, units, paceFactor: 0.81 };
+  const { levels } = estimateStudy(options);
+  const direct = estimateStudy({ ...options, probe: "none" });
+  for (const depth of STUDY_DEPTHS)
+    expect(levels[depth].probe.timeLimit).toBeCloseTo(direct.levels[depth].nowMinutes * 0.15);
+  expect(levels.deep.probe.count).toBe(4);
+  const unlimited = estimateStudy({ ...options, minutes: null });
+  expect(unlimited.levels.deep.probe.timeLimit).toBeCloseTo(4.617);
+  expect(unlimited.levels.deep.probe.count).toBe(2);
+});
+
 it("复习不限时，快速查漏按推荐档完整教学量算 15%，切档不变", () => {
   const args = input("refresh", null);
   const { levels } = estimateStudy(args);

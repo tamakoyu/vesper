@@ -3405,6 +3405,90 @@ describe("学习安排", () => {
       ],
       { stopReason: "toolUse" },
     );
+  async function startDiagnosis() {
+    const { engine, models } = await setup();
+    const other = exactPoints("数学", ["初等矩阵"])[0]?.id ?? "";
+    models.scriptFaux([proposal("refresh", 6, [point, other])]);
+    const id = sid(
+      await drain(
+        engine.send({
+          text: "带我复习一下矩阵和行列式",
+          subject: "数学",
+          setup: { version: 2, mode: "refresh" },
+          supportsArrangement: true,
+        }),
+      ),
+    );
+    submitArrangement(
+      d,
+      id,
+      { version: 1, probe: "quick", minutes: 45 },
+      Number(one("SELECT max(created_at) at FROM widgets").at),
+    );
+    expect((await engine.getSession(id))?.phase).toBe("diagnose");
+    return { engine, models, id };
+  }
+
+  it("快速查漏答不会耗尽预算，拒绝直接结算后开讲首单元", async () => {
+    const { engine, models, id } = await startDiagnosis();
+    const call = (name: string, args: Record<string, string>) =>
+      fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
+    models.scriptFaux([call("next_probe", { pointId: point }), cardReply()]);
+    const question = widgets(await drain(engine.resume(id))).find((w) => w.questionId);
+    if (!question) throw new Error("没有测底题");
+    d.sqlite
+      .prepare(
+        "INSERT INTO study_time(id,session_id,phase,seconds,started_at,ended_at) VALUES ('t',?,'diagnose',270,0,270000)",
+      )
+      .run(id);
+    const replies: string[] = [];
+    models.scriptFaux([
+      call("next_probe", {}),
+      (ctx) => {
+        replies.push(JSON.stringify(ctx.messages.at(-1)));
+        return call("set_phase", { phase: "settle", reason: "测底结束" });
+      },
+      (ctx) => {
+        replies.push(JSON.stringify(ctx.messages.at(-1)));
+        return call("set_phase", { phase: "teach", reason: "补讲" });
+      },
+      call("plan_update", { nodeId: "n0", status: "doing" }),
+      fauxAssistantMessage(
+        [
+          fauxText(`${lesson}先把左上和右下两个元素相乘，再减去右上和左下两个元素的乘积。`),
+          fauxToolCall("ask_question", {
+            type: "填空",
+            subject: "数学",
+            stem: "主副对角线乘积为 6 和 3，行列式等于多少？",
+            answer: "3",
+            difficulty: 2,
+            pointIds: [point],
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+    ]);
+    const events = await drain(engine.answer(question.id, { unknown: true }));
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: "tool", name: "set_phase", status: "error" }),
+    );
+    expect(replies[0]).toContain("剩余测底时间不够下一题");
+    expect(widgets(events).find((w) => w.id === question.id)?.state?.unknown).toBe(true);
+    expect(replies).toHaveLength(2);
+    for (const text of replies) expect(text).toMatch(/set_phase.*teach.*plan_update.*n0/);
+    expect((await engine.getSession(id))?.phase).toBe("teach");
+    expect(readArrangement(d, id)?.active).toBe("n0");
+    expect(widgets(events).some((w) => w.kind === "blank" && w.status === "open")).toBe(true);
+  });
+
+  it("复习还有单元时，页面结算命令可以直接结束测底", async () => {
+    const { engine, models, id } = await startDiagnosis();
+    models.scriptFaux([fauxAssistantMessage("今天到这里。")]);
+    const events = await drain(engine.command({ sessionId: id, name: "settle" }));
+    expect(events).toContainEqual(expect.objectContaining({ type: "phase", phase: "settle" }));
+    expect((await engine.getSession(id))?.phase).toBe("settle");
+  });
+
   it.each([
     ["learn", "从零学习行列式", "teach"],
     ["refresh", "复习查漏，复习行列式", "teach"],

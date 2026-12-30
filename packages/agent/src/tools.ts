@@ -50,11 +50,11 @@ import {
   buildScopeTools,
   currentScope,
   diagnosisProgress,
-  diagnosisStop,
   pointDiagnostics,
   pointStats,
   prepareScopePlan,
   probePointIds,
+  probeStopOutput,
   scopePointIds,
   scopeSession,
   statText,
@@ -2223,8 +2223,8 @@ export function buildTools(): ToolDef[] {
           if (!status && supportsArrangement(ctx.database, ctx.sessionId))
             return failure("不允许", "没有可用的诊断安排，按当前路线继续。");
           if (status?.widget.status === "answered") {
-            const stop = diagnosisStop(status);
-            if (stop) return { output: { 收尾: stop }, isError: true };
+            const stop = probeStopOutput(ctx, status);
+            if (stop) return { output: stop, isError: true };
             if (status.attempts.some((q) => q.status === "open"))
               return { output: "上一道测底题还在等作答，请等学生提交后继续。", isError: true };
             if (status.attempts.some((q) => q.pending))

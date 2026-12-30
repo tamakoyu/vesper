@@ -62,8 +62,8 @@ export function bankDenial(ctx: ToolContext, id: string, subject: string) {
     return "该题近期做过、本次已出或题面与标注不可用。请在其余候选中换题，无法改编时再自编。";
 }
 
-// 只给候选补全题面与判分资料。所有调用共用有效标注，不拿近邻、标签或可选方法冒充主考。
-export function candidates(
+// 测底一次筛选全部待测点，选定细点后才取题面。
+export function rankedCandidates(
   ctx: ToolContext,
   s: Selection,
   bank: Bank = readQuestionKnowledge(ctx.database.sqlite, { subject: s.subject }),
@@ -87,11 +87,9 @@ export function candidates(
       .map((q) => [q.id, q]),
   );
   if (!eligible.size) return [];
-  const db = ctx.database.sqlite;
   const rows = availableQuestions(ctx, s.subject, [...eligible.keys()]);
-  const detail = db.prepare("SELECT stem,options,answer,analysis,score FROM questions WHERE id=?");
   const prefer = s.preference;
-  const ranked = rows
+  return rows
     .flatMap((r) => {
       const q = eligible.get(r.id);
       const distance = Math.max(s.low - r.level, r.level - s.high, 0);
@@ -119,6 +117,12 @@ export function candidates(
         (y.year ?? 0) - (x.year ?? 0) ||
         x.id.localeCompare(y.id),
     );
+}
+
+export function candidateDetails(ctx: ToolContext, ranked: ReturnType<typeof rankedCandidates>) {
+  const detail = ctx.database.sqlite.prepare(
+    "SELECT stem,options,answer,analysis,score FROM questions WHERE id=?",
+  );
   return ranked
     .filter((q) => q.material === ranked[0]?.material)
     .slice(0, 3)
@@ -147,6 +151,10 @@ export function candidates(
         教学标注: q.teaching,
       };
     });
+}
+
+export function candidates(ctx: ToolContext, s: Selection, bank?: Bank) {
+  return candidateDetails(ctx, rankedCandidates(ctx, s, bank));
 }
 
 type Request = {

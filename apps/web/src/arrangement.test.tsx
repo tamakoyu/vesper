@@ -90,6 +90,14 @@ it.each(Object.keys(STUDY_MODES) as StudyMode[])("四档、推荐和时长 %s", 
   );
 });
 
+it("复习切到深入并改选快速查漏，未指定时长与不限分别预览", () => {
+  const a = fixture("refresh");
+  delete a.minutes;
+  const patch = { version: 3, depth: "deep", probe: "quick" } as const;
+  expect(localPreview(a, patch)?.levels.deep.probe.count).toBe(2);
+  expect(localPreview(a, { ...patch, minutes: null })?.levels.deep.probe.count).toBe(1);
+});
+
 it("切档、改时间和范围即时重排，过短有一键时长，确认后只读", () => {
   const a = fixture();
   expect(localPreview(a, { version: 3, depth: "intro" })?.levels).toBe(a.levels);
