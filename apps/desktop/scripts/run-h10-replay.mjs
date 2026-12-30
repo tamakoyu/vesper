@@ -7,8 +7,13 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const args = process.argv.slice(2);
-const script = args[0] === "--l-study" ? "l-study-replay" : "h10-replay";
-if (script === "l-study-replay") args.shift();
+const script =
+  args[0] === "--lesson"
+    ? "lesson-replay"
+    : args[0] === "--l-study"
+      ? "l-study-replay"
+      : "h10-replay";
+if (script !== "h10-replay") args.shift();
 const electron = args.includes("--dry-run") ? null : (await import("electron")).default;
 const dir = mkdtempSync(join(tmpdir(), `vesper-${script}-`));
 try {

@@ -11,6 +11,7 @@
     "e2e": "playwright test",
     "build": "pnpm --filter @vesper/web build && node build.mjs",
     "h10:replay": "node scripts/run-h10-replay.mjs",
+    "lesson:replay": "node scripts/run-h10-replay.mjs --lesson",
     "l:stats": "node --experimental-strip-types scripts/l-study-stats.ts",
     "l:replay": "node scripts/run-h10-replay.mjs --l-study",
     "start": "pnpm build && electron .",

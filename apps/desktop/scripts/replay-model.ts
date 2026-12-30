@@ -95,3 +95,20 @@ export const finish = async (code: number) => {
   process.exitCode = code;
   if (process.versions.electron) (await import("electron")).app.exit(code);
 };
+
+export async function replayQueue<T>(
+  model: Awaited<ReturnType<typeof openReplayModel>>,
+  dry: boolean,
+  queue: T[],
+  one: (job: T) => Promise<void>,
+) {
+  // 用例各有自己的库，真模型最多三个一起跑。登录凭据快过期时逐个跑，避免同时刷新互相作废。
+  const credential = dry ? null : await model.secrets.get(`credential.${model.ref.provider}`);
+  const expires = credential?.startsWith("{") ? JSON.parse(credential).expires : undefined;
+  const fresh = typeof expires !== "number" || expires > Date.now() + 15 * 60_000;
+  await Promise.all(
+    Array.from({ length: !dry && fresh ? 3 : 1 }, async () => {
+      for (let job = queue.shift(); job; job = queue.shift()) await one(job);
+    }),
+  );
+}
