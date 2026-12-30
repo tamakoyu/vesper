@@ -695,7 +695,7 @@ describe("确认学习安排后的计时", () => {
   );
   it("查漏中缩到排不下完整单元，保留后续单元和已用时间，收尾不再叠到点卡", async () => {
     await propose(3, "refresh");
-    submit(30, "solid");
+    submit(40, "solid");
     expect(database.sqlite.prepare("SELECT phase FROM sessions WHERE id='s'").get()?.phase).toBe(
       "diagnose",
     );

@@ -1,35 +1,21 @@
-import { DIAGNOSTIC_DRILLS, POINT_BY_ID, POINTS, STUDY_SETUP, type StudyDepth } from "@vesper/core";
+import { DIAGNOSTIC_DRILLS, POINT_BY_ID, POINTS } from "@vesper/core";
 import { questionCounts, readQuestionKnowledge } from "@vesper/db";
+import { availableDrills, drillQuestion } from "./probe-budget.ts";
 import { candidateDetails, compose, rankedCandidates } from "./question-selection.ts";
 import { isSplitRoute } from "./route.ts";
 import {
   arrangedRetest,
   diagnosisProgress,
-  pointDiagnostics,
   probePointIds,
   probeStopOutput,
   scopeSession,
   toolDegree,
 } from "./scope.ts";
-import { answerEvidence, DAY_MS, isWrong, lostPoints } from "./scope-evidence.ts";
+import { answerEvidence, DAY_MS, lostPoints } from "./scope-evidence.ts";
 import type { ToolDef } from "./types.ts";
 
 const SHORT_TYPES = new Set(["单选", "多选", "填空"]);
 const POINT_ORDER = new Map(POINTS.map((p, index) => [p.id, index]));
-
-function difficultyRange(
-  depth: StudyDepth | undefined,
-  attempts: NonNullable<Awaited<ReturnType<typeof diagnosisProgress>>>["attempts"],
-) {
-  const [first = 2] = STUDY_SETUP.depths[depth ?? "solid"].difficulty.split("–").map(Number);
-  let low = first;
-  for (const { evidence } of attempts) {
-    if (!evidence) continue;
-    if (isWrong(evidence)) low = Math.max(1, low - 1);
-    else if (evidence.result === "correct") low = Math.min(5, low + 1);
-  }
-  return { low, high: Math.min(5, low + 1) };
-}
 
 export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
   name: "next_probe",
@@ -51,7 +37,7 @@ export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
     const session = scopeSession(ctx.database, ctx.sessionId);
     if (session.phase !== "diagnose")
       return { output: "当前不在测底阶段，请按当前学习任务继续。", isError: true };
-    const status = await diagnosisProgress(ctx.database, ctx.sessionId);
+    const status = await diagnosisProgress(ctx.database, ctx.sessionId, ctx.now());
     if (!status) return { output: "还没有诊断范围，先核对本次设置和路线。", isError: true };
     const { widget, attempts, followUp, warm } = status;
     const scope = widget.state?.scope;
@@ -75,12 +61,21 @@ export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
           ? warmingChoices
           : pending,
     );
+    if (!status.canCompose) {
+      for (const id of eligible) if (!status.drillPoints.has(id)) eligible.delete(id);
+    }
     let pointId = a.pointId ?? (followUp.length ? undefined : warmingChoices[0]);
-    if (!pointId && followUp.length && route && isSplitRoute(route.kind, route.minutes))
+    if (
+      !status.adaptive &&
+      !pointId &&
+      followUp.length &&
+      route &&
+      isSplitRoute(route.kind, route.minutes)
+    )
       pointId = route.now.find((id) => eligible.has(id));
     const warming = !!pointId && warm.includes(pointId);
     const depth = route?.depth ?? session.setup?.depth;
-    const { low, high } = difficultyRange(depth, attempts);
+    const { low, high, fits } = status;
     const bank = readQuestionKnowledge(ctx.database.sqlite, { subject: session.subject });
     const needsProcess = (id: string) =>
       !warming && depth === "advanced" && /证明|算法设计/.test(POINT_BY_ID.get(id)?.name ?? "");
@@ -102,6 +97,7 @@ export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
     );
     const byPoint = new Map<string, typeof ranked>();
     for (const q of ranked) {
+      if (!fits(q.type, q.level)) continue;
       for (const id of q.tested) {
         if (!eligible.has(id) || (q.type === "解答" && !needsProcess(id))) continue;
         const list = byPoint.get(id) ?? [];
@@ -155,36 +151,36 @@ export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
     const matches = byPoint.get(pointId) ?? [];
     const short = matches.filter((q) => SHORT_TYPES.has(q.type));
     const choicesFromBank = candidateDetails(ctx, short.length ? short : matches);
-    const drills = warming || choicesFromBank.length ? [] : pointDiagnostics(bank, pointId).drills;
-    const usedDrills = new Set(
-      drills.length
-        ? ctx.database.sqlite
-            .prepare(`SELECT w.payload->>'$.drill.id' AS id FROM widgets w LEFT JOIN answer_events e ON e.id=w.event_id
-          WHERE w.payload->>'$.drill.id' IS NOT NULL AND (w.session_id=? OR e.at>=?)`)
-            .all(ctx.sessionId, ctx.now() - 30 * DAY_MS)
-            .map((row) => row.id)
-        : [],
-    );
-    const availableDrills = drills
-      .filter((d) => !usedDrills.has(d.drillId))
-      .slice(0, 3)
-      .map((d) => ({
-        ...d,
-        题面: DIAGNOSTIC_DRILLS.find((drill) => drill.id === d.drillId)?.probe,
-        stage: "probe",
-      }));
+    const drills =
+      warming || choicesFromBank.length || !fits(drillQuestion.type, drillQuestion.difficulty)
+        ? []
+        : availableDrills(ctx.database, ctx.sessionId, ctx.now(), bank, pointId);
+    const suggestions = drills.slice(0, 3).map((d) => ({
+      ...d,
+      题面: DIAGNOSTIC_DRILLS.find((drill) => drill.id === d.drillId)?.probe,
+      stage: "probe",
+    }));
+    const blank = fits("填空", low);
+    const types = blank ? "选择题或填空题" : "选择题";
+    const upper = fits(blank ? "填空" : "单选", high) ? high : low;
     return {
       output: {
         进度: scope?.progress,
         ...(warming ? { 热身: "上次学会的点，隔了一天以上，先看还记不记得。" } : {}),
         下一个点: { id: pointId, 名称: point?.name ?? pointId },
         候选题: choicesFromBank,
-        说明: `核对后直接 open_question，不另查题。不合适时${compose}`,
+        ...(status.canCompose
+          ? { 说明: `核对后直接 open_question，不另查题。不合适时${compose}` }
+          : {}),
         ...(choicesFromBank.length
           ? {}
           : {
-              自编建议: `只考「${point?.name ?? pointId}」，用一道选择题或填空题，难度 ${low === high ? low : `${low}–${high}`}。`,
-              ...(availableDrills.length ? { 单步诊断: availableDrills } : {}),
+              ...(status.canCompose
+                ? {
+                    自编建议: `只考「${point?.name ?? pointId}」，用一道${types}，难度 ${low === upper ? low : `${low}–${upper}`}。`,
+                  }
+                : {}),
+              ...(suggestions.length ? { 单步诊断: suggestions } : {}),
             }),
       },
     };

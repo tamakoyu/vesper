@@ -102,10 +102,14 @@ export function paperReviewUnits(rows: readonly GradedStudyQuestion[]): StudyUni
   });
 }
 
-function exerciseCost(type: StudyQuestionType, depth: StudyDepth) {
+/** 安排按四档、实际题按难度 1–5，在同一题型区间内等距取值。 */
+export function exerciseCost(type: StudyQuestionType, depth: StudyDepth | number) {
   const [min, max] = STUDY_COSTS.practice[type];
-  // 从基础到混合挑战，在该题型的冷启动区间内等距取值。
-  return min + ((max - min) * STUDY_DEPTHS.indexOf(depth)) / 3;
+  const position =
+    typeof depth === "number"
+      ? (depth - 1) / 4
+      : STUDY_DEPTHS.indexOf(depth) / (STUDY_DEPTHS.length - 1);
+  return min + (max - min) * position;
 }
 
 function unitLevel(
@@ -269,6 +273,10 @@ export interface StudyEstimateInput
     wrapSpent?: number;
     probeSpent?: number;
     probeCount?: number;
+    /** 刚进测底、还未发首题时也不能再套开场门槛。 */
+    diagnosing?: boolean;
+    /** 测底中改时长，首道待测题按当前可用最短题型预留，未乘速度。 */
+    nextProbeMinutes?: Record<StudyDepth, number>;
     done?: readonly string[];
     startedDepths?: Readonly<Record<string, StudyDepth>>;
     /** 续学时重排跳过的前置，不撤销此前已经开始的后续单元。 */
@@ -324,6 +332,12 @@ export function displayStudyMinutes(minutes: number) {
   return integer > 0 && fits(minutes, integer) ? integer : Math.ceil(minutes);
 }
 
+/** 选择的时长是上限，计时目标按本次实际排入的内容计算。 */
+export function studyTargetMinutes(minutes: StudyMinutes | undefined, nowMinutes: number) {
+  if (minutes === null || !nowMinutes) return minutes ?? null;
+  return Math.min(minutes ?? Infinity, displayStudyMinutes(nowMinutes));
+}
+
 interface Task {
   id: string;
   required: string[];
@@ -374,8 +388,13 @@ function fullCap(minutes: StudyMinutes) {
   return Math.min(base, Math.floor(minutes / 3 / STUDY_COSTS.probe));
 }
 
+export function quickReview(input: Pick<StudySetupV2, "mode" | "probe" | "probeOnly">) {
+  return input.mode === "refresh" && (input.probe ?? "quick") === "quick" && !input.probeOnly;
+}
+
 function diagnosis(
   input: StudyEstimateInput,
+  depth: StudyDepth,
   quickBase: number,
   available: number,
   unknown: number,
@@ -385,6 +404,7 @@ function diagnosis(
   if (mode !== "refresh" || probe === "none" || progress?.active || progress?.done?.length)
     return none;
   const quick = probe === "quick";
+  const adaptive = quickReview(input);
   const countLimit = quick ? STUDY_COSTS.quickCount : fullCap(minutes);
   const timeLimit = quick
     ? (quickBase * STUDY_SHARES.refresh.probe) / 100
@@ -399,13 +419,17 @@ function diagnosis(
   );
   let count = 0;
   let used = 0;
+  const estimate = adaptive ? exerciseCost("choice", depth) : STUDY_COSTS.probe;
+  const first = adaptive ? (progress?.nextProbeMinutes?.[depth] ?? estimate) : estimate;
   while (count < limit) {
-    const next = (input.probes?.[count] ?? STUDY_COSTS.probe) * paceFactor;
+    const next = (input.probes?.[count] ?? (count ? estimate : first)) * paceFactor;
     if (!(nonnegative(next) > 0)) throw new Error("测底题用时必须大于零");
     if (!fits(used + next, time)) break;
     used += next;
     count++;
   }
+  if (adaptive && !progress?.diagnosing && !progress?.probeCount && count < Math.min(3, unknown))
+    return { count: 0, minutes: 0, countLimit, timeLimit };
   return { count, minutes: used, countLimit, timeLimit };
 }
 
@@ -413,7 +437,6 @@ function splitLevel(
   input: StudyEstimateInput,
   units: StudyUnit[],
   depth: StudyDepth,
-  recommendedWork: number,
   retestKnown: boolean,
 ) {
   const { mode, progress } = input;
@@ -443,19 +466,22 @@ function splitLevel(
   const points = (list: StudyUnit[]) => [...new Set(list.flatMap((u) => u.pointIds))];
   // 同一个细点可能拆成多个讲练单元。明确重测时每点一道，不重复占预算。
   const candidates = retestKnown ? points(pending) : undefined;
+  const unknown = pending.filter((u) => (tierAt(u, depth) ?? "none") === "none");
   const limit = candidates
     ? candidates.length - issued
-    : pending.filter((u) => (tierAt(u, depth) ?? "none") === "none").length;
+    : quickReview(input)
+      ? points(unknown).length - issued
+      : unknown.length;
+  // 不限和未改时长均按本档讲练加一次收尾，不把测底本身算进基数。
   const quickBase =
-    input.minutes === undefined
-      ? finish(
-          mode,
-          pending.reduce((n, u) => n + u.levels[depth].estimatedMinutes, 0),
-          0,
-        )
-      : (input.minutes ?? recommendedWork);
+    input.minutes ??
+    finish(
+      mode,
+      pending.reduce((n, u) => n + u.levels[depth].estimatedMinutes, 0),
+      0,
+    );
   const schedule = (count: number) => {
-    const probe = diagnosis(input, quickBase, capacity - minimum, count);
+    const probe = diagnosis(input, depth, quickBase, capacity - minimum, count);
     return { probe, ...pack(tasks, capacity - probe.minutes, allowed) };
   };
   let plan = schedule(limit);
@@ -564,22 +590,12 @@ export function estimateStudy(input: StudyEstimateInput) {
         throw new Error(`${unit.id} 进度缺少已完成前置：${id}`);
     }
   }
-  const recommendedWork = units.reduce(
-    (n, u) => n + u.levels[input.recommended].estimatedMinutes,
-    0,
-  );
   return {
     mode,
     recommended: input.recommended,
     units,
     levels: studyLevels((depth) =>
-      splitLevel(
-        input,
-        units,
-        depth,
-        recommendedWork,
-        confirmKnown[depth] && input.probe === "full",
-      ),
+      splitLevel(input, units, depth, confirmKnown[depth] && input.probe === "full"),
     ),
   };
 }

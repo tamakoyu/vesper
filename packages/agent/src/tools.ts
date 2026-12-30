@@ -44,6 +44,7 @@ import { noteHistory, restrictedNote } from "./note-session.ts";
 import { readableVault } from "./note-vault.ts";
 import { choiceKey, ERROR_TYPES, logPaper, SUBJECTS } from "./paper-review.ts";
 import { nextProbe } from "./probe.ts";
+import { drillQuestion, kindOfType } from "./probe-budget.ts";
 import { bankDenial, beforeCompose, nextQuestion, trainingDenial } from "./question-selection.ts";
 import {
   arrangedRetest,
@@ -95,7 +96,6 @@ import {
   type ToolContext,
   type ToolDef,
   type ToolResult,
-  type WidgetKind,
 } from "./types.ts";
 import { createWidget, gradeWidgetSync } from "./widgets.ts";
 
@@ -149,9 +149,6 @@ function leafViews(ctx: ToolContext) {
   return { engine, get: (id: string) => all.find((l) => l.id === id) };
 }
 const clampD = (v: unknown) => Math.max(1, Math.min(5, Math.round(Number(v) || 3)));
-
-const kindOfType = (type: string): WidgetKind =>
-  type === "单选" ? "choice" : type === "多选" ? "multi" : type === "填空" ? "blank" : "essay";
 
 type Row = Record<string, unknown>;
 
@@ -1010,11 +1007,11 @@ export function buildTools(): ToolDef[] {
         }
         return issueQuestion(ctx, {
           ...drill[a.stage],
-          type: "填空",
+          type: drillQuestion.type,
           subject: q?.subject ?? (drill as { subject?: string }).subject ?? "数学",
           pointIds: [drill.pointId],
           topic: drill.point,
-          difficulty: a.stage === "probe" ? 2 : 3,
+          difficulty: a.stage === "probe" ? drillQuestion.difficulty : 3,
           ...(q ? { originalId: q.id, change: drill[a.stage].change } : {}),
           drill: { id: drill.id, stage: a.stage },
         });
@@ -2219,7 +2216,7 @@ export function buildTools(): ToolDef[] {
           if (reason) return failure("不允许", reason);
         }
         if (diagnosing && questionTools.has(tool.name)) {
-          const status = await diagnosisProgress(ctx.database, ctx.sessionId);
+          const status = await diagnosisProgress(ctx.database, ctx.sessionId, ctx.now());
           if (!status && supportsArrangement(ctx.database, ctx.sessionId))
             return failure("不允许", "没有可用的诊断安排，按当前路线继续。");
           if (status?.widget.status === "answered") {
@@ -2260,6 +2257,20 @@ export function buildTools(): ToolDef[] {
                   "多点错题只能补测一道涉及的单点题，按 next_probe 给的细点出题。",
                 );
               if (widget.payload.arrangementVersion) {
+                if (status.adaptive) {
+                  const question =
+                    tool.name === "open_question"
+                      ? ctx.database.sqlite
+                          .prepare(
+                            "SELECT q.type,d.level AS difficulty FROM questions q JOIN question_difficulty d ON d.question_id=q.id WHERE q.id=?",
+                          )
+                          .get(str(args.id))
+                      : tool.name === "open_probe"
+                        ? drillQuestion
+                        : args;
+                  if (!question || !status.fits(str(question.type), Number(question.difficulty)))
+                    return failure("不允许", "这道题超过剩余测底时间，请用 next_probe 换题。");
+                }
                 if (arrangedRetest(widget) && targets?.length !== 1)
                   return failure(
                     "不允许",

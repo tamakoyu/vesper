@@ -8,6 +8,7 @@ import {
   POINT_BY_ID,
   POINTS,
   paperReviewUnits,
+  quickReview,
   routeKind,
   STUDY_COSTS,
   STUDY_DEPTHS,
@@ -19,6 +20,7 @@ import {
   type StudyUnitScope,
   spokenMode,
   studyGoal,
+  studyTargetMinutes,
   tierAt,
   validateStudyUnits,
 } from "@vesper/core";
@@ -26,6 +28,7 @@ import { type Database, type MessagePart, STUDY_SETUP_KEY } from "@vesper/db";
 import { notesAllowed } from "./note-access.ts";
 import { noteHistory } from "./note-session.ts";
 import { readableVault } from "./note-vault.ts";
+import { nextProbeCosts, probeSpentMinutes } from "./probe-budget.ts";
 import { atomic } from "./study/study-days.ts";
 import {
   evaluatedUnits,
@@ -401,7 +404,7 @@ function calculate(
   id: string,
   a: Base,
   patch: Options,
-  reflow: { allowedNow?: string[]; targetMinutes?: number; afterProbe?: boolean } = {},
+  reflow: { allowedNow?: string[]; targetMinutes?: number; afterProbe?: boolean; at?: number } = {},
   resumeProgress?: ReturnType<typeof progression>,
 ): Arrangement {
   const choice = { ...options(a), ...options(patch) };
@@ -480,23 +483,20 @@ function calculate(
   };
   // 结束测底后不能二次预留。尚在测底时，本次累计已经包含刚才测过的部分。
   const probing = a.confirmed && a.mode === "refresh" && choice.probe !== "none";
-  const probeSpent = probing
-    ? Math.min(
-        spent,
-        Number(
-          database.sqlite
-            .prepare(
-              "SELECT coalesce(sum(seconds),0) AS s FROM study_time WHERE session_id=? AND phase='diagnose'",
-            )
-            .get(id)?.s,
-        ) / 60,
-      )
-    : 0;
+  const diagnosing = probing && !reflow.afterProbe && session(database, id).phase === "diagnose";
+  const probeSpent = probing ? Math.min(spent, probeSpentMinutes(database, id)) : 0;
   const probeCount = probing ? probesIssued(database, id) : 0;
+  const nextProbeMinutes =
+    diagnosing && quickReview({ mode: a.mode, ...setup })
+      ? nextProbeCosts(
+          database,
+          id,
+          [...new Set(drafts.flatMap((u) => u.pointIds))],
+          reflow.at ?? Date.now(),
+        )
+      : undefined;
   const estimated = estimateStudy({
-    ...(probing && (reflow.afterProbe || session(database, id).phase !== "diagnose")
-      ? { probes: [] }
-      : {}),
+    ...(probing && !diagnosing ? { probes: [] } : {}),
     mode: a.mode,
     scope,
     units: drafts,
@@ -508,6 +508,8 @@ function calculate(
       spent,
       probeSpent,
       probeCount,
+      diagnosing,
+      ...(nextProbeMinutes ? { nextProbeMinutes } : {}),
       done,
       ...(a.reopened ? { reopened: a.reopened } : {}),
       ...(reflow.allowedNow ? { allowedNow: reflow.allowedNow } : {}),
@@ -516,12 +518,7 @@ function calculate(
     },
   });
   const level = estimated.levels[selected];
-  const targetMinutes =
-    choice.minutes === null
-      ? null
-      : !level.nowMinutes
-        ? (choice.minutes ?? null)
-        : Math.min(choice.minutes ?? Infinity, displayStudyMinutes(level.nowMinutes));
+  const targetMinutes = studyTargetMinutes(choice.minutes, level.nowMinutes);
   const base = { ...a };
   if (a.graded) {
     delete base.questionNos;
@@ -558,7 +555,7 @@ export function previewArrangement(
   if (!a) throw new Error("还没有学习安排");
   if (!checkVersion(a, change) || a.paused) return a;
   if (change.resume !== undefined) return prepareContinuation(database, id, a, change).next;
-  return calculate(database, id, refreshLesson(database, a, at), change);
+  return calculate(database, id, refreshLesson(database, a, at), change, { at });
 }
 
 function scopeWidget(a: Arrangement, messageId: string): WidgetView {
@@ -633,7 +630,9 @@ function scopeWidget(a: Arrangement, messageId: string): WidgetView {
         ? {
             probeBudget: {
               limit: level.probe.timeLimit,
-              next: STUDY_COSTS.probe * (a.paceFactor ?? 1),
+              ...(quickReview(a)
+                ? { paceFactor: a.paceFactor ?? 1 }
+                : { next: STUDY_COSTS.probe * (a.paceFactor ?? 1) }),
             },
           }
         : {}),
@@ -702,7 +701,9 @@ function writeRoute(
   const route = scopeWidget(a, messageId);
   const prior = database.sqlite.prepare("SELECT state FROM widgets WHERE id=?").get(route.id);
   if (prior && route.state?.scope) {
-    if (route.payload.probeCap) route.payload.probeCap += probesIssued(database, id);
+    // 重排给的是还能测几题，路线记录含已发题在内的上限。末题仍等作答时也要保留。
+    if (route.payload.probeCap || (quickReview(a) && session(database, id).phase === "diagnose"))
+      route.payload.probeCap = (route.payload.probeCap ?? 0) + probesIssued(database, id);
     const { retest: _priorRetest, ...previous } = JSON.parse(String(prior.state)).scope;
     route.state.scope = {
       ...previous,
@@ -812,7 +813,9 @@ function apply(
   if (!a.confirmed && !ready(a)) throw new Error("没有可开始的完整单元，请调整时间、范围或档位");
   const { setup, phase } = session(database, id);
   const level = a.levels[a.selected];
-  const diagnosing = level.probe.count > 0;
+  const diagnosing =
+    level.probe.count > 0 ||
+    (phase === "diagnose" && quickReview(a) && !!unfinishedQuestion(database, id));
   const initial: Phase = diagnosing
     ? "diagnose"
     : !level.now.length
@@ -883,7 +886,7 @@ export function submitArrangement(
   at = Date.now(),
 ) {
   return atomic(database.sqlite, () => {
-    session(database, id);
+    const { phase } = session(database, id);
     const current = readArrangement(database, id);
     if (!current) throw new Error("还没有学习安排");
     if (!checkVersion(current, change))
@@ -891,7 +894,7 @@ export function submitArrangement(
     if (change.resume !== undefined) return resumeStudy(database, id, current, change, at);
     if (change.restore === true) return restore(database, id, current, at);
     if (current.paused) throw new Error("请先完成批改");
-    const a = calculate(database, id, refreshLesson(database, current, at), change);
+    const a = calculate(database, id, refreshLesson(database, current, at), change, { at });
     if (change.questionCount !== undefined) a.fixedQuantity = true;
     const messageId = studentCommand(
       database,
@@ -904,8 +907,9 @@ export function submitArrangement(
     const direct = database.sqlite
       .prepare("SELECT payload->>'$.direct' AS direct FROM widgets WHERE id=?")
       .get(a.id)?.direct;
-    apply(database, id, a, at, messageId, !!direct);
-    return { applied: true, continueTurn: !current.confirmed, arrangement: a };
+    const next = apply(database, id, a, at, messageId, !!direct);
+    const startTeaching = phase === "diagnose" && quickReview(current) && next.phase === "teach";
+    return { applied: true, continueTurn: !current.confirmed || startTeaching, arrangement: a };
   });
 }
 
@@ -1476,7 +1480,7 @@ export function arrangementSummary(a: Arrangement, grading?: WidgetView) {
           ),
         )}`
       : "";
-  return `学习安排已确认，${STUDY_MODES[a.mode]}，${a.selected}，本次约 ${a.targetMinutes ?? displayStudyMinutes(level.nowMinutes)} 分钟，测底 ${level.probe.count} 题。${next}${points}${tier}${action}${review}${plan}${carry}`;
+  return `学习安排已确认，${STUDY_MODES[a.mode]}，${a.selected}，本次约 ${a.targetMinutes ?? displayStudyMinutes(level.nowMinutes)} 分钟${level.probe.count ? `，测底 ${level.probe.count} 题` : ""}。${next}${points}${tier}${action}${review}${plan}${carry}`;
 }
 
 export function unfinishedArrangement(database: Database, id: string) {
@@ -1491,6 +1495,7 @@ function reflowPlan(
   current: Arrangement,
   target: number | null,
   afterProbe = false,
+  at = Date.now(),
 ) {
   const same = target === current.targetMinutes;
   const fixed =
@@ -1500,6 +1505,7 @@ function reflowPlan(
   const keepQuick = same && current.mode === "refresh" && current.probe === "quick";
   return calculate(database, id, current, keepQuick ? {} : { minutes: target }, {
     afterProbe,
+    at,
     ...(keepQuick && target !== null ? { targetMinutes: target } : {}),
     ...(same && fixed ? { allowedNow: current.levels[current.selected].now } : {}),
   });
@@ -1523,10 +1529,27 @@ export function reflowArrangement(
     const row = db.prepare("SELECT message_id FROM widgets WHERE id=?").get(current.id);
     if (!row || !current.confirmed || current.paused) throw new Error("还没有确认学习安排");
     const extending = target !== current.targetMinutes;
-    const a = reflowPlan(database, id, current, target);
+    const a = reflowPlan(database, id, current, target, false, at);
     a.targetMinutes = target;
     a.version++;
-    const diagnosing = session(database, id).phase === "diagnose";
+    const { phase, setup, timer } = session(database, id);
+    const diagnosing = phase === "diagnose";
+    if (
+      diagnosing &&
+      quickReview(a) &&
+      !a.levels[a.selected].probe.count &&
+      !unfinishedQuestion(database, id)
+    ) {
+      setSession(
+        database,
+        id,
+        setup,
+        a.levels[a.selected].now.length ? "teach" : "settle",
+        at,
+        String(row.message_id),
+        timer,
+      );
+    }
     if (hasPlan(database, current)) writePlan(database, id, a, at, diagnosing, false);
     if (a.routeId) writeRoute(database, id, a, String(row.message_id), at, false);
     if (extending)

@@ -90,12 +90,36 @@ it.each(Object.keys(STUDY_MODES) as StudyMode[])("四档、推荐和时长 %s", 
   );
 });
 
-it("复习切到深入并改选快速查漏，未指定时长与不限分别预览", () => {
+it("复习切到深入并改选快速查漏，未指定时长与不限预览一致", () => {
   const a = fixture("refresh");
   delete a.minutes;
   const patch = { version: 3, depth: "deep", probe: "quick" } as const;
-  expect(localPreview(a, patch)?.levels.deep.probe.count).toBe(2);
-  expect(localPreview(a, { ...patch, minutes: null })?.levels.deep.probe.count).toBe(1);
+  expect(localPreview(a, patch)?.levels.deep.probe.count).toBe(0);
+  expect(localPreview(a, { ...patch, minutes: null })?.levels.deep.probe.count).toBe(0);
+  const first = a.source[0];
+  if (!first) throw new Error("缺少合成单元");
+  a.source = Array.from({ length: 6 }, (_, i) => ({
+    ...first,
+    id: `u${i}`,
+    goal: `阶段${i}`,
+    pointIds: [`代数#点${i}`],
+    leaves: ["代数"],
+  }));
+  const selected = localPreview(a, patch);
+  if (!selected) throw new Error("缺少预览");
+  expect(selected.levels.deep.probe.count).toBe(3);
+  expect(selected.targetMinutes).toBe(85);
+  expect(render({ ...selected, confirmed: true })).toContain("先测 3 道");
+  const small = localPreview(a, { ...patch, minutes: 30 });
+  if (!small) throw new Error("缺少预览");
+  expect(render({ ...small, confirmed: true })).not.toMatch(/先测|摸底 \d+ 道/);
+  const paced = localPreview({ ...a, paceFactor: 0.81 }, patch);
+  if (!paced) throw new Error("缺少预览");
+  expect(paced.targetMinutes).toBe(69);
+  expect(render({ ...paced, confirmed: true })).toContain("1 小时 9 分");
+  expect(render(paced)).toContain("约 1 小时 9 分");
+  expect(localPreview(a, { ...patch, minutes: null })?.levels.deep.probe.count).toBe(3);
+  expect(localPreview(a, { ...patch, minutes: 30 })?.levels.deep.probe.count).toBe(0);
 });
 
 it("切档、改时间和范围即时重排，过短有一键时长，确认后只读", () => {

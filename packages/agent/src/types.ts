@@ -122,7 +122,8 @@ export interface WidgetPayload {
   direct?: boolean;
   arrangementVersion?: number;
   probeCap?: number;
-  probeBudget?: { limit: number | null; next: number };
+  /** 快速查漏按候选题实算。全面摸底和旧存档保留固定单题用时。 */
+  probeBudget?: { limit: number | null } & ({ next: number } | { paceFactor: number });
   arrangementId?: string;
   continueStudy?: true;
   priorAttempt?: 1;
