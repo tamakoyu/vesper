@@ -11,8 +11,9 @@
   "scripts": {
     "dev": "pnpm --parallel --filter @vesper/server --filter @vesper/web dev",
     "demo": "pnpm --filter @vesper/tools demo",
-    "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test",
+    "check": "node scripts/check.mjs",
+    "typecheck": "pnpm -r --no-bail typecheck",
+    "test": "pnpm -r --no-bail test",
     "lint": "biome check .",
     "format": "biome format --write ."
   },
