@@ -530,6 +530,33 @@ const say = (text: string) =>
     .prepare("INSERT INTO messages(id,session_id,seq,role,parts) VALUES('latest','s',10,'user',?)")
     .run(JSON.stringify([{ type: "text", text }]));
 
+it("测底错题逐道待复验，同考点换题复验答对才销掉", async () => {
+  await review("quick", 60);
+  bank("p0", 2, points[0]);
+  bank("p1", 2, points[1]);
+  const probes: string[] = [];
+  for (const id of ["p0", "p1"]) {
+    expect((await call("open_question", { id })).terminal).toBe(true);
+    probes.push(last.id);
+    await answerWidget(d, last.id, { unknown: true }, now + 1);
+  }
+  const waiting = () => studySummary(d, "s")?.stats.pendingRetests;
+  expect(waiting()).toEqual(probes);
+  say("不用再测了");
+  expect((await setPhase("teach")).isError).toBeFalsy();
+  expect((await call("plan_update", { nodeId: "u0", status: "doing" })).isError).toBeFalsy();
+  const retest = async (stem: string, reply: { unknown: true } | { text: string }) => {
+    const point = points[0] ?? "";
+    const r = await ask(point, { stem, retest: true });
+    expect(r).toMatchObject({ terminal: true });
+    await answerWidget(d, last.id, reply, now + 2);
+  };
+  await retest("换题一", { unknown: true });
+  expect(waiting()).toEqual(probes);
+  await retest("换题二", { text: "1" });
+  expect(waiting()).toEqual([probes[1]]);
+});
+
 it.each(["不用再测了", "测够了", "结束测底", "提前结束测底", "不用再测了，别提前结束这节课"])(
   "%s 只结束测底，不能直接结算",
   async (text) => {

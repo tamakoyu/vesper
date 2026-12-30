@@ -29,6 +29,13 @@ function statistics(database: Database, id: string, a: Arrangement) {
   const labels = new Map<string, string>();
   const errors: string[] = [];
   const pending = new Map<string, string>();
+  // 测底题不属于单元，按考点等后面的复验来销。
+  const probed = new Map<string, string[]>();
+  const tested = (questionId: unknown) =>
+    db
+      .prepare("SELECT point_id FROM question_points WHERE question_id=? AND relation='tested'")
+      .all(String(questionId))
+      .map((p) => String(p.point_id));
   let denominator = 0,
     correct = 0,
     issued = 0,
@@ -54,7 +61,7 @@ function statistics(database: Database, id: string, a: Arrangement) {
     judge(st?.result, r.no, r.diagnosis || r.errorType || r.note);
   }
   const rows = db
-    .prepare(`SELECT w.id,w.event_id,w.payload,w.state,m.error_type,m.diagnosis
+    .prepare(`SELECT w.id,w.question_id,w.event_id,w.payload,w.state,m.error_type,m.diagnosis
     FROM widgets w LEFT JOIN mistakes m ON m.first_event_id=w.event_id
     WHERE w.session_id=? AND w.question_id IS NOT NULL AND w.status!='expired'
     AND coalesce(w.payload->>'$.arrangementId',w.payload->>'$.practiceId')=? AND w.payload->>'$.step' IS NOT 1 ORDER BY w.rowid`)
@@ -65,10 +72,15 @@ function statistics(database: Database, id: string, a: Arrangement) {
     const event = String(row.event_id ?? "");
     if (event && seen.has(event)) continue;
     if (event) seen.add(event);
-    const key = p.unitId ?? String(row.id);
+    const key = p.unitId || String(row.id);
     if (p.retest || p.drill?.stage === "transfer") {
       retests++;
-      if (st?.result === "correct") pending.delete(key);
+      if (st?.result === "correct") {
+        pending.delete(key);
+        const now = tested(row.question_id);
+        for (const [probe, ids] of probed)
+          if (ids.length && ids.every((i) => now.includes(i))) pending.delete(probe);
+      }
       continue;
     }
     issued++;
@@ -79,7 +91,10 @@ function statistics(database: Database, id: string, a: Arrangement) {
     }
     if (st?.result || st?.pending) answered++;
     judge(st?.result, String(issued), String(row.diagnosis || row.error_type || ""));
-    if (st?.result && st.result !== "correct") pending.set(key, String(row.id));
+    if (st?.result && st.result !== "correct") {
+      pending.set(key, String(row.id));
+      if (!p.unitId) probed.set(key, tested(row.question_id));
+    }
   }
   const scope = widgetData(database, a.routeId)?.state.scope;
   const points = [...new Set(a.units.flatMap((u) => u.pointIds))];

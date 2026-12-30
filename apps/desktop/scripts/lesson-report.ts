@@ -75,6 +75,19 @@ function checkSources(r: RecordData, check: Check) {
         kind === "retest"
           ? undefined
           : (unit?.exercise?.difficulty ?? (a.mode === "challenge" ? 4 : undefined));
+      // 选题时指定了本题的主考细点，就只看考它的题。指定的细点不是本题考点时不放宽。
+      const picked = r.messages
+        .flatMap((m) =>
+          m.seq < q.seq
+            ? m.parts.flatMap((p) =>
+                p.type === "tool_call" && p.name === "next_question"
+                  ? [(p.input as { pointId?: string } | undefined)?.pointId]
+                  : [],
+              )
+            : [],
+        )
+        .at(-1);
+      const target = picked && q.points.includes(picked) ? picked : undefined;
       const eligible = r.bank.filter((b) => {
         if (used.has(b.id)) return false;
         if (kind === "probe")
@@ -87,6 +100,7 @@ function checkSources(r: RecordData, check: Check) {
           );
         return (
           b.tested.every((p) => unit?.pointIds.includes(p)) &&
+          (!target || b.tested.includes(target)) &&
           (!type || b.type === type) &&
           b.level >= (level ?? min ?? 1) &&
           b.level <= (level ?? max ?? 5)
@@ -200,6 +214,25 @@ function checkProgress(r: RecordData, check: Check) {
       s.accuracy === (count ? right / count : null) &&
       s.retests === r.questions.filter((q) => q.payload.retest).length,
     "收尾题量、复验或正确率不符",
+  );
+  // 测底没做出来的题，后面同考点换题复验答对了，就不能再列为待复验。
+  const passed = r.questions.filter((q) => q.payload.retest && q.state?.result === "correct");
+  const wait = r.questions
+    .filter(
+      (q) =>
+        category(q) === "probe" &&
+        q.state?.result &&
+        q.state.result !== "correct" &&
+        !passed.some((p) => q.points.every((id) => p.points.includes(id))),
+    )
+    .map((q) => q.id);
+  const probeIds = r.questions.filter((q) => category(q) === "probe").map((q) => q.id);
+  check(
+    same(
+      wait,
+      s.pendingRetests.filter((id) => probeIds.includes(id)),
+    ),
+    "测底错题的待复验记录与作答不符",
   );
   const eventIds = [
     ...graded.map((g) => g.eventId),
