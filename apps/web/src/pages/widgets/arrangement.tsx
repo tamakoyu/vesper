@@ -3,6 +3,7 @@ import {
   displayStudyMinutes,
   learnedGoal,
   lessonParts,
+  quickReview,
   STUDY_DEPTHS,
   STUDY_MODES,
   studyGoal,
@@ -486,7 +487,7 @@ export function ArrangementCard({
                       : !result
                         ? "…"
                         : t
-                          ? `约 ${duration(t)}`
+                          ? `约 ${duration(t, quickReview(a))}`
                           : "—"}
                   </span>
                 </button>

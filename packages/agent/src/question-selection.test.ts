@@ -1,5 +1,7 @@
 import {
+  DIAGNOSTIC_DRILLS,
   exactPoints,
+  GAP_PATTERN,
   POINTS,
   type StudyMode,
   type StudySetupV2,
@@ -11,6 +13,7 @@ import { diagnosisProgress } from "./scope.ts";
 import { DAY_MS } from "./scope-evidence.ts";
 import {
   arrangementCommand,
+  arrangementSummary,
   previewArrangement,
   proposeStudy,
   readArrangement,
@@ -21,6 +24,7 @@ import {
 import { studyPermissions } from "./study-load.ts";
 import { studySummary } from "./study-summary.ts";
 import { practiceCounts } from "./study-tasks.ts";
+import { StudyTimer } from "./study-time.ts";
 import { buildTools } from "./tools.ts";
 import type { ToolContext, WidgetView } from "./types.ts";
 import { answerWidget, gradeWidget } from "./widgets.ts";
@@ -424,7 +428,7 @@ const spend = (seconds: number) =>
     )
     .run(seconds, seconds * 1000);
 
-it("推荐扎实改选深入，未改时长，测一题用 2.75 分钟仍有下一题，重排沿用预算", async () => {
+async function matrixReview() {
   const propose = setup("refresh");
   const tasks = Array.from({ length: 5 }, (_, i) => ({
     status: "done",
@@ -456,14 +460,39 @@ it("推荐扎实改选深入，未改时长，测一题用 2.75 分钟仍有下�
       return { ...unit(i), pointIds, leaves };
     }),
   );
-  const change = { version: 1, depth: "deep", probe: "quick" } as const;
+  return { ids, weak, change: { version: 1, depth: "deep", probe: "quick" } as const };
+}
+it("矩阵快速查漏不限和默认相同，30 分钟不进测底，直接从首单元做题", async () => {
+  const { change } = await matrixReview();
+  const deep = previewArrangement(d, "s", change, now).levels.deep;
+  expect(deep.probe.count).toBeGreaterThanOrEqual(3);
+  expect(previewArrangement(d, "s", { ...change, minutes: null }, now).levels.deep.probe).toEqual(
+    deep.probe,
+  );
+  const a = submitArrangement(d, "s", { ...change, minutes: 30 }, now).arrangement;
+  expect(a.levels.deep.probe).toMatchObject({ count: 0, minutes: 0 });
+  expect(arrangementSummary(a)).not.toMatch(/测底 \d+ 题/);
+  expect(d.sqlite.prepare("SELECT phase FROM sessions WHERE id='s'").get()?.phase).toBe("teach");
+  expect(a.active).toBe("u0");
+  expect(offered()).not.toContain("next_probe");
+  expect((await setPhase("diagnose")).isError).toBe(true);
+});
+
+it("推荐扎实改选深入，未改时长，测一题用 2.75 分钟仍有下一题，重排沿用预算", async () => {
+  const { change, ids, weak } = await matrixReview();
   const preview = previewArrangement(d, "s", change, now);
   expect(preview.paceFactor).toBe(0.81);
   expect(preview.levels.deep.probe.timeLimit).toBeCloseTo(8.721);
   const a = submitArrangement(d, "s", change, now).arrangement;
   expect(a.levels.deep.probe).toEqual(preview.levels.deep.probe);
+  expect(a.targetMinutes).toBe(68);
+  expect(arrangementSummary(a)).toContain("本次约 68 分钟，测底 3 题");
+  expect(new StudyTimer({ database: d }).state("s")?.targetMinutes).toBe(68);
+  const scope = diagnosisProgress(d, "s")?.widget;
+  expect(scope?.state?.scope?.route?.minutes).toBe(68);
+  expect(scope?.payload.probeBudget?.limit).toBe(a.levels.deep.probe.timeLimit);
   expect((await call("next_probe")).output).toMatchObject({
-    进度: { total: 11, cap: 4 },
+    进度: { total: 11, cap: 3 },
     下一个点: { id: weak },
     候选题: [{ id: "fit-8-0" }, { id: "fit-8-1" }, { id: "fit-8-2" }],
   });
@@ -542,14 +571,14 @@ it("学生说今天先到这里，测底阶段可直接结算", async () => {
 });
 
 it("测底超时后只有后面的短单元能放下，指引和实际开始一致", async () => {
-  const propose = setup("refresh", { minutes: 30 });
+  const propose = setup("refresh", { minutes: 40 });
   bank("prior", 1, points[2]);
   d.sqlite.exec(
     `INSERT INTO answer_events(id,question_id,at,result,context) VALUES ('old','prior',${now - 1},'correct','quick')`,
   );
   await propose(points.slice(0, 3).map((p, i) => unit(i, p)));
   expect(start().levels.solid.now[0]).toBe("u0");
-  spend(15 * 60);
+  spend(18 * 60);
   const result = await call("next_probe");
   expect(result.output).not.toHaveProperty("收尾");
   expect(result.output).toMatchObject({ 下一步: expect.stringContaining("u2") });
@@ -567,7 +596,7 @@ it("测底超时放不下完整单元，按实际用时放行结算", async () =
   expect((await setPhase("settle")).isError).toBeFalsy();
 });
 
-it.each([60, null])(
+it.each([70, null])(
   "测底 %s 分先选有题且近月做错的点，尊重指定、跳过及路线顺序",
   async (minutes) => {
     const propose = setup("refresh", { minutes, depth: "deep" });
@@ -580,7 +609,7 @@ it.each([60, null])(
         )
         .run(`e${i}`, `miss${i}`, now - (i === 2 ? 31 : 20) * DAY_MS);
     }
-    await propose(ids.map((p, i) => unit(i, p)));
+    await propose([...ids, ids[0], ids[1]].map((p, i) => unit(i, p)));
     start();
     for (const i of [1, 2, 3]) bank(`fit${i}`, 3, ids[i]);
     bank("easy", 2, ids[0]);
@@ -1033,4 +1062,245 @@ it("超出最近五张不拦", async () => {
     await answer();
   }
   expect((await ask(method, { step: true, stem: "求 7 减 6 的差" })).terminal).toBe(true);
+});
+
+it("只剩三分钟时先筛掉超时的题，再选点，给出的选择题可以直接打开", async () => {
+  const drill = DIAGNOSTIC_DRILLS.find(
+    (x) => x.patternId === GAP_PATTERN && points.includes(x.pointId),
+  );
+  if (!drill) throw new Error("缺数学单步题");
+  const p = points.find((id) => id !== drill.pointId) ?? "";
+  const propose = setup("refresh", { minutes: 60 });
+  await propose([unit(0, drill.pointId), unit(1, p), unit(2, method)]);
+  start();
+  bank("essay", 2, drill.pointId, "解答");
+  bank("blank", 2, drill.pointId);
+  bank("choice", 3, p, "单选");
+  bank("hard", 4, p, "单选");
+  d.sqlite.exec(
+    `UPDATE questions SET options='[{"key":"A","text":"1"},{"key":"B","text":"2"}]' WHERE type='单选'`,
+  );
+  spend(360);
+  expect((await call("next_probe")).output).toMatchObject({
+    下一个点: { id: p },
+    候选题: [{ id: "choice" }],
+  });
+  expect((await call("next_probe", { pointId: drill.pointId })).output).not.toHaveProperty(
+    "单步诊断",
+  );
+  for (const id of ["essay", "blank", "hard"])
+    expect((await call("open_question", { id })).isError).toBe(true);
+  expect((await ask(p, { type: "解答" })).isError).toBe(true);
+  expect((await call("open_probe", { drillId: drill.id, stage: "probe" })).isError).toBe(true);
+  expect((await call("open_question", { id: "choice" })).terminal).toBe(true);
+});
+
+it("测底改短时保留已答题，能再测一题就继续，装不下则转入讲解", async () => {
+  const a = await review("quick", 60);
+  if (!a) throw new Error();
+  const before = submitArrangement(
+    d,
+    "s",
+    { version: a.version, minutes: 40 },
+    now + 1,
+  ).arrangement;
+  expect(before.levels.solid.probe.count).toBe(2);
+  expect((await ask(points[0] ?? "")).terminal).toBe(true);
+  await answer();
+  spend(165);
+  const next = submitArrangement(
+    d,
+    "s",
+    { version: before.version, minutes: 40 },
+    now + 2,
+  ).arrangement;
+  expect(next.levels.solid.probe.count).toBe(1);
+  expect((await call("next_probe")).output).toMatchObject({ 进度: { asked: 1, cap: 2 } });
+  const result = submitArrangement(d, "s", { version: next.version, minutes: 30 }, now + 3);
+  expect(result.continueTurn).toBe(true);
+  const short = result.arrangement;
+  expect(short.levels.solid.probe.count).toBe(0);
+  expect(d.sqlite.prepare("SELECT phase FROM sessions WHERE id='s'").get()?.phase).toBe("teach");
+  expect(studySummary(d, "s")?.stats.mastery?.known).toBe(1);
+  expect((await call("plan_update", { nodeId: "u0", status: "doing" })).isError).toBeFalsy();
+});
+
+// 按整课验收 R1–R6 驱动真实工具和题卡。测底、讲练都只开合成题库里的题。
+it.each(["R1", "R2", "R3", "R4", "R5", "R6"])("%s 矩阵复习从安排到结算", async (r) => {
+  const { ids, weak, change } = await matrixReview();
+  const only = r === "R3";
+  const ending = r === "R5";
+  const limited = r === "R4" || ending;
+  const minutes = r === "R2" || only ? 30 : limited ? 60 : r === "R6" ? null : undefined;
+  for (const [i, id] of ids.entries()) {
+    if (i === 1) continue;
+    for (const difficulty of [1, 2, 3, 4, 5]) bank(`q${i}-${difficulty}`, difficulty, id);
+  }
+  const a = submitArrangement(
+    d,
+    "s",
+    {
+      ...change,
+      ...(minutes !== undefined ? { minutes } : {}),
+      ...(only ? ({ probe: "full", probeOnly: true } as const) : {}),
+    },
+    now,
+  ).arrangement;
+  const level = a.levels.deep;
+  const phase = () => d.sqlite.prepare("SELECT phase FROM sessions WHERE id='s'").get()?.phase;
+  const opened = new Set<string>();
+  let seconds = 0;
+  async function solve(tool: "next_probe" | "next_question", correct: boolean, cost: number) {
+    const result = await call(tool);
+    const offer = result.output as { 下一个点?: { id: string }; 候选题: { id: string }[] };
+    if (!opened.size && r === "R1") expect(offer.下一个点?.id).toBe(weak);
+    const id = offer.候选题[0]?.id;
+    if (!id || opened.has(id)) throw new Error("没有可用的题库新题");
+    opened.add(id);
+    expect((await call("open_question", { id })).terminal).toBe(true);
+    expect(last.status).toBe("open");
+    d.sqlite
+      .prepare(
+        "INSERT INTO study_time(id,session_id,phase,seconds,started_at,ended_at) VALUES (?,'s',?,?,?,?)",
+      )
+      .run(id, String(phase()), cost, seconds * 1000, (seconds + cost) * 1000);
+    seconds += cost;
+    await answerWidget(
+      d,
+      last.id,
+      correct ? { text: "1" } : { unknown: true },
+      now + seconds * 1000,
+    );
+  }
+  if (r === "R2") {
+    expect(level.probe.count).toBe(0);
+    expect(phase()).toBe("teach");
+  } else {
+    expect(phase()).toBe("diagnose");
+    expect(level.probe.count).toBe(only ? 4 : 3);
+    const n = limited ? 1 : only ? 4 : r === "R6" ? 2 : 3;
+    for (let i = 0; i < n; i++)
+      await solve(
+        "next_probe",
+        only ? i < 2 : r === "R6" && i === 0,
+        only ? 120 : r === "R6" ? 210 : 165,
+      );
+    if (limited) say(ending ? "今天先到这里" : "不用再测了");
+    expect((await call("next_probe")).output).toHaveProperty(only || ending ? "收尾" : "测底结束");
+    if (!only && !ending) {
+      expect((await call("settle", { summary: "测完", items: [] })).isError).toBe(true);
+      expect((await setPhase("teach")).isError).toBeFalsy();
+    }
+  }
+  const current = () => readArrangement(d, "s");
+  if (!only && !ending) {
+    for (const unit of a.units) {
+      if (!current()?.levels.deep.now.length) break;
+      if (!current()?.active)
+        expect(
+          (await call("plan_update", { nodeId: unit.id, status: "doing" })).isError,
+        ).toBeFalsy();
+      expect(current()?.active).toBe(unit.id);
+      await solve("next_question", true, 480);
+      expect((await call("plan_update", { nodeId: unit.id, status: "done" })).isError).toBeFalsy();
+    }
+    expect(current()?.levels.deep.now).toEqual([]);
+    expect(current()?.done).toEqual(a.units.slice(0, r === "R2" ? 3 : 6).map((u) => u.id));
+  } else expect(current()?.done).toEqual([]);
+  expect((await call("settle", { summary: "结束", items: [] })).isError).toBeFalsy();
+  expect(phase()).toBe("settle");
+  const report = studySummary(d, "s");
+  expect(report?.stats).toMatchObject({ seconds, issued: opened.size, answered: opened.size });
+  if (only) {
+    expect(report).toMatchObject({
+      kind: "probe",
+      stats: { correct: 2, mastery: { known: 2, weak: 2 } },
+    });
+    expect(report?.stats.untested).toHaveLength(7);
+  }
+  if (ending) expect(studyContinuation(d, "s")?.unitId).toBe("u0");
+});
+
+it.each([true, false])("改短时间按答题后的实际难度判断下一题，首题答对 %s", async (correct) => {
+  const a = await review("quick", 60);
+  if (!a) throw new Error();
+  expect((await ask(points[0] ?? "")).terminal).toBe(true);
+  await answerWidget(d, last.id, correct ? { text: "1" } : { unknown: true }, now + 1);
+  // 答对升到难度 3，剩 2.75 分钟不够。不会降到 1，剩 2.25 分钟还能选题。
+  spend(correct ? 105 : 135);
+  const next = submitArrangement(d, "s", { version: a.version, minutes: 30 }, now + 2).arrangement;
+  expect(next.levels.solid.probe.count).toBe(correct ? 0 : 1);
+  expect(d.sqlite.prepare("SELECT phase FROM sessions WHERE id='s'").get()?.phase).toBe(
+    correct ? "teach" : "diagnose",
+  );
+  if (!correct) {
+    expect((await call("next_probe")).output).toMatchObject({
+      自编建议: expect.stringContaining("选择题，难度 1。"),
+    });
+    expect(
+      (
+        await ask(points[1] ?? "", {
+          type: "单选",
+          difficulty: 1,
+          options: [
+            { key: "A", text: "1" },
+            { key: "B", text: "2" },
+          ],
+          answer: "A",
+        })
+      ).terminal,
+    ).toBe(true);
+  }
+});
+
+it("改短时已发的末题仍按测底判分，判完直接提示开讲", async () => {
+  const a = await review("quick", 60);
+  if (!a) throw new Error();
+  expect((await ask(points[0] ?? "")).terminal).toBe(true);
+  spend(165);
+  const changed = submitArrangement(d, "s", { version: a.version, minutes: 30 }, now + 2);
+  expect(changed.continueTurn).toBe(false);
+  expect(diagnosisProgress(d, "s")?.attempts[0]?.status).toBe("open");
+  await answerWidget(d, last.id, { unknown: true }, now + 3);
+  expect((await call("next_probe")).output).toMatchObject({
+    测底结束: expect.any(String),
+    下一步: expect.stringContaining("teach"),
+  });
+  expect((await setPhase("teach")).isError).toBeFalsy();
+  expect(studySummary(d, "s")?.stats.mastery?.weak).toBe(1);
+});
+
+it("升到难度 5 后只装得下单步题，重排和开题都保留这道填空", async () => {
+  const drill = DIAGNOSTIC_DRILLS.find(
+    (x) => x.patternId === GAP_PATTERN && points.includes(x.pointId),
+  );
+  if (!drill) throw new Error();
+  const propose = setup("refresh", { depth: "advanced", minutes: 120 });
+  await propose([unit(0, method), unit(1, drill.pointId), unit(2, points[0])]);
+  const a = start();
+  expect((await ask(method, { difficulty: 4 })).terminal).toBe(true);
+  await answer();
+  spend(315);
+  const next = submitArrangement(d, "s", { version: a.version, minutes: 60 }, now + 2).arrangement;
+  expect(next.levels.advanced.probe).toMatchObject({ count: 1, minutes: 3.75 });
+  const offer = (await call("next_probe")).output;
+  expect(offer).toMatchObject({
+    下一个点: { id: drill.pointId },
+    单步诊断: expect.arrayContaining([expect.objectContaining({ drillId: drill.id })]),
+  });
+  expect(offer).not.toHaveProperty("自编建议");
+  expect((await call("open_probe", { drillId: drill.id, stage: "probe" })).terminal).toBe(true);
+});
+
+it("测底中按新目标重排，预算用尽就能开讲，不停在没有路线的 diagnose", async () => {
+  const a = await review("quick", 60);
+  if (!a) throw new Error();
+  expect((await ask(points[0] ?? "")).terminal).toBe(true);
+  await answer();
+  spend(165);
+  const next = reflowArrangement(d, "s", a, now + 2, 30);
+  expect(next.levels.solid.probe.count).toBe(0);
+  expect(d.sqlite.prepare("SELECT phase FROM sessions WHERE id='s'").get()?.phase).toBe("teach");
+  expect((await call("plan_update", { nodeId: "u0", status: "doing" })).isError).toBeFalsy();
+  expect(studySummary(d, "s")?.stats.mastery?.known).toBe(1);
 });

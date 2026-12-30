@@ -3405,6 +3405,49 @@ describe("学习安排", () => {
       ],
       { stopReason: "toolUse" },
     );
+  it("快速查漏 30 分钟直接进 teach，首题前只交代任务，确认、路线和计时一致", async () => {
+    const { engine, models } = await setup();
+    const ids = [point, ...exactPoints("数学", ["初等矩阵", "伴随矩阵"]).map((p) => p.id)];
+    models.scriptFaux([proposal("refresh", 6, ids)]);
+    const id = sid(
+      await drain(
+        engine.send({
+          text: "复习矩阵和行列式",
+          subject: "数学",
+          setup: { version: 2, mode: "refresh" },
+          supportsArrangement: true,
+        }),
+      ),
+    );
+    const patch = { version: 1, minutes: 30, depth: "deep", probe: "quick" } as const;
+    const preview = previewArrangement(d, id, patch);
+    const a = submitArrangement(d, id, patch).arrangement;
+    expect(a.levels.deep.probe).toEqual(preview.levels.deep.probe);
+    expect(a.levels.deep.probe).toMatchObject({ count: 0, minutes: 0 });
+    let prompt = "";
+    models.scriptFaux([
+      (ctx) => {
+        prompt = getCurrentSystemPrompt(ctx.messages);
+        expect(getCurrentTools(ctx.messages).map((t) => t.name)).not.toContain("next_probe");
+        return cardReply();
+      },
+    ]);
+    const events = await drain(engine.resume(id));
+    expect(prompt).toContain("首题前也只用一两句说明任务，不讲知识或解法");
+    expect(prompt).toContain(`本次约 ${a.targetMinutes} 分钟`);
+    expect(prompt).not.toMatch(/测底 \d+ 题/);
+    expect(events.some((e) => e.type === "text")).toBe(false);
+    expect(widgets(events)).toContainEqual(
+      expect.objectContaining({ kind: "choice", status: "open" }),
+    );
+    const view = await engine.getSession(id);
+    expect(view?.phase).toBe("teach");
+    const route = view?.widgets.find((w) => w.kind === "scope");
+    expect(route?.payload.probeCap).toBe(0);
+    expect(route?.state?.scope?.route?.minutes).toBe(a.targetMinutes);
+    expect(new StudyTimer({ database: d }).state(id)?.targetMinutes).toBe(a.targetMinutes);
+  });
+
   async function startDiagnosis() {
     const { engine, models } = await setup();
     const other = exactPoints("数学", ["初等矩阵"])[0]?.id ?? "";
@@ -3438,7 +3481,7 @@ describe("学习安排", () => {
     if (!question) throw new Error("没有测底题");
     d.sqlite
       .prepare(
-        "INSERT INTO study_time(id,session_id,phase,seconds,started_at,ended_at) VALUES ('t',?,'diagnose',270,0,270000)",
+        "INSERT INTO study_time(id,session_id,phase,seconds,started_at,ended_at) VALUES ('t',?,'diagnose',286,0,286000)",
       )
       .run(id);
     const replies: string[] = [];

@@ -10,10 +10,12 @@ import {
   displayStudyMinutes,
   estimateStudy,
   paperReviewUnits,
+  quickReview,
   STUDY_DEPTHS,
   type StudyDepth,
   type StudyMode,
   type StudyUnitDraft,
+  studyTargetMinutes,
 } from "@vesper/core";
 
 export type Continuation = NonNullable<ReturnType<typeof studyContinuation>>;
@@ -52,7 +54,7 @@ export function arrangementTitle(a: Arrangement) {
       ? ""
       : duration(
           a.confirmed || a.minutes === undefined ? a.targetMinutes : a.minutes,
-          a.minutes != null && (!a.confirmed || a.minutes === a.targetMinutes),
+          quickReview(a) || (a.minutes != null && (!a.confirmed || a.minutes === a.targetMinutes)),
         ),
   ]
     .filter(Boolean)
@@ -94,7 +96,11 @@ export function localPreview(a: Arrangement, patch: ArrangementChange): Arrangem
       a.units.some((u) => u.tier !== undefined && !u.tiers))
   )
     return;
-  if (Object.keys(patch).every((k) => k === "version" || k === "depth")) return options;
+  const preview = (value: Arrangement) => ({
+    ...value,
+    targetMinutes: studyTargetMinutes(value.minutes, value.levels[selected].nowMinutes),
+  });
+  if (Object.keys(patch).every((k) => k === "version" || k === "depth")) return preview(options);
   const { mode, source, materials, questionCount, questionNos, unitIds } = options;
   if (questionCount && questionCount > source.length) return;
   let units = source;
@@ -113,7 +119,7 @@ export function localPreview(a: Arrangement, patch: ArrangementChange): Arrangem
       materials,
     },
   });
-  return { ...options, ...estimate, mode };
+  return preview({ ...options, ...estimate, mode });
 }
 
 export function selection(a: Arrangement) {

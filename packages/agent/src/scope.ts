@@ -1,16 +1,16 @@
 import {
-  GAP_PATTERN,
-  gapReview,
+  exerciseCost,
   guessPoints,
   POINT_BY_ID,
   POINTS_BY_LEAF,
   PROBE_MINUTES,
   type QuestionKnowledge,
+  quickReview,
   requestedTopic,
   routeMinutesText,
+  STUDY_COSTS,
   type StudySetup,
   type StudyTier,
-  teachingUse,
   topicMethods,
   topicScope,
 } from "@vesper/core";
@@ -23,6 +23,14 @@ import {
   widgets,
 } from "@vesper/db";
 import { and, desc, eq, sql } from "drizzle-orm";
+import {
+  availableDrills,
+  drillQuestion,
+  kindOfType,
+  pointDiagnostics,
+  probeRange,
+  probeSpentMinutes,
+} from "./probe-budget.ts";
 import { buildRoute, isSplitRoute, type RouteDestination } from "./route.ts";
 import {
   continuation,
@@ -81,47 +89,7 @@ export function pointStats(database: Database, ids: string[]) {
 export const statText = (s: { n: number; ok: number } | undefined) =>
   s ? `${s.n} 次作答，整题独立答对 ${s.ok} 次` : "没测过";
 
-/** 缺主考题的细点可用的取证办法：教学草稿里的单步诊断（绑定原题）和缺口核查结论。 */
-export function pointDiagnostics(
-  bank: readonly {
-    id: string;
-    paper: string | null;
-    number: string | null;
-    teaching?: { id: string } | undefined;
-  }[],
-  pointId: string,
-) {
-  const use = teachingUse(pointId);
-  const review = gapReview(pointId);
-  type Diagnostic = { drillId: string; originalId: string | null; 原题: string; 针对: string };
-  const drills = use.drills.flatMap((d): Diagnostic[] => {
-    if (d.patternId === GAP_PATTERN)
-      return [
-        {
-          drillId: d.id,
-          originalId: null,
-          原题: "自编（题库里没有考它的题）",
-          针对: d.observation,
-        },
-      ];
-    const original = bank.find((q) => q.teaching?.id === d.patternId);
-    return original
-      ? [
-          {
-            drillId: d.id,
-            originalId: original.id,
-            原题: `${original.paper ?? ""} 第${original.number ?? "?"}题`,
-            针对: d.observation,
-          },
-        ]
-      : [];
-  });
-  return {
-    drills,
-    roles: use.roles,
-    ...(review ? { review: `${review.verdict}：${review.action}` } : {}),
-  };
-}
+export { pointDiagnostics } from "./probe-budget.ts";
 
 export function toolDegree(
   database: Database,
@@ -422,7 +390,12 @@ function deriveScope(
     w.payload.purpose === "learning" &&
     !(fixed && w.payload.probeCap && session.phase === "diagnose");
   if (fixed && learning)
-    return { widget: w, attempts: [], followUp: [], warm: [], overBudget: false };
+    return {
+      widget: w,
+      attempts: [],
+      followUp: [] as string[],
+      warm: [] as string[],
+    };
   const retest = new Set(learning ? [] : scope?.retest);
   const events = new Map(all.map((e) => [e.id, e]));
   const activeRoute = scope?.route && !session.archived ? scope.route : undefined;
@@ -476,7 +449,12 @@ function deriveScope(
       ...w,
       state: { scope: { marks, prior: priors ?? {}, ...(route ? { route } : {}) } },
     };
-    return { widget, attempts: [], followUp: [], warm: [], overBudget: false };
+    return {
+      widget,
+      attempts: [],
+      followUp: [] as string[],
+      warm: [] as string[],
+    };
   }
   const evidence = evidenceForScope(local, row, next);
   const automatic = automaticPoints(evidence);
@@ -629,24 +607,9 @@ function deriveScope(
           (id) => tiers[id] === "known" && !retest.has(id) && !asked.has(id) && !auto[id],
         )
       : [];
-  const budget = w.payload.probeBudget;
-  const overBudget =
-    budget &&
-    budget.limit !== null &&
-    Number(
-      database.sqlite
-        .prepare(
-          "SELECT coalesce(sum(seconds),0) AS s FROM study_time WHERE session_id=? AND phase='diagnose'",
-        )
-        .get(row.session_id)?.s,
-    ) /
-      60 +
-      budget.next >
-      budget.limit + 1e-8;
   return {
     widget,
     attempts,
-    overBudget,
     followUp: followUp.filter((id) => selected.includes(id)),
     warm,
   };
@@ -702,12 +665,55 @@ function scopeProgress(database: Database, sessionId: string) {
   };
 }
 
-export function diagnosisProgress(database: Database, sessionId: string) {
-  if (learningSetup(scopeSession(database, sessionId).setup)) return;
+export function diagnosisProgress(database: Database, sessionId: string, now = Date.now()) {
+  const session = scopeSession(database, sessionId);
+  if (learningSetup(session.setup)) return;
   const status = scopeProgress(database, sessionId);
-  if (status?.widget.payload.probeCap && scopeSession(database, sessionId).phase === "diagnose")
-    return status;
-  return status?.widget.payload.purpose === "learning" ? undefined : status;
+  if (
+    !status ||
+    (status.widget.payload.purpose === "learning" &&
+      !(status.widget.payload.probeCap && session.phase === "diagnose"))
+  )
+    return;
+  const { widget, attempts } = status;
+  const scope = widget.state?.scope;
+  const { low, high } = probeRange(
+    scope?.route?.depth ?? session.setup?.depth,
+    attempts.map((q) => q.evidence),
+  );
+  const budget = widget.payload.probeBudget;
+  const remaining =
+    budget?.limit == null ? Infinity : budget.limit - probeSpentMinutes(database, sessionId);
+  // 旧版快速查漏只存了单题估时，用它还原当时的速度。全面摸底仍直接按固定用时判断。
+  const pace =
+    budget && "paceFactor" in budget
+      ? budget.paceFactor
+      : budget && session.setup?.version === 2 && quickReview(session.setup)
+        ? budget.next / STUDY_COSTS.probe
+        : undefined;
+  const fits = (type: string, difficulty: number) =>
+    pace === undefined
+      ? !budget || !("next" in budget) || budget.next <= remaining + 1e-8
+      : exerciseCost(kindOfType(type), difficulty) * pace <= remaining + 1e-8;
+  // 原题最低难度为 low。同难度下选择题最短，只有固定难度 2 的单步填空可能更短。
+  const canCompose = fits("单选", low);
+  const drillPoints = new Set<string>();
+  if (!canCompose && fits(drillQuestion.type, drillQuestion.difficulty)) {
+    const bank = readQuestionKnowledge(database.sqlite, { subject: session.subject });
+    for (const id of status.followUp.length ? status.followUp : probePointIds(widget))
+      if (!scope?.marks[id] && availableDrills(database, sessionId, now, bank, id).length)
+        drillPoints.add(id);
+  }
+  return {
+    ...status,
+    adaptive: pace !== undefined,
+    low,
+    high,
+    fits,
+    canCompose,
+    drillPoints,
+    overBudget: !canCompose && !drillPoints.size,
+  };
 }
 
 export function probePointIds(widget: WidgetView) {
@@ -767,7 +773,7 @@ export function probeStopOutput(
 }
 
 export function prepareScopePlan(ctx: ToolContext, studentEnded = false) {
-  const status = diagnosisProgress(ctx.database, ctx.sessionId);
+  const status = diagnosisProgress(ctx.database, ctx.sessionId, ctx.now());
   if (!status) return;
   const { widget } = status;
   if (status.attempts.some((q) => q.status === "open" || q.pending))

@@ -208,35 +208,40 @@ it("自定时间、已用时间、进行中剩余时间和部分收尾均只扣�
 });
 
 it("未指定时长的快速查漏逐档按讲练加收尾算，不把测底本身算进基数", () => {
-  const { minutes: _minutes, ...args } = input("refresh", null, 6);
+  const args = refreshPoints(6);
   const units = args.units.map((u, i) => (i ? u : { ...u, tier: "likely" as const }));
   const options = { ...args, units, paceFactor: 0.81 };
   const { levels } = estimateStudy(options);
   const direct = estimateStudy({ ...options, probe: "none" });
   for (const depth of STUDY_DEPTHS)
     expect(levels[depth].probe.timeLimit).toBeCloseTo(direct.levels[depth].nowMinutes * 0.15);
-  expect(levels.deep.probe.count).toBe(4);
+  expect(levels.deep.probe.count).toBe(3);
   const unlimited = estimateStudy({ ...options, minutes: null });
-  expect(unlimited.levels.deep.probe.timeLimit).toBeCloseTo(4.617);
-  expect(unlimited.levels.deep.probe.count).toBe(2);
+  expect(unlimited.levels.deep.probe.timeLimit).toBeCloseTo(8.721);
+  expect(unlimited.levels.deep.probe.count).toBe(3);
 });
 
-it("复习不限时，快速查漏按推荐档完整教学量算 15%，切档不变", () => {
-  const args = input("refresh", null);
+it("复习不限时，快速查漏逐档估时，改变推荐档不改变结果", () => {
+  const args = refreshPoints(10, null);
   const { levels } = estimateStudy(args);
-  for (const d of STUDY_DEPTHS)
-    expect(levels[d].probe).toEqual({ count: 4, minutes: 10, countLimit: 6, timeLimit: 10.5 });
-  expect(levels.solid.minutes).toBeCloseTo((70 + 10) / 0.9);
   const advanced = estimateStudy({ ...args, recommended: "advanced" });
-  expect(advanced.levels.intro.probe).toMatchObject({ count: 6, minutes: 15, timeLimit: 24 });
+  for (const d of STUDY_DEPTHS) {
+    expect(levels[d].probe).toEqual(advanced.levels[d].probe);
+    expect(levels[d].probe.countLimit).toBe(6);
+  }
+  expect(STUDY_DEPTHS.map((d) => levels[d].probe.count)).toEqual([3, 4, 5, 6]);
+  expect(levels.solid.probe.minutes).toBeCloseTo((4 * 8) / 3);
+  expect(levels.solid.minutes).toBeCloseTo((70 + (4 * 8) / 3) / 0.9);
+  expect(advanced.levels.intro.probe.minutes).toBe(6);
+  expect(advanced.levels.intro.probe.timeLimit).toBeCloseTo((40 / 0.9) * 0.15);
   expect(estimateStudy({ ...args, probe: "none" }).levels.solid.probe.count).toBe(0);
 });
 
 it("快速查漏同时受题数和用时约束，按实际已用和下一题估时停止，保留讲练空间", () => {
-  const args = input("refresh", 60);
+  const args = refreshPoints(10, 60);
   expect(estimateStudy(args).levels.solid.probe).toMatchObject({
     count: 3,
-    minutes: 7.5,
+    minutes: 8,
     timeLimit: 9,
   });
   const progress = { spent: 5.6, probeSpent: 5.6, probeCount: 2 };
@@ -514,4 +519,59 @@ it("每档单独判断要复习和摸底的单元，改档不推翻已开始时�
     progress: { spent: 1, active: { id: "u1", remaining: 2 }, startedDepths: { u1: "intro" } },
   });
   expect(changed.levels.deep.now).toEqual(["u1", "u0"]);
+});
+
+function refreshPoints(n: number, minutes?: StudyMinutes): StudyEstimateInput {
+  const pointIds = Array.from({ length: n }, (_, i) => `代数#第${i}点`);
+  return {
+    mode: "refresh",
+    recommended: "solid",
+    probe: "quick",
+    scope: { ...scope, pointIds },
+    units: pointIds.map((id, i) => lesson(i, { pointIds: [id] })),
+    ...(minutes !== undefined ? { minutes } : {}),
+  };
+}
+
+it("快速查漏不改时长和不限都按所选档讲练加收尾，选择题用专项同档估时", () => {
+  const base = { ...refreshPoints(6), paceFactor: 0.81 };
+  const { levels } = estimateStudy(base);
+  const unlimited = estimateStudy({ ...base, minutes: null });
+  const direct = estimateStudy({ ...base, probe: "none" });
+  let previous = 0;
+  for (const d of STUDY_DEPTHS) {
+    const p = levels[d].probe;
+    expect(unlimited.levels[d].probe).toEqual(p);
+    expect(p.timeLimit).toBeCloseTo(direct.levels[d].nowMinutes * 0.15);
+    expect(p.timeLimit).toBeGreaterThanOrEqual(previous);
+    previous = p.timeLimit ?? 0;
+  }
+  expect(levels.deep.probe.count).toBeGreaterThanOrEqual(3);
+  expect(levels.deep.probe.minutes).toBeCloseTo(3 * (2 + 4 / 3) * 0.81);
+  expect(estimateStudy({ ...base, minutes: 30 }).levels.deep.probe).toMatchObject({
+    count: 0,
+    minutes: 0,
+  });
+});
+
+it("快速查漏按不同待测细点判断三题门槛，只测或已开始时不套门槛", () => {
+  const plan = (n: number, minutes: number) =>
+    estimateStudy(refreshPoints(n, minutes)).levels.solid.probe;
+  expect(plan(1, 30).count).toBe(1);
+  expect(plan(2, 30).count).toBe(0);
+  expect(plan(2, 40).count).toBe(2);
+  expect(plan(3, 40).count).toBe(0);
+  expect(plan(3, 60).count).toBe(3);
+  const base = refreshPoints(3, 30);
+  expect(
+    estimateStudy({ ...base, progress: { spent: 1, probeCount: 1, probeSpent: 1 } }).levels.solid
+      .probe.count,
+  ).toBe(1);
+  expect(estimateStudy({ ...base, probeOnly: true }).levels.solid.probe.count).toBe(1);
+  expect(estimateStudy({ ...base, probe: "full", probeOnly: true }).levels.solid.probe.count).toBe(
+    3,
+  );
+  const combined = lesson(0, { pointIds: base.scope.pointIds.slice() });
+  expect(estimateStudy({ ...base, units: [combined] }).levels.solid.probe.count).toBe(0);
+  expect(estimateStudy(input("refresh", 60, 3)).levels.solid.probe.count).toBe(1);
 });
