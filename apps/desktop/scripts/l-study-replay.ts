@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { cases, replay } from "./l-study-cases.ts";
 import { markdown } from "./l-study-report.ts";
-import { finish, openReplayModel } from "./replay-model.ts";
+import { finish, openReplayModel, replayQueue } from "./replay-model.ts";
 
 async function run() {
   const { values } = parseArgs({
@@ -54,20 +54,12 @@ async function run() {
       console.error(name, String(error));
     }
   };
-  // 用例各有自己的内存库，真模型最多三个一起跑。登录凭据快过期时逐个跑，避免同时刷新互相作废。
-  const credential = dry ? null : await model.secrets.get(`credential.${model.ref.provider}`);
-  const expires = credential?.startsWith("{") ? JSON.parse(credential).expires : undefined;
-  const fresh = typeof expires !== "number" || expires > Date.now() + 15 * 60_000;
   const queue = Array.from({ length: repeat }, (_, i) =>
     selected.map((c) => ({ c, name: repeat > 1 ? `${c.name}-${i + 1}` : c.name })),
   )
     .flat()
     .sort((a, b) => Number(b.c.mode === "practice") - Number(a.c.mode === "practice"));
-  await Promise.all(
-    Array.from({ length: !dry && fresh ? 3 : 1 }, async () => {
-      for (let job = queue.shift(); job; job = queue.shift()) await one(job.c, job.name);
-    }),
-  );
+  await replayQueue(model, dry, queue, ({ c, name }) => one(c, name));
   return failed ? 1 : 0;
 }
 run().then(finish, (error) => {

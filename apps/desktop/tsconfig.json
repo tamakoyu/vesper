@@ -8,6 +8,7 @@
   "include": [
     "src",
     "scripts/m3-pilot.ts",
+    "scripts/lesson-replay.ts",
     "scripts/relabel.ts",
     "scripts/m3-trial.ts",
     "playwright.config.ts",
