@@ -202,7 +202,9 @@ export function Paper({
   busy = false,
   error,
   session = false,
+  panel,
 }: {
+  panel?: ReactNode;
   title: string;
   question: PaperQuestion;
   strokes: Stroke[] | undefined;
@@ -219,6 +221,11 @@ export function Paper({
   const suspended = useContext(SuspendPaper);
   const { data: currentQuestion } = useQuestion(session ? (question.questionId ?? null) : null);
   const [settings, setSettings] = useState(loadTools);
+  const readOnly = !!panel;
+  const canvasSettings = useMemo(
+    () => (readOnly ? { ...settings, hidden: true } : settings),
+    [settings, readOnly],
+  );
   const trace = useRef<PaperTrace | null>(null);
   useEffect(() => {
     if (suspended) return;
@@ -277,7 +284,7 @@ export function Paper({
     -1;
 
   function commit(next: Stroke[], items: Stroke[] = EMPTY_INK) {
-    if (busy) return;
+    if (busy || readOnly) return;
     if (next !== currentInk) {
       page.history = recordPaperInk(history, currentInk);
       page.ink = next;
@@ -286,7 +293,7 @@ export function Paper({
     setPicked(items.length ? { ink: next, items } : null);
   }
   function travel(direction: "undo" | "redo") {
-    if (busy) return;
+    if (busy || readOnly) return;
     const next = stepPaperInk(history, currentInk, direction);
     if (!next) return;
     page.history = next.history;
@@ -343,7 +350,7 @@ export function Paper({
     <PaperFrame
       title={title}
       onEscape={() => {
-        if (options) closeOptions();
+        if (!readOnly && options) closeOptions();
         else if (grid) closeGrid();
         else if (!busy) onExit();
       }}
@@ -351,13 +358,14 @@ export function Paper({
       <PaperCanvas
         key={question.id}
         strokes={currentInk}
-        settings={settings}
+        settings={canvasSettings}
+        readOnly={readOnly}
         camera={page}
         trace={trace}
         suspended={suspended}
-        selection={selection}
-        shape={shape}
-        rulerOn={ruler}
+        selection={readOnly ? EMPTY_INK : selection}
+        shape={readOnly ? null : shape}
+        rulerOn={!readOnly && ruler}
         onShape={() => {
           setShape(null);
           update({ tool: settings.lastPen });
@@ -420,7 +428,15 @@ export function Paper({
             <div className="paper-options">
               {(currentQuestion?.options ?? question.options).map(({ key, text }) => (
                 <div key={key}>
-                  <b className="n">{key}</b>
+                  <b className="n">
+                    {readOnly && choice?.value.includes(key) ? (
+                      <span className="paper-picked" role="img" aria-label={`已选 ${key}`}>
+                        {key}
+                      </span>
+                    ) : (
+                      key
+                    )}
+                  </b>
                   <InlineRich
                     questionId={question.questionId}
                     field={`options.${key}`}
@@ -467,36 +483,40 @@ export function Paper({
             </div>
           )}
         </div>
-        <Palette
-          s={settings}
-          update={update}
-          shape={shape}
-          pickShape={(k) => {
-            setShape(k);
-            setPicked(null);
-          }}
-          ruler={ruler}
-          toggleRuler={() => setRuler(!ruler)}
-          color={color}
-          undo={undo}
-          redo={history?.future.length ? () => travel("redo") : undefined}
-          popup={options}
-          open={setOptions}
-          close={closeOptions}
-          busy={busy}
-        />
-        <div className="paper-top-right">
-          <button
-            className="paper-chip"
-            type="button"
-            aria-label="撤销"
-            disabled={busy || !undo}
-            onClick={undo}
-          >
-            <Glyph name="undo" />
-          </button>
-          <div className="paper-cap paper-actions paper-float">{actions}</div>
-        </div>
+        {!readOnly && (
+          <>
+            <Palette
+              s={settings}
+              update={update}
+              shape={shape}
+              pickShape={(k) => {
+                setShape(k);
+                setPicked(null);
+              }}
+              ruler={ruler}
+              toggleRuler={() => setRuler(!ruler)}
+              color={color}
+              undo={undo}
+              redo={history?.future.length ? () => travel("redo") : undefined}
+              popup={options}
+              open={setOptions}
+              close={closeOptions}
+              busy={busy}
+            />
+            <div className="paper-top-right">
+              <button
+                className="paper-chip"
+                type="button"
+                aria-label="撤销"
+                disabled={busy || !undo}
+                onClick={undo}
+              >
+                <Glyph name="undo" />
+              </button>
+              <div className="paper-cap paper-actions paper-float">{actions}</div>
+            </div>
+          </>
+        )}
       </div>
       {grid && navigation && (
         <fieldset className="paper-grid" aria-label="题号" id={gridId} ref={gridRef}>
@@ -521,30 +541,34 @@ export function Paper({
           {error}
         </div>
       )}
-      <div
-        className="paper-dock"
-        data-many-choices={!!choice && (question.options?.length ?? 0) > 4}
-      >
-        {confidence}
-        {choice && (
-          <fieldset className="paper-letters paper-cap paper-float" aria-label="选择答案">
-            {question.options?.map(({ key }) => (
-              <button
-                className="n"
-                key={key}
-                type="button"
-                aria-pressed={choice.value.includes(key)}
-                disabled={busy}
-                onClick={() =>
-                  choice.onChange(togglePaperChoice(choice.value, key, question.type === "多选"))
-                }
-              >
-                {key}
-              </button>
-            ))}
-          </fieldset>
-        )}
-      </div>
+      {readOnly ? (
+        <div className="paper-panel">{panel}</div>
+      ) : (
+        <div
+          className="paper-dock"
+          data-many-choices={!!choice && (question.options?.length ?? 0) > 4}
+        >
+          {confidence}
+          {choice && (
+            <fieldset className="paper-letters paper-cap paper-float" aria-label="选择答案">
+              {question.options?.map(({ key }) => (
+                <button
+                  className="n"
+                  key={key}
+                  type="button"
+                  aria-pressed={choice.value.includes(key)}
+                  disabled={busy}
+                  onClick={() =>
+                    choice.onChange(togglePaperChoice(choice.value, key, question.type === "多选"))
+                  }
+                >
+                  {key}
+                </button>
+              ))}
+            </fieldset>
+          )}
+        </div>
+      )}
     </PaperFrame>
   );
 }

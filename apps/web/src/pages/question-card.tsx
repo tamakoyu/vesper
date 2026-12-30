@@ -164,19 +164,9 @@ export function QuestionCard({
   );
 }
 
-function SolutionPages({
-  questionId,
-  snapshot,
-  page,
-  id,
-}: {
-  questionId: string;
-  snapshot: QuestionSnapshot | undefined;
-  page: Page;
-  id: string;
-}) {
-  const visible = page !== "question";
-  const { data, error, refetch } = useSolution(questionId, visible);
+/** 由题目卡决定何时开始读取。一次挂载只自动发起一次，之后由用户重试或重写。 */
+export function useStandardAnswer(questionId: string | null, enabled: boolean) {
+  const { data, error, refetch } = useSolution(questionId, enabled);
   const {
     mutate,
     isPending,
@@ -184,15 +174,16 @@ function SolutionPages({
     variables,
     error: startError,
   } = useMutation({
-    mutationFn: (intent: "auto" | "retry" | "rewrite") =>
-      startSolution(questionId, intent === "rewrite"),
+    mutationFn: async (intent: "auto" | "retry" | "rewrite") => {
+      if (questionId) await startSolution(questionId, intent === "rewrite");
+    },
   });
   const started = useRef(false);
   useEffect(() => {
-    if (!visible || data?.status !== "none" || started.current || error) return;
+    if (!questionId || !enabled || data?.status !== "none" || started.current || error) return;
     started.current = true;
     mutate("auto");
-  }, [data?.status, error, mutate, visible]);
+  }, [data?.status, error, mutate, questionId, enabled]);
 
   const content = data?.content;
   const running = isPending || data?.status === "running";
@@ -205,7 +196,7 @@ function SolutionPages({
           ? "标准答案生成已中断"
           : undefined));
   const requestAgain = () => {
-    if (running) return;
+    if (!questionId || running) return;
     started.current = true;
     mutate(content ? "rewrite" : "retry");
   };
@@ -248,6 +239,23 @@ function SolutionPages({
       )}
     </>
   );
+
+  return { content, status, failed: !!(failure || error) };
+}
+
+function SolutionPages({
+  questionId,
+  snapshot,
+  page,
+  id,
+}: {
+  questionId: string;
+  snapshot: QuestionSnapshot | undefined;
+  page: Page;
+  id: string;
+}) {
+  const visible = page !== "question";
+  const { content, status } = useStandardAnswer(questionId, visible);
 
   return (
     <>
@@ -341,23 +349,35 @@ function WritingSolution() {
   );
 }
 
-function StandardAnswer({ content }: { content: SolutionContent }) {
+export function StandardAnswer({
+  content,
+  showAnswer = true,
+}: {
+  content: SolutionContent;
+  showAnswer?: boolean;
+}) {
   return (
     <>
-      <dl className="sol-ans">
-        <dt>答案</dt>
-        <dd>
-          <RichText text={content.answer} />
-        </dd>
-        {content.doubt && (
-          <>
-            <dt className="sol-doubt">存疑</dt>
-            <dd className="sol-doubt">
-              <RichText text={content.doubt} />
-            </dd>
-          </>
-        )}
-      </dl>
+      {(showAnswer || content.doubt) && (
+        <dl className="sol-ans">
+          {showAnswer && (
+            <>
+              <dt>答案</dt>
+              <dd>
+                <RichText text={content.answer} />
+              </dd>
+            </>
+          )}
+          {content.doubt && (
+            <>
+              <dt className="sol-doubt">存疑</dt>
+              <dd className="sol-doubt">
+                <RichText text={content.doubt} />
+              </dd>
+            </>
+          )}
+        </dl>
+      )}
       {content.parts.map((part, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: 生成结果整份替换，小问名称允许重复。
         <div key={i}>

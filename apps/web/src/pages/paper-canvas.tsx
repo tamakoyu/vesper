@@ -45,6 +45,7 @@ interface Props {
   suspended: boolean;
   busy: boolean;
   session: boolean;
+  readOnly: boolean;
 }
 
 function touchPair(touches: Map<number, Point>) {
@@ -61,8 +62,19 @@ const PREVIEW_SEGMENTS = 12_000;
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function PaperCanvas(props: Props) {
-  const { session, camera, trace, shape, settings, rulerOn, selection, strokes, busy, suspended } =
-    props;
+  const {
+    session,
+    readOnly,
+    camera,
+    trace,
+    shape,
+    settings,
+    rulerOn,
+    selection,
+    strokes,
+    busy,
+    suspended,
+  } = props;
   const surface = useRef<HTMLDivElement>(null);
   const leaf = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -88,20 +100,7 @@ export function PaperCanvas(props: Props) {
       sel = menu.current,
       percent = zoom.current,
       homeButton = look.current;
-    if (
-      !el ||
-      !page ||
-      !cv ||
-      !ctx ||
-      !live ||
-      !liveCtx ||
-      !print ||
-      !rule ||
-      !sel ||
-      !percent ||
-      !homeButton ||
-      !overlay
-    )
+    if (!el || !page || !cv || !ctx || !live || !liveCtx || !print || !rule || !sel || !overlay)
       return;
     let viewport: Viewport = { width: 0, height: 0 };
     let dock: Dock = latest.current.settings;
@@ -216,19 +215,7 @@ export function PaperCanvas(props: Props) {
     }
 
     function paint(exact = false) {
-      if (
-        !el ||
-        !page ||
-        !ctx ||
-        !cv ||
-        !liveCtx ||
-        !live ||
-        !print ||
-        !sel ||
-        !percent ||
-        !homeButton ||
-        !viewport.width
-      )
+      if (!el || !page || !ctx || !cv || !liveCtx || !live || !print || !sel || !viewport.width)
         return;
       const ink = drawing?.ink ?? latest.current.strokes;
       const scale = paperScale(view),
@@ -240,19 +227,21 @@ export function PaperCanvas(props: Props) {
         while (step < 14) step *= 2;
         el.style.backgroundSize = `${step}px ${step}px`;
         el.style.backgroundPosition = `${view.x - step / 2}px ${view.y - step / 2}px`;
-        percent.textContent = `${Math.round(view.zoom * 100)}%`;
+        if (percent) percent.textContent = `${Math.round(view.zoom * 100)}%`;
       }
       paintBase(ctx, cv, ink, exact);
-      const x = view.x + 64 * scale,
-        y = view.y + 88 * scale;
-      const lost =
-        y + printHeight * scale < 100 ||
-        y > viewport.height - 60 ||
-        x + 872 * scale < 160 ||
-        x > viewport.width - 60;
-      if (homeButton.hidden !== (!lost && !back)) homeButton.hidden = !lost && !back;
-      const label = back && !lost ? "回到刚才" : "看题";
-      if (homeButton.textContent !== label) homeButton.textContent = label;
+      if (homeButton) {
+        const x = view.x + 64 * scale,
+          y = view.y + 88 * scale;
+        const lost =
+          y + printHeight * scale < 100 ||
+          y > viewport.height - 60 ||
+          x + 872 * scale < 160 ||
+          x > viewport.width - 60;
+        if (homeButton.hidden !== (!lost && !back)) homeButton.hidden = !lost && !back;
+        const label = back && !lost ? "回到刚才" : "看题";
+        if (homeButton.textContent !== label) homeButton.textContent = label;
+      }
       clear(liveCtx, live);
       // 荧光笔预览也从底层透出，抬笔后并入按工具分层的底图。
       live.style.zIndex = drawing?.live[0]?.[0]?.[5] === 3 ? "0" : "2";
@@ -561,7 +550,11 @@ export function PaperCanvas(props: Props) {
       }
       cancelAnimationFrame(anim);
       const p = local(e);
-      if (e.pointerType === "touch" || (e.pointerType === "mouse" && rulerSide(ruler, p, -14))) {
+      if (
+        readOnly ||
+        e.pointerType === "touch" ||
+        (e.pointerType === "mouse" && rulerSide(ruler, p, -14))
+      ) {
         pruneTouches();
         forgetTouch(e.pointerId);
         if (selecting !== null) forgetTouch(selecting);
@@ -810,8 +803,8 @@ export function PaperCanvas(props: Props) {
     themeObserver.observe(document.documentElement, {
       attributeFilter: ["data-theme", "data-mode"],
     });
-    percent.addEventListener("click", () => fly(zoomPaper(view, viewport, 1, center())), options);
-    homeButton.addEventListener(
+    percent?.addEventListener("click", () => fly(zoomPaper(view, viewport, 1, center())), options);
+    homeButton?.addEventListener(
       "click",
       () => {
         if (back && homeButton.textContent === "回到刚才") {
@@ -828,7 +821,7 @@ export function PaperCanvas(props: Props) {
     overlay.addEventListener(
       "keydown",
       (e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        if (!readOnly && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
           e.preventDefault();
           if (!drawing) latest.current.onTravel(e.shiftKey ? "redo" : "undo");
         }
@@ -874,7 +867,7 @@ export function PaperCanvas(props: Props) {
       cancelAnimationFrame(anim);
       releaseReload();
     };
-  }, [session, camera, trace]);
+  }, [session, camera, trace, readOnly]);
 
   useLayoutEffect(() => {
     void shape;
@@ -907,12 +900,14 @@ export function PaperCanvas(props: Props) {
           删除
         </button>
       </div>
-      <div className="paper-zoom paper-cap paper-float">
-        <button type="button" ref={look} hidden disabled={busy}>
-          看题
-        </button>
-        <button type="button" ref={zoom} className="n" aria-label="恢复 100%" disabled={busy} />
-      </div>
+      {!readOnly && (
+        <div className="paper-zoom paper-cap paper-float">
+          <button type="button" ref={look} hidden disabled={busy}>
+            看题
+          </button>
+          <button type="button" ref={zoom} className="n" aria-label="恢复 100%" disabled={busy} />
+        </div>
+      )}
     </>
   );
 }
