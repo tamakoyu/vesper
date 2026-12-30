@@ -2,6 +2,14 @@ import { describe, expect, it } from "vitest";
 import { blocks, extractMath, inline, richHtml, unescapeTex } from "./rich.ts";
 
 describe("extractMath", () => {
+  it("引用块里的多行公式不带行首的 >", () => {
+    const tex = (src: string) => extractMath(src).math.map((m) => m.tex);
+    expect(tex("> [!important] 书写\n> $$\n> A\\to B.\n> $$\n> 后文")).toEqual(["A\\to B."]);
+    expect(tex("> > \\[\n> > a>b\n> > \\]")).toEqual(["a>b"]);
+    expect(tex("> $$\n> a\n> > b\n> $$")).toEqual(["a\n> b"]);
+    expect(tex("$$\na\n> b\n$$")).toEqual(["a\n> b"]);
+    expect(extractMath("> $$\n> x\n> $$\n> 后文").text).toMatch(/^> .\n> 后文$/u);
+  });
   it("行内和独立公式都换成占位符", () => {
     const { text, math } = extractMath("面积元素 $r\\,dr$，以及 $$\\iint_D f$$ 结束");
     expect(math).toEqual([

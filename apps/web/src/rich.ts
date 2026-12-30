@@ -81,7 +81,14 @@ export function extractMath(src: string, streaming = false): { text: string; mat
       i += open.len;
       continue;
     }
-    push(src.slice(i + open.len, end), open.display);
+    let tex = src.slice(i + open.len, end);
+    if (tex.includes("\n")) {
+      // 引用块和标注框里的公式跨行时，每行开头的 > 是 Markdown 记号，不是大于号。
+      const line = src.slice(src.lastIndexOf("\n", i - 1) + 1, i);
+      const depth = /^(?:[ \t]*>)*/.exec(line)?.[0].match(/>/g)?.length;
+      if (depth) tex = tex.replace(new RegExp(`\\n(?:[ \\t]*>){1,${depth}}[ \\t]?`, "g"), "\n");
+    }
+    push(tex, open.display);
     i = end + open.close.length;
   }
   return { text: out, math };
