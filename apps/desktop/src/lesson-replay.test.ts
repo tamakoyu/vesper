@@ -36,42 +36,27 @@ function required<T>(value: T | null | undefined): T {
   if (value == null) throw new Error("回放测试缺少记录");
   return value;
 }
-const budget = {
-  R2: "30 分钟预算不足三题仍进入测底",
-  R6: "不限时测底题数未按深入档的 15% 预算计算",
-};
 for (const name of names) {
   const verify = async () => {
     const result = checkLesson(await record(name));
     expect(result.failures).toEqual([]);
     expect(result.status).toBe("通过");
   };
-  if (name === "R2" || name === "R6") {
-    // 预算规则合并后移除 fails。只允许指定的预算问题，其他回归仍要报错。
-    it.fails(`整课 · ${name} · 待合并预算规则 · ${budget[name]}`, verify);
-    it(`${name} 其余预期仍须通过`, async () => {
-      const r = await record(name);
-      const result = checkLesson(r);
-      expect(result.status).not.toBe("未完成");
-      expect(result.failures.filter((f) => f !== budget[name])).toEqual([]);
-      expect(r.stats.toolErrors).toEqual([]);
-    });
-  } else
-    it(`整课 · ${name}`, async () => {
-      await verify();
-      const r = await record(name);
-      expect(r.phase).toBe("settle");
-      expect(r.stats.toolErrors?.map((t) => t.name)).toEqual(
-        name === "R1" || name === "R4" ? ["set_phase"] : [],
-      );
-      expect(reportLesson(r, checkLesson(r))).toContain("需人工读");
-      if (name === "L3") {
-        expect(r.timer?.seconds).toBe(3600);
-        expect(r.tasks.map((t) => t.actualSeconds)).toEqual([2160, 1440]);
-        expect(r.snapshots.some((s) => s.later.length === 1)).toBe(true);
-      }
-      if (name === "R5") expect(r.resumed).toBe(r.initial?.levels.solid.now[0]);
-    });
+  it(`整课 · ${name}`, async () => {
+    await verify();
+    const r = await record(name);
+    expect(r.phase).toBe("settle");
+    expect(r.stats.toolErrors?.map((t) => t.name)).toEqual(
+      name === "R1" || name === "R4" ? ["set_phase"] : [],
+    );
+    expect(reportLesson(r, checkLesson(r))).toContain("需人工读");
+    if (name === "L3") {
+      expect(r.timer?.seconds).toBe(3600);
+      expect(r.tasks.map((t) => t.actualSeconds)).toEqual([2160, 1440]);
+      expect(r.snapshots.some((s) => s.later.length === 1)).toBe(true);
+    }
+    if (name === "R5") expect(r.resumed).toBe(r.initial?.levels.solid.now[0]);
+  });
 }
 
 // 从真实跑通的记录逐份改坏，不手工拼一份省略原始事件的成功样本。
@@ -544,7 +529,7 @@ it("预算之外也能发现复习开讲前的推导、深入档少于扎实档"
   const deep = await record("R6");
   const levels = required(deep.initial).levels;
   levels.deep.probe.count = levels.solid.probe.count - 1;
-  expect(checkLesson(deep).failures).toContain(budget.R6);
+  expect(checkLesson(deep).failures).toContain("不限时测底题数未按深入档的 15% 预算计算");
 });
 it("回合上限、中途停止、无控件和缺预期均未完成，即使其他字段看似通过", async () => {
   const r = await record("R1");
