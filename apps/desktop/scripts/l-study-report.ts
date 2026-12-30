@@ -199,13 +199,21 @@ function teaching(m: Message) {
 }
 
 // 首题前允许一两句任务说明。只抓明确的讲解信号，不按是否出现某个知识点名称判。
-function refreshLesson(messages: Message[], start: number, end: number) {
+export function lessonBeforeQuestion(
+  messages: readonly {
+    seq: number;
+    role: string;
+    parts: readonly { type: string; name?: string; input?: unknown; text?: string }[];
+  }[],
+  start: number,
+  end: number,
+) {
   let intro = "";
   for (const m of messages) {
     if (m.role !== "assistant" || m.seq <= start || m.seq > end) continue;
     for (const p of m.parts) {
       if (p.type === "tool_call") {
-        if (m.seq === end && questionCalls.has(p.name)) break;
+        if (m.seq === end && questionCalls.has(p.name ?? "")) break;
         if (p.name === "mark_taught" && (p.input as { status?: string })?.status === "taught")
           return true;
       }
@@ -214,7 +222,7 @@ function refreshLesson(messages: Message[], start: number, end: number) {
   }
   const sentences = intro.split(/[。！？!?]+/u).filter((s) => s.trim());
   const task =
-    /^(?:先(?:做|算(?=(?:一|这|那|下|第|道|个|[0-9]))|来|试|回忆|独立|看一|测|写|用(?:你|这道))|请|试|独立|自己|你来|你独立|(?:交卷|测完|做完|答完)后|我们|这次|本题|这道|直接|只需|不用|不必|写出|算出|做一|回忆|查漏|摸底|测底)/u;
+    /^(?:第\s*\d+\s*题|先(?:做|算(?=(?:一|这|那|下|第|道|个|[0-9]))|来|试|回忆|独立|看一|测|写|用(?:你|这道))|请|试|独立|自己|你来|你独立|(?:交卷|测完|做完|答完)后|我们|这次|本题|这道|直接|只需|不用|不必|写出|算出|做一|回忆|查漏|摸底|测底)/u;
   const explanation = sentences.some(
     (s) =>
       !task.test(s.trim().replace(/^\*+/, "")) &&
@@ -315,7 +323,9 @@ function readSession(db: DatabaseSync, s: Session, filter: Filter) {
     (c) => c.name === "ask_question" && !!(c.input as { pointIds?: unknown[] })?.pointIds?.length,
   );
   const refreshBeforeQuestion =
-    mode === "refresh" && !!question && refreshLesson(messages, card?.seq ?? -1, question.seq);
+    mode === "refresh" &&
+    !!question &&
+    lessonBeforeQuestion(messages, card?.seq ?? -1, question.seq);
   const end = {
     seq: Infinity,
     created_at: Math.max(messages.at(-1)?.created_at ?? start, widgets.at(-1)?.created_at ?? start),

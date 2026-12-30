@@ -5,7 +5,7 @@ import {
   STUDY_SETUP,
   studyBudget,
 } from "../../../packages/core/src/index.ts";
-import { markdown } from "./l-study-report.ts";
+import { lessonBeforeQuestion, markdown } from "./l-study-report.ts";
 import { type Lesson, matrix, script } from "./lesson-cases.ts";
 import { category, maxTurns, type RecordOfLesson as RecordData } from "./lesson-engine.ts";
 
@@ -671,7 +671,7 @@ export function checkLesson(r: RecordData) {
           first === formal[0] &&
           formal.every((q) => q.payload.difficulty === 4) &&
           first?.payload.phase === "practice" &&
-          !before(first.seq),
+          !lessonBeforeQuestion(messages, -1, first.seq),
         "首题前讲课或两道正式题未达目标难度",
       );
       check(feedback(first, true), "首错后没有讲解并换题验证");

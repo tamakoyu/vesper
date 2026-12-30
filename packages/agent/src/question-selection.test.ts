@@ -534,6 +534,15 @@ it("测底错题逐道待复验，同考点换题复验答对才销掉", async (
   await review("quick", 60);
   bank("p0", 2, points[0]);
   bank("p1", 2, points[1]);
+  // 旧标注多带一个细点，以重标后的为准。
+  d.sqlite
+    .prepare("INSERT INTO question_points VALUES ('p0',?,'tested',0,'ai')")
+    .run(points[2] ?? "");
+  d.sqlite
+    .prepare(
+      "INSERT INTO question_labels(question_id,part,ord,tested,methods,status,version,at) VALUES ('p0','整题',0,?,'[]','AI已标',3,1)",
+    )
+    .run(JSON.stringify([points[0]]));
   const probes: string[] = [];
   for (const id of ["p0", "p1"]) {
     expect((await call("open_question", { id })).terminal).toBe(true);

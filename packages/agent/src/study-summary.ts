@@ -1,5 +1,5 @@
 import { POINT_BY_ID } from "@vesper/core";
-import type { Database } from "@vesper/db";
+import { type Database, readQuestionKnowledge } from "@vesper/db";
 import { type Arrangement, readArrangement, studyContinuation } from "./study-arrangement.ts";
 import { tasksFor } from "./study-tasks.ts";
 import type { WidgetPayload, WidgetState } from "./types.ts";
@@ -32,10 +32,7 @@ function statistics(database: Database, id: string, a: Arrangement) {
   // 测底题不属于单元，按考点等后面的复验来销。
   const probed = new Map<string, string[]>();
   const tested = (questionId: unknown) =>
-    db
-      .prepare("SELECT point_id FROM question_points WHERE question_id=? AND relation='tested'")
-      .all(String(questionId))
-      .map((p) => String(p.point_id));
+    readQuestionKnowledge(db, { questionId: String(questionId) })[0]?.tested ?? [];
   let denominator = 0,
     correct = 0,
     issued = 0,
