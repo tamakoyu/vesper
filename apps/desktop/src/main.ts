@@ -20,6 +20,7 @@ import {
   type UtilityProcess,
   utilityProcess,
 } from "electron";
+import { FigureRenderer } from "./figure-renderer.ts";
 import type { ToMain, ToServer } from "./protocol.ts";
 import { SafeSecretFile } from "./secrets.ts";
 import { installUpdate, type UpdateRequest } from "./updater.ts";
@@ -57,6 +58,7 @@ const secrets = new SafeSecretFile(join(dataDir, "secrets.json"));
 let server: UtilityProcess | undefined;
 let serverPort: number | undefined;
 let win: BrowserWindow | undefined;
+let figures: FigureRenderer | undefined;
 
 // 系统小组件（widget/VesperWidget.swift）只认正式的数据目录；换了数据目录的测试实例不碰它
 const widgetReload = join(dirname(process.execPath), "vesper-widget-reload");
@@ -85,7 +87,19 @@ function startServer(): Promise<number> {
     child.on("message", (m: ToMain) => {
       if (m.type === "ready") resolve(m.port);
       else if (m.type === "fatal") reject(new Error(m.message));
-      else if (m.type === "open-external") {
+      else if (m.type === "render-figure") {
+        const reply = (msg: ToServer) => {
+          if (child === server && !quitting) send(msg);
+        };
+        if (!figures || quitting) {
+          reply({ type: "figure-result", id: m.id, error: "出图窗口不可用" });
+          return;
+        }
+        figures.render(m.block).then(
+          (result) => reply({ type: "figure-result", id: m.id, result }),
+          () => reply({ type: "figure-result", id: m.id, error: "讲解图没画出来" }),
+        );
+      } else if (m.type === "open-external") {
         openExternal(m.url);
       } else if (m.type === "widget-reload") {
         // 失败也没关系：小组件自己每 15 分钟会重读一次
@@ -180,6 +194,7 @@ function createWindow(port: number) {
     },
   });
   const origin = `http://127.0.0.1:${port}`;
+  figures = new FigureRenderer(port, (options) => new BrowserWindow(options));
   win.once("ready-to-show", () => win?.show());
   // 外部链接一律交给系统浏览器，窗口本身只显示本地服务的页面
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -194,6 +209,9 @@ function createWindow(port: number) {
   });
   win.on("closed", () => {
     win = undefined;
+    // Windows 关掉主窗口就要能触发 window-all-closed。
+    figures?.dispose();
+    figures = undefined;
   });
   win.loadURL(`${origin}/`);
 }
@@ -263,6 +281,7 @@ function buildMenu() {
 let quitting = false;
 app.on("before-quit", () => {
   quitting = true;
+  figures?.dispose();
   server?.kill();
 });
 

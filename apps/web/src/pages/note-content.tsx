@@ -146,7 +146,14 @@ function PreviewBlock({
             if (first) {
               const img = document.createElement("img");
               img.className = "note-image";
-              img.alt = item.kind === "image" ? item.alt : link?.alias || noteTitle(src);
+              const width = link && /^\d+$/.test(link.alias) ? link.alias : undefined;
+              if (width) img.width = Number(width);
+              img.alt =
+                item.kind === "image"
+                  ? item.alt
+                  : width
+                    ? noteTitle(src)
+                    : link?.alias || noteTitle(src);
               img.loading = "lazy";
               img.referrerPolicy = "no-referrer";
               const token = resourceToken().replace(/^\?/, "&");

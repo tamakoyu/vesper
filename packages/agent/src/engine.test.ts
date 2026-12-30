@@ -374,7 +374,7 @@ describe("画图讲解", () => {
       "text",
     ]);
     expect(await sessionTranscript(d, sid, async () => [])).toContain(
-      "老师：先看坐标轴。\n\n〔图：注意渐近线两侧〕\n\n老师：再看每段的走向。",
+      "老师：先看坐标轴。\n\n〔图1：注意渐近线两侧〕\n\n老师：再看每段的走向。",
     );
 
     models.scriptFaux([

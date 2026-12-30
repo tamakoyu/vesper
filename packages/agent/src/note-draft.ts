@@ -6,7 +6,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Context } from "@earendil-works/pi-ai";
-import { figureTranscript, localDay, SYLLABUS_LEAVES } from "@vesper/core";
+import { type FigureBlock, figureTranscript, localDay, SYLLABUS_LEAVES } from "@vesper/core";
 import { answerEvents, type Database, messages, sessionMarks, sessions } from "@vesper/db";
 import {
   isConnectionDrop,
@@ -16,11 +16,11 @@ import {
 } from "@vesper/models";
 import { asc, eq } from "drizzle-orm";
 import {
-  applyOutput,
   checkDrafts,
   EditError,
   type Output,
   outputs,
+  prepareOutput,
   relevance,
   rescueNew,
   selectNote,
@@ -30,6 +30,7 @@ import {
   type View,
   writtenSoFar,
 } from "./note-edit.ts";
+import { noteFigures, writeNoteFigures } from "./note-figures.ts";
 import {
   atomicNoteWrite,
   noteErrorText,
@@ -167,6 +168,7 @@ async function sessionEvidence(
     .all();
   const widgets = await widgetsOf(sessionId);
   const parts: Passage[] = [];
+  const figures: FigureBlock[] = [];
   const correct: string[] = [];
   const wrong: string[] = [];
   const fact = (text: string) => parts.push({ text, fixed: true });
@@ -286,7 +288,8 @@ async function sessionEvidence(
         if (p.type === "text") text.push(p.text);
         if (p.type === "figure") {
           flush();
-          fact(figureTranscript(p));
+          figures.push(p);
+          fact(figureTranscript(p).replace(/^〔图：/, `〔图${figures.length}：`));
         }
       }
       flush();
@@ -297,7 +300,7 @@ async function sessionEvidence(
   for (const group of byMsg.values()) for (const w of group) widget(w);
   // 导入会话可能只有作答事件，没有对应的题卡。
   for (const e of byId.values()) question("题目", e.questionId, "", "", "", null, e.id);
-  return { parts, correct, wrong };
+  return { parts, correct, wrong, figures };
 }
 
 export async function sessionTranscript(
@@ -574,6 +577,8 @@ function correction(error: unknown, t: Planned, room: number) {
  * `step` 报进度（界面上显示成工具调用那样的一行）。
  */
 export async function draftNotes(input: {
+  filesDir?: string;
+  renderFigure?: (block: FigureBlock) => Promise<{ png: Uint8Array; width: number }>;
   database: Database;
   models: ModelService;
   ref: ModelRef;
@@ -594,7 +599,12 @@ export async function draftNotes(input: {
   const s = await database.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
   const title = s?.title ?? "";
   step("notes-read", "读取对话和笔记规范", "running");
-  const { parts, correct, wrong } = await sessionEvidence(database, sessionId, input.widgetsOf);
+  const { parts, correct, wrong, figures } = await sessionEvidence(
+    database,
+    sessionId,
+    input.widgetsOf,
+  );
+  const putFigures = noteFigures(figures, input);
   const marks = await markedExcerpts(database, sessionId);
   const transcript = transcriptFor(parts, Infinity);
   if (transcript.length < 200 && !marks.text && !parts.some((p) => p.fixed))
@@ -740,7 +750,7 @@ ${SESSION_RULES}
 4. 例题只在比原来的更有代表性时替换，不增加数量；不要删掉原来的易错点。
 5. 修改课程总览时，只更新对应章的状态和「薄弱的点」。
 6. 公式速查：把会话里讲过、用到、学习者写错过的公式和结论补进对应小节的表格，已有的不重复。
-7. 整理涉及讲解图的内容时，在相应小节中原样保留一行「〔图：图注〕」。
+7. 讲解图在会话记录里写作〔图1：图注〕。整理到图所讲的内容时，在相应小节单独写一行〔图1〕，程序会换成图片和图注。同一张图只放一次。公式速查和课程总览不放图。
 
 输出格式（不要 JSON、不要代码块包裹），每篇一段。路径与下面给定的完全一致，不含 .md。
 已有笔记只用 EDIT。在可见原文中逐字复制能唯一定位的一段，空格也要相同。各组不能重叠。新增时把相邻原文替换成原文加新内容。可重复多组，分隔行单独一行：
@@ -759,7 +769,7 @@ ${directory(links, existing.length)}
 
 ${beforeTranscript}会话记录：
 `;
-  const ready = new Map<string, NoteDraft>();
+  const ready = new Map<string, NoteDraft | (() => Promise<NoteDraft>)>();
   const failures = new Map<string, ReturnType<typeof correction>>();
   const cutOff = new Set<string>();
   const rows: NoteProgress["files"] = full.map((t) => ({
@@ -903,35 +913,49 @@ ${beforeTranscript}会话记录：
         // 新笔记写成 EDIT 但给的是全文，照样能用
         if (!src && f.mode !== "FILE" && /^<<<<<<< /m.test(f.body))
           throw Error("新建笔记请按 FILE 格式给出全文");
-        const content = src ? "" : newFile(f.body);
-        const result = src
-          ? applyOutput(
+        signal?.throwIfAborted();
+        const update = src
+          ? prepareOutput(
               src,
               f,
               [...(views.get(path)?.visible ?? []), ...(failures.get(path)?.visible ?? [])],
               proof,
               retry,
             )
-          : {
-              content,
-              warn: rescued,
-              changes: [
-                {
-                  section: sourceOf(content).lines.find((l) => l.heading)?.section ?? "篇首",
-                  before: "",
-                  after: content,
-                },
-              ],
-            };
-        ready.set(path, {
-          path,
-          kind,
-          reason,
-          action: src ? "update" : "create",
-          originalHash: src ? hashText(src.raw) : null,
-          ...result,
-        });
+          : null;
+        const create = { before: "", after: src ? "" : newFile(f.body) };
+        const edits = update?.edits ?? [create];
+        const compose = (): NoteDraft => {
+          const content = create.after;
+          const result = update
+            ? update.apply()
+            : {
+                content,
+                warn: rescued,
+                changes: [
+                  {
+                    section: sourceOf(content).lines.find((l) => l.heading)?.section ?? "篇首",
+                    before: "",
+                    after: content,
+                  },
+                ],
+              };
+          return {
+            path,
+            kind,
+            reason,
+            action: src ? "update" : "create",
+            originalHash: src ? hashText(src.raw) : null,
+            ...result,
+          };
+        };
+        // 分篇写和补写都结束后再按草稿顺序放图，不让后写的前一篇丢掉首处引用。
+        if (edits.some((p) => p.after.includes("〔图"))) {
+          const allow = kind !== "速查" && kind !== "总览" && !/\/公式速查\/|\/00-/.test(path);
+          ready.set(path, () => putFigures(edits, src?.text ?? "", allow, compose));
+        } else ready.set(path, compose());
       } catch (err) {
+        signal?.throwIfAborted();
         if (retry) missed.push({ path, reason: (err as Error).message });
         else {
           failures.set(path, correction(err, t, Math.floor(budget / 40)));
@@ -964,7 +988,29 @@ ${beforeTranscript}会话记录：
     if (updates.length) await keepDone(updates);
     for (const t of created) await keepDone([t]);
   } else if (full.length) await writeFor(full);
-  const notes = full.flatMap((t) => ready.get(t.path) ?? []);
+  const notes: NoteDraft[] = [];
+  for (const t of full) {
+    const { path } = t;
+    for (;;) {
+      signal?.throwIfAborted();
+      const item = ready.get(path);
+      if (!item) break;
+      try {
+        notes.push(typeof item === "function" ? await item() : item);
+        break;
+      } catch (err) {
+        signal?.throwIfAborted();
+        // 例如删去无效占位后整篇变空，仍按原有规则只补写一次。
+        if (failures.has(path)) {
+          missed.push({ path, reason: (err as Error).message });
+          break;
+        }
+        ready.delete(path);
+        failures.set(path, correction(err, t, Math.floor(budget / 40)));
+        await keepDone([t], true);
+      }
+    }
+  }
   checkDrafts(notes, allPaths, (path) => full.find((t) => t.path === path)?.src?.raw);
   step(
     "notes-write",
@@ -985,6 +1031,7 @@ export function writeNotes(
   backupDir: string | null,
   notes: NoteDraft[],
   now: number,
+  filesDir?: string,
 ) {
   const stamp = new Date(now).toISOString().replace(/[:.]/g, "-");
   return notes.map((n) => {
@@ -1005,6 +1052,7 @@ export function writeNotes(
           ok: false,
           error: "起草之后这篇笔记在 Obsidian 里改过，没覆盖；重新整理一次",
         };
+      if (n.figures?.length) writeNoteFigures(canonical, filesDir, n.figures);
       if (current != null && backupDir) {
         const b = join(backupDir, stamp, path);
         mkdirSync(dirname(b), { recursive: true });

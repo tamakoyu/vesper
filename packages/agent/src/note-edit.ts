@@ -1,5 +1,5 @@
 /** 所有定位都在只统一换行的原文上完成。拼草稿时再换回原文件的偏移。 */
-import { noteResolver, parseWikiLinks, splitNoteSource } from "@vesper/core";
+import { isNoteFigure, noteResolver, parseWikiLinks, splitNoteSource } from "@vesper/core";
 import { estimateContext } from "../../models/src/usage.ts";
 import { cleanNotePath } from "./notes.ts";
 import type { NoteDraft } from "./types.ts";
@@ -584,6 +584,17 @@ export function applyOutput(
   proof: Proof,
   partial = false,
 ) {
+  return prepareOutput(src, output, visible, proof, partial).apply();
+}
+
+/** 先按原文定位、保护旧标记。调用方只在有效组的 after 里放图，然后再拼正文和预览。 */
+export function prepareOutput(
+  src: Source,
+  output: Output,
+  visible: Range[],
+  proof: Proof,
+  partial = false,
+) {
   const edits =
     output.mode === "EDIT" && output.body.trimStart().startsWith("<<<<<<<")
       ? pairs(output.body)
@@ -614,11 +625,17 @@ export function applyOutput(
   }
   if (!located.length) throw failed ?? Error("替换格式不完整");
   located.sort((a, b) => a.start - b.start);
+  for (const p of located) p.after = protect(src, p, proof, warn);
+  return { edits: located, apply: () => applyLocated(src, located, warn) };
+}
+
+function applyLocated(src: Source, located: Located[], warn: Set<string>) {
+  const whole = src.text.replace(/\n$/, "");
   const changes: NonNullable<NoteDraft["changes"]> = [];
   const parts: string[] = [];
   let cursor = 0;
   for (const p of located) {
-    const after = protect(src, p, proof, warn);
+    const { after } = p;
     parts.push(src.raw.slice(src.offset(cursor), src.offset(p.start)));
     // 即使复制的定位段里混用了 LF 和 CRLF，也只给新写的部分设置换行。
     const { prefix: a, suffix: b } = common(p.before, after);
@@ -696,6 +713,7 @@ export function checkDrafts(
     const warn = new Set<string>();
     const { body } = splitNoteSource(content);
     for (const link of parseWikiLinks(body)) {
+      if (link.embed && isNoteFigure(link.path)) continue;
       if (!resolve(path, link.path)) warn.add(`双链「${link.path}」找不到唯一的笔记`);
     }
     let table = 0;

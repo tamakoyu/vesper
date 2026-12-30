@@ -11,6 +11,7 @@ import {
   type AnswerResult,
   DRAW_FIGURE,
   DRAW_REQUEST,
+  type FigureBlock,
   figureCaption,
   isStudySetup,
   localDay,
@@ -169,6 +170,7 @@ export interface EngineDeps {
   retryDelayMs?: number;
   /** 数据目录下的 files/：学生发来的图片存在这里（没有就不能发图片） */
   filesDir?: string;
+  renderFigure?: (block: FigureBlock) => Promise<{ png: Uint8Array; width: number }>;
   /** 工具调用失败时通知外面留诊断记录。output 可能带题面，由接收方脱敏。 */
   onToolFailure?: (failure: ToolFailure) => void;
   /** 计时器（H8）：学生发消息、作答时开始走，并在那条消息末尾附一行给模型看 */
@@ -1080,6 +1082,8 @@ export class SessionEngine {
       error?: Error;
     } | null = null;
     draftNotes({
+      ...(this.deps.filesDir ? { filesDir: this.deps.filesDir } : {}),
+      ...(this.deps.renderFigure ? { renderFigure: this.deps.renderFigure } : {}),
       database: this.deps.database,
       models: this.deps.models,
       ref,
@@ -1179,6 +1183,7 @@ export class SessionEngine {
         this.deps.filesDir ? join(this.deps.filesDir, "note-backups") : null,
         notes,
         this.now(),
+        this.deps.filesDir,
       );
       // 全写成了才算定稿；有没写成的（Obsidian 里改过）留着能再试
       const allOk = results.every((x) => x.ok);

@@ -1,7 +1,7 @@
 import { type MatrixSpec, matrixDescription, type Point2 } from "@vesper/core";
 import katex from "katex";
 import { useLayoutEffect, useRef, useState } from "react";
-import { openFigure } from "./lightbox.tsx";
+import { openFigure } from "./lightbox-state.ts";
 import { unescapeTex } from "./rich.ts";
 import { InlineRich } from "./rich-text.tsx";
 

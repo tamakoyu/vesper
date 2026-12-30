@@ -4,7 +4,7 @@
  */
 import type { SecretStore } from "@vesper/models";
 import { startServer } from "@vesper/server";
-import type { ToMain, ToServer } from "./protocol.ts";
+import type { FigureResult, RenderFigure, ToMain, ToServer } from "./protocol.ts";
 
 // utilityProcess 里 process.parentPort 是和主进程通信的端口
 const port = (process as unknown as { parentPort: Electron.ParentPort }).parentPort;
@@ -24,6 +24,17 @@ function secretCall(op: "keys" | "get" | "set" | "delete", key: string, value?: 
   });
 }
 
+const pendingFigures = new Map<
+  number,
+  { resolve: (value: FigureResult) => void; reject: (error: Error) => void }
+>();
+const renderFigure: RenderFigure = (block) =>
+  new Promise((resolve, reject) => {
+    const id = ++seq;
+    pendingFigures.set(id, { resolve, reject });
+    post({ type: "render-figure", id, block });
+  });
+
 const secrets: SecretStore = {
   keys: async () => JSON.parse((await secretCall("keys", "")) ?? "[]"),
   get: (key) => secretCall("get", key),
@@ -37,6 +48,13 @@ const secrets: SecretStore = {
 
 port.on("message", async (e: { data: ToServer }) => {
   const msg = e.data;
+  if (msg.type === "figure-result") {
+    const p = pendingFigures.get(msg.id);
+    pendingFigures.delete(msg.id);
+    if ("error" in msg) p?.reject(new Error(msg.error));
+    else p?.resolve(msg.result);
+    return;
+  }
   if (msg.type === "secret-result") {
     const p = pending.get(msg.id);
     pending.delete(msg.id);
@@ -59,6 +77,7 @@ port.on("message", async (e: { data: ToServer }) => {
         syncMomoOnStart: true,
         relaunch: () => post({ type: "transfer-relaunch" }),
         secrets,
+        renderFigure,
         openExternal: (url) => post({ type: "open-external", url }),
       });
       post({ type: "ready", port: server.port });
