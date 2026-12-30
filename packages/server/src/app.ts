@@ -6,6 +6,7 @@ import {
   type ArrangementChange,
   arrangementProgress,
   completedLesson,
+  type EngineDeps,
   finishedLessons,
   IMAGE_TYPES,
   listUnfinishedRoutes,
@@ -105,6 +106,7 @@ export interface AppOptions {
   syncMomoOnStart?: boolean;
   /** 数据目录下的 files/：学生发来的图片存这里（不传就不能发图片） */
   filesDir?: string;
+  renderFigure?: NonNullable<EngineDeps["renderFigure"]>;
   /** 数据目录：relabel/ 工作库、勘误清单、整库备份 */
   dataDir?: string;
   logger?: boolean;
@@ -181,6 +183,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     settings,
     timer: studyTimer.timer,
     onToolFailure: toolFailureLogger(opts.dataDir, version),
+    ...(opts.renderFigure ? { renderFigure: opts.renderFigure } : {}),
     ...(opts.filesDir ? { filesDir: opts.filesDir } : {}),
   });
 

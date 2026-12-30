@@ -3,10 +3,15 @@ import type { WidgetView } from "@vesper/agent";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
+import { NoteContent } from "./pages/note-content.tsx";
 import { NoteDraftView } from "./pages/widgets/note-draft.tsx";
 import type { WidgetActions } from "./pages/widgets/types.ts";
 
-vi.mock("./api.ts", () => ({ api: vi.fn() }));
+vi.mock("./api.ts", () => ({
+  api: vi.fn(),
+  socket: { on: vi.fn() },
+  resourceToken: () => "?token=test",
+}));
 type Draft = NonNullable<WidgetView["payload"]["notes"]>[number];
 const section = "行列式 / 常见行列式";
 const row = "| 二阶 | $ad-bc$ |";
@@ -173,4 +178,58 @@ it("同小节有两张同宽表时改写按所在行定位，删除位置不明�
     "名称公式",
   ]);
   expect(host.querySelector("pre")?.textContent).toBe("| 一阶 | 旧行 |");
+});
+
+const name = "夕星图-1234567890.png";
+const image = `![[${name}|480]]`;
+const content = `> [!important]\n> \n> ${image}\n> \n> 图注`;
+it.each(["create", "update"] as const)(
+  "%s 草稿新增、改写、全文预览显示有宽度的文件图",
+  (action) => {
+    const { host, click } = mount({
+      ...draft,
+      content,
+      action,
+      figures: [{ name, path: `note-figures/${name}` }],
+      changes: [
+        { section, before: "", after: content },
+        { section, before: "原文", after: image },
+      ],
+    });
+    if (action === "update") click("看全文");
+    expect(host.textContent).not.toContain("![[");
+    expect(host.querySelector(".callout-important img")).toBeTruthy();
+    const imgs = [...host.querySelectorAll("img")];
+    expect(imgs).toHaveLength(action === "create" ? 1 : 3);
+    for (const img of imgs) {
+      expect(img.getAttribute("src")).toBe(
+        `/api/files/note-figures/${encodeURIComponent(name)}?token=test`,
+      );
+      expect(img.alt).toBe(name);
+      expect(img.width).toBe(480);
+    }
+  },
+);
+it("笔记页纯数字别名给宽度，图片名作 alt，文字别名仍作 alt", () => {
+  const host = document.createElement("div");
+  root = createRoot(host);
+  flushSync(() =>
+    root.render(
+      <NoteContent
+        vault="v"
+        path={draft.path}
+        body={`${content}\n\n![[图.png|例题]]`}
+        prefix=""
+        resolveLink={() => undefined}
+        onLink={vi.fn()}
+        onEdit={vi.fn()}
+      />,
+    ),
+  );
+  expect(host.textContent).not.toContain("![[");
+  const [a, b] = host.querySelectorAll("img");
+  expect(a?.width).toBe(480);
+  expect(a?.alt).toBe(name);
+  expect(b?.alt).toBe("例题");
+  expect(b?.hasAttribute("width")).toBe(false);
 });

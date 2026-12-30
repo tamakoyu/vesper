@@ -1,7 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { noteFigureLinks } from "@vesper/core";
+import { useCallback, useMemo, useState } from "react";
 import { api } from "../../api.ts";
 import { Dialog } from "../../dialog.tsx";
+import { fileUrl } from "../../images.ts";
 import { SubmitButton, toast } from "../../motion.tsx";
 import { RichText } from "../../rich-text.tsx";
 import type { WidgetView } from "../../session-model.ts";
@@ -164,16 +166,58 @@ export function NoteDraftView({ w, act }: { w: WidgetView; act: WidgetActions })
   );
 }
 
+/** 先把图片双链从普通双链解析里取出，排好 Markdown 后在原地换回图片，引用块不会断开。 */
+function DraftText({ text }: { text: string }) {
+  const preview = useMemo(() => {
+    const links = noteFigureLinks(text);
+    let from = 0;
+    let source = "";
+    for (const [i, l] of links.entries()) {
+      source += `${text.slice(from, l.from)}\ufdd0${i}\ufdd1`;
+      from = l.to;
+    }
+    return { links, source: source + text.slice(from) };
+  }, [text]);
+  const decorate = useCallback(
+    (host: HTMLElement) => {
+      if (!preview.links.length) return;
+      const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+      const nodes: Text[] = [];
+      while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+      for (const node of nodes) {
+        if (!node.data.includes("\ufdd0")) continue;
+        const out = document.createDocumentFragment();
+        let from = 0;
+        for (const m of node.data.matchAll(/\ufdd0(\d+)\ufdd1/g)) {
+          const link = preview.links[Number(m[1])];
+          if (!link) continue;
+          const img = document.createElement("img");
+          img.className = "note-image";
+          img.alt = link.path;
+          img.width = Number(link.alias);
+          img.src = fileUrl(`note-figures/${link.path}`);
+          out.append(node.data.slice(from, m.index), img);
+          from = m.index + m[0].length;
+        }
+        out.append(node.data.slice(from));
+        node.replaceWith(out);
+      }
+    },
+    [preview],
+  );
+  return <RichText text={preview.source} decorate={decorate} />;
+}
+
 function FullNote({ content }: { content: string }) {
   return (
     <div className="note-draft">
-      <RichText text={stripFrontmatter(content)} />
+      <DraftText text={stripFrontmatter(content)} />
     </div>
   );
 }
 
 function FragmentPreview({ text, raw }: { text: string; raw?: boolean }) {
-  return raw ? <pre>{text}</pre> : <RichText text={text} />;
+  return raw ? <pre>{text}</pre> : <DraftText text={text} />;
 }
 
 function Changes({

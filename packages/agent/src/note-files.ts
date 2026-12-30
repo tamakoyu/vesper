@@ -224,7 +224,12 @@ function renameWithoutLink(source: string, target: string) {
 }
 
 /** 临时文件与目标同目录。提交时重新检查；新建用独占链接发布，避免覆盖同步软件刚创建的文件。 */
-export function stageNoteWrite(root: string, path: string, text: string, current: NoteFile | null) {
+function stageFile(
+  root: string,
+  path: string,
+  text: string | Uint8Array,
+  current: NoteFile | null,
+) {
   const target = vaultFile(root, path);
   mkdirSync(dirname(target), { recursive: true });
   vaultFile(root, path);
@@ -247,6 +252,34 @@ export function stageNoteWrite(root: string, path: string, text: string, current
     discard();
     throw error;
   }
+  function publish() {
+    try {
+      linkSync(temporary, target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST")
+        throw new NoteFileError(409, "已经有同名的笔记");
+      renameWithoutLink(temporary, target);
+    }
+  }
+  return { temporary, target, discard, publish };
+}
+
+/** 图片也用同目录临时文件、复查路径和独占发布。已有的普通文件始终保留。 */
+export function addNoteImage(root: string, path: string, data: Uint8Array) {
+  const exists = () => !!lstatSync(vaultFile(root, path), { throwIfNoEntry: false });
+  if (exists()) return;
+  const staged = stageFile(root, path, data, null);
+  try {
+    if (!exists()) staged.publish();
+  } catch (error) {
+    if (!(error instanceof NoteFileError && error.statusCode === 409 && exists())) throw error;
+  } finally {
+    staged.discard();
+  }
+}
+
+export function stageNoteWrite(root: string, path: string, text: string, current: NoteFile | null) {
+  const { temporary, target, discard, publish } = stageFile(root, path, text, current);
   const tempStat = statSync(temporary);
   const saved: NoteFile = {
     text,
@@ -262,15 +295,7 @@ export function stageNoteWrite(root: string, path: string, text: string, current
       if (!sameNoteVersion(fresh?.version ?? null, current?.version ?? null))
         throw new NoteFileError(409, "笔记在外面被改过，请先处理冲突");
       if (current) renameSync(temporary, target);
-      else {
-        try {
-          linkSync(temporary, target);
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "EEXIST")
-            throw new NoteFileError(409, "已经有同名的笔记");
-          renameWithoutLink(temporary, target);
-        }
-      }
+      else publish();
       return saved;
     },
   };

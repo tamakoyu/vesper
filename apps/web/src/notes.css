@@ -528,6 +528,7 @@
   font: inherit;
   overflow-wrap: anywhere;
 }
+:is(.note-draft, .note-change) .note-image,
 .notes .nb-blk .note-image {
   display: block;
   max-width: 100%;

@@ -1,0 +1,33 @@
+html[data-theme="yuzutsu"] {
+  --bg: var(--surface);
+  background: var(--bg);
+  height: auto;
+}
+body {
+  display: block;
+  height: auto;
+  overflow: visible;
+}
+#drawing {
+  box-sizing: content-box;
+  width: 560px;
+  padding: 12px;
+}
+/* 图注常说「左图、中图、右图」，三个矩阵尽量排在一行 */
+#drawing:has(.matrix-figure) {
+  width: 760px;
+}
+#drawing :is(figcaption, .mx-caption) {
+  display: none;
+}
+#drawing .matrix-figure {
+  margin: 0;
+}
+#drawing .mx-panel {
+  flex: none;
+  max-width: none;
+  overflow: visible;
+}
+#drawing .mx-sequence {
+  margin-left: 0;
+}

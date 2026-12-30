@@ -10,7 +10,14 @@ export interface WikiLink {
 export const noteTitle = (path: string) => path.split("/").at(-1)?.replace(/\.md$/i, "") ?? "";
 export const noteDir = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 /** 笔记库根目录下给整理流程用的文件夹，不是学科笔记：笔记页不列出来，双链仍能打开。 */
-export const isSupportNote = (path: string) => /^(?:笔记规范|计划|模板)\//.test(path);
+export const isSupportNote = (path: string) => /^(?:笔记规范|计划|模板|附件)\//.test(path);
+
+export const isNoteFigure = (name: string) => /^夕星图-[0-9a-f]{10}\.png$/.test(name);
+export function noteFigureLinks(source: string) {
+  return parseWikiLinks(source).filter(
+    (l) => l.embed && isNoteFigure(l.path) && /^\d+$/.test(l.alias),
+  );
+}
 
 export function parseWikiLinks(markdown: string): WikiLink[] {
   const links: WikiLink[] = [];

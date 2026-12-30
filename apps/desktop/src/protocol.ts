@@ -2,6 +2,9 @@
 
 import type { AppOptions } from "@vesper/server";
 
+export type RenderFigure = NonNullable<AppOptions["renderFigure"]>;
+export type FigureResult = Awaited<ReturnType<RenderFigure>>;
+
 export interface InitMessage {
   type: "init";
   dataDir: string;
@@ -15,6 +18,7 @@ export interface InitMessage {
 }
 
 export type ToMain =
+  | { type: "render-figure"; id: number; block: Parameters<RenderFigure>[0] }
   | { type: "ready"; port: number }
   | { type: "fatal"; message: string }
   | { type: "open-external"; url: string }
@@ -30,4 +34,6 @@ export type ToMain =
 
 export type ToServer =
   | InitMessage
+  | { type: "figure-result"; id: number; result: FigureResult }
+  | { type: "figure-result"; id: number; error: string }
   | { type: "secret-result"; id: number; value?: string; error?: string };

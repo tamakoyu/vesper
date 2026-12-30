@@ -643,3 +643,32 @@ it("没选位置时导出内置笔记库，导入后成为新设备的笔记库�
     hashText(target),
   );
 });
+
+it("草稿讲解图随 files 导出，带笔记库才另带附件原图", async () => {
+  const a = await device(true);
+  const name = "夕星图-abcdef1234.png";
+  const cache = `files/note-figures/${name}`;
+  const saved = `notes/附件/${name}`;
+  mkdirSync(join(a.dataDir, "files/note-figures"));
+  mkdirSync(join(a.vault, "附件"));
+  writeFileSync(join(a.dataDir, cache), "合成图");
+  writeFileSync(join(a.vault, "附件", name), "合成图");
+  for (const notes of [false, true]) {
+    const archive = await a.pack({ notes });
+    const entries = readZip(archive);
+    expect(entry(entries, cache).toString()).toBe("合成图");
+    expect(entries.has(saved)).toBe(notes);
+    const b = await device();
+    const preview = await b.call("preview", archive);
+    expect(preview.statusCode, preview.body).toBe(200);
+    expect(preview.json().counts.images).toBe(notes ? 3 : 2);
+    const confirm = await b.call("confirm", { skipSecrets: true });
+    expect(confirm.statusCode, confirm.body).toBe(200);
+    await b.close();
+    await recoverTransfer(b.dataDir, b.secrets);
+    expect(readFileSync(join(b.dataDir, cache), "utf8")).toBe("合成图");
+    const target = join(b.dataDir, "夕星笔记", "附件", name);
+    if (notes) expect(readFileSync(target, "utf8")).toBe("合成图");
+    else expect(existsSync(target)).toBe(false);
+  }
+});

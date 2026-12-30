@@ -2,40 +2,15 @@
  * 看大图（docs/motion.md「弹层」）：遮罩 180ms 淡入，面板 220ms 进场，关闭 150ms；
  * 打开时焦点移进面板并锁在里面，Esc 和点遮罩关闭，关闭后焦点回到打开前的元素。
  */
-import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { fileUrl, type ImageRef } from "./images.ts";
+import { currentImage, openImages, setShown, subscribe } from "./lightbox-state.ts";
 import { prefersReduced } from "./motion.tsx";
 
-interface Shown {
-  images: ImageRef[];
-  figure?: ReactNode;
-  index: number;
-  from: HTMLElement | null;
-}
-
-let shown: Shown | null = null;
-const subs = new Set<() => void>();
-const set = (v: Shown | null) => {
-  shown = v;
-  for (const s of subs) s();
-};
-
-export function openImages(images: ImageRef[], index = 0) {
-  set({ images, index, from: document.activeElement as HTMLElement | null });
-}
-
-export function openFigure(figure: ReactNode, from: HTMLElement) {
-  set({ images: [], index: 0, from, figure });
-}
+export { openFigure, openImages } from "./lightbox-state.ts";
 
 export function Lightbox() {
-  const cur = useSyncExternalStore(
-    (cb) => {
-      subs.add(cb);
-      return () => subs.delete(cb);
-    },
-    () => shown,
-  );
+  const cur = useSyncExternalStore(subscribe, currentImage);
   const [closing, setClosing] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
 
@@ -52,7 +27,7 @@ export function Lightbox() {
     if (closing) return;
     const from = cur.from;
     const done = () => {
-      set(null);
+      setShown(null);
       setClosing(false);
       from?.focus();
     };
@@ -61,7 +36,7 @@ export function Lightbox() {
     setTimeout(done, 150);
   };
   const go = (d: number) =>
-    set({ ...cur, index: (cur.index + d + cur.images.length) % cur.images.length });
+    setShown({ ...cur, index: (cur.index + d + cur.images.length) % cur.images.length });
 
   return (
     <div className="lightbox" data-closing={closing || undefined}>

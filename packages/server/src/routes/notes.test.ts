@@ -329,3 +329,14 @@ describe("C4 笔记库", () => {
     expect(get(path)).toBe("旧文件夹");
   });
 });
+
+it("附件下的讲解图可以按文件名打开，不混进笔记列表", async () => {
+  const name = "夕星图-0123456789.png";
+  const png = Buffer.from([137, 80, 78, 71]);
+  mkdirSync(join(root, "附件"));
+  put(`附件/${name}`, png);
+  put(path, `![[${name}|584]]\n\n图注`);
+  expect((await start()).paths).toEqual([path]);
+  const res = await app.inject({ url: `${url("image", name)}&wiki=1`, headers });
+  expect(res.rawPayload).toEqual(png);
+});
