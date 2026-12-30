@@ -75,15 +75,58 @@
   border-left: 0;
   border-top: 1px solid var(--rule);
 }
-[data-device="ipad"] .redo-list {
-  display: grid;
-  gap: 6px;
-  margin-top: 12px;
+[data-device="ipad"] :is(.redo-paper-rating, .redo-list) button:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: -3px;
 }
-[data-device="ipad"] .redo-list .btn {
-  justify-content: flex-start;
-  text-align: start;
-  white-space: normal;
+[data-device="ipad"] .redo-list-head {
+  align-items: center;
+}
+[data-device="ipad"] .redo-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+
+  & li + li {
+    border-top: 1px solid var(--rule);
+  }
+  & button[type="button"] {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr);
+    align-items: baseline;
+    width: 100%;
+    min-block-size: 64px;
+    padding: 14px 0;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    text-align: start;
+    font: 16px / 1.7 var(--sans);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+  & button:active {
+    background: var(--sunken);
+  }
+  & .n {
+    color: var(--ink3);
+    font-size: 14px;
+  }
+  & .redo-list-question {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  & .redo-list-stem {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+  }
+  & small {
+    color: var(--ink3);
+    font-size: 13px;
+  }
 }
 [data-device="ipad"] .eng .ucell {
   width: 100%;
@@ -114,7 +157,7 @@
 [data-device="ipad"] .paper-frame img {
   -webkit-user-drag: none;
 }
-[data-device="ipad"] .paper-frame button:not(:is(.paper-grid *, .paper-letters *)) {
+[data-device="ipad"] .paper-frame button:not(:is(.paper-grid *, .paper-letters *, .paper-panel *)) {
   touch-action: none;
 }
 [data-device="ipad"] .paper-surface {
@@ -907,5 +950,146 @@
     & .paper-tools svg {
       transition: none;
     }
+  }
+}
+
+/* 交卷后让出真实视口，画布和题面共用缩小后的坐标系。 */
+[data-device="ipad"] .paper-frame:has(> .paper-panel) {
+  --panel-size: 46%;
+  & .paper-surface {
+    right: var(--panel-size);
+    cursor: grab;
+  }
+  & .paper-panel {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: var(--panel-size);
+    background: var(--surface);
+    border-left: 1px solid var(--rule2);
+  }
+  & .paper-grid {
+    left: max(12px, env(safe-area-inset-left));
+  }
+  & .paper-picked {
+    outline: 2px solid var(--ink);
+    outline-offset: 4px;
+    border-radius: var(--r-pill);
+    color: var(--ink);
+    font-weight: 600;
+  }
+  @media (orientation: portrait) {
+    --panel-size: 62%;
+    & .paper-surface {
+      right: 0;
+      bottom: var(--panel-size);
+    }
+    & .paper-panel {
+      inset: auto 0 0;
+      width: auto;
+      height: var(--panel-size);
+      border-left: 0;
+      border-top: 1px solid var(--rule2);
+    }
+    & .paper-grid {
+      max-height: calc(100% - var(--panel-size) - 84px);
+    }
+  }
+}
+
+[data-device="ipad"] .paper-panel .redo-result {
+  display: grid;
+  height: 100%;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  border: 0;
+  font-size: 16px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+
+  & .redo-scroll {
+    overflow: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    padding: max(22px, env(safe-area-inset-top)) max(26px, env(safe-area-inset-right)) 28px
+      max(26px, env(safe-area-inset-left));
+  }
+  & .redo-result-head {
+    min-height: 44px;
+    padding: 0;
+    background: none;
+  }
+  & h2 {
+    margin: 0;
+    font-size: 20px;
+  }
+  /* 标题只为读屏接住焦点，不是可点的控件 */
+  & h2:focus-visible {
+    outline: none;
+  }
+  & .redo-correction,
+  & .redo-feedback {
+    margin-inline: 0;
+  }
+  & .redo-summary {
+    margin: 6px 0 18px;
+    border-bottom: 1px solid var(--rule);
+  }
+  & .redo-summary > div {
+    display: grid;
+    grid-template-columns: 76px minmax(0, 1fr);
+    padding-block: 8px;
+    border-top: 1px solid var(--rule);
+  }
+  & .redo-summary dt {
+    color: var(--ink3);
+    font-size: 14px;
+    line-height: 2;
+  }
+  & .redo-summary dd {
+    margin: 0;
+  }
+  & .redo-summary .mblock :is(.katex-display, .katex-display > .katex, .katex-html) {
+    margin-block: 0;
+    text-align: left;
+  }
+  & .redo-correction + .redo-summary > div:first-child {
+    border-top: 0;
+  }
+  & .redo-summary .bad {
+    color: var(--bad);
+  }
+  & .rich > :last-child {
+    margin-bottom: 0;
+  }
+  & .redo-paper-rating {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    min-width: 0;
+    margin: 0;
+    border: 0;
+    border-top: 1px solid var(--rule2);
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  & .redo-paper-rating button {
+    display: grid;
+    place-content: center;
+    gap: 1px;
+    min-block-size: 68px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    font: 500 16px var(--sans);
+    cursor: pointer;
+  }
+  & .redo-paper-rating button + button {
+    border-left: 1px solid var(--rule);
+  }
+  & .redo-paper-rating button:active:not(:disabled) {
+    background: var(--sunken);
+  }
+  & .redo-paper-rating small {
+    color: var(--ink3);
+    font: 13px var(--sans);
   }
 }

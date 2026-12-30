@@ -174,6 +174,29 @@
 .redo-explanation:not(:first-child) {
   margin-top: 12px;
 }
+.redo-explanation .redo-original {
+  line-height: 2.2;
+}
+.redo-explanation .qc-page {
+  padding: 0;
+
+  & .sol-steps > li:first-child {
+    padding-top: 0;
+  }
+  & > div:first-child .sol-part {
+    margin-top: 0;
+  }
+  & .mblock :is(.katex-display, .katex-display > .katex, .katex-display > .katex > .katex-html) {
+    text-align: left;
+  }
+  & .mblock .katex-display {
+    margin: 4px 0;
+  }
+  /* 独立公式已另起一行，原文紧随的换行不能再撑出一整行。 */
+  & .mblock + br {
+    display: none;
+  }
+}
 .redo-rating {
   padding: 14px 18px 16px;
   border-top: 1px solid var(--rule);

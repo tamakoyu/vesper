@@ -55,7 +55,12 @@ import { InlineRich, RichText } from "../rich-text.tsx";
 import { scoreText } from "../session-model.ts";
 import { InkBoard } from "./ink-board.tsx";
 import { Paper, PaperNotebook, paperSize, SuspendPaper } from "./paper.tsx";
-import { QuestionCard, ViewAnswerButton } from "./question-card.tsx";
+import {
+  QuestionCard,
+  StandardAnswer,
+  useStandardAnswer,
+  ViewAnswerButton,
+} from "./question-card.tsx";
 import { openQuestion, QuestionBody } from "./question-sheet.tsx";
 
 type Tab = "redo" | "all" | "talk" | "entry";
@@ -64,6 +69,8 @@ const CHOICE = ["单选", "多选", "完形", "阅读", "新题型"];
 export function MistakesPage() {
   const { minimum } = useSearch({ from: "/mistakes" });
   const [tab, setTab] = useState<Tab>("redo");
+  // 已交卷的纸面仅随本页存活。切换标签或退出纸面不会重新记一次作答。
+  const [results, setResults] = useState(() => new Map<string, PaperResult>());
   const { data, error, refetch } = useMistakes(false);
   const open = data ?? [];
   const now = Date.now();
@@ -111,7 +118,13 @@ export function MistakesPage() {
               </div>
             ) : data ? (
               <PaperNotebook>
-                <PaperRedo list={open} />
+                <PaperRedo
+                  list={open}
+                  results={results}
+                  remember={(id, result) =>
+                    setResults((previous) => new Map(previous).set(id, result))
+                  }
+                />
               </PaperNotebook>
             ) : (
               <p className="faint" role="status">
@@ -131,7 +144,20 @@ export function MistakesPage() {
 
 /* ═════════════ 今日重做 ═════════════ */
 
-function PaperRedo({ list }: { list: MistakeItem[] }) {
+type RedoResult =
+  | { res: RedoCheck; corrected?: boolean; peek?: never }
+  | { peek: RedoReference; res?: never; corrected?: never };
+type PaperResult = RedoResult & { pick: string; ink: Stroke[] };
+
+function PaperRedo({
+  list,
+  results,
+  remember,
+}: {
+  list: MistakeItem[];
+  results: Map<string, PaperResult>;
+  remember: (id: string, result: PaperResult) => void;
+}) {
   // 队列和顺序进来时定下，题面取最新的。评完归档的题会离开 list，仍要留在队列里计数。
   const [due] = useState(() => list.filter((m) => m.due <= Date.now()));
   const items = new Map(list.map((m) => [m.id, m]));
@@ -165,12 +191,14 @@ function PaperRedo({ list }: { list: MistakeItem[] }) {
         }}
         onSkip={undefined}
         paper={{
+          result: results.get(m.id),
+          remember: (result) => remember(m.id, result),
           onExit: () => setId(null),
           navigation: {
             current,
             blocked: queue.map((item) => rated.has(item.id)),
             answered: queue.map((item) => {
-              if (rated.has(item.id)) return true;
+              if (rated.has(item.id) || results.has(item.id)) return true;
               const draft = loadDraft<RedoDraft>(redoKey(item));
               return CHOICE.includes(item.type) && item.options?.length
                 ? !!draft?.pick
@@ -188,39 +216,48 @@ function PaperRedo({ list }: { list: MistakeItem[] }) {
   const next = list.filter((m) => m.due > Date.now()).sort((a, b) => a.due - b.due)[0];
   return (
     <>
-      <div className="h2">
+      <div className="h2 redo-list-head">
         <span className="prog">
           <b className="n">{done}</b>
           <small className="n">/ {total} 今天到期</small>
         </span>
+        {done < total && (
+          <button
+            className="btn pri"
+            type="button"
+            onClick={() => setId(queue.find((item) => !rated.has(item.id))?.id ?? null)}
+          >
+            {done ? "接着做" : "开始"}
+          </button>
+        )}
       </div>
       <div className="meter">
         <i style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
       </div>
       {done < total ? (
-        <>
-          <div className="redo-list">
-            {queue
-              .filter((item) => !rated.has(item.id))
-              .map((item) => (
-                <button
-                  className="btn sec"
-                  key={item.id}
-                  type="button"
-                  onClick={() => setId(item.id)}
-                >
-                  <InlineRich text={oneLine(item.stem)} />
+        <ol className="redo-list">
+          {queue.map((item, index) =>
+            rated.has(item.id) ? null : (
+              <li key={item.id} value={index + 1}>
+                <button type="button" onClick={() => setId(item.id)}>
+                  <span className="n">{index + 1}</span>
+                  <span className="redo-list-question">
+                    <InlineRich className="redo-list-stem" text={oneLine(item.stem)} />
+                    <small>
+                      {[
+                        item.type,
+                        item.where ?? item.source,
+                        item.reps ? `第 ${item.reps + 1} 次重做` : "第一次重做",
+                      ]
+                        .filter(Boolean)
+                        .join("　")}
+                    </small>
+                  </span>
                 </button>
-              ))}
-          </div>
-          <button
-            className="btn pri more"
-            type="button"
-            onClick={() => setId(queue.find((item) => !rated.has(item.id))?.id ?? null)}
-          >
-            重做到期的 {total - done} 道
-          </button>
-        </>
+              </li>
+            ),
+          )}
+        </ol>
       ) : (
         <p className="empty muted">
           今天的错题做完了。{next ? `下一道 ${dayLabel(next.due)}到期。` : ""}
@@ -417,6 +454,8 @@ function RedoCard({
   onUndo: () => void;
   onSkip: (() => void) | undefined;
   paper?: {
+    result: PaperResult | undefined;
+    remember: (result: PaperResult) => void;
     onExit: () => void;
     navigation: NonNullable<ComponentProps<typeof Paper>["navigation"]>;
   };
@@ -424,7 +463,7 @@ function RedoCard({
   const choice = CHOICE.includes(m.type) && !!m.options?.length;
   // 刷新后接着写：文字和已经传上去的照片记在本机，出结果就删
   const draftKey = redoKey(m);
-  const [saved] = useState(() => loadDraft<RedoDraft>(draftKey));
+  const [saved] = useState<RedoDraft | null>(() => paper?.result ?? loadDraft<RedoDraft>(draftKey));
   const [pick, setPick] = useState(paper ? (saved?.pick ?? "") : "");
   const [mode, setMode] = useState<"ink" | "text" | "photo">(
     saved?.photos?.length && !saved.text
@@ -439,31 +478,38 @@ function RedoCard({
   const [checking, setChecking] = useState(false);
   const [revealing, setRevealing] = useState(false);
   const [paperError, setPaperError] = useState("");
-  const [res, setRes] = useState<RedoCheck | null>(null);
-  const [peek, setPeek] = useState<RedoReference | null>(null);
+  const [desktopResult, setDesktopResult] = useState<RedoResult | null>(null);
+  const result = paper ? paper.result : desktopResult;
+  const res = result?.res;
+  const peek = result?.peek;
+  const wasCorrected = !!result?.corrected;
+  function recordResult(next: RedoResult) {
+    if (paper) paper.remember({ ...next, pick, ink });
+    else setDesktopResult(next);
+  }
   const [fixing, setFixing] = useState<string | null>(null);
   const [savingFix, setSavingFix] = useState(false);
   const [rating, setRating] = useState<number | null>(null);
-  const [wasCorrected, setWasCorrected] = useState(false);
   const [iv, setIv] = useState<number[] | null>(null);
   const boardBox = useRef<HTMLDivElement>(null);
   const answerBox = useRef<HTMLDivElement>(null);
   const [pasting, setPasting] = useState(false);
   const onPaper = !!paper;
+  const graded = !!result;
   const draft = useMemo(
     () =>
-      !res && !peek && onPaper
+      !graded && onPaper
         ? pick || text.trim() || photos.length || ink.length
           ? { pick, text, photos, ink }
           : null
-        : !choice && !res && !peek && (text.trim() || photos.length)
+        : !choice && !graded && (text.trim() || photos.length)
           ? { text, photos }
           : null,
-    [choice, onPaper, res, peek, pick, text, photos, ink],
+    [choice, onPaper, graded, pick, text, photos, ink],
   );
   const flushDraft = useRedoDraft(draftKey, draft);
   usePasteImages(
-    !paper && !choice && !res && !peek,
+    !paper && !choice && !graded,
     async (files) => {
       setMode("photo");
       setPasting(true);
@@ -482,7 +528,6 @@ function RedoCard({
   const resultTitle = useRef<HTMLHeadingElement>(null);
   const fixButton = useRef<HTMLButtonElement>(null);
   const fixForm = useRef<HTMLFieldSetElement>(null);
-  const graded = !!(res || peek);
   const { data: latestReference } = useQuery({
     queryKey: ["mistakes", "answer", m.id],
     queryFn: () => revealRedo(m.id),
@@ -490,6 +535,16 @@ function RedoCard({
   });
   const reference = graded ? (latestReference ?? res ?? peek) : null;
   const questionId = m.redoVariant ? null : m.questionId;
+  // 拍照录入也有内部题号，仍允许题面纠错，但和变式一样不请求标准答案。
+  const solutionId = m.source?.startsWith("拍照录入") ? null : questionId;
+  const [stayed, setStayed] = useState(false);
+  const immediate = graded || checking || revealing;
+  useEffect(() => {
+    if (!solutionId || immediate || stayed) return;
+    const timer = window.setTimeout(() => setStayed(true), 2000);
+    return () => window.clearTimeout(timer);
+  }, [solutionId, immediate, stayed]);
+  const solution = useStandardAnswer(solutionId, immediate || stayed);
   const editing = fixing !== null;
   useEffect(() => {
     if (!graded) return;
@@ -525,8 +580,8 @@ function RedoCard({
         if (blob) images.push(await uploadImage(blob));
       }
       const c = boardBox.current?.querySelector("canvas");
-      setRes(
-        await checkRedo(m.id, {
+      recordResult({
+        res: await checkRedo(m.id, {
           ...(choice ? { choice: pick } : {}),
           ...(text.trim() ? { text } : {}),
           images,
@@ -539,7 +594,7 @@ function RedoCard({
               }
             : null,
         }),
-      );
+      });
     } catch (e) {
       inform((e as Error).message);
     } finally {
@@ -551,7 +606,7 @@ function RedoCard({
     setRevealing(true);
     if (paper) setPaperError("");
     try {
-      setPeek(await revealRedo(m.id));
+      recordResult({ peek: await revealRedo(m.id) });
     } catch (e) {
       if (paper) setPaperError((e as Error).message);
       else toast((e as Error).message);
@@ -566,6 +621,7 @@ function RedoCard({
       const x = await rateMistake(m.id, r, res?.eventId ?? null);
       onRated();
       toast(`${after(x.due - Date.now())}再出这题`, {
+        ...(paper && { undoKey: x.reviewId }),
         undo: () => undoRate(m.id, x.before, x.reviewId).then(onUndo),
       });
     } catch (e) {
@@ -582,8 +638,7 @@ function RedoCard({
     setSavingFix(true);
     try {
       const r = await correctRedo(m.id, res.eventId, fixing);
-      setRes({ ...res, result: fixing, eventId: r.eventId });
-      setWasCorrected(true);
+      recordResult({ res: { ...res, result: fixing, eventId: r.eventId }, corrected: true });
       closeFix();
       toast("已保存判分");
     } catch (e) {
@@ -595,18 +650,190 @@ function RedoCard({
   const correct = reference?.correctChoices ?? "";
   const answer = reference?.answer ?? undefined;
   const analysis = reference?.analysis;
-  const explanation = [
-    correct && answer && answer.toUpperCase() !== correct && answer !== analysis ? answer : null,
-    analysis && (correct || analysis !== answer) ? analysis : null,
-  ].filter((value): value is string => !!value);
+  const content = graded && solutionId ? solution.content : undefined;
+  const generated = !choice && m.type !== "填空" ? content?.answer : undefined;
+  const answerLine = correct ? (
+    <RedoChoiceKeys correct={correct} answer={answer} questionId={questionId} />
+  ) : generated ? (
+    <RichText text={generated} />
+  ) : answer ? (
+    <RichText questionId={questionId} field="answer" text={answer} />
+  ) : null;
+  const extra =
+    !!correct &&
+    !!answer &&
+    answer !== analysis &&
+    answer.replace(/[\s()（）.。．]/g, "").toUpperCase() !== correct.toUpperCase();
+  const original = !!analysis && (!!correct || analysis !== answer);
+  const fallback = !solutionId || solution.failed;
+  const explanation =
+    graded && (solutionId || extra || original) ? (
+      <div className="redo-explanation">
+        <h3>解析</h3>
+        {solutionId && (
+          <div className="qc-page">
+            {content && <StandardAnswer content={content} showAnswer={false} />}
+            {solution.status}
+          </div>
+        )}
+        {extra && <RichText questionId={questionId} field="answer" text={answer} />}
+        {fallback && original && (
+          <RichText
+            className="redo-original"
+            questionId={questionId}
+            field="analysis"
+            text={analysis}
+          />
+        )}
+      </div>
+    ) : null;
   const feedback = res?.feedback !== `正确答案：${correct}` ? res?.feedback : null;
   const previous = !!res && !!(m.learnerAnswer || m.errorType || m.diagnosis);
   const v = res?.result ? VERDICT[res.result] : null;
-  if (paper && !graded) {
+  const resultHead = graded && (
+    <>
+      <div className="redo-result-head">
+        <div>
+          {!paper && <div className="redo-caption">{res ? "本次作答" : "直接看答案"}</div>}
+          <h2 id="redo-result-title" ref={resultTitle} tabIndex={-1} className={v?.cls}>
+            {v?.text ?? (res ? "待自判" : "参考答案")}
+          </h2>
+          {wasCorrected && <span className="redo-caption">已手动判分</span>}
+        </div>
+        {res && (
+          <button
+            className={paper ? "btn txt sm" : "btn sec redo-action"}
+            ref={fixButton}
+            type="button"
+            aria-expanded={editing}
+            aria-controls={editing ? "redo-correction" : undefined}
+            aria-disabled={rating !== null || savingFix}
+            onClick={() => {
+              if (rating !== null || savingFix) return;
+              if (editing) closeFix();
+              else setFixing(res.result ?? "");
+            }}
+          >
+            {res.result ? "纠正判分" : "自己判分"}
+          </button>
+        )}
+      </div>
+      {res && editing && (
+        <fieldset
+          id="redo-correction"
+          className="redo-correction"
+          ref={fixForm}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !savingFix) closeFix();
+          }}
+        >
+          <legend>判分改为</legend>
+          <div className="redo-correction-actions">
+            {FIX.map(([key, label]) => (
+              <button
+                key={key}
+                className="btn sec redo-action"
+                type="button"
+                aria-pressed={fixing === key}
+                disabled={savingFix}
+                onClick={() => setFixing(key)}
+              >
+                {label}
+              </button>
+            ))}
+            <span className="sp" />
+            <button
+              className="btn txt redo-action"
+              type="button"
+              disabled={savingFix}
+              onClick={closeFix}
+            >
+              取消
+            </button>
+            <button
+              className="btn pri redo-action"
+              type="button"
+              disabled={!fixing || fixing === res.result || savingFix}
+              onClick={saveFix}
+            >
+              {savingFix ? "保存中…" : "保存判分"}
+            </button>
+          </div>
+        </fieldset>
+      )}
+    </>
+  );
+  const feedbackBlock = feedback && !wasCorrected && (
+    <div className="redo-feedback">
+      <RichText text={feedback} />
+    </div>
+  );
+  const ratingButtons =
+    graded &&
+    RATES.map(([r, label]) => {
+      const interval = iv?.[r - 1];
+      return (
+        <button key={r} type="button" disabled={editing || rating !== null} onClick={() => rate(r)}>
+          <span>{rating === r ? "保存中…" : label}</span>
+          {interval !== undefined && (
+            <small>
+              {after(interval)}
+              {!paper && "再练"}
+            </small>
+          )}
+        </button>
+      );
+    });
+  if (paper) {
+    const showPick = res && choice && pick && res.result === "wrong";
+    const panel = graded && (
+      <section className="redo-result" aria-labelledby="redo-result-title">
+        <div className="redo-scroll">
+          {resultHead}
+          {(showPick || answerLine || m.learnerAnswer || m.errorType || m.diagnosis) && (
+            <dl className="redo-summary">
+              {showPick && (
+                <div>
+                  <dt>你选</dt>
+                  <dd className="bad">{pick}</dd>
+                </div>
+              )}
+              {answerLine && (
+                <div>
+                  <dt>{correct ? "正确选项" : "答案"}</dt>
+                  <dd>{answerLine}</dd>
+                </div>
+              )}
+              {m.learnerAnswer && (
+                <div>
+                  <dt>上次作答</dt>
+                  <dd>
+                    <RichText text={m.learnerAnswer} />
+                  </dd>
+                </div>
+              )}
+              {(m.errorType || m.diagnosis) && (
+                <div>
+                  <dt>上次错在</dt>
+                  <dd>
+                    {m.errorType && <div>{m.errorType}</div>}
+                    {m.diagnosis && <RichText text={m.diagnosis} />}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          )}
+          {feedbackBlock}
+          {explanation}
+        </div>
+        <fieldset className="redo-paper-rating" aria-label="这次掌握得怎么样">
+          {ratingButtons}
+        </fieldset>
+      </section>
+    );
     const answered = [...paper.navigation.answered];
-    answered[paper.navigation.current] = choice
-      ? !!pick
-      : !!(text.trim() || photos.length || ink.length);
+    answered[paper.navigation.current] =
+      graded || (choice ? !!pick : !!(text.trim() || photos.length || ink.length));
     return (
       <Paper
         title="错题重做"
@@ -640,7 +867,8 @@ function RedoCard({
               }
             : undefined
         }
-        busy={checking || revealing}
+        busy={checking || revealing || savingFix || rating !== null}
+        panel={panel}
         error={paperError}
         actions={
           <>
@@ -781,107 +1009,19 @@ function RedoCard({
       </div>
       {graded ? (
         <section className="redo-result" aria-labelledby="redo-result-title">
-          <div className="redo-result-head">
-            <div>
-              <div className="redo-caption">{res ? "本次作答" : "直接看答案"}</div>
-              <h2 id="redo-result-title" ref={resultTitle} tabIndex={-1} className={v?.cls}>
-                {v?.text ?? (res ? "待自判" : "参考答案")}
-              </h2>
-              {wasCorrected && <span className="redo-caption">已手动判分</span>}
-            </div>
-            {res && (
-              <button
-                className="btn sec redo-action"
-                ref={fixButton}
-                type="button"
-                aria-expanded={editing}
-                aria-controls={editing ? "redo-correction" : undefined}
-                aria-disabled={rating !== null || savingFix}
-                onClick={() => {
-                  if (rating !== null || savingFix) return;
-                  if (editing) closeFix();
-                  else setFixing(res.result ?? "");
-                }}
-              >
-                {res.result ? "纠正判分" : "自己判分"}
-              </button>
-            )}
-          </div>
-          {res && editing && (
-            <fieldset
-              id="redo-correction"
-              className="redo-correction"
-              ref={fixForm}
-              onKeyDown={(e) => {
-                if (e.key === "Escape" && !savingFix) closeFix();
-              }}
-            >
-              <legend>判分改为</legend>
-              <div className="redo-correction-actions">
-                {FIX.map(([key, label]) => (
-                  <button
-                    key={key}
-                    className="btn sec redo-action"
-                    type="button"
-                    aria-pressed={fixing === key}
-                    disabled={savingFix}
-                    onClick={() => setFixing(key)}
-                  >
-                    {label}
-                  </button>
-                ))}
-                <span className="sp" />
-                <button
-                  className="btn txt redo-action"
-                  type="button"
-                  disabled={savingFix}
-                  onClick={closeFix}
-                >
-                  取消
-                </button>
-                <button
-                  className="btn pri redo-action"
-                  type="button"
-                  disabled={!fixing || fixing === res.result || savingFix}
-                  onClick={saveFix}
-                >
-                  {savingFix ? "保存中…" : "保存判分"}
-                </button>
-              </div>
-            </fieldset>
-          )}
-          {feedback && !wasCorrected && (
-            <div className="redo-feedback">
-              <RichText text={feedback} />
-            </div>
-          )}
-          {(correct || answer || analysis || previous) && (
+          {resultHead}
+          {feedbackBlock}
+          {(answerLine || explanation || previous) && (
             <div className="redo-review">
-              {(correct || answer || analysis) && (
+              {(answerLine || explanation) && (
                 <section className="redo-reference">
-                  {(correct || answer) && (
+                  {answerLine && (
                     <>
                       <h3>{correct ? "正确选项" : "参考答案"}</h3>
-                      {correct ? (
-                        <RedoChoiceKeys correct={correct} answer={answer} questionId={questionId} />
-                      ) : (
-                        <RichText questionId={questionId} field="answer" text={answer} />
-                      )}
+                      {answerLine}
                     </>
                   )}
-                  {explanation.length > 0 && (
-                    <div className="redo-explanation">
-                      <h3>解析</h3>
-                      {explanation.map((value) => (
-                        <RichText
-                          key={value === analysis ? "analysis" : "answer"}
-                          questionId={questionId}
-                          field={value === analysis ? "analysis" : "answer"}
-                          text={value}
-                        />
-                      ))}
-                    </div>
-                  )}
+                  {explanation}
                 </section>
               )}
               {previous && (
@@ -896,22 +1036,7 @@ function RedoCard({
           )}
           <div className="redo-rating">
             <h3>这次掌握得怎么样？</h3>
-            <div className="rate">
-              {RATES.map(([r, label]) => {
-                const interval = iv?.[r - 1];
-                return (
-                  <button
-                    key={r}
-                    type="button"
-                    disabled={editing || rating !== null}
-                    onClick={() => rate(r)}
-                  >
-                    <span>{rating === r ? "保存中…" : label}</span>
-                    {interval !== undefined && <small>{after(interval)}再练</small>}
-                  </button>
-                );
-              })}
-            </div>
+            <div className="rate">{ratingButtons}</div>
           </div>
         </section>
       ) : (
