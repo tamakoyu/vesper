@@ -429,11 +429,12 @@ it("连续三题没做出来可停止，但中间答对会打断", async () => {
   expect((await state())?.marks).toEqual({ [odd]: "weak", [periodic]: "skip", [monotone]: "skip" });
 });
 
-it("无错题时先看近年真题考频，再看通用度，最后按考纲顺序", async () => {
+it("都有题且无错题时先看近年真题考频，再看通用度，最后按路线顺序", async () => {
   phase("diagnose", { kind: "topic" });
   const otherLeaf = id("变限积分求导");
   question("recent", [periodic], { source: "真题" });
   question("old", [odd], { source: "真题", year: 2000 });
+  question("plain", [monotone], { source: "真题", year: 2000 });
   question("across", [odd, otherLeaf]);
   await confirm(await show([periodic, monotone, odd]));
   expect((await call("next_probe")).output).toMatchObject({ 下一个点: { id: periodic } });

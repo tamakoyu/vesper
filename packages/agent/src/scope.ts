@@ -16,7 +16,6 @@ import {
 } from "@vesper/core";
 import {
   type Database,
-  type MessagePart,
   messages,
   questionCounts,
   readQuestionKnowledge,
@@ -46,7 +45,7 @@ import {
   type ScopeRow,
   scopeRows,
 } from "./scope-evidence.ts";
-import { learningSetup } from "./study-flow.ts";
+import { afterProbe, learningSetup, studentStop } from "./study-flow.ts";
 import { paceFactor } from "./study-time.ts";
 import type {
   ScopeGroup,
@@ -697,7 +696,10 @@ function scopeProgress(database: Database, sessionId: string) {
   const w = widgetSync(database, row.id);
   if (!w) return;
   const { local, all, session } = scopeEvidence(database, sessionId, [w]);
-  return deriveScope(database, w, row, undefined, local, all, session, true);
+  return {
+    ...deriveScope(database, w, row, undefined, local, all, session, true),
+    history: all === local ? undefined : all,
+  };
 }
 
 export function diagnosisProgress(database: Database, sessionId: string) {
@@ -751,25 +753,17 @@ export function diagnosisStop(status: Awaited<ReturnType<typeof diagnosisProgres
     return "已连续 3 题做不出来";
 }
 
-function latestStudentText(ctx: ToolContext) {
-  const latest = ctx.database.sqlite
-    .prepare(
-      "SELECT parts FROM messages WHERE session_id=? AND role='user' ORDER BY seq DESC LIMIT 1",
-    )
-    .get(ctx.sessionId);
-  const parts = JSON.parse(String(latest?.parts ?? "[]")) as MessagePart[];
-  return parts
-    .flatMap((p) => {
-      if (p.type === "text") return [p.text];
-      if (p.type !== "answer") return [];
-      // 控件作答消息还含题面和正确选项，只读学生填写的原文。
-      const row = ctx.database.sqlite
-        .prepare("SELECT state FROM widgets WHERE session_id=? AND id=?")
-        .get(ctx.sessionId, p.widgetId);
-      const state = JSON.parse(String(row?.state ?? "null")) as WidgetState | null;
-      return [state?.text ?? "", ...(state?.choice ?? [])];
-    })
-    .join("\n");
+export function probeStopOutput(
+  ctx: ToolContext,
+  status: NonNullable<ReturnType<typeof diagnosisProgress>>,
+) {
+  const stop = diagnosisStop(status);
+  const exit = status.widget.payload.arrangementVersion && afterProbe(ctx.database, ctx.sessionId);
+  if (exit && (stop || exit.student)) {
+    if (exit.instruction) return { 测底结束: stop ?? "学生要求停止测底", 下一步: exit.instruction };
+    return { 收尾: stop ?? "学生要求结束" };
+  }
+  if (stop) return { 收尾: stop };
 }
 
 export function prepareScopePlan(ctx: ToolContext, studentEnded = false) {
@@ -782,12 +776,7 @@ export function prepareScopePlan(ctx: ToolContext, studentEnded = false) {
   const pending = [...new Set([...status.warm, ...remaining])];
   if (!pending.length) return;
   const stopped = diagnosisStop(status);
-  const student =
-    !stopped &&
-    (studentEnded ||
-      /今天到这里|先到这里|到此为止|提前结束|时间到了|结束测底|直接给(?:我)?(?:摸底|现状)?报告|(?:^|[，。！？、\s])(?:(?:已经|这次|今天|测)?够了|(?:不用|不要|不必|别)(?:再|继续)?测了?)(?:$|[，。！？、\s])/.test(
-        latestStudentText(ctx),
-      ));
+  const student = !stopped && (studentEnded || studentStop(ctx));
   if (!stopped && !student)
     return {
       output: { 待交代: pending, 说明: "还有待测的点，先用 next_probe。" },

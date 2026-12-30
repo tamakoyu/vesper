@@ -1,17 +1,17 @@
 import { DIAGNOSTIC_DRILLS, POINT_BY_ID, POINTS, STUDY_SETUP, type StudyDepth } from "@vesper/core";
-import { readQuestionKnowledge, ScoreRepo } from "@vesper/db";
-import { candidates, compose } from "./question-selection.ts";
+import { questionCounts, readQuestionKnowledge } from "@vesper/db";
+import { candidateDetails, compose, rankedCandidates } from "./question-selection.ts";
 import { isSplitRoute } from "./route.ts";
 import {
   arrangedRetest,
   diagnosisProgress,
-  diagnosisStop,
   pointDiagnostics,
   probePointIds,
+  probeStopOutput,
   scopeSession,
   toolDegree,
 } from "./scope.ts";
-import { answerEvidence, DAY_MS, isWrong } from "./scope-evidence.ts";
+import { answerEvidence, DAY_MS, isWrong, lostPoints } from "./scope-evidence.ts";
 import type { ToolDef } from "./types.ts";
 
 const SHORT_TYPES = new Set(["单选", "多选", "填空"]);
@@ -55,8 +55,8 @@ export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
     if (!status) return { output: "还没有诊断范围，先核对本次设置和路线。", isError: true };
     const { widget, attempts, followUp, warm } = status;
     const scope = widget.state?.scope;
-    const stop = diagnosisStop(status);
-    if (stop) return { output: { 收尾: stop, 进度: scope?.progress } };
+    const stop = probeStopOutput(ctx, status);
+    if (stop) return { output: { ...stop, 进度: scope?.progress } };
     if (widget.status !== "answered") return { output: "先等学生确认测底范围。", isError: true };
     if (attempts.some((q) => q.status === "open"))
       return { output: "上一道测底题还在等作答，请等学生提交后继续。", isError: true };
@@ -64,36 +64,79 @@ export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
       return { output: "先用 grade_answer 批改上一道测底题。", isError: true };
 
     const route = scope?.route;
-    const split = route && isSplitRoute(route.kind, route.minutes);
-    const pending = probePointIds(widget).filter((id) => !scope?.marks[id]);
-
-    const skips = new Set(Array.isArray(a.skip) ? a.skip : []);
-    // 热身最先出；上一道多点题要补的还是先补完
+    const skips = new Set(a.skip);
+    const pending = probePointIds(widget).filter((id) => !scope?.marks[id] && !skips.has(id));
+    // 多点题先补测，再热身，最后才从本次待测点里挑。
     const warmingChoices = warm.filter((id) => !skips.has(id));
-    const choices = followUp.length ? followUp : warmingChoices.length ? warmingChoices : pending;
-    const eligible = new Set(choices.filter((id) => !skips.has(id)));
+    const eligible = new Set(
+      followUp.length
+        ? followUp.filter((id) => !skips.has(id))
+        : warmingChoices.length
+          ? warmingChoices
+          : pending,
+    );
+    let pointId = a.pointId ?? (followUp.length ? undefined : warmingChoices[0]);
+    if (!pointId && followUp.length && route && isSplitRoute(route.kind, route.minutes))
+      pointId = route.now.find((id) => eligible.has(id));
+    const warming = !!pointId && warm.includes(pointId);
+    const depth = route?.depth ?? session.setup?.depth;
+    const { low, high } = difficultyRange(depth, attempts);
     const bank = readQuestionKnowledge(ctx.database.sqlite, { subject: session.subject });
-    let pointId = a.pointId;
-    if (!pointId && !followUp.length) pointId = warm.find((id) => eligible.has(id));
-    if (!pointId && split) pointId = route.now.find((id) => eligible.has(id));
-    if (!pointId && !split) {
+    const needsProcess = (id: string) =>
+      !warming && depth === "advanced" && /证明|算法设计/.test(POINT_BY_ID.get(id)?.name ?? "");
+    const ranked = rankedCandidates(
+      ctx,
+      {
+        subject: session.subject,
+        points: warming && pointId ? [pointId] : pending,
+        ...(pointId ? { pointId } : {}),
+        low,
+        high,
+        types: [...SHORT_TYPES, ...([...eligible].some(needsProcess) ? ["解答"] : [])],
+        probe: {
+          single: warming || !!followUp.length || arrangedRetest(widget),
+          legacy: !widget.payload.arrangementVersion,
+        },
+      },
+      bank,
+    );
+    const byPoint = new Map<string, typeof ranked>();
+    for (const q of ranked) {
+      for (const id of q.tested) {
+        if (!eligible.has(id) || (q.type === "解答" && !needsProcess(id))) continue;
+        const list = byPoint.get(id) ?? [];
+        list.push(q);
+        byPoint.set(id, list);
+      }
+    }
+    if (!pointId) {
+      const now = ctx.now();
       const degree = toolDegree(ctx.database, session.subject, bank);
-      const freq = new ScoreRepo(ctx.database).engine(ctx.now).pointFreq();
+      // 和 pointFreq 一样只计近 15 年真题，复用主考标注，不加载全库题面。
+      const recent = new Set(
+        ctx.database.sqlite
+          .prepare("SELECT id FROM questions WHERE subject=? AND source='真题' AND year>=?")
+          .all(session.subject, new Date(now).getFullYear() - 15)
+          .map((r) => r.id),
+      );
+      const freq = questionCounts(bank.filter((q) => recent.has(q.id))).tested;
       const wrong = new Set(
-        answerEvidence(ctx.database)
-          .filter(isWrong)
+        (status.history ?? answerEvidence(ctx.database))
+          .filter((e) => e.at <= now && now - e.at <= 30 * DAY_MS && lostPoints(e))
           .flatMap((e) => e.ids),
       );
       const confirming = new Set(route?.details?.resume?.confirm);
       const likely = (id: string) => Number(scope?.prior?.[id]?.tier === "likely");
+      // 同分保留路线顺序。没有路线的旧导图按考纲顺序。
       pointId = [...eligible].sort(
         (x, y) =>
+          Number(byPoint.has(y)) - Number(byPoint.has(x)) ||
+          Number(wrong.has(y)) - Number(wrong.has(x)) ||
           Number(confirming.has(y)) - Number(confirming.has(x)) ||
           likely(x) - likely(y) ||
-          Number(wrong.has(y)) - Number(wrong.has(x)) ||
           (freq.get(y) ?? 0) - (freq.get(x) ?? 0) ||
           (degree.get(y) ?? 0) - (degree.get(x) ?? 0) ||
-          (POINT_ORDER.get(x) ?? 0) - (POINT_ORDER.get(y) ?? 0),
+          (route ? 0 : (POINT_ORDER.get(x) ?? 0) - (POINT_ORDER.get(y) ?? 0)),
       )[0];
     }
     if (!pointId || !eligible.has(pointId))
@@ -109,26 +152,9 @@ export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
       };
 
     const point = POINT_BY_ID.get(pointId);
-    const warming = warm.includes(pointId);
-    const processOnly =
-      !warming &&
-      (route?.depth ?? session.setup?.depth) === "advanced" &&
-      /证明|算法设计/.test(point?.name ?? "");
-    const { low, high } = difficultyRange(route?.depth ?? session.setup?.depth, attempts);
-    const selection = {
-      subject: session.subject,
-      points: warming ? [pointId] : pending.filter((id) => !skips.has(id)),
-      pointId,
-      low,
-      high,
-      probe: {
-        single: warming || !!followUp.length || arrangedRetest(widget),
-        legacy: !widget.payload.arrangementVersion,
-      },
-    };
-    let choicesFromBank = candidates(ctx, { ...selection, types: [...SHORT_TYPES] }, bank);
-    if (processOnly && !choicesFromBank.length)
-      choicesFromBank = candidates(ctx, { ...selection, types: ["解答"] }, bank);
+    const matches = byPoint.get(pointId) ?? [];
+    const short = matches.filter((q) => SHORT_TYPES.has(q.type));
+    const choicesFromBank = candidateDetails(ctx, short.length ? short : matches);
     const drills = warming || choicesFromBank.length ? [] : pointDiagnostics(bank, pointId).drills;
     const usedDrills = new Set(
       drills.length
@@ -150,7 +176,7 @@ export const nextProbe: ToolDef<{ pointId?: string; skip?: string[] }> = {
     return {
       output: {
         进度: scope?.progress,
-        ...(warm.includes(pointId) ? { 热身: "上次学会的点，隔了一天以上，先看还记不记得。" } : {}),
+        ...(warming ? { 热身: "上次学会的点，隔了一天以上，先看还记不记得。" } : {}),
         下一个点: { id: pointId, 名称: point?.name ?? pointId },
         候选题: choicesFromBank,
         说明: `核对后直接 open_question，不另查题。不合适时${compose}`,

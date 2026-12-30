@@ -6,10 +6,10 @@ import {
   type StudySetup,
 } from "@vesper/core";
 import { type Database, type MessagePart, readQuestionKnowledge } from "@vesper/db";
-import { readArrangement, supportsArrangement } from "./study-arrangement.ts";
+import { firstUnitAfterProbe, readArrangement, supportsArrangement } from "./study-arrangement.ts";
 import { practiceCounts, tasksFor, updateTask } from "./study-tasks.ts";
 import { questionCalls as questions, teachingBeforeCard } from "./teaching.ts";
-import type { Phase, ToolContext, ToolDef } from "./types.ts";
+import type { Phase, ToolContext, ToolDef, WidgetState } from "./types.ts";
 
 const diagnosis = new Set(["next_probe", "scope_mark"]);
 
@@ -256,8 +256,74 @@ export function learningSelectionDenial(flow: Flow | undefined, arranged: boolea
   if (flow && !flow.canAsk) return alternative(flow, arranged);
 }
 
+function latestStudentText(ctx: Pick<ToolContext, "database" | "sessionId">) {
+  const latest = ctx.database.sqlite
+    .prepare(
+      "SELECT parts FROM messages WHERE session_id=? AND role='user' ORDER BY seq DESC LIMIT 1",
+    )
+    .get(ctx.sessionId);
+  const parts = JSON.parse(String(latest?.parts ?? "[]")) as MessagePart[];
+  return parts
+    .flatMap((p) => {
+      if (p.type === "text") return [p.text];
+      if (p.type !== "answer") return [];
+      // 控件作答消息还含题面和正确选项，只读学生填写的原文。
+      const row = ctx.database.sqlite
+        .prepare("SELECT state FROM widgets WHERE session_id=? AND id=?")
+        .get(ctx.sessionId, p.widgetId);
+      const state = JSON.parse(String(row?.state ?? "null")) as WidgetState | null;
+      return [state?.text ?? "", ...(state?.choice ?? [])];
+    })
+    .join("\n");
+}
+
+export function studentStop(ctx: Pick<ToolContext, "database" | "sessionId">) {
+  const text = latestStudentText(ctx)
+    .replace(/(?:不|不要|不想|不必|不用|别)(?:提前|直接)?(?:结束|结算)/g, "")
+    .replace(/(?:测底|摸底)(?:先到这里|到此为止|时间到了)/g, "结束测底");
+  if (
+    /今天到这里|先到这里|到此为止|提前结束(?!测底|摸底)|时间到了|结束(?:整节课|这节课)|直接结算/.test(
+      text,
+    )
+  )
+    return "lesson";
+  if (
+    /结束测底|结束摸底|直接给(?:我)?(?:摸底|现状)?报告|(?:^|[，。！？、\s])(?:(?:已经|这次|今天|测)?够了|(?:不用|不要|不必|别)(?:再|继续)?测了?)(?:$|[，。！？、\s])/.test(
+      text,
+    )
+  )
+    return "probe";
+}
+
+export function afterProbe(
+  database: Database,
+  sessionId: string,
+  a = readArrangement(database, sessionId),
+) {
+  if (!a?.confirmed || a.paused || a.mode !== "refresh" || a.probeOnly || a.active) return;
+  const student = studentStop({ database, sessionId });
+  const next = student !== "lesson" && firstUnitAfterProbe(database, sessionId, a);
+  return {
+    student,
+    instruction: next
+      ? `本节课还没结束。用 set_phase 进入 teach，再用 plan_update 开始 ${next}（status=doing）。`
+      : undefined,
+  };
+}
+
+export function settlementDenial(
+  state: ArrangementFlow,
+  name: string,
+  args?: Record<string, unknown>,
+) {
+  if (name === "settle" || (name === "set_phase" && args?.phase === "settle"))
+    return state?.afterProbe?.instruction;
+}
+
 export function studyDenial(ctx: ToolContext, name: string, args: Record<string, unknown>) {
   const arranged = arrangementFlow(ctx.database, ctx.sessionId);
+  const denied = settlementDenial(arranged, name, args);
+  if (denied) return denied;
   if (
     !arranged &&
     name === "record_question" &&
@@ -479,6 +545,7 @@ export function arrangementFlow(database: Database, id: string) {
   return {
     a,
     phase: row?.phase,
+    ...(row?.phase === "diagnose" ? { afterProbe: afterProbe(database, id, a) } : {}),
     mode: row?.mode,
     waiting,
     clarified,
@@ -489,6 +556,7 @@ type ArrangementFlow = ReturnType<typeof arrangementFlow>;
 
 function permitted(state: ArrangementFlow, name: string, args?: Record<string, unknown>) {
   if (!state) return name !== "propose_study";
+  if (settlementDenial(state, name, args)) return false;
   const { a, phase, waiting, mode } = state;
   const started = a?.confirmed && !a.paused;
   if (name === "plan_init" || name === "show_scope") return false;

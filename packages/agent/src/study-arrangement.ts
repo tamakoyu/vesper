@@ -401,7 +401,7 @@ function calculate(
   id: string,
   a: Base,
   patch: Options,
-  allowedNow?: string[],
+  reflow: { allowedNow?: string[]; targetMinutes?: number; afterProbe?: boolean } = {},
   resumeProgress?: ReturnType<typeof progression>,
 ): Arrangement {
   const choice = { ...options(a), ...options(patch) };
@@ -494,13 +494,14 @@ function calculate(
     : 0;
   const probeCount = probing ? probesIssued(database, id) : 0;
   const estimated = estimateStudy({
-    ...(probing && session(database, id).phase !== "diagnose" ? { probes: [] } : {}),
+    ...(probing && (reflow.afterProbe || session(database, id).phase !== "diagnose")
+      ? { probes: [] }
+      : {}),
     mode: a.mode,
     scope,
     units: drafts,
     recommended: a.recommended,
     ...setup,
-    minutes: choice.minutes ?? null,
     paceFactor: a.paceFactor ?? 1,
     progress: {
       startedDepths,
@@ -509,7 +510,8 @@ function calculate(
       probeCount,
       done,
       ...(a.reopened ? { reopened: a.reopened } : {}),
-      ...(allowedNow ? { allowedNow } : {}),
+      ...(reflow.allowedNow ? { allowedNow: reflow.allowedNow } : {}),
+      ...(reflow.targetMinutes ? { targetMinutes: reflow.targetMinutes } : {}),
       ...(active ? { active: { id: active, remaining } } : {}),
     },
   });
@@ -1482,6 +1484,32 @@ export function unfinishedArrangement(database: Database, id: string) {
   return a?.confirmed && !a.paused && a.levels[a.selected].now.some((key) => !a.done.includes(key));
 }
 
+// 只试排，不写进度。测底结束时不再给下一题留时间。
+function reflowPlan(
+  database: Database,
+  id: string,
+  current: Arrangement,
+  target: number | null,
+  afterProbe = false,
+) {
+  const same = target === current.targetMinutes;
+  const fixed =
+    current.fixedQuantity ||
+    (current.mode === "explain" && current.selected === "intro") ||
+    timerDisabled(database);
+  const keepQuick = same && current.mode === "refresh" && current.probe === "quick";
+  return calculate(database, id, current, keepQuick ? {} : { minutes: target }, {
+    afterProbe,
+    ...(keepQuick && target !== null ? { targetMinutes: target } : {}),
+    ...(same && fixed ? { allowedNow: current.levels[current.selected].now } : {}),
+  });
+}
+
+export function firstUnitAfterProbe(database: Database, id: string, a: Arrangement) {
+  const next = reflowPlan(database, id, a, a.targetMinutes, true);
+  return next.levels[next.selected].now[0];
+}
+
 /** 重排只替换待学单元，不代替模型开启下一项，不改已确认的目标。 */
 export function reflowArrangement(
   database: Database,
@@ -1495,17 +1523,7 @@ export function reflowArrangement(
     const row = db.prepare("SELECT message_id FROM widgets WHERE id=?").get(current.id);
     if (!row || !current.confirmed || current.paused) throw new Error("还没有确认学习安排");
     const extending = target !== current.targetMinutes;
-    const fixed =
-      current.fixedQuantity ||
-      (current.mode === "explain" && current.selected === "intro") ||
-      timerDisabled(database);
-    const a = calculate(
-      database,
-      id,
-      current,
-      { minutes: target },
-      !extending && fixed ? current.levels[current.selected].now : undefined,
-    );
+    const a = reflowPlan(database, id, current, target);
     a.targetMinutes = target;
     a.version++;
     const diagnosing = session(database, id).phase === "diagnose";

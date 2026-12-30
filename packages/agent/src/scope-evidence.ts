@@ -72,6 +72,9 @@ export function answerEvidence(database: Database, sessionId?: string) {
 
 export type Evidence = ReturnType<typeof answerEvidence>[number];
 export const isWrong = (e: Evidence) => e.unknown || e.result === "wrong";
+/** 近期失分含部分对和粗心，只用来排先后和提示薄弱，不据此判定不会。 */
+export const lostPoints = (e: Evidence) =>
+  isWrong(e) || e.result === "partial" || e.result === "careless";
 export const isSingle = (e: Evidence) => e.ids.length === 1 && e.tested.length <= 1;
 
 export interface ScopeRow {

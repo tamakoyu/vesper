@@ -8,10 +8,13 @@ import {
 import { type Database, migrate, openDatabase } from "@vesper/db";
 import { afterEach, expect, it } from "vitest";
 import { diagnosisProgress } from "./scope.ts";
+import { DAY_MS } from "./scope-evidence.ts";
 import {
   arrangementCommand,
+  previewArrangement,
   proposeStudy,
   readArrangement,
+  reflowArrangement,
   studyContinuation,
   submitArrangement,
 } from "./study-arrangement.ts";
@@ -414,6 +417,201 @@ async function review(probe: "none" | "quick" | "full", minutes: number | null, 
   await propose(points.slice(0, 42).map((p, i) => unit(i, p)));
   return probeOnly ? readArrangement(d, "s") : start();
 }
+const spend = (seconds: number) =>
+  d.sqlite
+    .prepare(
+      "INSERT INTO study_time(id,session_id,phase,seconds,started_at,ended_at) VALUES ('t','s','diagnose',?,0,?)",
+    )
+    .run(seconds, seconds * 1000);
+
+it("推荐扎实改选深入，未改时长，测一题用 2.75 分钟仍有下一题，重排沿用预算", async () => {
+  const propose = setup("refresh");
+  const tasks = Array.from({ length: 5 }, (_, i) => ({
+    status: "done",
+    finishedAt: i,
+    actualSeconds: 81,
+    baseSeconds: 100,
+  }));
+  d.sqlite.exec(`INSERT INTO sessions(id,title,subject,updated_at) VALUES ('history','往课','数学',0);
+  INSERT INTO messages(id,session_id,seq,role,parts) VALUES ('history-m','history',0,'user','[]')`);
+  d.sqlite
+    .prepare(
+      "INSERT INTO widgets(id,session_id,message_id,kind,status,payload,state) VALUES('old','history','history-m','arrangement','answered','{}',?)",
+    )
+    .run(JSON.stringify({ arrangement: { mode: "refresh" }, tasks }));
+  const ids = points.filter((p) => p.startsWith("数学/线性代数/矩阵/")).slice(0, 11);
+  const weak = exactPoints("数学", ["伴随矩阵"])[0]?.id ?? "";
+  bank("prior", 1, ids[10]);
+  bank("miss1", 3, weak);
+  bank("miss2", 4, weak);
+  d.sqlite.exec(`INSERT INTO answer_events(id,question_id,at,result,context) VALUES
+    ('old','prior',${now - 1},'correct','quick'),
+    ('e1','miss1',${now - 20 * DAY_MS},'partial','quick'),
+    ('e2','miss2',${now - 16 * DAY_MS},'careless','quick')`);
+  for (const i of [2, 4, 6, 7, 8]) for (let n = 0; n < 3; n++) bank(`fit-${i}-${n}`, 3, ids[i]);
+  await propose(
+    Array.from({ length: 6 }, (_, i) => {
+      const pointIds = ids.slice(i * 2, i * 2 + 2);
+      const leaves = [...new Set(pointIds.map((id) => id.split("#")[0] ?? ""))];
+      return { ...unit(i), pointIds, leaves };
+    }),
+  );
+  const change = { version: 1, depth: "deep", probe: "quick" } as const;
+  const preview = previewArrangement(d, "s", change, now);
+  expect(preview.paceFactor).toBe(0.81);
+  expect(preview.levels.deep.probe.timeLimit).toBeCloseTo(8.721);
+  const a = submitArrangement(d, "s", change, now).arrangement;
+  expect(a.levels.deep.probe).toEqual(preview.levels.deep.probe);
+  expect((await call("next_probe")).output).toMatchObject({
+    进度: { total: 11, cap: 4 },
+    下一个点: { id: weak },
+    候选题: [{ id: "fit-8-0" }, { id: "fit-8-1" }, { id: "fit-8-2" }],
+  });
+  expect((await call("open_question", { id: "fit-8-0" })).terminal).toBe(true);
+  await answerWidget(d, last.id, { unknown: true }, now + 1);
+  spend(165);
+  expect((await call("next_probe")).output).toMatchObject({
+    进度: { answered: 1 },
+    下一个点: { id: ids[2] },
+    候选题: [{ id: "fit-2-0" }, { id: "fit-2-1" }, { id: "fit-2-2" }],
+  });
+  const next = reflowArrangement(d, "s", a, now + 2);
+  expect(next.levels.deep.probe.timeLimit).toBe(a.levels.deep.probe.timeLimit);
+  expect(next.levels.deep.probe.count).toBe(2);
+  expect((await call("next_probe")).output).toHaveProperty("下一个点");
+});
+
+it("填了具体分钟时，自动重排不按缩短的目标重算测底预算", async () => {
+  const propose = setup("refresh", { minutes: 60 });
+  await propose(points.slice(0, 3).map((p, i) => unit(i, p)));
+  const a = start();
+  expect(a.targetMinutes).toBeLessThan(60);
+  expect(reflowArrangement(d, "s", a, now + 1).levels.solid.probe.timeLimit).toBe(9);
+});
+
+const setPhase = (phase: string) => call("set_phase", { phase, reason: "按安排继续" });
+function phases() {
+  const tool = definitions().find((t) => t.name === "set_phase");
+  if (!tool) throw new Error("缺 set_phase");
+  const schema = tool.parameters as { properties: { phase: { enum: string[] } } };
+  return schema.properties.phase.enum;
+}
+const say = (text: string) =>
+  d.sqlite
+    .prepare("INSERT INTO messages(id,session_id,seq,role,parts) VALUES('latest','s',10,'user',?)")
+    .run(JSON.stringify([{ type: "text", text }]));
+
+it.each(["不用再测了", "测够了", "结束测底", "提前结束测底", "不用再测了，别提前结束这节课"])(
+  "%s 只结束测底，不能直接结算",
+  async (text) => {
+    await review("quick", 60);
+    say(text);
+    expect(phases()).not.toContain("settle");
+    expect((await call("next_probe")).output).toMatchObject({
+      测底结束: expect.any(String),
+      下一步: expect.stringContaining("u0"),
+    });
+    for (const result of [
+      await setPhase("settle"),
+      await call("settle", { summary: "测完", items: [] }),
+    ])
+      expect(result).toMatchObject({
+        isError: true,
+        output: expect.stringMatching(/set_phase.*teach.*plan_update.*u0/),
+      });
+    expect((await setPhase("teach")).isError).toBeFalsy();
+    expect((await call("plan_update", { nodeId: "u0", status: "doing" })).isError).toBeFalsy();
+  },
+);
+
+it("只认最近的学生消息，不能把否定当成要求结算", async () => {
+  await review("quick", 60);
+  d.sqlite.exec(
+    `INSERT INTO messages(id,session_id,seq,role,parts) VALUES('prior','s',9,'user','[{"type":"text","text":"今天先到这里"}]')`,
+  );
+  say("不要提前结束，继续测");
+  expect(phases()).not.toContain("settle");
+  expect((await call("next_probe")).output).toHaveProperty("下一个点");
+});
+
+it("学生说今天先到这里，测底阶段可直接结算", async () => {
+  await review("quick", 60);
+  say("今天先到这里");
+  expect(phases()).toContain("settle");
+  expect((await setPhase("settle")).isError).toBeFalsy();
+});
+
+it("测底超时后只有后面的短单元能放下，指引和实际开始一致", async () => {
+  const propose = setup("refresh", { minutes: 30 });
+  bank("prior", 1, points[2]);
+  d.sqlite.exec(
+    `INSERT INTO answer_events(id,question_id,at,result,context) VALUES ('old','prior',${now - 1},'correct','quick')`,
+  );
+  await propose(points.slice(0, 3).map((p, i) => unit(i, p)));
+  expect(start().levels.solid.now[0]).toBe("u0");
+  spend(15 * 60);
+  const result = await call("next_probe");
+  expect(result.output).not.toHaveProperty("收尾");
+  expect(result.output).toMatchObject({ 下一步: expect.stringContaining("u2") });
+  expect((await setPhase("settle")).isError).toBe(true);
+  expect((await setPhase("teach")).isError).toBeFalsy();
+  expect((await call("plan_update", { nodeId: "u2", status: "doing" })).isError).toBeFalsy();
+});
+
+it("测底超时放不下完整单元，按实际用时放行结算", async () => {
+  const a = await review("quick", 60);
+  expect(a?.levels.solid.now.length).toBeGreaterThan(0);
+  spend(54 * 60);
+  expect(phases()).toContain("settle");
+  expect((await call("next_probe")).output).toHaveProperty("收尾");
+  expect((await setPhase("settle")).isError).toBeFalsy();
+});
+
+it.each([60, null])(
+  "测底 %s 分先选有题且近月做错的点，尊重指定、跳过及路线顺序",
+  async (minutes) => {
+    const propose = setup("refresh", { minutes, depth: "deep" });
+    const ids = points.slice(0, 4).reverse();
+    for (const i of [0, 2, 3]) {
+      bank(`miss${i}`, 3, ids[i]);
+      d.sqlite
+        .prepare(
+          "INSERT INTO answer_events(id,question_id,at,result,context) VALUES (?, ?, ?, 'wrong','quick')",
+        )
+        .run(`e${i}`, `miss${i}`, now - (i === 2 ? 31 : 20) * DAY_MS);
+    }
+    await propose(ids.map((p, i) => unit(i, p)));
+    start();
+    for (const i of [1, 2, 3]) bank(`fit${i}`, 3, ids[i]);
+    bank("easy", 2, ids[0]);
+    bank("essay", 3, ids[0], "解答");
+    bank("shown", 3, ids[0]);
+    d.sqlite.exec(
+      "INSERT INTO widgets(id,session_id,message_id,kind,status,payload,question_id,created_at) VALUES ('used','s','m','blank','expired','{}','shown',0)",
+    );
+    const add = d.sqlite.prepare("INSERT INTO question_points VALUES (?,?,'tested',?,'ai')");
+    bank("outside", 3, ids[0]);
+    add.run("outside", points[10] ?? "", 1);
+    bank("triple", 3, ids[0]);
+    add.run("triple", ids[1] ?? "", 1);
+    add.run("triple", ids[2] ?? "", 2);
+    expect((await call("next_probe")).output).toMatchObject({
+      下一个点: { id: ids[3] },
+      候选题: [{ id: "fit3", 题干: "题面fit3" }],
+    });
+    expect((await call("next_probe", { skip: [ids[3]] })).output).toMatchObject({
+      下一个点: { id: ids[1] },
+      候选题: [{ id: "fit1" }],
+    });
+    for (const args of [{ pointId: ids[0] }, { skip: ids.slice(1) }])
+      expect((await call("next_probe", args)).output).toMatchObject({
+        下一个点: { id: ids[0] },
+        候选题: [],
+        自编建议: expect.any(String),
+      });
+  },
+);
+
 it("直接复习不进入测底", async () => {
   await review("none", 60);
   expect(await diagnosisProgress(d, "s")).toBeUndefined();
@@ -424,13 +622,12 @@ it("快速查漏下一题刚好放得下可选，多一秒就停，不能绕过�
   await review("quick", 60);
   expect((await diagnosisProgress(d, "s"))?.widget.state?.scope?.progress?.cap).toBe(3);
   expect((await ask(points[41] ?? "")).isError).toBe(true);
-  d.sqlite.exec(
-    "INSERT INTO study_time(id,session_id,phase,seconds,started_at,ended_at) VALUES ('t','s','diagnose',390,0,390000)",
-  );
+  spend(390);
   expect((await call("next_probe")).output).toHaveProperty("下一个点");
   d.sqlite.exec("UPDATE study_time SET seconds=391");
   expect((await call("next_probe")).output).toMatchObject({
-    收尾: expect.stringContaining("时间"),
+    测底结束: expect.stringContaining("时间"),
+    下一步: expect.stringMatching(/set_phase.*teach.*plan_update.*u0/),
   });
   expect((await ask(points[0] ?? "")).isError).toBe(true);
   expect((await call("set_phase", { phase: "teach", reason: "补讲" })).isError).toBeFalsy();
@@ -722,7 +919,7 @@ it.each([true, false])("已会范围明确全面重测，按安排出题，恢�
     expect(last.id).toBe(pending);
     await answer();
   }
-  expect((await call("next_probe")).output).toHaveProperty("收尾");
+  expect((await call("next_probe")).output).toHaveProperty(only ? "收尾" : "测底结束");
   expect(
     (await call("set_phase", { phase: only ? "settle" : "teach", reason: "已测完" })).isError,
   ).toBeFalsy();

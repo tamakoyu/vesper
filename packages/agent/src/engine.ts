@@ -107,6 +107,7 @@ import {
   learningSetup,
   markCheckedPoints,
   markTeaching,
+  settlementDenial,
 } from "./study-flow.ts";
 import { type LoadContext, studyLoad, studyPermissions } from "./study-load.ts";
 import { closingInstructions, studySummary } from "./study-summary.ts";
@@ -1928,7 +1929,12 @@ export class SessionEngine {
       const execute = async (c: ToolCall): Promise<ToolResult> => {
         if (lastLesson) return { output: proceed };
         if (interruptedPaper) return { isError: true, output: "批改表已保存，先恢复讲评安排。" };
+        // 拒绝会早于工具执行，先把本段用时计入试排。
+        if (state?.afterProbe && (c.name === "set_phase" || c.name === "settle"))
+          this.deps.timer?.checkpoint(sessionId);
         const live = permissions();
+        const denied = settlementDenial(live.state, c.name, c.arguments);
+        if (denied) return { isError: true, output: denied };
         if (!tools.some((t) => t.name === c.name) || !live.tools.some((t) => t.name === c.name)) {
           const options = live.tools.map((t) => t.name).join("、");
           const next = options ? `当前可用：${options}` : "按当前安排简报结果。";
